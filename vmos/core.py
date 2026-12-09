@@ -433,7 +433,13 @@ class VMOS:
         for p in sorted(d.iterdir()):
             if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in self.IMG_EXT:
                 st = p.stat()
-                out.append({"name": p.name, "size": st.st_size, "mtime": st.st_mtime, "kind": "cd" if p.suffix.lower() == ".iso" else "disk"})
+                row = {"name": p.name, "size": st.st_size, "mtime": st.st_mtime, "kind": "cd" if p.suffix.lower() == ".iso" else "disk"}
+                if row["kind"] == "cd":
+                    try:
+                        row["warning"] = fetcher.disc_problem(p, st.st_size)
+                    except OSError:
+                        row["warning"] = ""
+                out.append(row)
         return out
 
     def image_path(self, name):

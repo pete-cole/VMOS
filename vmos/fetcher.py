@@ -23,26 +23,39 @@ VENDOR = {"python-3.12.10-amd64.exe": PYTHON_URL, "virtio-win-gt-x64.msi": VIRTI
 VENDOR_MAX = 120 << 20
 
 
+def _lead(entry) -> str:
+    """"Ubuntu " before "24.04", but not "Windows " before "Windows Server 2022"."""
+    label = catalog.LABEL.get(entry["family"], entry.get("label", entry["family"]))
+    return "" if entry["version"].lower().startswith(label.lower()) else label + " "
+
+
+def _safe_name(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", s).strip("-.")[:120] or "image"
+
+
 class Cancelled(Exception):
     pass
 
 
-def check_disc_image(path, got: int):
-    """Refuse anything that is not a CD/DVD image. Every real installer ISO has the ISO 9660 marker "CD001" (or UDF's "BEA01") in sector 16."""
+def disc_problem(path, size: int | None = None) -> str:
+    """Why this file cannot be a CD/DVD image, or "" if it looks fine. Every real installer ISO has the ISO 9660 marker "CD001" (or UDF's "BEA01") in sector 16."""
+    size = os.path.getsize(path) if size is None else size
     with open(path, "rb") as f:
         head = f.read(0x8800)
     sample = head[:300].lstrip().lower()
     if sample.startswith((b"<!doctype", b"<html", b"<?xml", b"{")) or b"<html" in sample:
-        raise NetError(f"The server sent a web page instead of an installer ({got} bytes). The link may have expired or been blocked; open it in a browser to see why.")
-    if got < 1 << 20:
-        raise NetError(f"The download is only {got} bytes, far too small to be an installer. The link may be wrong or expired.")
+        return f"This is a web page, not an installer ({size} bytes). The download link probably expired or was blocked."
+    if size < 1 << 20:
+        return f"Only {size} bytes: far too small to be an installer."
     if head[0x8001:0x8006] not in (b"CD001", b"BEA01"):
-        raise NetError(f"The downloaded file ({got / 2**20:.0f} MB) is not a disc image: it has no CD/DVD signature. Nothing was installed. Try again, or use a different link.")
+        return f"This file ({size / 2**20:.0f} MB) has no CD/DVD signature, so it is not a disc image and a machine will not boot from it."
+    return ""
 
 
-def _safe_name(s: str) -> str:
-    s = re.sub(r"[^A-Za-z0-9._ \-]+", " ", s)
-    return re.sub(r"\s+", " ", s).strip(" .-")[:100] or "installer"
+def check_disc_image(path, got: int):
+    why = disc_problem(path, got)
+    if why:
+        raise NetError(why + " Nothing was installed.")
 
 
 class Downloads:
@@ -64,7 +77,7 @@ class Downloads:
             if sum(1 for j in self.jobs.values() if j["state"] in ("preparing", "helper", "downloading", "verifying", "sealing")) >= 2:
                 raise NetError("Two downloads are already running. Wait for one to finish or cancel it.")
             jid = uuid.uuid4().hex[:10]
-            job = {"id": jid, "title": f'{catalog.LABEL.get(entry["family"], entry.get("label", entry["family"]))} {entry["version"]} – {entry["edition"]}', "name": name, "state": "preparing",
+            job = {"id": jid, "title": f'{_lead(entry)}{entry["version"]} – {entry["edition"]}', "name": name, "state": "preparing",
                    "got": 0, "total": entry.get("size") or 0, "speed": 0, "error": "", "vm_id": None, "started": time.time(), "keep_iso": keep_iso}
             self.jobs[jid] = job
             self.cancel[jid] = threading.Event()

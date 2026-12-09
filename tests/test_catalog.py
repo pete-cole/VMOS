@@ -441,3 +441,17 @@ def test_downloads_that_are_not_disc_images_are_refused(app, srv, cfg):
     assert list(cfg.images_dir.iterdir()) == [] and core.index.vms() == []
     ok = wait(core, start(core, srv + "/good.iso", hashlib.sha256(ISO).hexdigest()))
     assert ok["state"] == "done" and ok["sha256"] == hashlib.sha256(ISO).hexdigest() and ok["got"] == len(ISO)
+
+
+def test_disc_problem_and_names(tmp_path):
+    from vmos import fetcher
+    bad = tmp_path / "a.iso"; bad.write_bytes(b"<html>expired</html>" + b" " * (2 << 20))
+    tiny = tmp_path / "b.iso"; tiny.write_bytes(b"x" * 5000)
+    nosig = tmp_path / "c.iso"; nosig.write_bytes(b"\0" * (3 << 20))
+    ok = tmp_path / "d.iso"; buf = bytearray(3 << 20); buf[0x8001:0x8006] = b"CD001"; ok.write_bytes(bytes(buf))
+    assert "web page" in fetcher.disc_problem(bad)
+    assert "small" in fetcher.disc_problem(tiny)
+    assert "signature" in fetcher.disc_problem(nosig)
+    assert fetcher.disc_problem(ok) == ""
+    assert fetcher._lead({"family": "windows", "version": "Windows Server 2022"}) == ""
+    assert fetcher._lead({"family": "ubuntu", "version": "24.04"}) == "Ubuntu "
