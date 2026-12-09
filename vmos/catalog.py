@@ -440,14 +440,13 @@ class Catalog:
         def one(f):
             fid = f[0]
             try:
-                with cf.ThreadPoolExecutor(max_workers=1) as inner:
-                    fut = inner.submit(f[4])
-                    try:
-                        ents = fut.result(timeout=SOURCE_DEADLINE)
-                    except cf.TimeoutError:
-                        raise NetError(f"{LABEL[fid]}'s download site did not answer within {SOURCE_DEADLINE} seconds.")
-                    finally:
-                        inner.shutdown(wait=False, cancel_futures=True)
+                inner = cf.ThreadPoolExecutor(max_workers=1)          # not a `with` block: leaving one would wait for the slow request to end
+                try:
+                    ents = inner.submit(f[4]).result(timeout=SOURCE_DEADLINE)
+                except cf.TimeoutError:
+                    raise NetError(f"{LABEL[fid]}'s download site did not answer within {SOURCE_DEADLINE} seconds.")
+                finally:
+                    inner.shutdown(wait=False, cancel_futures=True)
                 ents.sort(key=lambda e: (vkey(re.sub(r"[^\d.]", "", e["version"].split()[0])) if re.search(r"\d", e["version"]) else (0,), e["edition"]), reverse=True)
                 with self.mu:
                     self.entries[fid] = ents
