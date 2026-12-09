@@ -38,6 +38,26 @@ class Cancelled(Exception):
     pass
 
 
+def disc_label(path) -> str:
+    """The volume label stored in sector 16 (e.g. SSS_X64FREE_EN-US_DV9 for a Windows Server installer), or ""."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(16 * 2048)
+            d = f.read(2048)
+    except OSError:
+        return ""
+    return d[40:72].decode("latin1").strip() if d[1:6] == b"CD001" else ""
+
+
+def not_installer(path) -> str:
+    """Microsoft publishes several look-alike discs. Features on Demand / Language Pack discs are data, not installers, and cannot boot."""
+    label = disc_label(path).upper()
+    if "FOD" in label.replace("-", "_").split("_") or "_LP_" in label or label.endswith("_LP"):
+        return (f"This is a Features-on-Demand / Language Pack disc (“{disc_label(path)}”), not an installer, so nothing can start from it. "
+                "Use the Windows installer ISO instead.")
+    return ""
+
+
 def disc_problem(path, size: int | None = None) -> str:
     """Why this file cannot be a CD/DVD image, or "" if it looks fine. Every real installer ISO has the ISO 9660 marker "CD001" (or UDF's "BEA01") in sector 16."""
     size = os.path.getsize(path) if size is None else size
@@ -50,6 +70,9 @@ def disc_problem(path, size: int | None = None) -> str:
         return f"Only {size} bytes: far too small to be an installer."
     if head[0x8001:0x8006] not in (b"CD001", b"BEA01"):
         return f"This file ({size / 2**20:.0f} MB) has no CD/DVD signature, so it is not a disc image and a machine will not boot from it."
+    why = not_installer(path)
+    if why:
+        return why
     return ""
     if lay["descriptors"] and not lay["bios"] and not lay["uefi"]:
         return "This disc has no boot entry at all. It may be a data disc."

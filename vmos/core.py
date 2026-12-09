@@ -121,6 +121,8 @@ class VMOS:
     def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", helper=None, firmware=None):
         """firmware: None/"auto" picks UEFI only for discs that cannot start with BIOS (newer Windows discs); "bios" or "uefi" force it."""
         with self.mu:
+            if iso_path and (why := fetcher.not_installer(iso_path)):
+                raise VMOSError(why)
             fw = firmware if firmware in ("bios", "uefi") else (fetcher.firmware_for(iso_path) if iso_path else "bios")
             if fw == "uefi" and not find_ovmf():
                 raise VMOSError("This installer can only start with UEFI firmware, and it is not installed on this server. Run: sudo apt install ovmf   then try again.")

@@ -102,8 +102,8 @@ def test_windows_is_guided():
     guided = {e["version"] for e in w if e["guided"]}
     assert guided == {"Windows 11", "Windows 10"}                                    # Microsoft gives no permanent link for these
     direct = {e["version"]: e for e in w if not e["guided"]}
-    assert direct["Windows Server 2022"]["url"] == "https://go.microsoft.com/fwlink/p/?linkid=2195333"
-    assert direct["Windows Server 2025"]["url"] == "https://go.microsoft.com/fwlink/?linkid=2273506"
+    assert direct["Windows Server 2022"]["url"] == "https://go.microsoft.com/fwlink/p/?LinkID=2195280&clcid=0x409&culture=en-us&country=US"
+    assert direct["Windows Server 2025"]["url"] == "https://go.microsoft.com/fwlink/?linkid=2345730&clcid=0x409&culture=en-us&country=us"
 
 
 def test_refuses_http_and_private_addresses():
@@ -488,3 +488,17 @@ def test_disc_layout_and_sealed_copy(tmp_path):
     nob = tmp_path / "n.iso"; raw[18 * 2048 + 1:18 * 2048 + 6] = b"XXXXX"   # no UDF either
     nob.write_bytes(bytes(raw))
     assert fetcher.firmware_for(nob) == "bios"
+
+
+def test_language_pack_disc_is_not_an_installer(tmp_path):
+    import io, pycdlib
+    from vmos import fetcher
+    def make(label):
+        iso = pycdlib.PyCdlib(); iso.new(interchange_level=3, udf="2.60", vol_ident=label)
+        iso.write(str(tmp_path / f"{label}.iso")); iso.close()
+        p = tmp_path / f"{label}.iso"; os.truncate(p, 3 << 20); return p
+    fod = make("SERVER_FOD_LP_X64FRE_MULTI_DV9")
+    good = make("SSS_X64FREE_EN-US_DV9")
+    assert fetcher.disc_label(fod) == "SERVER_FOD_LP_X64FRE_MULTI_DV9"
+    assert "Language Pack" in fetcher.not_installer(fod) and "Language Pack" in fetcher.disc_problem(fod)
+    assert fetcher.not_installer(good) == "" and fetcher.disc_problem(good) == ""

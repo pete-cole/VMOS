@@ -353,9 +353,9 @@ def src_windows():
         w("Windows 11", "Home / Pro (multi-edition ISO)", "https://www.microsoft.com/software-download/windows11", WIN_NOTE_11, win11=True),
         w("Windows 10", "Home / Pro (multi-edition ISO)", "https://www.microsoft.com/software-download/windows10ISO"),
         # Microsoft's evaluation ISOs have permanent shortcut links, so these download directly (no checksum is published for them).
-        entry("windows", "Windows Server 2025", "Evaluation, 180 days (English, US)", "https://go.microsoft.com/fwlink/?linkid=2273506", notes=SERVER_NOTE,
+        entry("windows", "Windows Server 2025", "Evaluation, 180 days (English, US)", "https://go.microsoft.com/fwlink/?linkid=2345730&clcid=0x409&culture=en-us&country=us", notes=SERVER_NOTE,
               mem_mb=4096, cpus=2, size_gb=64, profile="compat"),
-        entry("windows", "Windows Server 2022", "Evaluation, 180 days (English, US)", "https://go.microsoft.com/fwlink/p/?linkid=2195333", notes=SERVER_NOTE,
+        entry("windows", "Windows Server 2022", "Evaluation, 180 days (English, US)", "https://go.microsoft.com/fwlink/p/?LinkID=2195280&clcid=0x409&culture=en-us&country=US", notes=SERVER_NOTE,
               mem_mb=4096, cpus=2, size_gb=64, profile="compat"),
     ]
 
