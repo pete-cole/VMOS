@@ -237,3 +237,48 @@ def test_cannot_open_a_machine_while_the_selftest_is_running(real):
     with pytest.raises(VMOSError, match="self-test is running"): real.core.open_vm(vm["id"])
     real.core.selftest_job["done"] = True; real.core.open_vm(vm["id"]); real.core.stop_active()
     job = selftest.start(real.core); assert wait_done(job, 60) and job["finished"] > job["started"]
+
+
+def _udf_only_iso(path):
+    """Shaped like Microsoft's newer discs: an ISO 9660 header + a UDF volume, and NO El Torito boot record (only UEFI firmware can start from it)."""
+    import pycdlib
+    iso = pycdlib.PyCdlib(); iso.new(interchange_level=3, udf="2.60", vol_ident="WINTEST")
+    data = b"hello"
+    iso.add_fp(__import__("io").BytesIO(data), len(data), "/A.TXT;1", udf_path="/a.txt")
+    iso.write(str(path)); iso.close()
+
+
+def test_uefi_only_disc_gets_uefi_firmware_that_keeps_its_settings(real):
+    from vmos import fetcher
+    from vmos.runtime import find_ovmf
+    if not find_ovmf():
+        pytest.skip("needs OVMF")
+    iso = real.tmp / "win.iso"; _udf_only_iso(iso)
+    os.truncate(iso, 3 << 20)
+    assert fetcher.firmware_for(iso) == "uefi"
+    vm = real.core.create_vm("uefi box", 1, 512, 1, str(iso), "compat")
+    assert real.core.index.kv_get(f"uefi:{vm['id']}") == "1"
+    tpl = Path(find_ovmf()[1]).read_bytes()
+    real.core.open_vm(vm["id"])
+    try:
+        end = time.time() + 60
+        st = real.core._store(vm["id"], "nvram")
+        while time.time() < end and st.read(0, len(tpl)) == tpl:           # the firmware writes its boot variables on first start
+            assert real.core.runtime.active == vm["id"], "QEMU stopped"
+            time.sleep(0.5)
+        assert st.read(0, len(tpl)) != tpl, "the firmware never saved its settings"
+    finally:
+        real.core.suspend_active() if real.core.runtime.active else None
+    assert (real.core._vmdir(vm["id"]) / "nvram" / "disk.xts").exists()
+
+
+def test_bios_disc_stays_on_bios(real):
+    iso = real.tmp / "lin.iso"
+    import pycdlib, io
+    p = pycdlib.PyCdlib(); p.new(interchange_level=3, joliet=3, vol_ident="L")
+    b = selftest.BOOT_SECTOR.ljust(2048, b"\0")
+    p.add_fp(io.BytesIO(b), len(b), "/BOOT.IMG;1", joliet_path="/boot.img")
+    p.add_eltorito("/BOOT.IMG;1", "/BOOT.CAT;1", media_name="noemul", boot_load_size=1, platform_id=0)
+    p.write(str(iso)); p.close()
+    vm = real.core.create_vm("bios box", 1, 256, 1, str(iso), "compat")
+    assert real.core.index.kv_get(f"uefi:{vm['id']}") is None

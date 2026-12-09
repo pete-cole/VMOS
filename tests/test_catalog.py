@@ -484,4 +484,7 @@ def test_disc_layout_and_sealed_copy(tmp_path):
     assert fetcher.disc_warning(p) == ""
     plain = tmp_path / "p.iso"; plain.write_bytes(open(p, "rb").read())
     raw = bytearray(plain.read_bytes()); raw[17 * 2048] = 2; plain.write_bytes(bytes(raw))   # boot record no longer at sector 17
-    assert "BIOS" in fetcher.disc_warning(plain) or "boot entry" in fetcher.disc_warning(plain)
+    assert fetcher.firmware_for(p) == "bios" and fetcher.firmware_for(plain) == "uefi"      # UDF disc with no BIOS boot record: only UEFI can start it
+    nob = tmp_path / "n.iso"; raw[18 * 2048 + 1:18 * 2048 + 6] = b"XXXXX"   # no UDF either
+    nob.write_bytes(bytes(raw))
+    assert fetcher.firmware_for(nob) == "bios"

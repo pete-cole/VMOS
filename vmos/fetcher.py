@@ -13,6 +13,7 @@ import urllib.parse
 import uuid
 
 from . import catalog
+from .runtime import find_ovmf
 from .catalog import NetError
 
 MAX_ISO = 20 << 30
@@ -67,12 +68,12 @@ def disc_warning(path) -> str:
         return ""
     if not lay["descriptors"]:
         return ""
+    if firmware_for(path) == "uefi":
+        return "" if find_ovmf() else "This disc only starts with UEFI firmware, which is not installed on this server. Run: sudo apt install ovmf"
     if not lay["bios"] and not lay["uefi"]:
         return "This disc has no boot entry at all. It may be a data disc."
     if lay["bios"] and not lay["boot_at_17"]:
-        return "This disc's boot record is not where old-style (BIOS) firmware looks for it, so it may not start in the Windows profile. Descriptors: " + ", ".join(f"{a}:{b}" for a, b in lay["descriptors"]) + "."
-    if lay["uefi"] and not lay["bios"]:
-        return "This disc can only start with UEFI firmware, which the Windows profile does not use yet."
+        return "This disc's boot record is not where old-style (BIOS) firmware looks for it, so it may not start. Descriptors: " + ", ".join(f"{a}:{b}" for a, b in lay["descriptors"]) + "."
     return ""
 
 
@@ -80,7 +81,7 @@ def disc_layout(path) -> dict:
     """What a firmware sees on this disc: the volume descriptors (sector 16 on) and the El Torito boot entries. SeaBIOS (what the Windows profile uses) only
     looks at sector 17 for the boot record, so a disc whose boot record is elsewhere, or that only has a UEFI entry, cannot start there."""
     import struct
-    out = {"descriptors": [], "bios": False, "uefi": False, "boot_at_17": False}
+    out = {"descriptors": [], "bios": False, "uefi": False, "boot_at_17": False, "udf": False}
     with open(path, "rb") as f:
         for i in range(16, 24):
             f.seek(i * 2048)
@@ -105,8 +106,21 @@ def disc_layout(path) -> dict:
                     out["bios"] |= pl == 0
                     out["uefi"] |= pl == 0xEF
             if d[0] == 255:
+                f.seek((i + 1) * 2048)
+                out["udf"] = f.read(6)[1:6] == b"BEA01"        # newer Microsoft discs: no El Torito record, a UDF volume that only UEFI firmware can start from
                 break
     return out
+
+
+def firmware_for(path) -> str:
+    """"uefi" when the disc cannot start with old-style BIOS but can with UEFI; otherwise "bios" (the default, and what every Linux disc here uses)."""
+    try:
+        lay = disc_layout(path)
+    except (OSError, ValueError, IndexError):
+        return "bios"
+    if lay["bios"] and lay["boot_at_17"]:
+        return "bios"
+    return "uefi" if (lay["uefi"] or lay["udf"]) else "bios"
 
 
 def check_disc_image(path, got: int):

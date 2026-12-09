@@ -61,11 +61,27 @@ class Qmp:
         self.s.close()
 
 
+OVMF_PAIRS = (("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+              ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
+              ("/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+              ("/usr/share/edk2-ovmf/x64/OVMF_CODE.fd", "/usr/share/edk2-ovmf/x64/OVMF_VARS.fd"))
+
+
+def find_ovmf(cfg=None):
+    """(code, vars) of an installed UEFI firmware pair, or None. The two files must come from the same build, so they are only ever used as a pair."""
+    env = os.environ.get("VMOS_OVMF_CODE"), os.environ.get("VMOS_OVMF_VARS")
+    pairs = ([env] if all(env) else []) + list(OVMF_PAIRS)
+    for code, vars_ in pairs:
+        if os.path.isfile(code) and os.path.isfile(vars_):
+            return code, vars_
+    return None
+
+
 def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=False, net=None):
     """profile 'virtio' (default): fast paravirtual devices - Linux, BSD, most modern systems.
        profile 'compat': SATA disk + Intel NIC + standard VGA - what Windows installers and older systems can use without extra drivers."""
     compat = vm.get("profile") == "compat"
-    c = [cfg.qemu_bin, "-name", vm["id"], "-pidfile", f"{cfg.run_dir}/{vm['id']}.pid", "-accel", "kvm", "-accel", "tcg", "-machine", "q35", "-cpu", "max",
+    c = [cfg.qemu_bin, "-name", vm["id"], "-pidfile", f"{cfg.run_dir}/{vm['id']}.pid", "-accel", "kvm", "-accel", "tcg", "-machine", "q35,pflash0=fwcode,pflash1=fwvars" if vm.get("uefi") else "q35", "-cpu", "max",
          "-m", str(vm["mem"]), "-smp", str(vm["cpus"]), "-device", "VGA" if compat else "virtio-vga", "-display", "none",
          "-vnc", f"127.0.0.1:{vnc_display},password=on", "-qmp", f"unix:{qmp_path},server=on,wait=off",
          "-rtc", "base=localtime" if compat else "base=utc",
@@ -77,6 +93,13 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
          "-device", "virtio-serial-pci",
          "-chardev", f"socket,id=vmosagent,path={cfg.run_dir}/{vm['id']}.agent,server=on,wait=off",
          "-device", "virtserialport,chardev=vmosagent,name=org.vmos.agent"]
+    if vm.get("uefi"):
+        # UEFI firmware: the code is a read-only host file; the firmware's settings (boot entries Windows writes during install) live in an encrypted store of their own.
+        fw = find_ovmf(cfg)
+        if not fw:
+            raise RuntimeError_("This machine needs UEFI firmware, which is not installed on the server. Run: sudo apt install ovmf")
+        c += ["-blockdev", f"driver=file,node-name=fwcode,filename={fw[0]},read-only=on",
+              "-blockdev", f"driver=nbd,node-name=fwvars,server.type=unix,server.path={nbd_sock},export=nvram"]
     if vm.get("has_cdrom"):
         # Each q35 SATA port (ide.0 ... ide.5) holds exactly ONE drive, so every drive is given its own port. With the compat profile the hard disk
         # owns ide.0; with the virtio profile the disk is not on SATA at all, so the install disc keeps ide.0 (as it always has, which keeps older frozen machines resumable).

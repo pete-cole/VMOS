@@ -20,7 +20,7 @@ fi
 step "1/6  Installing required programs"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
-apt-get install -y -qq qemu-system-x86 qemu-utils python3 python3-venv python3-dev build-essential nftables dnsmasq-base iproute2 e2fsprogs openssl curl >/dev/null
+apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base iproute2 e2fsprogs openssl curl >/dev/null
 ok "QEMU, Python, firewall tools"
 
 step "2/6  Creating the VMOS user and folders"

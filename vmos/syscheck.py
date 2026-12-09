@@ -74,6 +74,13 @@ def run(cfg, secure=None):
     else:
         out.append(item("qemu-img", "Disk converter (qemu-img)", "warn", "Without it you can still use .iso and .img files, but not VMware/VirtualBox/Hyper-V disks.", "Install it:", "sudo apt install qemu-utils"))
 
+    from .runtime import find_ovmf
+    if find_ovmf():
+        out.append(item("uefi", "UEFI firmware (OVMF)", "ok", "Newer Windows and Windows Server installers, which cannot start with old-style BIOS, will use it automatically."))
+    else:
+        out.append(item("uefi", "UEFI firmware (OVMF)", "warn", "Newer Windows and Windows Server installer discs (Server 2022/2025, recent Windows 11) can only start with UEFI firmware. Linux discs are not affected.",
+                        "Install it:", "sudo apt install ovmf"))
+
     # 3 decrypted staging area must be RAM
     if _on_tmpfs(cfg.ram_dir):
         out.append(item("ram", "Memory-only workspace", "ok", f"{cfg.ram_dir} lives in RAM, so decrypted working files never touch a disk."))

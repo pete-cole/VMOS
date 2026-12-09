@@ -17,7 +17,7 @@ from .crypto import unwrap, wrap
 from .index import Index
 from .nbd import Export, NbdServer
 from .selftest import NAME as SELFTEST_NAME
-from .runtime import Runtime
+from .runtime import Runtime, find_ovmf
 from .vault import AuthError, Vault
 
 
@@ -118,8 +118,12 @@ class VMOS:
         return shutil.disk_usage(self.cfg.vault_dir).free
 
     # ---- create / import / convert ---------------------------------------------------------------------------------
-    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", helper=None):
+    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", helper=None, firmware=None):
+        """firmware: None/"auto" picks UEFI only for discs that cannot start with BIOS (newer Windows discs); "bios" or "uefi" force it."""
         with self.mu:
+            fw = firmware if firmware in ("bios", "uefi") else (fetcher.firmware_for(iso_path) if iso_path else "bios")
+            if fw == "uefi" and not find_ovmf():
+                raise VMOSError("This installer can only start with UEFI firmware, and it is not installed on this server. Run: sudo apt install ovmf   then try again.")
             size = int(size_gb * (1 << 30))
             if iso_path:
                 size_needed = size + os.path.getsize(iso_path)
@@ -132,11 +136,21 @@ class VMOS:
             if iso_path:
                 self._copy_raw(self._new_store(vid, os.path.getsize(iso_path), "cdrom"), iso_path)
             self.index.add_vm(vid, name, size, mem_mb, cpus, bool(iso_path), profile=profile if profile in ("virtio", "compat") else "virtio")
+            if fw == "uefi":
+                self._make_nvram(vid)
             if helper and iso_path:                             # a second, small disc for Windows: setup answer file + helper installers (see unattend.py)
                 self._make_helper_disc(vid, helper)
             self.audit.log("vm.create", vm=vid, name=name, iso=bool(iso_path))
             self.index.save()
             return self.index.vm(vid)
+
+    def _make_nvram(self, vid):
+        """The UEFI firmware's own settings (boot entries, variables): a small encrypted store seeded from the firmware's blank template."""
+        data = Path(find_ovmf()[1]).read_bytes()
+        st = self._new_store(vid, -(-len(data) // SECTOR) * SECTOR, "nvram")
+        st.write(0, data)
+        st.flush()
+        self.index.kv_set(f"uefi:{vid}", 1)
 
     def _make_helper_disc(self, vid, helper):
         """helper = {"bypass": bool, "first_logon": bool, "files": {joliet_path: Path}}"""
@@ -300,6 +314,9 @@ class VMOS:
                 if self.index.kv_get(f"unattend:{vid}"):
                     exports["unattend"] = Export(self._store(vid, "unattend"), readonly=True)
                     vm = {**vm, "unattend": True}
+            if self.index.kv_get(f"uefi:{vid}"):
+                exports["nvram"] = Export(self._store(vid, "nvram"))
+                vm = {**vm, "uefi": True}
             self.nbd.exports.clear()
             self.nbd.exports.update(exports)
             ram = self._vmdir(vid) / "ram.state.enc"
@@ -734,7 +751,7 @@ class VMOS:
             dest.mkdir(parents=True)
             n = 0
             for vm in self.index.vms():
-                for disk in ("disk0", "cdrom", "unattend"):
+                for disk in ("disk0", "cdrom", "unattend", "nvram"):
                     if (self._vmdir(vm["id"]) / disk / "disk.xts").exists():
                         n += self._store(vm["id"], disk).export_diff(dest / f"{vm['id']}.{disk}.diff")
                 vd = self._vmdir(vm["id"])
