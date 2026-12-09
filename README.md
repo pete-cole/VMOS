@@ -1,1 +1,80 @@
 # VMOS
+
+A private "computer inside a computer", used from your web browser. Each **machine** (Linux, Windows…) lives in an encrypted file.
+Only one machine is awake at a time; the rest stay sealed. Freeze, resume, rewind, search and share, all with a point-and-click interface.
+
+**New here? Open `docs/START-HERE.html` in any browser.** It walks through everything with screenshots.
+
+## Quick start
+
+```bash
+./deploy/preflight.sh          # optional: checks this computer, changes nothing
+sudo ./deploy/install.sh       # installs and starts everything; prints the address and a one-time setup code
+```
+Open the printed address. A wizard checks the server, helps you choose two passwords, and boots a tiny test machine from your new
+vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8 GB RAM, and virtualization switched on for speed.
+`sudo ./deploy/uninstall.sh` removes the program and keeps your vault (`--purge` deletes everything).
+
+## What is in the box
+
+| Path | What it is |
+|---|---|
+| `docs/START-HERE.html` | Visual guide: install, first run, daily use, troubleshooting (works offline) |
+| `vmos/` | The engine: vault, encrypted disks, QEMU control, search, snapshots, firewall, web API |
+| `vmos/static/` | The web interface (bundled fonts and noVNC; no internet needed) |
+| `agent/` | The "helper" you install inside a machine so edits can be written into it |
+| `deploy/` | Installer, uninstaller, preflight, systemd units, private-network script, PXE image builder |
+| `selftest/` | Source of the 512-byte test guest used by the built-in self-test |
+| `tests/` | 80+ automated tests, including ones that boot real QEMU guests |
+
+## How it works (short)
+
+- **Two passwords.** The volume password (Argon2id) unlocks AES-256-XTS encrypted disks. A separate admin password (Ed25519 key) approves
+  saving edits, deleting, cross-machine transfers, network windows and protecting restore points. A hash-chained, encrypted audit log records it all.
+- **One awake machine.** QEMU/KVM runs the guest; its disk is decrypted block by block over NBD, never written to disk in the clear.
+  Switching freezes the guest's RAM through an AES-GCM stream into the vault. Frozen machines resume where they stopped.
+- **Search without waking.** The Sleuth Kit reads ext2/3/4, NTFS and FAT filesystems straight from the encrypted blocks; text, PDF and Office files are indexed.
+- **Edits reach the guest through the helper**, which uses the guest's own filesystem driver: atomic writes, conflict copies instead of overwrites.
+- **Network.** Machines get a private tap network: internet yes, VMOS and your LAN no, IPv6 off, optional VPN kill-switch, and admin-approved
+  windows that expire on their own in the kernel. If the network is down, machines still start (offline, with a notice).
+- **Browser screen.** noVNC in the page, relayed over an authenticated, origin-checked WebSocket to QEMU's VNC server.
+
+## Settings
+
+`/etc/vmos/vmos.env` (created by the installer): bind address and port, TLS certificate, memory-only workspace (`VMOS_RAM`), image library folder,
+Argon2 cost, optional VPN interface (`VMOS_VPN_IF`). After editing: `sudo systemctl restart vmos`.
+
+## Backups and restore
+
+Backups run weekly (and on demand): only changed blocks are copied, still encrypted. They form a chain: keep every set from the first one.
+Restoring replaces the whole vault, so it is a terminal job; **Security → Backups → How do I restore?** shows the exact commands with your real backup names.
+
+## Tests
+
+```bash
+pip install pytest httpx websockets
+python -m pytest tests -q          # real-QEMU tests are skipped automatically if QEMU is missing
+```
+
+## Verified, and not yet verified
+
+Verified with real QEMU 8.2 on Ubuntu 24.04 (software emulation): guests boot from the encrypted vault; RAM freeze and resume (with continuity
+proven from the guest's own video memory); Windows-compatible hardware profile; qcow2/vmdk import; ISO attach; the in-browser console over WebSocket
+(HTTP and HTTPS); crash and orphan cleanup; restore points with Non-Deletion; search and offline edits (against ext4); the real firewall ruleset and
+its self-expiring windows; the private-network script (tap, DHCP daemon, nftables); the installer, run as the unprivileged service user; the
+setup code; and three scripted browser journeys covering the wizard, every screen, the tour, light theme and a phone-sized layout.
+
+**Not verified** (please confirm on your hardware; the System page and self-test check most of it):
+- Fast mode with KVM (the test machine had none).
+- A real guest receiving an address from the DHCP service and reaching the internet through the private network.
+- The helper running inside a real Linux guest over a real virtio-serial port; and any Windows guest (Windows support is written, untested).
+- NTFS/FAT path mapping on a real guest (ext4 mapping by UUID is tested).
+- Starting under real systemd on a fresh server, and the PXE image builder.
+- Windows 11 (needs TPM and Secure Boot, not provided).
+
+## Known limits
+
+- Login lockout counters live in memory (they reset on restart); Argon2 cost still applies.
+- One vault and one session-holder at a time; sessions idle out after 15 minutes.
+- Frozen-machine thumbnails and the memory image are encrypted at rest, but a memory dump of a *running* host can expose keys: Python cannot reliably wipe them.
+- XTS gives confidentiality, not tamper detection, for disk blocks; snapshots, backups and the audit log are authenticated.

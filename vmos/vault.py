@@ -1,0 +1,147 @@
+"""Vault header + dual-credential model.
+
+ volume password --Argon2id--> KEK_v --unwraps--> master key MK   (storage encryption, index, audit, snapshots)
+ admin  password --Argon2id--> KEK_a --unwraps--> Ed25519 admin signing key (policy, Non-Deletion flags, overrides)
+
+The two never derive from each other, and MK cannot produce an admin signature.
+"""
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from cryptography.exceptions import InvalidSignature, InvalidTag
+from cryptography.hazmat.primitives import serialization as ser
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from .config import Config
+from .crypto import check_distinct, check_policy, derive, hkdf, unwrap, wrap
+
+
+class AuthError(Exception):
+    pass
+
+
+class LockedOut(Exception):
+    pass
+
+
+def verify_sig(pub_hex: str, msg: bytes, sig_hex: str) -> bool:
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(pub_hex)).verify(bytes.fromhex(sig_hex), msg)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
+class Vault:
+    MAX_FAILS, WINDOW = 5, 300
+
+    def __init__(self, cfg: Config):
+        self.cfg, self.hp = cfg, cfg.vault_dir / "header.json"
+        self.mk = None
+        self.admin_pub = None
+        self._fails = {"vol": [], "admin": []}
+        self._lock = threading.Lock()
+
+    def exists(self):
+        return self.hp.exists()
+
+    @property
+    def unlocked(self):
+        return self.mk is not None
+
+    def _kdf(self, pw, salt_hex, h=None):
+        h = h or self._hdr()
+        k = h["kdf"]
+        return derive(pw, bytes.fromhex(salt_hex), k["t"], k["m"], k["p"])
+
+    def _hdr(self):
+        return json.loads(self.hp.read_text())
+
+    def _save(self, h):
+        tmp = self.hp.with_suffix(".tmp")
+        tmp.write_text(json.dumps(h, indent=1))
+        os.replace(tmp, self.hp)
+
+    def _throttle(self, who):
+        now = time.time()
+        f = self._fails[who] = [t for t in self._fails[who] if now - t < self.WINDOW]
+        if len(f) >= self.MAX_FAILS:
+            raise LockedOut(f"too many failed attempts; retry in {int(self.WINDOW - (now - f[0]))}s")
+
+    def init(self, vol_pw: str, admin_pw: str):
+        if self.exists():
+            raise AuthError("vault already initialised")
+        check_policy(vol_pw, "volume password")
+        check_policy(admin_pw, "admin password")
+        check_distinct(vol_pw, admin_pw)
+        c = self.cfg
+        for d in (c.vault_dir, c.vault_dir / "vms"):
+            d.mkdir(parents=True, exist_ok=True)
+        h = {"version": 1, "kdf": {"t": c.kdf_t, "m": c.kdf_m, "p": c.kdf_p},
+             "vol_salt": os.urandom(16).hex(), "admin_salt": os.urandom(16).hex()}
+        mk = os.urandom(32)
+        priv = Ed25519PrivateKey.generate()
+        raw = priv.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())
+        h["wrapped_mk"] = wrap(self._kdf(vol_pw, h["vol_salt"], h), mk, b"mk").hex()
+        h["wrapped_admin"] = wrap(self._kdf(admin_pw, h["admin_salt"], h), raw, b"admin").hex()
+        h["admin_pub"] = priv.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw).hex()
+        self._save(h)
+        self.mk, self.admin_pub = mk, h["admin_pub"]
+
+    def unlock(self, vol_pw: str):
+        with self._lock:
+            self._throttle("vol")
+            h = self._hdr()
+            try:
+                self.mk = unwrap(self._kdf(vol_pw, h["vol_salt"], h), bytes.fromhex(h["wrapped_mk"]), b"mk")
+            except InvalidTag:
+                self._fails["vol"].append(time.time())
+                raise AuthError("wrong volume password")
+            self.admin_pub = h["admin_pub"]
+
+    def lock(self):
+        self.mk = None
+
+    def subkey(self, label: str, n: int = 32) -> bytes:
+        if not self.mk:
+            raise AuthError("vault locked")
+        return hkdf(self.mk, label, n)
+
+    def admin_key(self, admin_pw: str) -> Ed25519PrivateKey:
+        """Re-authenticate as admin. Success == AES-GCM tag verifies; the key is returned for ONE operation."""
+        with self._lock:
+            self._throttle("admin")
+            h = self._hdr()
+            try:
+                raw = unwrap(self._kdf(admin_pw, h["admin_salt"], h), bytes.fromhex(h["wrapped_admin"]), b"admin")
+            except InvalidTag:
+                self._fails["admin"].append(time.time())
+                raise AuthError("wrong admin password")
+            return Ed25519PrivateKey.from_private_bytes(raw)
+
+    def sign(self, admin_pw: str, msg: bytes) -> str:
+        return self.admin_key(admin_pw).sign(msg).hex()
+
+    def change_volume_password(self, new_vol: str, admin_pw: str):
+        self.admin_key(admin_pw)
+        check_policy(new_vol, "volume password")
+        check_distinct(new_vol, admin_pw)
+        h = self._hdr()
+        h["vol_salt"] = os.urandom(16).hex()
+        h["wrapped_mk"] = wrap(self._kdf(new_vol, h["vol_salt"], h), self.mk, b"mk").hex()
+        self._save(h)
+
+    def change_admin_password(self, old_admin: str, new_admin: str):
+        key = self.admin_key(old_admin)
+        check_policy(new_admin, "admin password")
+        h = self._hdr()
+        try:  # distinctness vs. the volume password without ever storing it
+            unwrap(self._kdf(new_admin, h["vol_salt"], h), bytes.fromhex(h["wrapped_mk"]), b"mk")
+            raise ValueError("volume and admin passwords must be cryptographically distinct")
+        except InvalidTag:
+            pass
+        raw = key.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())
+        h["admin_salt"] = os.urandom(16).hex()
+        h["wrapped_admin"] = wrap(self._kdf(new_admin, h["admin_salt"], h), raw, b"admin").hex()
+        self._save(h)

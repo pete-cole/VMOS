@@ -1,0 +1,721 @@
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+from . import gateway, prefetch
+from .agent import AgentLink
+from .audit import Audit
+from .blockstore import SECTOR, DiskStore, RotationBlocked
+from .config import Config
+from .crypto import unwrap, wrap
+from .index import Index
+from .nbd import Export, NbdServer
+from .selftest import NAME as SELFTEST_NAME
+from .runtime import Runtime
+from .vault import AuthError, Vault
+
+
+class VMOSError(Exception):
+    pass
+
+
+class VMOS:
+    def __init__(self, cfg: Config = None, runtime=None):
+        self.cfg = cfg or Config()
+        self.vault = Vault(self.cfg)
+        self.mu = threading.RLock()
+        self.runtime = runtime or Runtime(self.cfg)
+        self.nbd = self.stores = self.index = self.audit = None
+        self.buffers = prefetch.Buffers()
+        self.agent = None
+        self.console = None
+        self.selftest_job = None
+        self._stop = threading.Event()
+
+    # ---- lifecycle ------------------------------------------------------------------------------------------------
+    def initialised(self):
+        return self.vault.exists()
+
+    def init(self, vol_pw, admin_pw):
+        self.vault.init(vol_pw, admin_pw)
+        self._open()
+        self.audit.log("vault.init")
+
+    def unlock(self, vol_pw):
+        self.vault.unlock(vol_pw)
+        self._open()
+        self.audit.log("vault.unlock")
+
+    def _open(self):
+        c, v = self.cfg, self.vault
+        for d in (c.run_dir, c.ram_dir, c.backup_dir):
+            d.mkdir(parents=True, exist_ok=True)
+        os.chmod(c.run_dir, 0o700)
+        from .runtime import kill_stale_qemu
+        kill_stale_qemu(c.run_dir)
+        self.index = Index(c.vault_dir / "index.enc", v.subkey("index"))
+        self.audit = Audit(c.vault_dir / "audit.log", v.subkey("audit"))
+        self.stores = {}
+        self.nbd = NbdServer(c.run_dir / "nbd.sock")
+        self.nbd.start()
+        for vm in self.index.vms():                       # a crash may have left 'active' behind: everything starts dormant
+            self.index.set_state(vm["id"], "dormant")
+        self._stop.clear()
+        threading.Thread(target=self._scheduler, daemon=True).start()
+
+    def lock(self):
+        with self.mu:
+            self._detach_agent()
+            if self.runtime.active:
+                self.suspend_active()
+            self.console = None
+            self._stop.set()
+            for s in (self.stores or {}).values():
+                s.close()
+            if self.nbd:
+                self.nbd.stop()
+            if self.index:
+                self.index.save()
+            self.vault.lock()
+            self.stores = self.index = self.nbd = None
+
+    # ---- helpers ----------------------------------------------------------------------------------------------------
+    def _vmdir(self, vid):
+        return self.cfg.vault_dir / "vms" / vid
+
+    def _store(self, vid, disk="disk0"):
+        key = (vid, disk)
+        if key not in self.stores:
+            v = self.vault
+            self.stores[key] = DiskStore.open(self._vmdir(vid), vid, v.subkey(f"disk:{vid}:{disk}", 64), v.subkey(f"mac:{vid}"),
+                                              v.subkey(f"meta:{vid}"), v.admin_pub, max_snaps=self.cfg.max_snapshots, name=disk)
+        return self.stores[key]
+
+    def _new_store(self, vid, size, disk="disk0"):
+        v = self.vault
+        s = DiskStore.create(self._vmdir(vid), vid, size, v.subkey(f"disk:{vid}:{disk}", 64), v.subkey(f"mac:{vid}"),
+                             v.subkey(f"meta:{vid}"), v.admin_pub, name=disk, max_snaps=self.cfg.max_snapshots)
+        self.stores[(vid, disk)] = s
+        return s
+
+    def admin(self, admin_pw, action, **detail):
+        try:
+            self.vault.admin_key(admin_pw)
+        except AuthError:
+            self.audit.log("admin.denied", action=action)
+            raise
+        self.audit.log("admin.ok", action=action, **detail)
+
+    def _free_bytes(self):
+        return shutil.disk_usage(self.cfg.vault_dir).free
+
+    # ---- create / import / convert ---------------------------------------------------------------------------------
+    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio"):
+        with self.mu:
+            size = int(size_gb * (1 << 30))
+            if iso_path:
+                size_needed = size + os.path.getsize(iso_path)
+            else:
+                size_needed = size
+            if self._free_bytes() <= size_needed * 0.02:   # disks are sparse; require headroom for metadata + snapshots
+                raise VMOSError("not enough free space on the vault drive")
+            vid = uuid.uuid4().hex[:10]
+            self._new_store(vid, size)
+            if iso_path:
+                self._copy_raw(self._new_store(vid, os.path.getsize(iso_path), "cdrom"), iso_path)
+            self.index.add_vm(vid, name, size, mem_mb, cpus, bool(iso_path), profile=profile if profile in ("virtio", "compat") else "virtio")
+            self.audit.log("vm.create", vm=vid, name=name, iso=bool(iso_path))
+            self.index.save()
+            return self.index.vm(vid)
+
+    def _copy_raw(self, store, src):
+        h, off = hashlib.sha256(), 0
+        with open(src, "rb") as f:
+            while chunk := f.read(4 << 20):
+                h.update(chunk)
+                if chunk.count(0) != len(chunk):
+                    store.write(off, chunk)
+                off += len(chunk)
+        store.flush()
+        return h.hexdigest()
+
+    def import_image(self, src_path, name, mem_mb=2048, cpus=2, profile="virtio"):
+        """Convert .img/.raw/.vmdk/.qcow2/.vhd(x)/.iso into an encrypted VMOS VM. ISOs become a read-only boot CD + blank disk."""
+        src = Path(src_path)
+        ext = src.suffix.lower()
+        if not src.is_file():
+            raise VMOSError("source image not found")
+        if ext == ".iso":
+            return self.create_vm(name, 20, mem_mb, cpus, iso_path=str(src), profile=profile)
+        fmt = {".img": "raw", ".raw": "raw", ".vmdk": "vmdk", ".qcow2": "qcow2", ".vhd": "vpc", ".vhdx": "vhdx", ".vdi": "vdi"}.get(ext)
+        if not fmt:
+            raise VMOSError(f"unsupported image type {ext}")
+        with self.mu:
+            if fmt == "raw":
+                vsize = src.stat().st_size
+            else:
+                info = json.loads(subprocess.run([self.cfg.qemu_img, "info", "--output=json", "-f", fmt, str(src)],
+                                                 capture_output=True, text=True, check=True).stdout)
+                vsize = info["virtual-size"]
+            if self._free_bytes() <= vsize:               # spec: destination must exceed the uncompressed source size
+                raise VMOSError("destination capacity must exceed the uncompressed source image size")
+            vid = uuid.uuid4().hex[:10]
+            st = self._new_store(vid, vsize)
+            sha = None
+            if fmt == "raw":
+                sha = self._copy_raw(st, str(src))
+            else:
+                self.nbd.exports["import"] = Export(st)
+                try:
+                    subprocess.run([self.cfg.qemu_img, "convert", "-f", fmt, "-O", "raw", str(src),
+                                    f"nbd+unix:///import?socket={self.nbd.path}"], check=True, capture_output=True)
+                except subprocess.CalledProcessError as e:
+                    self.nbd.exports.pop("import", None)
+                    raise VMOSError(f"qemu-img failed: {e.stderr.decode()[:300]}")
+                self.nbd.exports.pop("import", None)
+                st.flush()
+            self.index.add_vm(vid, name, vsize, mem_mb, cpus, profile=profile if profile in ("virtio", "compat") else "virtio")
+            self.audit.log("vm.import", vm=vid, src=str(src), sha256=sha)
+            self.reindex(vid)
+            return self.index.vm(vid)
+
+    def reindex(self, vid):
+        st = self._store(vid)
+        entries = list(prefetch.scan(st)) if prefetch.available() else []
+        self.index.replace_files(vid, entries)
+        for o in self.index.overlay_latest(vid):             # edits the guest has not received yet must stay visible in search
+            if o["kind"] == "edit" and o["status"] != "applied" and self.index.file(vid, o["path"]):
+                self.index.update_file(vid, o["path"], o["size"], prefetch.extract_text(o["path"], self._read_overlay(vid, o)), o["version"])
+        self.index.save()
+        return len(entries)
+
+    def delete_vm(self, vid, admin_pw):
+        self.admin(admin_pw, "vm.delete", vm=vid)
+        self._purge_vm(vid)
+
+    def _purge_vm(self, vid):
+        with self.mu:
+            if self.runtime.active == vid:
+                self._detach_agent()
+                self.runtime.stop()
+            for k in [k for k in self.stores if k[0] == vid]:
+                self.stores.pop(k).close()
+            shutil.rmtree(self._vmdir(vid), ignore_errors=True)
+            self.index.delete_vm(vid)
+            self.index.save()
+
+    # ---- foreground / switching ----------------------------------------------------------------------------------
+    def open_vm(self, vid):
+        with self.mu:
+            vm = self.index.vm(vid)
+            job = self.selftest_job
+            if job and not job["done"] and vm["name"] != SELFTEST_NAME:      # the self-test needs the memory bay to itself
+                raise VMOSError("The self-test is running. Wait a few seconds for it to finish, then open your machine.")
+            if self.runtime.active == vid:
+                return {"already": True}
+            if self.runtime.active:
+                self.suspend_active()
+            self._deliver_overlay(vid)
+            exports = {"disk0": Export(self._store(vid))}
+            if vm["has_cdrom"]:
+                exports["cdrom"] = Export(self._store(vid, "cdrom"), readonly=True)
+            self.nbd.exports.clear()
+            self.nbd.exports.update(exports)
+            ram = self._vmdir(vid) / "ram.state.enc"
+            key = self.vault.subkey(f"ram:{vid}")
+            try:
+                info = self.runtime.start(vm, self.nbd.path, ram if ram.exists() else None, key)
+            except Exception as e:
+                if ram.exists():                           # a RAM image that will not resume must not brick the VM: set it aside (kept, not deleted) and cold boot
+                    ram.replace(ram.with_name("ram.state.failed"))
+                    try:
+                        info = self.runtime.start(vm, self.nbd.path)
+                        info["resume_note"] = "Its frozen memory couldn't be restored, so it started fresh from its disk. (The unreadable saved state was kept aside.)"
+                    except Exception as e2:
+                        self.nbd.exports.clear()
+                        raise self._friendly_start_error(e2, vm) from e2
+                else:
+                    self.nbd.exports.clear()
+                    raise self._friendly_start_error(e, vm) from e
+            if ram.exists():
+                ram.unlink()                               # single-use: resuming consumes the frozen state
+            self.index.set_state(vid, "active")
+            self.console = {"host": "127.0.0.1", "port": info.get("port") or int(str(info["vnc"]).rsplit(":", 1)[1]), "password": info["vnc_password"], "vm": vid}
+            self._attach_agent(vid)
+            if vm["name"] != SELFTEST_NAME:                  # the built-in self-test must leave no trace in the user's history
+                self.index.kv_set("last_workspace", vid)
+                self.index.kv_set("ever_opened", 1)
+            self.audit.log("vm.open", vm=vid, resumed=info["resumed"])
+            self.index.save()
+            return {**info, "vm": vid}
+
+    def _friendly_start_error(self, e, vm):
+        """QEMU's own messages are accurate but unreadable to most people. Say what happened and what to do."""
+        m = str(e)
+        if isinstance(e, FileNotFoundError):
+            return VMOSError("QEMU is not installed on this server. Run:  sudo apt install qemu-system-x86")
+        if "Cannot allocate memory" in m:
+            _, avail = self._meminfo()
+            return VMOSError(f"This server doesn't have enough free memory to start “{vm['name']}”: it needs {vm['mem'] / 1024:.1f} GB and only "
+                             f"{avail / 2 ** 30:.1f} GB is free. Open the machine's settings and give it less memory (shut down other programs on the server to free more).")
+        if re.search(r"/dev/kvm[^\n]*denied|denied[^\n]*/dev/kvm", m, re.I):
+            return VMOSError("VMOS isn't allowed to use hardware virtualization. Run:  sudo usermod -aG kvm vmos && sudo systemctl restart vmos")
+        noise = re.compile(r"falling back to tcg|Could not access KVM kernel module|failed to initialize kvm", re.I)
+        detail = " ".join(l.strip() for l in m.splitlines() if l.strip() and not noise.search(l))
+        return VMOSError(f"The machine could not start. {detail[:320]}")
+
+    def suspend_active(self):
+        with self.mu:
+            vid = self.runtime.active
+            if not vid:
+                return None
+            self._detach_agent()
+            self._save_thumb(vid)
+            self.runtime.freeze(self._vmdir(vid) / "ram.state.enc", self.vault.subkey(f"ram:{vid}"))
+            self._after_stop(vid, "suspended")
+            return vid
+
+    def stop_active(self):
+        with self.mu:
+            vid = self.runtime.active
+            if vid:
+                self._detach_agent()
+                self._save_thumb(vid)
+                self.runtime.stop()
+                self._after_stop(vid, "dormant")
+            return vid
+
+    def shutdown_active(self, timeout=45):
+        """Ask the guest to shut itself down (ACPI power button) and wait. Raises if it ignores us."""
+        with self.mu:
+            vid = self.runtime.active
+            if not vid:
+                raise VMOSError("no machine is running")
+            self._save_thumb(vid)
+            self.runtime.request_powerdown()
+        end = time.time() + timeout
+        while time.time() < end:
+            if self.runtime.exited():
+                break
+            time.sleep(0.4)
+        else:
+            raise VMOSError("The machine did not shut down in time. Save your work inside it and try again, or use Force power off.")
+        self.reap()
+        return vid
+
+    def reap(self):
+        """Notice when a guest powered itself off or crashed, and bring our state back in line."""
+        with self.mu:
+            if not self.index:
+                return None
+            dead = self.runtime.exited() if hasattr(self.runtime, "exited") else None
+            if dead:
+                self._detach_agent()
+                self.runtime.kill()
+                self._after_stop(dead, "dormant")
+            for v in self.index.vms():
+                if v["state"] == "active" and self.runtime.active != v["id"]:
+                    self.index.set_state(v["id"], "dormant")
+            return dead
+
+    def _after_stop(self, vid, state):
+        for k, s in self.stores.items():
+            if k[0] == vid:
+                s.flush()
+        self.nbd.exports.clear()
+        self.console = None
+        self.index.set_state(vid, state)
+        self.audit.log("vm.suspend" if state == "suspended" else "vm.stop", vm=vid)
+        try:
+            self.reindex(vid)
+        except Exception as e:
+            self.audit.log("index.error", vm=vid, err=str(e))
+
+    def restore_last_workspace(self):
+        vid = self.index.kv_get("last_workspace")
+        if not vid:
+            raise VMOSError("no previous workspace")
+        return {"vm": vid, **self.open_vm(vid)}
+
+    def cycle(self, direction=1):
+        """Alt-Shift-Tab: swap foreground to the next VM."""
+        vms = [v["id"] for v in self.index.vms()]
+        if len(vms) < 2:
+            raise VMOSError("need at least two VMs")
+        cur = self.runtime.active
+        nxt = vms[(vms.index(cur) + direction) % len(vms)] if cur in vms else vms[0]
+        return {"vm": nxt, **self.open_vm(nxt)}
+
+    # ---- library, thumbnails, overview ---------------------------------------------------------------------------
+    IMG_EXT = {".iso", ".img", ".raw", ".qcow2", ".vmdk", ".vhd", ".vhdx", ".vdi"}
+
+    def image_name(self, name):
+        n = os.path.basename(str(name))
+        if n != name or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ \-]{0,150}", n) or Path(n).suffix.lower() not in self.IMG_EXT:
+            raise VMOSError("File names may use letters, digits, spaces, dots, dashes and underscores, and must end in "
+                            + ", ".join(sorted(self.IMG_EXT)))
+        return n
+
+    def images_list(self):
+        d = self.cfg.images_dir
+        d.mkdir(parents=True, exist_ok=True)
+        out = []
+        for p in sorted(d.iterdir()):
+            if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in self.IMG_EXT:
+                st = p.stat()
+                out.append({"name": p.name, "size": st.st_size, "mtime": st.st_mtime, "kind": "cd" if p.suffix.lower() == ".iso" else "disk"})
+        return out
+
+    def image_path(self, name):
+        p = self.cfg.images_dir / self.image_name(name)
+        if not p.is_file():
+            raise VMOSError(f"“{name}” is not in the image library")
+        return p
+
+    def image_delete(self, name):
+        self.image_path(name).unlink()
+        self.audit.log("image.delete", name=name)
+
+    def update_vm(self, vid, name=None, mem_mb=None, cpus=None, profile=None):
+        with self.mu:
+            self.index.vm(vid)
+            if self.runtime.active == vid:
+                raise VMOSError("Shut down or suspend the machine before changing its settings")
+            if profile and profile not in ("virtio", "compat"):
+                raise VMOSError("unknown profile")
+            if self.index.vm(vid)["state"] == "suspended" and (mem_mb or cpus or profile):
+                raise VMOSError("This machine is suspended. Resume it and shut it down before changing memory, CPUs or hardware profile")
+            self.index.update_vm(vid, name=name.strip() if name else None, mem=mem_mb, cpus=cpus, profile=profile)
+            self.audit.log("vm.update", vm=vid, name=name, mem=mem_mb, cpus=cpus, profile=profile)
+            self.index.save()
+            return self.index.vm(vid)
+
+    def _save_thumb(self, vid):
+        try:
+            png = self.runtime.screendump_png()
+            (self._vmdir(vid) / "thumb.enc").write_bytes(wrap(self.vault.subkey(f"thumb:{vid}"), png, b"thumb"))
+        except Exception:
+            pass                                                   # a missing thumbnail must never block a suspend
+
+    def thumbnail(self, vid):
+        if self.runtime.active == vid and hasattr(self.runtime, "screendump_png"):
+            try:
+                return self.runtime.screendump_png()
+            except Exception:
+                return None
+        p = self._vmdir(vid) / "thumb.enc"
+        return unwrap(self.vault.subkey(f"thumb:{vid}"), p.read_bytes(), b"thumb") if p.exists() else None
+
+    def console_info(self):
+        return self.console
+
+    @staticmethod
+    def _meminfo():
+        try:
+            m = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in open("/proc/meminfo")}
+            return m.get("MemTotal", 0), m.get("MemAvailable", 0)
+        except OSError:
+            return 0, 0
+
+    def overview(self):
+        total, avail = self._meminfo()
+        du = shutil.disk_usage(self.cfg.vault_dir)
+        vms = self.index.vms()
+        return {"machines": len(vms), "active": self.runtime.active, "disk_free": du.free, "disk_total": du.total,
+                "ram_total": total, "ram_available": avail, "library": len(self.images_list()),
+                "last_backup": float(self.index.kv_get("last_backup", 0)) or None, "version": __import__("vmos").__version__,
+                "pending_edits": len([o for o in self.index.overlay_all_latest() if o["status"] in ("pending", "conflict", "unmapped", "error")]),
+                "kvm": os.path.exists("/dev/kvm"), "cpus": os.cpu_count() or 2}
+
+    def journey(self):
+        vms = self.index.vms()
+        manual = False
+        for v in vms:
+            try:
+                manual = manual or any(s["kind"] == "manual" for s in self._store(v["id"]).snaps)
+            except Exception:
+                pass
+        return {"machine": bool(vms), "started": bool(self.index.kv_get("ever_opened")), "helper": bool(self.index.kv_get("agent_seen")),
+                "restore_point": manual, "backup": bool(self.index.kv_get("last_backup"))}
+
+    def backups_list(self):
+        out = []
+        if self.cfg.backup_dir.exists():
+            for p in sorted(self.cfg.backup_dir.iterdir(), reverse=True):
+                if p.is_dir():
+                    size = sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+                    out.append({"name": p.name, "size": size, "mtime": p.stat().st_mtime})
+        return out
+
+    # ---- guest agent --------------------------------------------------------------------------------------------
+    def _attach_agent(self, vid):
+        self._detach_agent()
+        sock = self.runtime.connect_agent() if hasattr(self.runtime, "connect_agent") else None
+        if sock:
+            self.agent = AgentLink(sock, _AgentProvider(self, vid), vid).start()
+
+    def _detach_agent(self):
+        if self.agent:
+            self.agent.close()
+            self.agent = None
+
+    def agent_status(self):
+        a = self.agent
+        return {"vm": self.runtime.active, "connected": bool(a and a.connected), **(a.info if a and a.connected else {})}
+
+    def agent_sync(self):
+        if not (self.agent and self.agent.connected):
+            raise VMOSError("no guest agent connected. Install it in the guest (see README), then open the VM")
+        vid = self.runtime.active
+        for o in self.index.overlay_latest(vid):                 # a manual sync also retries entries that previously failed
+            if o["status"] in ("error", "unmapped", "conflict"):
+                self.index.overlay_status(o["id"], "pending", "retry requested")
+        return {"sent": self.agent.push()}
+
+    def pending(self):
+        return {"items": self.index.overlay_all_latest()}
+
+    def _install_agent_files(self, inbox):
+        src = Path(__file__).resolve().parent.parent / "agent"
+        if src.is_dir():
+            shutil.copytree(src, inbox / "vmos-agent", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+
+    # ---- snapshots ------------------------------------------------------------------------------------------------
+    def _api_snap(self, s):
+        return {"id": s["id"], "created": s["created"], "kind": s["kind"], "protected": bool(s.get("sig"))}
+
+    def snapshots(self, vid):
+        return [self._api_snap(s) for s in reversed(self._store(vid).snaps)]    # slot 1 = newest
+
+    def snapshot(self, vid, kind="manual"):
+        try:
+            s = self._store(vid).take_snapshot(kind)
+        except RotationBlocked as e:
+            raise VMOSError(str(e)) from e
+        self.audit.log("snapshot.take", vm=vid, snap=s["id"], kind=kind)
+        return self._api_snap(s)
+
+    def snapshot_override_rotate(self, vid, admin_pw):
+        self.admin(admin_pw, "snapshot.override", vm=vid)
+        st = self._store(vid)
+        st.prune_oldest()
+        return self._api_snap(st.take_snapshot("manual"))
+
+    def protect(self, vid, sid, admin_pw, on=True):
+        st = self._store(vid)
+        self.admin(admin_pw, "snapshot.protect" if on else "snapshot.unprotect", vm=vid, snap=sid)
+        if on:
+            st.protect(sid, self.vault.sign(admin_pw, st.protect_msg(sid)))
+        else:
+            st.unprotect(sid)
+
+    def restore(self, vid, sid):
+        if self.runtime.active == vid:
+            raise VMOSError("suspend or stop the VM before rolling it back")
+        ram = self._vmdir(vid) / "ram.state.enc"
+        ram.unlink(missing_ok=True)                        # frozen RAM no longer matches the disk
+        t0 = time.time()
+        self._store(vid).restore(sid)
+        self.index.set_state(vid, "dormant")
+        self.audit.log("snapshot.restore", vm=vid, snap=sid)
+        self.reindex(vid)
+        return {"seconds": round(time.time() - t0, 3)}
+
+    # ---- search / preview / edit / transfer -------------------------------------------------------------------------
+    def search(self, q):
+        return self.index.search(q)
+
+    def preview(self, vid, path):
+        f = self.index.file(vid, path)
+        if not f:
+            raise VMOSError("file not in index")
+        ov = {o["path"]: o for o in self.index.overlay_latest(vid)}.get(path)
+        data = self._read_overlay(vid, ov) if ov else prefetch.read_file(self._store(vid), f["loc"])
+        bid = self.buffers.open(vid, path, data, f["version"])
+        self.buffers.get(bid).update(base_sha=hashlib.sha256(data).hexdigest(), fsid=f.get("fsid", ""), rel=f.get("rel", ""))
+        text = prefetch.extract_text(path, data) or (data[:4000].decode("utf-8", "replace") if self._looks_text(data) else "")
+        return {"buffer": bid, "size": len(data), "version": f["version"], "text": text[:20000], "editable": self._looks_text(data)}
+
+    @staticmethod
+    def _looks_text(b):
+        return b"\x00" not in b[:4096]
+
+    def stage_edit(self, bid, text):
+        self.buffers.get(bid)["staged"] = text.encode()
+
+    def commit_edit(self, bid, admin_pw):
+        b = self.buffers.get(bid)
+        if b["staged"] is None:
+            raise VMOSError("nothing staged")
+        self.admin(admin_pw, "file.commit", vm=b["vm"], path=b["path"])
+        vid, path = b["vm"], b["path"]
+        fsid, rel = b.get("fsid", ""), b.get("rel", "")
+        if not fsid:                                         # index predates the agent: learn the filesystem id first
+            if self.runtime.active == vid:
+                raise VMOSError("this VM was indexed before the guest agent existed; suspend it and re-index, then edit again")
+            self.reindex(vid)
+            f = self.index.file(vid, path)
+            fsid, rel = (f or {}).get("fsid", ""), (f or {}).get("rel", "")
+            if not fsid:
+                raise VMOSError("could not determine which filesystem holds this file")
+        cur = self.index.file(vid, path)
+        prev = {o["path"]: o for o in self.index.overlay_latest(vid)}.get(path)
+        # If the previous edit never reached the guest, the guest still holds the ORIGINAL file: keep that as the conflict baseline.
+        base = prev["base_sha"] if prev and prev["status"] != "applied" and prev["base_sha"] else b["base_sha"]
+        data = b["staged"]
+        ver, rid = self._put_overlay(vid, path, data, (cur["version"] if cur else 1) + 1, kind="edit", base_sha=base, fsid=fsid, rel=rel)
+        self.index.update_file(vid, path, len(data), prefetch.extract_text(path, data), ver)
+        self.index.save()
+        self.buffers.close(bid)
+        live = bool(self.agent and self.agent.connected and self.runtime.active == vid)
+        if live:
+            self.agent.push()
+        return {"version": ver, "delivery": "sent to the running guest" if live else "queued: applies when this VM next starts with the agent installed"}
+
+    def close_buffer(self, bid):
+        self.buffers.close(bid)
+
+    def _put_overlay(self, vid, path, data, version=None, **meta):
+        name = uuid.uuid4().hex
+        d = self._vmdir(vid) / "overlay"
+        d.mkdir(exist_ok=True)
+        (d / name).write_bytes(wrap(self.vault.subkey(f"overlay:{vid}"), data, path.encode()))
+        return self.index.add_overlay(vid, path, name, len(data), version, sha=hashlib.sha256(data).hexdigest(), **meta)
+
+    def _read_overlay(self, vid, o):
+        return unwrap(self.vault.subkey(f"overlay:{vid}"), (self._vmdir(vid) / "overlay" / o["blob"]).read_bytes(), o["path"].encode())
+
+    def _deliver_overlay(self, vid):
+        inbox = self.cfg.ram_dir / vid / "inbox"
+        shutil.rmtree(inbox, ignore_errors=True)
+        inbox.mkdir(parents=True)
+        self._install_agent_files(inbox)
+        for o in self.index.overlay_latest(vid):
+            dest = (inbox / o["path"].lstrip("/")).resolve()
+            if inbox.resolve() not in dest.parents:
+                continue                                   # path traversal guard
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(self._read_overlay(vid, o))
+
+    def outbox(self):
+        vid = self.runtime.active
+        if not vid:
+            return []
+        d = self.cfg.ram_dir / vid / "outbox"
+        return [{"vm": vid, "name": p.name, "size": p.stat().st_size} for p in d.iterdir() if p.is_file()] if d.exists() else []
+
+    def transfer(self, src_vm, src_name, dst_vm, admin_pw, from_path=None):
+        """Cross-VM transfer: default-deny, admin-approved, audit-logged. Source is the active VM's outbox or a dormant VM's file."""
+        self.admin(admin_pw, "transfer", src=src_vm, dst=dst_vm, name=src_name)
+        if from_path:
+            f = self.index.file(src_vm, from_path)
+            if not f:
+                raise VMOSError("source file not indexed")
+            data, name = prefetch.read_file(self._store(src_vm), f["loc"]), from_path.rsplit("/", 1)[-1]
+        else:
+            p = (self.cfg.ram_dir / src_vm / "outbox" / os.path.basename(src_name))
+            if not p.is_file():
+                raise VMOSError("file not in outbox")
+            data, name = p.read_bytes(), p.name
+        dest_path = f"/vmos-transfers/{src_vm}/{name}"
+        ver, _ = self._put_overlay(dst_vm, dest_path, data, kind="inbox", rel=dest_path.lstrip("/"))
+        if self.agent and self.agent.connected and self.runtime.active == dst_vm:
+            self.agent.push()
+        if self.runtime.active == dst_vm:
+            t = self.cfg.ram_dir / dst_vm / "inbox" / dest_path.lstrip("/")
+            t.parent.mkdir(parents=True, exist_ok=True)
+            t.write_bytes(data)
+        self.index.save()
+        self.audit.log("transfer.done", src=src_vm, dst=dst_vm, name=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        return {"path": dest_path, "version": ver}
+
+    def port_window(self, dst_ip, port, proto, admin_pw, ttl=None):
+        self.admin(admin_pw, "gateway.window", dst=dst_ip, port=port)
+        r = gateway.open_window(self.cfg, dst_ip, port, proto, ttl)
+        self.audit.log("gateway.window", **r)
+        return r
+
+    # ---- backup ---------------------------------------------------------------------------------------------------
+    def backup(self):
+        with self.mu:
+            dest = self.cfg.backup_dir / (time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}")
+            dest.mkdir(parents=True)
+            n = 0
+            for vm in self.index.vms():
+                for disk in ("disk0", "cdrom"):
+                    if (self._vmdir(vm["id"]) / disk / "disk.xts").exists():
+                        n += self._store(vm["id"], disk).export_diff(dest / f"{vm['id']}.{disk}.diff")
+                vd = self._vmdir(vm["id"])
+                if (vd / "disk0" / "meta.enc").exists():     # snapshot list + undo logs + edited-file overlays: ciphertext copies
+                    shutil.copy2(vd / "disk0" / "meta.enc", dest / f"{vm['id']}.meta")
+                    shutil.copytree(vd / "disk0" / "snap", dest / f"{vm['id']}.snap")
+                if (vd / "overlay").exists():
+                    shutil.copytree(vd / "overlay", dest / f"{vm['id']}.overlay")
+            self.index.kv_set("last_backup", time.time())
+            self.index.save()
+            shutil.copy2(self.cfg.vault_dir / "index.enc", dest / "index.enc")   # already ciphertext
+            shutil.copy2(self.cfg.vault_dir / "header.json", dest / "header.json")
+            # differential chain: never prune individual sets (that would break restore). Archive whole chains offline.
+            self.audit.log("backup.done", dir=dest.name, sectors=n)
+            return {"dir": dest.name, "sectors": n}
+
+    def _scheduler(self):
+        last_save = time.time()
+        while not self._stop.wait(5):
+            try:
+                self.reap()
+                with self.mu:
+                    if not self.index:
+                        return
+                    vid = self.runtime.active
+                    if vid and time.time() - last_save >= self.cfg.autosave_s:  # (checked every 5 s)
+                        self._store(vid).take_snapshot("auto")
+                        last_save = time.time()
+                    lb = float(self.index.kv_get("last_backup", 0))
+                    if time.time() - lb > self.cfg.backup_interval_days * 86400:
+                        self.backup()
+            except RotationBlocked as e:
+                self.audit.log("snapshot.rotation_blocked", snap=e.snap_id)   # needs admin attention; never silently drops
+            except Exception as e:
+                if self.audit:
+                    self.audit.log("scheduler.error", err=str(e))
+
+
+class _AgentProvider:
+    """What AgentLink may do on the host's behalf. Everything a guest sends passes through accept_file()."""
+    MAX_OUTBOX_FILES, MAX_OUTBOX_BYTES = 200, 1 << 30
+
+    def __init__(self, core, vid):
+        self.c, self.vid = core, vid
+
+    def pending(self):
+        return self.c.index.overlay_pending(self.vid)
+
+    def data(self, row):
+        return self.c._read_overlay(self.vid, row)
+
+    def hello(self, info):
+        self.c.index.kv_set("agent_seen", 1)
+
+    def mark(self, rid, status, detail, sha):
+        self.c.index.overlay_status(rid, status, detail, sha or None)
+        self.c.audit.log("agent.apply", vm=self.vid, entry=rid, status=status, detail=detail)
+        self.c.index.save()
+
+    def accept_file(self, name, data):
+        d = self.c.cfg.ram_dir / self.vid / "outbox"
+        d.mkdir(parents=True, exist_ok=True)
+        files = [p for p in d.iterdir() if p.is_file()]
+        if len(files) >= self.MAX_OUTBOX_FILES or sum(p.stat().st_size for p in files) + len(data) > self.MAX_OUTBOX_BYTES:
+            return "outbox full"
+        tmp = d / f".{name}.part"
+        tmp.write_bytes(data)
+        os.replace(tmp, d / name)
+        self.c.audit.log("agent.outbox", vm=self.vid, name=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        return None

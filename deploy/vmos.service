@@ -1,0 +1,25 @@
+[Unit]
+Description=VMOS control plane
+After=vmos-net.service
+Wants=vmos-net.service          # machines start offline (with a notice) if the private network is down
+[Service]
+User=vmos
+Group=vmos
+SupplementaryGroups=kvm
+EnvironmentFile=/etc/vmos/vmos.env
+WorkingDirectory=/opt/vmos
+ExecStart=/opt/vmos/venv/bin/python -m vmos serve
+Restart=on-failure
+# nft needs CAP_NET_ADMIN to open/expire port windows; nothing else is granted.
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/vmos /dev/shm
+RuntimeDirectory=vmos
+RuntimeDirectoryMode=0700
+LimitMEMLOCK=infinity
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,96 @@
+#!/bin/bash
+# VMOS installer for Ubuntu 22.04/24.04 and Debian 12.   sudo ./deploy/install.sh [--local | --lan]
+#   --local  only this computer opens the console (use an SSH tunnel to reach it from elsewhere)   [default when not asked]
+#   --lan    other computers on your network can open it, over HTTPS with a certificate generated here
+set -euo pipefail
+if [ -t 1 ]; then B=$'\e[1m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; C=$'\e[36m'; D=$'\e[2m'; N=$'\e[0m'; else B=; G=; Y=; R=; C=; D=; N=; fi
+ok(){ echo "  ${G}✓${N} $*"; }; warn(){ echo "  ${Y}!${N} $*"; }; die(){ echo "  ${R}✗ $*${N}" >&2; exit 1; }; step(){ echo; echo "${B}$*${N}"; }
+MODE=""; for a in "$@"; do case "$a" in --lan) MODE=lan;; --local) MODE=local;; -h|--help) sed -n '2,5p' "$0"; exit 0;; *) die "Unknown option $a";; esac; done
+[ "$(id -u)" = 0 ] || die "Please run with sudo:  sudo ./deploy/install.sh"
+[ "$(uname -m)" = x86_64 ] || die "VMOS needs an x86-64 computer."
+SRC=$(cd "$(dirname "$0")/.." && pwd); ENVF=/etc/vmos/vmos.env; PORT=8443
+echo "${B}VMOS installer${N}"
+if [ -z "$MODE" ]; then
+  if [ -t 0 ]; then
+    echo; echo "Who will open VMOS in a web browser?"; echo "  ${B}1)${N} Only this computer ${D}(or from elsewhere through an SSH tunnel)${N}"; echo "  ${B}2)${N} Other computers on my network ${D}(secure HTTPS)${N}"
+    read -rp "Choose 1 or 2 [1]: " c; [ "${c:-1}" = 2 ] && MODE=lan || MODE=local
+  else MODE=local; fi
+fi
+
+step "1/6  Installing required programs"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq >/dev/null
+apt-get install -y -qq qemu-system-x86 qemu-utils python3 python3-venv python3-dev build-essential nftables dnsmasq-base iproute2 e2fsprogs openssl curl >/dev/null
+ok "QEMU, Python, firewall tools"
+
+step "2/6  Creating the VMOS user and folders"
+id vmos >/dev/null 2>&1 || useradd --system --home /var/lib/vmos --shell /usr/sbin/nologin vmos
+getent group kvm >/dev/null && usermod -aG kvm vmos || true
+install -d -o vmos -g vmos -m 0700 /var/lib/vmos /var/lib/vmos/vault /var/lib/vmos/backups
+install -d -o vmos -g vmos -m 0750 /var/lib/vmos/images
+install -d -m 0755 /etc/vmos /opt/vmos
+ok "User 'vmos', vault in /var/lib/vmos"
+
+step "3/6  Installing VMOS"
+rm -rf /opt/vmos/vmos /opt/vmos/deploy /opt/vmos/agent
+cp -r "$SRC/vmos" "$SRC/deploy" "$SRC/agent" "$SRC/requirements.txt" /opt/vmos/
+find /opt/vmos -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
+[ -x /opt/vmos/venv/bin/python ] || python3 -m venv /opt/vmos/venv
+/opt/vmos/venv/bin/pip install -q --upgrade pip
+/opt/vmos/venv/bin/pip install -q -r /opt/vmos/requirements.txt
+SP=$(/opt/vmos/venv/bin/python -c 'import site; print(site.getsitepackages()[0])')
+echo /opt/vmos > "$SP/vmos-app.pth"                       # makes "python -m vmos" work from ANY folder (systemd starts it from /)
+(cd / && /opt/vmos/venv/bin/python -c "import vmos, pytsk3, argon2, cryptography, websockets, uvicorn, fastapi") || die "Python components failed to install"
+chmod +x /opt/vmos/deploy/vmos-net.sh
+ok "Application and its components"
+
+step "4/6  Configuring"
+[ -f "$ENVF" ] || install -m 0640 -g vmos /opt/vmos/deploy/vmos.env "$ENVF"
+setenv(){ if grep -qE "^#?$1=" "$ENVF"; then sed -i -E "s|^#?$1=.*|$1=$2|" "$ENVF"; else echo "$1=$2" >> "$ENVF"; fi; }
+IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -1); HOST=$(hostname -f 2>/dev/null || hostname)
+setenv VMOS_IMAGES /var/lib/vmos/images
+if [ "$MODE" = lan ]; then
+  install -d -m 0750 -g vmos /etc/vmos/tls
+  if [ ! -f /etc/vmos/tls/cert.pem ]; then
+    openssl req -x509 -newkey rsa:3072 -nodes -days 825 -subj "/CN=${HOST}" -addext "subjectAltName=DNS:${HOST},DNS:localhost,IP:${IP:-127.0.0.1},IP:127.0.0.1" -keyout /etc/vmos/tls/key.pem -out /etc/vmos/tls/cert.pem 2>/dev/null
+    chgrp vmos /etc/vmos/tls/*.pem; chmod 640 /etc/vmos/tls/*.pem
+  fi
+  setenv VMOS_HOST 0.0.0.0; setenv VMOS_TLS_CERT /etc/vmos/tls/cert.pem; setenv VMOS_TLS_KEY /etc/vmos/tls/key.pem
+  ok "HTTPS certificate created for ${HOST} (${IP:-?})"; SCHEME=https; SHOW="${IP:-$HOST}"
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow ${PORT}/tcp >/dev/null && ok "Firewall (ufw): opened port ${PORT}"; fi
+else
+  setenv VMOS_HOST 127.0.0.1; sed -i -E '/^VMOS_TLS_(CERT|KEY)=/d' "$ENVF"; SCHEME=http; SHOW=127.0.0.1
+  ok "Local only: reachable from this computer (and through an SSH tunnel)"
+fi
+CODE=""
+if [ ! -f /var/lib/vmos/vault/header.json ]; then
+  if ! grep -qE '^VMOS_SETUP_CODE=.+' "$ENVF"; then A=ABCDEFGHJKMNPQRSTUVWXYZ23456789; r=""; for _ in 1 2 3 4 5 6 7 8; do r="$r${A:RANDOM%${#A}:1}"; done; setenv VMOS_SETUP_CODE "${r:0:4}-${r:4:4}"; fi
+  CODE=$(grep -E '^VMOS_SETUP_CODE=' "$ENVF" | cut -d= -f2)
+fi
+set -a; . "$ENVF"; set +a
+(cd / && /opt/vmos/venv/bin/python -m vmos gateway-rules) | nft -c -f - && ok "Network isolation rules are valid" || warn "Could not validate firewall rules"
+install -m 0644 /opt/vmos/deploy/vmos.service /opt/vmos/deploy/vmos-net.service /etc/systemd/system/ 2>/dev/null || true
+
+step "5/6  Starting VMOS"
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload; systemctl enable vmos-net vmos >/dev/null 2>&1
+  systemctl restart vmos-net || warn "Private machine network did not start (machines will run without network). See: systemctl status vmos-net"
+  systemctl restart vmos; ok "Services enabled: VMOS starts automatically at boot"
+  for i in $(seq 1 30); do curl -ks --max-time 2 "${SCHEME}://127.0.0.1:${PORT}/api/system/info" >/dev/null 2>&1 && break; sleep 1; done
+  curl -ks --max-time 3 "${SCHEME}://127.0.0.1:${PORT}/api/system/info" | grep -q version && ok "VMOS is answering" || warn "VMOS did not answer yet. Check: journalctl -u vmos -n 30"
+else
+  install -d -o vmos -g vmos -m 0700 /run/vmos
+  warn "systemd is not running here, so VMOS was not started. Start it with:"
+  echo "      sudo -u vmos env \$(grep -v '^#' $ENVF | xargs) /opt/vmos/venv/bin/python -m vmos serve"
+fi
+
+step "6/6  Done"
+echo
+echo "  ${B}Open this address in your web browser:${N}"
+echo
+echo "      ${C}${B}${SCHEME}://${SHOW}:${PORT}${N}"
+echo
+if [ "$MODE" = lan ]; then echo "  ${D}Your browser will warn that the certificate is not from a known authority. That is expected:${N}"; echo "  ${D}the certificate was created on this server. Choose Advanced, then Continue (details in docs/START-HERE.html).${N}"; echo; fi
+[ "$MODE" = local ] && echo "  ${D}From another computer, first run:  ssh -L ${PORT}:127.0.0.1:${PORT} you@this-server   then open  http://127.0.0.1:${PORT}${N}" && echo
+if [ -n "$CODE" ]; then echo "  ${B}Setup code (the page asks for it once):${N}   ${Y}${B}${CODE}${N}"; echo; fi
+echo "  The page guides you through the rest: a check of this computer, two passwords, and a quick test."

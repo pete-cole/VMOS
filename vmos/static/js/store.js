@@ -1,0 +1,28 @@
+import { api, bus } from "./api.js";
+export const S = { info: null, vms: [], active: null, last: null, agent: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false };
+const emit = () => bus.dispatchEvent(new Event("state"));
+let timer = null, busy = false;
+
+export async function refreshCore() {
+  const r = await api("/api/vms");
+  S.vms = r.vms; S.active = r.active; S.last = r.last;
+  S.agent = S.active ? await api("/api/agent").catch(() => null) : null;
+  S.pending = (await api("/api/pending").catch(() => ({ items: [] }))).items;
+  S.hasLoaded = true; emit();
+}
+export async function refreshExtra() {
+  [S.journey, S.overview] = await Promise.all([api("/api/journey"), api("/api/overview")]);
+  emit();
+}
+export async function refreshImages() { S.images = (await api("/api/images")).images; emit(); return S.images; }
+export const active = () => S.vms.find((v) => v.id === S.active) || null;
+
+export function startPolling(ms = 3000) {
+  stopPolling();
+  timer = setInterval(async () => {
+    if (document.hidden || busy) return;
+    busy = true;
+    try { await refreshCore(); } catch { /* transient */ } finally { busy = false; }
+  }, ms);
+}
+export function stopPolling() { clearInterval(timer); timer = null; }

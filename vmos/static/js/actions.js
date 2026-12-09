@@ -1,0 +1,209 @@
+// Flows shared by several screens.
+import { api, uploadFile } from "./api.js";
+import { go } from "./nav.js";
+import { S, refreshCore, refreshExtra, refreshImages, active } from "./store.js";
+import { h, icon, toast, modal, confirmDialog, askAdmin, fmtBytes, copyText, clear, mark } from "./dom.js";
+import { bus } from "./api.js";
+
+export const OS_NAME = { virtio: "Linux & most systems", compat: "Windows & older systems" };
+
+export function wake(title, sub = "Unsealing its encrypted disk.") {
+  const subEl = h("p", { class: "muted" }, sub);
+  const el = h("div", { class: "wake", role: "alert" }, h("div", {}, h("div", { class: "windows" }, [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => h("i", { class: i === 4 ? "on" : "" }))), h("h2", {}, title), subEl));
+  document.body.append(el);
+  const t = setTimeout(() => (subEl.textContent = "Still working. Larger machines take a little longer."), 7000);
+  return { remove() { clearTimeout(t); el.remove(); } };
+}
+
+export async function openMachine(vm) {
+  if (S.active === vm.id) return go("console");
+  const prev = active();
+  const w = wake(`${vm.state === "suspended" ? "Resuming" : "Starting"} ${vm.name}…`, vm.state === "suspended" ? "Thawing it exactly where you left off." : "Unsealing its encrypted disk.");
+  try {
+    const r = await api(`/api/vms/${vm.id}/open`, {});
+    await refreshCore(); refreshExtra().catch(() => {});
+    go("console");
+    if (r.network_note) toast(r.network_note, "error");
+    if (r.resume_note) toast(r.resume_note, "error");
+    if (prev) toast(`${prev.name} was frozen exactly as you left it.`, "info");
+  } catch (e) { toast(e.message, "error"); } finally { w.remove(); }
+}
+export async function suspendActive() {
+  const vm = active(); if (!vm) return;
+  const w = wake(`Freezing ${vm.name}…`, "Saving its memory, encrypted, into your vault.");
+  try { await api("/api/workspace/suspend", {}); await refreshCore(); toast(`${vm.name} is frozen. Open it any time to continue from the same moment.`, "ok"); }
+  catch (e) { toast(e.message, "error"); } finally { w.remove(); }
+}
+export async function shutdownActive() {
+  const vm = active(); if (!vm) return;
+  if (!(await confirmDialog({ title: `Shut down ${vm.name}?`, message: "This presses the machine's power button, so it closes its programs and turns off cleanly. If it doesn't respond within 45 seconds you can force it off.", confirm: "Shut down" }))) return;
+  const w = wake(`Shutting down ${vm.name}…`, "Waiting for it to power itself off.");
+  try { await api("/api/workspace/shutdown", {}); await refreshCore(); toast(`${vm.name} is off.`, "ok"); }
+  catch (e) { toast(e.message, "error"); await refreshCore().catch(() => {}); } finally { w.remove(); }
+}
+export async function forceOff() {
+  const vm = active(); if (!vm) return;
+  if (!(await confirmDialog({ title: `Force ${vm.name} off?`, message: "This is like pulling the plug. Anything unsaved inside the machine is lost, and files could be left half-written.", confirm: "Force power off", danger: true }))) return;
+  try { await api("/api/workspace/poweroff", {}); await refreshCore(); toast(`${vm.name} was powered off.`, "ok"); } catch (e) { toast(e.message, "error"); }
+}
+export async function withAdmin(why, fn) {
+  const pw = await askAdmin(why); if (pw == null) return;
+  try { return await fn(pw); } catch (e) { toast(e.message, "error"); throw e; }
+}
+export async function deleteMachine(vm) {
+  if (!(await confirmDialog({ title: `Delete ${vm.name}?`, message: "Its encrypted disk, restore points and saved memory are erased from your vault. This cannot be undone.", confirm: "Continue", danger: true }))) return;
+  try { await withAdmin(`Confirm deleting “${vm.name}”.`, async (pw) => { await api(`/api/vms/${vm.id}/delete`, { admin_password: pw }); await refreshCore(); refreshExtra(); toast(`${vm.name} was deleted.`, "ok"); }); } catch { /* shown */ }
+}
+
+/* ---------- password strength (matches the server policy) ---------- */
+export const RULES = [["12 or more characters", (p) => p.length >= 12], ["An uppercase letter", (p) => /[A-Z]/.test(p)], ["A lowercase letter", (p) => /[a-z]/.test(p)], ["A number", (p) => /\d/.test(p)], ["A symbol such as ! ? # %", (p) => /[^A-Za-z0-9\s]/.test(p)]];
+export const ruleScore = (p) => RULES.filter(([, f]) => f(p)).length;
+export function pwField(id, label, { onInput, hintText } = {}) {
+  const inp = h("input", { class: "input", id, type: "password", autocomplete: "new-password", oninput: () => { update(); onInput && onInput(inp.value); } });
+  const eye = h("button", { type: "button", "aria-label": "Show password", onclick: () => { const s = inp.type === "password"; inp.type = s ? "text" : "password"; eye.replaceChildren(icon(s ? "eyeoff" : "eye", 18)); } }, icon("eye", 18));
+  const bars = h("div", { class: "sbar" }, [0, 1, 2, 3, 4].map(() => h("i")));
+  const rules = RULES.map(([t]) => h("div", { class: "rule" }, icon("check", 14), t));
+  function update() { const p = inp.value, n = ruleScore(p); bars.className = `sbar s${n >= 5 ? 4 : n >= 4 ? 3 : 1}`; [...bars.children].forEach((b, i) => b.classList.toggle("on", i < n)); RULES.forEach(([, f], i) => rules[i].classList.toggle("ok", f(p))); }
+  const el = h("div", { class: "field" }, h("label", { for: id }, label), h("div", { class: "pw" }, inp, eye), bars, hintText ? h("div", { class: "hint" }, hintText) : null, h("div", { style: { display: "grid", gap: "3px", marginTop: "4px" } }, rules));
+  return { el, inp, ok: () => ruleScore(inp.value) === 5 };
+}
+
+/* ---------- upload dropzone ---------- */
+const EXT = [".iso", ".img", ".raw", ".qcow2", ".vmdk", ".vhd", ".vhdx", ".vdi"];
+export function dropzone({ onDone, label = "Drop an ISO or disk image here, or click to choose" } = {}) {
+  const list = h("div", { class: "up" });
+  const input = h("input", { type: "file", multiple: true, accept: EXT.join(","), class: "sr", onchange: () => take(input.files) });
+  const box = h("div", { class: "drop", tabindex: "0", role: "button", onclick: () => input.click(), onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), input.click()),
+    ondragover: (e) => { e.preventDefault(); box.classList.add("over"); }, ondragleave: () => box.classList.remove("over"), ondrop: (e) => { e.preventDefault(); box.classList.remove("over"); take(e.dataTransfer.files); } },
+    icon("upload", 26), h("div", { style: { marginTop: "8px", fontWeight: 600 } }, label), h("div", { class: "hint" }, `Accepted: ${EXT.join("  ")}`));
+  async function take(files) {
+    for (const f of files) {
+      const ext = f.name.slice(f.name.lastIndexOf(".")).toLowerCase();
+      if (!EXT.includes(ext)) { toast(`“${f.name}” isn't an ISO or disk image.`, "error"); continue; }
+      const bar = h("i", { style: { width: "0%" } }), pct = h("span", {}, "0%");
+      list.append(h("div", {}, h("div", { class: "nm" }, h("span", {}, f.name), pct), h("div", { class: "meter" }, bar)));
+      try { await uploadFile(f, (p) => { bar.style.width = `${p * 100}%`; pct.textContent = `${Math.round(p * 100)}%`; }); pct.textContent = "Done"; await refreshImages(); onDone && onDone(f.name); }
+      catch (e) { pct.textContent = "Failed"; toast(e.message, "error"); }
+    }
+    input.value = "";
+  }
+  return h("div", {}, box, input, list);
+}
+
+/* ---------- image library ---------- */
+export async function libraryDialog() {
+  await refreshImages();
+  const body = h("div", { class: "stack" });
+  const m = modal({ title: "Image library", wide: true, body, actions: [{ label: "Done", kind: "primary" }] });
+  async function draw() {
+    const info = await api("/api/images");
+    clear(body).append(h("p", { class: "muted" }, "ISOs and disk images you can turn into machines. Everything here is stored on the server, in ", h("code", {}, info.folder), "."),
+      info.images.length ? h("div", { class: "stack", style: { gap: "8px" } }, info.images.map((i) => h("div", { class: "libitem" }, icon(i.kind === "cd" ? "disc" : "drive", 20), h("div", { style: { flex: 1, minWidth: 0 } }, h("b", { style: { wordBreak: "break-all" } }, i.name), h("div", { class: "hint" }, `${fmtBytes(i.size)} · ${i.kind === "cd" ? "installer CD" : "disk"}`)),
+        h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDialog({ title: `Remove ${i.name}?`, message: "Machines already created from it are not affected.", confirm: "Remove", danger: true })) { await api(`/api/images/${encodeURIComponent(i.name)}`, undefined, "DELETE"); draw(); } } }, icon("trash", 16), "Remove")))) : h("p", { class: "hint" }, "Nothing here yet."),
+      dropzone({ onDone: draw }), h("p", { class: "hint" }, `Large files: you can also copy them straight into ${info.folder} on the server (for example with scp) and they will appear here.`));
+  }
+  draw();
+}
+
+/* ---------- create a machine ---------- */
+const PRESETS = { light: { cpus: 1, mem: 2048, disk: 20, t: "Light", d: "Browsing, small tools, terminals" }, standard: { cpus: 2, mem: 4096, disk: 60, t: "Standard", d: "Everyday desktop use" }, heavy: { cpus: 4, mem: 8192, disk: 120, t: "Heavy", d: "Development, big apps, Windows 11-class" } };
+export function createMachineDialog() {
+  const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16, maxCpu = Math.max(2, Math.min(16, S.overview?.cpus || 8));
+  const first = ram < 8 ? "light" : "standard";                      // never default to a size the server can't give
+  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "" };
+  const m = modal({ title: "New machine", wide: true, body: h("div"), closable: true });
+  const stepsBar = () => h("div", { class: "steps" }, ["What to run", "System type", "Power & name"].map((t, i) => h("div", { class: `s ${i === st.step ? "on" : ""} ${i < st.step ? "done" : ""}` }, h("i", {}, i < st.step ? icon("check", 13) : String(i + 1)), t)));
+  const tile = (ico, title, desc, on, click) => h("button", { class: "opt", role: "radio", "aria-checked": on ? "true" : "false", onclick: click }, h("span", { class: "ico" }, icon(ico, 22)), h("span", {}, h("b", {}, title), h("span", { class: "d" }, desc)));
+
+  async function draw() {
+    await refreshImages();
+    const imgs = S.images.filter((i) => (st.source === "iso" ? i.kind === "cd" : i.kind === "disk"));
+    let content, ok = false;
+    if (st.step === 0) {
+      const pick = st.source && st.source !== "blank" ? h("div", { class: "stack", style: { marginTop: "16px", gap: "8px" } },
+        h("div", { class: "lbl" }, st.source === "iso" ? "Choose an installer from your library, or add one" : "Choose a disk from your library, or add one"),
+        imgs.map((i) => h("button", { class: `libitem ${st.image === i.name ? "sel" : ""}`, style: { cursor: "pointer", color: "inherit", textAlign: "left" }, onclick: () => { st.image = i.name; if (!st.name) st.name = i.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "); draw(); } }, icon(st.image === i.name ? "check" : i.kind === "cd" ? "disc" : "drive", 18), h("span", { style: { flex: 1 } }, i.name), h("span", { class: "hint" }, fmtBytes(i.size)))),
+        dropzone({ onDone: (n) => { st.image = n; if (!st.name) st.name = n.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "); draw(); }, label: st.source === "iso" ? "Drop an operating-system ISO here" : "Drop a .vmdk, .qcow2, .vhd, .vhdx, .vdi or .img here" })) : null;
+      content = [h("h3", { style: { margin: "6px 0 12px" } }, "What do you want to run?"), h("div", { class: "choice", role: "radiogroup" },
+        tile("disc", "Install a new operating system", "You have an installer file (.iso) for Linux, Windows or similar. VMOS acts like a CD drive.", st.source === "iso", () => { st.source = "iso"; st.image = null; draw(); }),
+        tile("drive", "Bring an existing machine", "You have a disk file from VMware, VirtualBox, Hyper-V or a raw image. VMOS encrypts and imports it.", st.source === "disk", () => { st.source = "disk"; st.image = null; draw(); }),
+        tile("box", "Start empty", "A blank machine with no system on it. For advanced use.", st.source === "blank", () => { st.source = "blank"; st.image = null; draw(); })), pick];
+      ok = st.source === "blank" || (st.source && st.image);
+    } else if (st.step === 1) {
+      content = [h("h3", { style: { margin: "6px 0 4px" } }, "What kind of system will it run?"), h("p", { class: "muted", style: { marginBottom: "12px" } }, "This chooses the virtual hardware. You can change it later in the machine's settings."), h("div", { class: "choice", role: "radiogroup" },
+        tile("bolt", "Linux, BSD and most modern systems", "Fastest option. Uses paravirtual devices these systems already understand.", st.profile === "virtio", () => { st.profile = "virtio"; draw(); }),
+        tile("monitor", "Windows, or something older / not sure", "Uses classic SATA disk, Intel network and standard graphics that Windows installers recognise without extra drivers. A little slower.", st.profile === "compat", () => { st.profile = "compat"; draw(); }))];
+      ok = true;
+    } else {
+      const slider = (lbl, val, min, max, step, unit, set) => { const out = h("b", {}, unit(val)); return h("div", { class: "field" }, h("label", {}, lbl, " ", out), h("input", { class: "range", type: "range", min, max, step, value: val, "aria-label": lbl, oninput: (e) => { set(+e.target.value); out.textContent = unit(+e.target.value); warn(); } })); };
+      const w = h("div", { class: "err" }); const warn = () => { w.textContent = st.mem / 1024 > (S.overview ? S.overview.ram_available / 1024 ** 3 : 99) ? `This server only has ${(S.overview.ram_available / 1024 ** 3).toFixed(1)} GB of memory free right now. The machine may be slow or fail to start.` : ""; }; warn();
+      content = [h("h3", { style: { margin: "6px 0 12px" } }, "How much power, and what to call it?"), h("div", { class: "grid g3", style: { marginBottom: "16px" } }, Object.entries(PRESETS).map(([k, p]) => h("button", { class: "opt", role: "radio", "aria-checked": st.preset === k ? "true" : "false", style: { display: "block" }, onclick: () => { Object.assign(st, { preset: k, cpus: p.cpus, mem: p.mem, disk: p.disk }); draw(); } }, h("b", {}, p.t), h("span", { class: "d", style: { display: "block" } }, `${p.cpus} CPU · ${p.mem / 1024} GB memory · ${p.disk} GB disk`), h("span", { class: "d", style: { display: "block", marginTop: "4px" } }, p.d)))),
+        h("div", { class: "grid g3" }, slider("CPUs", st.cpus, 1, maxCpu, 1, (v) => String(v), (v) => (st.cpus = v, st.preset = "")), slider("Memory", st.mem, 1024, Math.max(2048, Math.floor(ram * 0.75) * 1024), 512, (v) => `${(v / 1024).toFixed(1)} GB`, (v) => (st.mem = v, st.preset = "")), slider("Disk", st.disk, 5, 500, 5, (v) => `${v} GB`, (v) => (st.disk = v, st.preset = ""))), w,
+        h("p", { class: "hint", style: { marginBottom: "14px" } }, "Disk space is only used as the machine fills it, so a big disk costs nothing up front."),
+        h("div", { class: "field" }, h("label", { for: "mname" }, "Name"), h("input", { class: "input", id: "mname", value: st.name, placeholder: "e.g. Work Linux", maxlength: 80, oninput: (e) => { st.name = e.target.value; refresh(); } }))];
+      ok = st.name.trim().length > 0;
+    }
+    const refresh = () => { ok = st.step < 2 ? ok : st.name.trim().length > 0; m.setActions(actions(ok)); };
+    clear(m.body).append(stepsBar(), ...content);
+    m.setActions(actions(ok));
+    setTimeout(() => m.body.querySelector("#mname")?.focus(), 30);
+  }
+  const actions = (ok) => [st.step > 0 ? { label: "Back", kind: "ghost", close: false, onclick: () => { st.step--; draw(); } } : { label: "Cancel", kind: "ghost" },
+    st.step < 2 ? { label: "Continue", kind: "primary", icon: "arrow", disabled: !ok, close: false, onclick: () => { st.step++; draw(); } } : { label: "Create machine", kind: "primary", icon: "plus", disabled: !ok, close: false, onclick: create }];
+  async function create() {
+    m.setActions([{ label: st.source === "disk" ? "Encrypting and importing…" : "Creating…", kind: "primary", disabled: true, close: false }]);
+    clear(m.body).append(h("div", { style: { textAlign: "center", padding: "30px 0" } }, h("div", { class: "spin" }), h("p", { class: "muted", style: { marginTop: "12px" } }, st.source === "disk" ? "Converting the disk and encrypting every block as it is copied. Large disks can take several minutes. Keep this window open." : "Creating the encrypted disk…")));
+    try {
+      const base = { name: st.name.trim(), mem_mb: st.mem, cpus: st.cpus, profile: st.profile };
+      const vm = st.source === "disk" ? await api("/api/vms/import", { ...base, image: st.image }) : await api("/api/vms", { ...base, size_gb: st.disk, iso_image: st.source === "iso" ? st.image : null });
+      await refreshCore(); refreshExtra().catch(() => {}); m.close("ok");
+      const next = modal({ title: "Your machine is ready", body: [h("div", { class: "row", style: { gap: "14px", marginBottom: "10px" } }, mark(40, 4), h("div", {}, h("b", {}, vm.name), h("div", { class: "hint" }, `${vm.cpus} CPU${vm.cpus > 1 ? "s" : ""} · ${(vm.mem / 1024).toFixed(1)} GB memory · ${OS_NAME[vm.profile]}`))),
+        h("p", { class: "muted" }, st.source === "iso" ? "Start it and the installer will boot from the CD. Follow the installer's steps inside the machine's screen. When it asks to restart, restart it." : "Start it to see it run.")],
+        actions: [{ label: "Later", kind: "ghost" }, { label: "Start it now", kind: "primary", icon: "play", onclick: () => openMachine(vm) }] });
+    } catch (e) { toast(e.message, "error"); draw(); }
+  }
+  draw();
+}
+
+/* ---------- machine settings ---------- */
+export function machineSettingsDialog(vm) {
+  const locked = S.active === vm.id || vm.state === "suspended";
+  const st = { name: vm.name, mem: vm.mem, cpus: vm.cpus, profile: vm.profile || "virtio" };
+  const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16;
+  const memOut = h("b", {}, `${(st.mem / 1024).toFixed(1)} GB`), cpuOut = h("b", {}, String(st.cpus));
+  const seg = h("div", { class: "seg", role: "group" }, Object.entries(OS_NAME).map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.profile === k), disabled: locked, onclick: (e) => { st.profile = k; [...seg.children].forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); } }, t)));
+  const m = modal({ title: "Machine settings", body: [locked ? h("p", { class: "chip warn", style: { marginBottom: "14px", whiteSpace: "normal" } }, icon("lock", 14), vm.state === "suspended" ? "This machine is frozen. Resume it, shut it down, then change hardware settings. You can still rename it." : "Shut the machine down to change its memory, CPUs or hardware type. You can still rename it.") : null,
+    h("div", { class: "field" }, h("label", { for: "sn" }, "Name"), h("input", { class: "input", id: "sn", value: st.name, maxlength: 80, oninput: (e) => (st.name = e.target.value) })),
+    h("div", { class: "field" }, h("label", {}, "Memory ", memOut), h("input", { class: "range", type: "range", min: 1024, max: Math.max(2048, Math.floor(ram * 0.75) * 1024), step: 512, value: st.mem, disabled: locked, oninput: (e) => { st.mem = +e.target.value; memOut.textContent = `${(st.mem / 1024).toFixed(1)} GB`; } })),
+    h("div", { class: "field" }, h("label", {}, "CPUs ", cpuOut), h("input", { class: "range", type: "range", min: 1, max: Math.max(2, Math.min(16, S.overview?.cpus || 8)), step: 1, value: st.cpus, disabled: locked, oninput: (e) => { st.cpus = +e.target.value; cpuOut.textContent = st.cpus; } })),
+    h("div", { class: "field" }, h("label", {}, "Hardware type"), seg)],
+    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save", kind: "primary", close: false, onclick: async () => {
+      try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, profile: st.profile }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
+}
+
+/* ---------- install the helper (guest agent) ---------- */
+export function helperDialog() {
+  const code = (t) => h("div", { class: "codebox" }, t, h("button", { class: "btn sm ghost", onclick: () => copyText(t), "aria-label": "Copy" }, icon("copy", 15)));
+  const status = h("div", { class: "check" });
+  const lin = h("div", { class: "stack", style: { gap: "10px" } },
+    h("p", {}, h("b", {}, "1. "), "Start the machine and open a terminal inside it."),
+    h("p", {}, h("b", {}, "2. "), "Paste these three lines (they mount a read-only folder VMOS provides, then install):"),
+    code("sudo mkdir -p /mnt/vmos-inbox\nsudo mount -t 9p -o trans=virtio,version=9p2000.L,ro vmos_inbox /mnt/vmos-inbox\nsudo bash /mnt/vmos-inbox/vmos-agent/install-linux.sh"),
+    h("p", {}, h("b", {}, "3. "), "Wait a few seconds. The box at the bottom turns green."));
+  const win = h("div", { class: "stack", style: { gap: "10px" } },
+    h("p", { class: "chip warn", style: { whiteSpace: "normal" } }, icon("alert", 14), "Windows support is included but has not been tested on a real Windows machine yet."),
+    h("p", {}, h("b", {}, "1. "), "In Windows, install Python 3.8 or newer (python.org) and the VirtIO serial driver from the virtio-win ISO (the “vioserial” driver)."),
+    h("p", {}, h("b", {}, "2. "), "Copy the helper folder into Windows. VMOS shares it at ", h("code", {}, "vmos_inbox"), " (needs the virtio-win 9p driver), or copy ", h("code", {}, "agent\\"), " from the VMOS download by any other means."),
+    h("p", {}, h("b", {}, "3. "), "Open PowerShell as Administrator in that folder and run:"), code("powershell -ExecutionPolicy Bypass -File .\\install-windows.ps1"));
+  let tab = "lin";
+  const box = h("div", {}), seg = h("div", { class: "seg", style: { marginBottom: "14px" } }, [["lin", "Linux"], ["win", "Windows"]].map(([k, t]) => h("button", { "aria-pressed": String(k === tab), onclick: () => { tab = k; [...seg.children].forEach((b, i) => b.setAttribute("aria-pressed", String(["lin", "win"][i] === k))); clear(box).append(k === "lin" ? lin : win); } }, t)));
+  box.append(lin);
+  const draw = () => {
+    status.className = "check " + (S.agent?.connected ? "ok" : "");
+    clear(status).append(h("div", { class: "st" }, S.agent?.connected ? icon("check", 16) : S.active ? h("span", { class: "spin" }) : icon("clock", 16)),
+      h("div", {}, h("b", {}, S.agent?.connected ? `Helper connected (${S.agent.os}, ${S.agent.host})` : S.active ? "Waiting for the helper…" : "No machine is running"), h("div", { class: "d" }, S.agent?.connected ? "Edits and files can now be written straight into this machine." : S.active ? "It appears here the moment it starts inside the machine." : "Start a machine first, then follow the steps.")));
+  };
+  draw(); const on = () => draw(); bus.addEventListener("state", on);
+  const m = modal({ title: "Install the helper", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, "The helper is a tiny program that lives inside a machine. It lets VMOS write the files you edit offline straight into that machine, and pass files between machines. Install it once per machine. It cannot run commands or read anything you haven't sent."), seg, box, h("div", { style: { marginTop: "16px" } }, status)], actions: [{ label: "Done", kind: "primary" }] });
+  m.done.then(() => bus.removeEventListener("state", on));
+}

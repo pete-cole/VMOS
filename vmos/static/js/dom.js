@@ -1,0 +1,116 @@
+// DOM helpers, icons, toasts and dialogs. Nothing here ever injects raw HTML: every string is a text node.
+// Native append()/replaceChildren() turn null into the text "null". Conditional children are everywhere in this UI, so skip them globally.
+for (const m of ["append", "prepend", "replaceChildren"]) {
+  const native = Element.prototype[m];
+  Element.prototype[m] = function (...kids) { return native.apply(this, kids.flat(Infinity).filter((k) => k != null && k !== false)); };
+}
+export const $ = (s, r = document) => r.querySelector(s);
+export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (["value", "checked", "disabled", "selected", "readOnly"].includes(k)) el[k] = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  add(el, kids);
+  if (tag === "select" && attrs && attrs.value != null) el.value = attrs.value;
+  return el;
+}
+export function add(el, kids) {
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return el;
+}
+export const clear = (el) => { el.replaceChildren(); return el; };
+
+const P = {
+  home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10", cube: "M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12v10M12 12L3 7",
+  monitor: "M3 4h18v12H3zM8 20h8M12 16v4", search: "M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-4.3-4.3",
+  rewind: "M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8M3 3v5h5M12 7v5l3 2", share: "M4 12v7h16v-7M12 3v12M8 7l4-4 4 4",
+  shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4", pulse: "M3 12h4l3-8 4 16 3-8h4",
+  help: "M12 22a10 10 0 100-20 10 10 0 000 20zM9.5 9a2.5 2.5 0 115 0c0 2-2.5 2-2.5 4M12 17h.01",
+  lock: "M6 10V7a6 6 0 1112 0v3M5 10h14v11H5z", unlock: "M6 10V7a6 6 0 0111-3M5 10h14v11H5z", play: "M7 4l13 8-13 8z",
+  pause: "M7 4h3v16H7zM14 4h3v16h-3z", power: "M12 2v10M6.3 6.3a8 8 0 1011.4 0", plus: "M12 5v14M5 12h14",
+  upload: "M12 16V4M7 9l5-5 5 5M4 20h16", trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13", sliders: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
+  copy: "M9 9h11v11H9zM5 15V4h11", check: "M4 12l5 5L20 6", x: "M5 5l14 14M19 5L5 19", alert: "M12 3l10 18H2zM12 10v5M12 18h.01",
+  info: "M12 22a10 10 0 100-20 10 10 0 000 20zM12 11v6M12 7.5h.01", right: "M9 5l7 7-7 7", down: "M5 9l7 7 7-7", download: "M12 4v12M7 11l5 5 5-5M4 20h16",
+  sun: "M12 16a4 4 0 100-8 4 4 0 000 8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5",
+  moon: "M20 14A8 8 0 1110 4a7 7 0 0010 10z", key: "M8 20a4 4 0 100-8 4 4 0 000 8zM11 13l9-9M16 8l3 3", drive: "M3 14h18v6H3zM3 14l3-9h12l3 9M7 17h.01",
+  cpu: "M6 6h12v12H6zM9 9h6v6H9zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4", clock: "M12 22a10 10 0 100-20 10 10 0 000 20zM12 7v5l3 2",
+  file: "M6 2h8l5 5v15H6zM14 2v5h5", folder: "M3 6h6l2 2h10v12H3z", refresh: "M20 12a8 8 0 11-3-6.2M20 4v5h-5", max: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  keyboard: "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10", clip: "M9 4h6v3H9zM7 5H5v16h14V5h-2", spark: "M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z",
+  more: "M12 5h.01M12 12h.01M12 19h.01", disc: "M12 22a10 10 0 100-20 10 10 0 000 20zM12 14a2 2 0 100-4 2 2 0 000 4z", arrow: "M5 12h14M13 6l6 6-6 6",
+  eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z", eyeoff: "M3 3l18 18M10.6 6.2A9.7 9.7 0 0112 6c6 0 10 6 10 6a17 17 0 01-3 3.6M6.5 7.6C3.9 9.4 2 12 2 12s4 7 10 7c1.6 0 3-.4 4.3-1M9.9 9.9a3 3 0 004.2 4.2",
+  terminal: "M4 5h16v14H4zM8 10l3 2-3 2M13 14h3", bolt: "M13 2L4 14h7l-1 8 9-12h-7z", wifi: "M2 9a15 15 0 0120 0M5 12.5a10 10 0 0114 0M8.5 16a5 5 0 017 0M12 19.5h.01",
+  user: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0", list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01", box: "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8",
+};
+export function icon(name, size = 20, cls = "") {
+  const d = (P[name] || P.info).split("M").filter(Boolean).map((s) => `<path d="M${s}"/>`).join("");
+  const svg = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" class="i ${cls}" aria-hidden="true">${d}</svg>`, "image/svg+xml").documentElement;
+  return document.importNode(svg, true);
+}
+
+/** The VMOS mark: a building of dark windows with one lit. */
+export function mark(size = 28, lit = 4) {
+  const s = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true">${
+    [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => `<rect x="${5 + c * 8}" y="${5 + r * 8}" width="6" height="6" rx="1.5" fill="${r * 3 + c === lit ? "var(--lit)" : "var(--line)"}"/>`)).join("")}</svg>`, "image/svg+xml").documentElement;
+  return document.importNode(s, true);
+}
+
+export const fmtBytes = (b) => (b == null ? "–" : b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(0)} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(b < 1024 ** 2 * 10 ? 1 : 0)} MB` : `${(b / 1024 ** 3).toFixed(b < 1024 ** 3 * 10 ? 1 : 0)} GB`);
+export function ago(ts) {
+  if (!ts) return "never";
+  const s = Date.now() / 1000 - ts;
+  if (s < 45) return "just now"; if (s < 3600) return `${Math.round(s / 60)} min ago`; if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  const d = Math.round(s / 86400); return d === 1 ? "yesterday" : `${d} days ago`;
+}
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); } catch {
+    const t = h("textarea", { style: { position: "fixed", opacity: 0 } }); t.value = text; document.body.append(t); t.select(); document.execCommand("copy"); t.remove();
+  }
+  toast("Copied", "ok", 1600);
+}
+
+export function toast(msg, kind = "info", ms = 4200) {
+  const t = h("div", { class: "toast " + kind }, icon(kind === "error" ? "alert" : kind === "ok" ? "check" : "info", 18), h("div", {}, msg));
+  $("#toasts").append(t); setTimeout(() => t.remove(), kind === "error" ? Math.max(ms, 7000) : ms); return t;
+}
+
+export function modal({ title, body, actions = [], wide = false, kind = "", closable = true } = {}) {
+  const dlg = h("dialog", { class: `modal ${wide ? "wide" : ""} ${kind}`, "aria-label": title });
+  const bodyEl = h("div", { class: "mb" }, body);
+  const foot = h("div", { class: "mf" });
+  dlg.append(h("div", { class: "mh" }, h("h2", {}, title), closable ? h("button", { class: "icon-btn", "aria-label": "Close", onclick: () => dlg.close() }, icon("x", 18)) : null), bodyEl, foot);
+  const done = new Promise((res) => dlg.addEventListener("close", () => { dlg.remove(); res(dlg.returnValue); }));
+  dlg.addEventListener("cancel", (e) => { if (!closable) e.preventDefault(); });
+  const api = { el: dlg, body: bodyEl, close: (v = "") => dlg.close(v), done, setActions(list) {
+    clear(foot);
+    for (const a of list) foot.append(h("button", { class: `btn ${a.kind || ""}`, disabled: a.disabled, onclick: async (e) => { if (a.onclick) { const r = await a.onclick(e, api); if (r === false) return; } if (a.close !== false) api.close(a.value || "ok"); } }, a.icon ? icon(a.icon, 17) : null, a.label));
+  } };
+  api.setActions(actions);
+  document.body.append(dlg); dlg.showModal();
+  return api;
+}
+export function confirmDialog({ title, message, confirm = "Confirm", danger = false, extra }) {
+  return new Promise((res) => {
+    const m = modal({ title, body: [h("p", { class: "muted" }, message), extra || null], actions: [{ label: "Cancel", kind: "ghost", close: true, value: "no" }, { label: confirm, kind: danger ? "danger" : "primary", value: "yes" }] });
+    m.done.then((v) => res(v === "yes"));
+  });
+}
+/** Admin re-authentication. Resolves to the password, or null if cancelled. */
+export function askAdmin(why) {
+  return new Promise((res) => {
+    const inp = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", onkeydown: (e) => e.key === "Enter" && go() });
+    let val = null;
+    const go = () => { if (inp.value) { val = inp.value; m.close("ok"); } };
+    const m = modal({ title: "Admin password", kind: "admin", body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, why), inp,
+      h("p", { class: "hint", style: { marginTop: "10px" } }, "This is the second password you chose, not the one that unlocks your vault.")],
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Approve", kind: "admin", icon: "key", close: false, onclick: go }] });
+    m.done.then(() => { inp.value = ""; res(val); });
+    setTimeout(() => inp.focus(), 50);
+  });
+}

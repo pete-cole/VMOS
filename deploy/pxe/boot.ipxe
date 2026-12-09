@@ -1,0 +1,6 @@
+#!ipxe
+# Replace SERVER with the IP of the machine serving the files from the pxe-out directory over HTTP.
+set base http://SERVER:8080
+kernel ${base}/vmlinuz boot=live fetch=${base}/filesystem.squashfs toram ip=dhcp quiet
+initrd ${base}/initrd.img
+boot

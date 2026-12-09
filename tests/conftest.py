@@ -1,0 +1,27 @@
+import os, sys
+os.environ.update(VMOS_KDF_T="1", VMOS_KDF_M="1024", VMOS_KDF_P="1")
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+import pytest
+from vmos.config import Config
+
+VOL, ADM = "Volume-Pass-2026!x", "Admin-Pass-2026!y"
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    return Config(vault_dir=tmp_path / "vault", run_dir=tmp_path / "run", ram_dir=tmp_path / "ram",
+                  backup_dir=tmp_path / "bk", images_dir=tmp_path / "images", net_mode="none", kdf_t=1, kdf_m=1024, kdf_p=1)
+
+
+@pytest.fixture
+def vault(cfg):
+    from vmos.vault import Vault
+    v = Vault(cfg); v.init(VOL, ADM); return v
+
+
+@pytest.fixture
+def store(vault, cfg, tmp_path):
+    from vmos.blockstore import DiskStore
+    d = tmp_path / "vm"
+    return DiskStore.create(d, "vm1", 64 * 4096, vault.subkey("disk:vm1", 64), vault.subkey("mac:vm1"),
+                            vault.subkey("meta:vm1"), vault.admin_pub)

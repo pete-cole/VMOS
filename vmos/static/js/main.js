@@ -1,0 +1,70 @@
+import { $, h, icon, mark, clear, toast, modal } from "./dom.js";
+import { api, bus } from "./api.js";
+import { S, refreshCore, refreshExtra, refreshImages, startPolling, stopPolling, active } from "./store.js";
+import { go, here } from "./nav.js";
+import { mountUnlock } from "./unlock.js";
+import { mountSetup } from "./setup.js";
+import { startTour } from "./tour.js";
+import { wake } from "./actions.js";
+
+const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security", "shield"], ["system", "System", "pulse"], ["help", "Help", "help"]];
+const root = $("#root");
+let cur = null, curId = null;
+
+async function boot() {
+  stopPolling(); cur && cur.destroy && cur.destroy(); cur = null;
+  let info;
+  try { info = await api("/api/system/info"); } catch (e) { return fatal(e.message); }
+  S.info = info;
+  if (!info.initialised) return mountSetup(root, info, { done: async (tour) => { await boot(); if (tour) setTimeout(startTour, 400); } });
+  if (!info.unlocked) return mountUnlock(root, info, { done: boot });
+  try { await Promise.all([refreshCore(), refreshExtra(), refreshImages()]); } catch (e) { return fatal(e.message); }
+  shell(); startPolling(); route();
+  if (!localStorage.getItem("vmos.tour")) setTimeout(offerTour, 700);
+}
+function fatal(msg) {
+  clear(root).append(h("div", { class: "lockcard" }, h("div", { style: { display: "grid", placeItems: "center", marginBottom: "16px" } }, mark(56, 0)), h("h1", {}, "Can't reach VMOS"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg),
+    h("p", { class: "hint", style: { marginBottom: "18px" } }, "If you just started it, wait a few seconds. Otherwise check the service is running: ", h("code", {}, "systemctl status vmos")), h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Try again")));
+}
+function offerTour() {
+  const m = modal({ title: "Welcome to VMOS", body: [h("div", { style: { display: "grid", placeItems: "center", margin: "6px 0 14px" } }, mark(64, 4)), h("p", { class: "muted" }, "Want a quick 2-minute tour? It walks you through the screens and shows where everything is. You can always replay it from Help.")],
+    actions: [{ label: "Maybe later", kind: "ghost", onclick: () => localStorage.setItem("vmos.tour", "later") }, { label: "Show me around", kind: "primary", icon: "spark", onclick: () => setTimeout(startTour, 200) }] });
+}
+
+function shell() {
+  const nav = (id, label, ic, cls = "") => h("a", { class: `nav ${cls}`, id: `${cls ? "tab" : "nav"}-${id}`, href: `#/${id}`, "aria-label": label }, icon(ic, 20), h("span", { class: "lb" }, label), id === "console" ? h("span", { class: "dot lit", id: "nav-dot", style: { display: "none" } }) : null);
+  const resident = h("button", { class: "resident", onclick: () => go("console"), "aria-label": "Awake machine" });
+  const theme = h("button", { class: "icon-btn", "aria-label": "Switch light or dark theme", onclick: () => { const t = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"; document.documentElement.setAttribute("data-theme", t); localStorage.setItem("vmos.theme", t); } }, icon("sun", 19));
+  const lock = h("button", { class: "icon-btn", id: "lock-btn", "aria-label": "Lock vault", onclick: async () => { try { await api("/api/lock", {}); } catch { /* already locked */ } boot(); } }, icon("lock", 19));
+  clear(root).append(h("div", { class: "shell" },
+    h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand" }, mark(30, 4), h("span", {}, "VMOS")), ...ROUTES.map(([id, l, i]) => nav(id, l, i)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
+    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), h("button", { class: "icon-btn", "aria-label": "Take the tour", onclick: startTour }, icon("spark", 19)), theme, lock), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i]) => nav(id, l, i, "tabs")))));
+  paintChrome();
+}
+function paintChrome() {
+  const vm = active(), r = $(".resident"); if (!r) return;
+  r.classList.toggle("on", !!vm); clear(r).append(h("span", { class: `dot ${vm ? "lit" : ""}` }), h("span", { class: "nm" }, vm ? `${vm.name} is awake` : "Nothing awake"));
+  const d = $("#nav-dot"); if (d) d.style.display = vm ? "" : "none";
+}
+async function route() {
+  const id = ROUTES.find((r) => r[0] === here()) ? here() : "home";
+  document.querySelectorAll(".nav").forEach((a) => { const on = a.getAttribute("href") === `#/${id}`; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
+  if (id === curId && cur) return;
+  cur && cur.destroy && cur.destroy();
+  const page = $("#page"); if (!page) return; clear(page); curId = id;
+  const mod = await import(`./views/${id}.js`);
+  if (curId !== id) return;
+  cur = mod.mount(); page.append(cur.el); page.focus({ preventScroll: true }); scrollTo(0, 0);
+}
+addEventListener("hashchange", route);
+bus.addEventListener("state", () => { paintChrome(); cur && cur.update && cur.update(); });
+bus.addEventListener("locked", () => boot());
+// Capture phase: when the machine's screen has focus, noVNC forwards every key into the guest. VMOS's own switch shortcut must win.
+addEventListener("keydown", async (e) => {
+  if (e.altKey && e.shiftKey && e.key === "Tab" && S.vms.length > 1 && $(".shell")) {
+    e.preventDefault(); e.stopImmediatePropagation(); const prev = active(), w = wake("Switching machines…", "Freezing the current one, waking the next.");
+    try { await api("/api/workspace/cycle", {}); await refreshCore(); go("console"); if (prev && prev.id !== S.active) toast(`${prev.name} was frozen exactly as you left it.`, "info"); } catch (er) { toast(er.message, "error"); } finally { w.remove(); }
+  }
+}, true);
+boot();

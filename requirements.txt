@@ -1,0 +1,9 @@
+cryptography>=43
+argon2-cffi>=23.1
+fastapi>=0.110
+uvicorn>=0.29
+websockets>=12          # REQUIRED: the in-browser machine screen is a WebSocket. Without it the console cannot connect.
+pydantic>=2
+pytsk3>=20240101
+pypdf>=4
+# tests only: pytest httpx playwright

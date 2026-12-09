@@ -1,0 +1,254 @@
+"""SPFA-SSD: encrypted, sparse, sector-addressed disk store with undo-log snapshots.
+
+disk.xts      AES-256-XTS, 4 KiB sectors, tweak = sector number. All-zero ciphertext == never written (reads as zeros).
+snap/<id>.undo  pre-images (ciphertext) of sectors first overwritten after snapshot <id>. State at T_i = current disk with
+                undo logs n..i applied newest->oldest. Pruning the oldest snapshot = deleting one file.
+Non-Deletion: a snapshot carries an Ed25519 admin signature; rotation refuses to prune it without an admin override.
+"""
+import json
+import os
+import struct
+import threading
+import time
+import uuid
+from pathlib import Path
+from .crypto import SECTOR, mac, unwrap, wrap, xts
+from .vault import verify_sig
+
+ZERO = bytes(SECTOR)
+REC = 8 + SECTOR + 32
+
+
+class RotationBlocked(Exception):
+    def __init__(self, snap_id):
+        super().__init__(f"oldest snapshot {snap_id} is protected (Non-Deletion); admin override required")
+        self.snap_id = snap_id
+
+
+class IntegrityError(Exception):
+    pass
+
+
+class DiskStore:
+    def __init__(self, vm_dir, vm_id, disk_key, mac_key, meta_key, admin_pub, max_snaps=4, name="disk0"):
+        self.dir, self.vm_id, self.name = Path(vm_dir) / name, vm_id, name
+        self.dk, self.mk, self.metak, self.pub, self.max = disk_key, mac_key, meta_key, admin_pub, max_snaps
+        self.lock = threading.RLock()
+        self.fd = self._logfd = None
+        self._seen, self._pending = set(), 0
+
+    # ---- lifecycle -------------------------------------------------------------------------------------------------
+    @classmethod
+    def create(cls, vm_dir, vm_id, size, *keys, name="disk0", **kw):
+        s = cls(vm_dir, vm_id, *keys, name=name, **kw)
+        size = (size + SECTOR - 1) // SECTOR * SECTOR
+        (s.dir / "snap").mkdir(parents=True, exist_ok=True)
+        with open(s.dir / "disk.xts", "wb") as f:
+            f.truncate(size)
+        s.meta = {"size": size, "snaps": []}
+        s.dirty = bytearray((size // SECTOR + 7) // 8)
+        s._save()
+        s._open()
+        return s
+
+    @classmethod
+    def open(cls, vm_dir, vm_id, *keys, name="disk0", **kw):
+        s = cls(vm_dir, vm_id, *keys, name=name, **kw)
+        s.meta = json.loads(unwrap(s.metak, (s.dir / "meta.enc").read_bytes(), b"meta"))
+        s.dirty = bytearray((s.dir / "dirty.bin").read_bytes()) if (s.dir / "dirty.bin").exists() \
+            else bytearray((s.meta["size"] // SECTOR + 7) // 8)
+        s._open()
+        return s
+
+    def _open(self):
+        self.fd = os.open(self.dir / "disk.xts", os.O_RDWR)
+        self._attach_log()
+
+    def _save(self):
+        tmp = self.dir / "meta.tmp"
+        tmp.write_bytes(wrap(self.metak, json.dumps(self.meta).encode(), b"meta"))
+        os.replace(tmp, self.dir / "meta.enc")
+
+    @property
+    def size(self):
+        return self.meta["size"]
+
+    @property
+    def snaps(self):
+        return self.meta["snaps"]
+
+    def flush(self):
+        with self.lock:
+            if self._logfd is not None:
+                os.fsync(self._logfd)
+            os.fsync(self.fd)
+            (self.dir / "dirty.bin").write_bytes(bytes(self.dirty))
+            self._pending = 0
+
+    def close(self):
+        self.flush()
+        for fd in (self.fd, self._logfd):
+            if fd is not None:
+                os.close(fd)
+        self.fd = self._logfd = None
+
+    # ---- sector I/O ------------------------------------------------------------------------------------------------
+    def _get(self, n):
+        ct = os.pread(self.fd, SECTOR, n * SECTOR)
+        return bytes(SECTOR) if ct == ZERO or len(ct) < SECTOR else xts(self.dk, n, ct, False)
+
+    def _put(self, n, ct):
+        self._cow(n)
+        os.pwrite(self.fd, ct, n * SECTOR)
+        self.dirty[n >> 3] |= 1 << (n & 7)
+
+    def read(self, off, ln):
+        with self.lock:
+            if off < 0 or off + ln > self.size:
+                raise ValueError("read out of range")
+            out, pos = bytearray(), off
+            while pos < off + ln:
+                n, o = divmod(pos, SECTOR)
+                take = min(SECTOR - o, off + ln - pos)
+                out += self._get(n)[o:o + take]
+                pos += take
+            return bytes(out)
+
+    def write(self, off, data):
+        with self.lock:
+            if off < 0 or off + len(data) > self.size:
+                raise ValueError("write out of range")
+            pos = 0
+            while pos < len(data):
+                n, o = divmod(off + pos, SECTOR)
+                take = min(SECTOR - o, len(data) - pos)
+                if take == SECTOR:
+                    plain = data[pos:pos + SECTOR]
+                else:
+                    b = bytearray(self._get(n))
+                    b[o:o + take] = data[pos:pos + take]
+                    plain = bytes(b)
+                self._put(n, ZERO if plain == ZERO else xts(self.dk, n, plain, True))
+                pos += take
+
+    # ---- undo logs / snapshots -------------------------------------------------------------------------------------
+    def _lp(self, sid):
+        return self.dir / "snap" / f"{sid}.undo"
+
+    def _attach_log(self):
+        if self._logfd is not None:
+            os.close(self._logfd)
+            self._logfd = None
+        self._seen = set()
+        if self.snaps:
+            sid = self.snaps[-1]["id"]
+            self._seen = {n for n, _ in self._read_log(sid)}
+            self._logfd = os.open(self._lp(sid), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+
+    def _cow(self, n):
+        if self._logfd is None or n in self._seen:
+            return
+        rec = struct.pack("<Q", n) + os.pread(self.fd, SECTOR, n * SECTOR)
+        os.write(self._logfd, rec + mac(self.mk, self.snaps[-1]["id"].encode(), rec))
+        self._seen.add(n)
+        self._pending += 1
+        if self._pending >= 256:
+            os.fsync(self._logfd)
+            self._pending = 0
+
+    def _read_log(self, sid):
+        p = self._lp(sid)
+        if not p.exists():
+            return
+        data = p.read_bytes()
+        for i in range(0, len(data) - REC + 1, REC):  # a torn trailing record (crash) is ignored
+            rec, tag = data[i:i + 8 + SECTOR], data[i + 8 + SECTOR:i + REC]
+            if mac(self.mk, sid.encode(), rec) != tag:
+                raise IntegrityError(f"undo log {sid} failed authentication")
+            yield struct.unpack("<Q", rec[:8])[0], rec[8:]
+
+    def _drop(self, i):
+        s = self.snaps.pop(i)
+        self._lp(s["id"]).unlink(missing_ok=True)
+        self._save()
+
+    def take_snapshot(self, kind="auto", overflow=False):
+        with self.lock:
+            if len(self.snaps) >= self.max and not overflow:
+                if self.snaps[0].get("sig"):
+                    raise RotationBlocked(self.snaps[0]["id"])
+                self._drop(0)
+            self.flush()
+            snap = {"id": uuid.uuid4().hex[:12], "created": time.time(), "kind": kind, "sig": None}
+            self.snaps.append(snap)
+            self._save()
+            self._attach_log()
+            return snap
+
+    def protect_msg(self, sid):
+        return f"protect:{self.vm_id}:{sid}".encode()
+
+    def protect(self, sid, sig_hex):
+        if not verify_sig(self.pub, self.protect_msg(sid), sig_hex):
+            raise IntegrityError("bad admin signature")
+        self._find(sid)["sig"] = sig_hex
+        self._save()
+
+    def unprotect(self, sid):
+        self._find(sid)["sig"] = None
+        self._save()
+
+    def _find(self, sid):
+        for s in self.snaps:
+            if s["id"] == sid:
+                return s
+        raise KeyError(sid)
+
+    def prune_oldest(self):
+        """Admin-authorised override of Non-Deletion rotation."""
+        with self.lock:
+            if self.snaps:
+                self._drop(0)
+
+    def restore(self, sid):
+        with self.lock:
+            ids = [s["id"] for s in self.snaps]
+            i = ids.index(sid)
+            self.flush()
+            target = {}
+            for s in reversed(self.snaps[i:]):          # newest -> oldest, so the oldest value wins
+                for n, ct in self._read_log(s["id"]):
+                    target[n] = ct
+            self.take_snapshot("pre-restore", overflow=True)   # keeps the pre-restore state recoverable
+            for n, ct in target.items():
+                self._put(n, ct)
+            self.flush()
+            while len(self.snaps) > self.max and not self.snaps[0].get("sig"):
+                self._drop(0)
+
+    # ---- differential backup ---------------------------------------------------------------------------------------
+    def export_diff(self, out):
+        with self.lock:
+            self.flush()
+            n_done = 0
+            with open(out, "wb") as f:
+                f.write(b"VMOSBK1\n" + json.dumps({"vm": self.vm_id, "disk": self.name, "size": self.size}).encode() + b"\n")
+                for n in range(self.size // SECTOR):
+                    if self.dirty[n >> 3] >> (n & 7) & 1:
+                        rec = struct.pack("<Q", n) + os.pread(self.fd, SECTOR, n * SECTOR)
+                        f.write(rec + mac(self.mk, b"bk", rec))
+                        n_done += 1
+            self.dirty = bytearray(len(self.dirty))
+            self.flush()
+            return n_done
+
+    def import_diff(self, path):
+        with self.lock, open(path, "rb") as f:
+            assert f.readline() == b"VMOSBK1\n"
+            f.readline()
+            while len(b := f.read(REC)) == REC:
+                rec, tag = b[:8 + SECTOR], b[8 + SECTOR:]
+                if mac(self.mk, b"bk", rec) != tag:
+                    raise IntegrityError("backup record failed authentication")
+                self._put(struct.unpack("<Q", rec[:8])[0], rec[8:])
+            self.flush()

@@ -1,0 +1,37 @@
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _p(name, default):
+    return Path(os.environ.get(name, default))
+
+
+@dataclass
+class Config:
+    vault_dir: Path = _p("VMOS_VAULT", "/var/lib/vmos/vault")
+    run_dir: Path = _p("VMOS_RUN", "/run/vmos")          # unix sockets (NBD, QMP)
+    ram_dir: Path = _p("VMOS_RAM", "/dev/shm/vmos")      # SPFA-RAM staging: must be tmpfs
+    backup_dir: Path = _p("VMOS_BACKUP", "/var/lib/vmos/backups")
+    kdf_t: int = int(os.environ.get("VMOS_KDF_T", 3))
+    kdf_m: int = int(os.environ.get("VMOS_KDF_M", 262144))   # KiB (256 MiB)
+    kdf_p: int = int(os.environ.get("VMOS_KDF_P", 4))
+    images_dir: Path = _p("VMOS_IMAGES", "/var/lib/vmos/images")   # the "library": ISOs and disk images you upload or copy in
+    setup_code: str = os.environ.get("VMOS_SETUP_CODE", "")        # one-time code required to create the vault from the browser
+    max_upload_gb: int = int(os.environ.get("VMOS_MAX_UPLOAD_GB", 64))
+    qemu_bin: str = os.environ.get("VMOS_QEMU", "qemu-system-x86_64")
+    qemu_img: str = os.environ.get("VMOS_QEMU_IMG", "qemu-img")
+    qemu_sandbox: bool = os.environ.get("VMOS_QEMU_SANDBOX", "0") == "1"
+    net_mode: str = os.environ.get("VMOS_NET", "tap")        # tap | none
+    tap_if: str = os.environ.get("VMOS_TAP", "vmtap0")
+    vm_subnet: str = os.environ.get("VMOS_SUBNET", "10.77.0.0/24")
+    egress_if: str = os.environ.get("VMOS_EGRESS_IF", "")    # blank = auto (default route)
+    vpn_if: str = os.environ.get("VMOS_VPN_IF", "")          # e.g. wg0 -> kill-switch: VM traffic may only leave via it
+    gateway_apply: bool = os.environ.get("VMOS_GATEWAY_APPLY", "0") == "1"
+    autosave_s: int = int(os.environ.get("VMOS_AUTOSAVE_S", 300))
+    max_snapshots: int = 4
+    port_window_s: int = 10
+    backup_interval_days: int = int(os.environ.get("VMOS_BACKUP_DAYS", 7))
+    session_idle_s: int = int(os.environ.get("VMOS_SESSION_IDLE_S", 900))
+    host: str = os.environ.get("VMOS_HOST", "127.0.0.1")
+    port: int = int(os.environ.get("VMOS_PORT", 8443))

@@ -1,0 +1,319 @@
+"""QEMU/KVM runtime. Exactly one guest is resident at a time (the 'foreground' VM = SPFA-RAM).
+Switching freezes the guest's RAM through an encrypted stream into the vault and releases it."""
+import json
+import os
+import re
+import threading as _th
+import secrets
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+from .crypto import CHUNK, StreamEnc, stream_decrypt
+
+
+class RuntimeError_(Exception):
+    pass
+
+
+class Qmp:
+    def __init__(self, path, timeout=15):
+        end = time.time() + timeout
+        while True:
+            try:
+                self.s = socket.socket(socket.AF_UNIX)
+                self.s.connect(str(path))
+                break
+            except OSError:
+                self.s.close()
+                if time.time() > end:
+                    raise RuntimeError_("QEMU did not expose its control socket")
+                time.sleep(0.1)
+        self.f = self.s.makefile("rb")
+        self.lock = _th.RLock()                      # the UI polls thumbnails while other operations run
+        self.f.readline()
+        self.cmd("qmp_capabilities")
+
+    def _reply(self):
+        while True:
+            m = json.loads(self.f.readline() or "{}")
+            if "return" in m:
+                return m["return"]
+            if "error" in m:
+                raise RuntimeError_(m["error"].get("desc", str(m["error"])))
+            if not m:
+                raise RuntimeError_("QMP connection closed")
+
+    def cmd(self, execute, **args):
+        with self.lock:
+            self.s.sendall(json.dumps({"execute": execute, "arguments": args}).encode() + b"\n")
+            return self._reply()
+
+    def getfd(self, name, fd):
+        msg = json.dumps({"execute": "getfd", "arguments": {"fdname": name}}).encode() + b"\n"
+        with self.lock:
+            socket.send_fds(self.s, [msg], [fd])
+            return self._reply()
+
+    def close(self):
+        self.s.close()
+
+
+def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=False, net=None):
+    """profile 'virtio' (default): fast paravirtual devices - Linux, BSD, most modern systems.
+       profile 'compat': SATA disk + Intel NIC + standard VGA - what Windows installers and older systems can use without extra drivers."""
+    compat = vm.get("profile") == "compat"
+    c = [cfg.qemu_bin, "-name", vm["id"], "-pidfile", f"{cfg.run_dir}/{vm['id']}.pid", "-accel", "kvm", "-accel", "tcg", "-machine", "q35", "-cpu", "max",
+         "-m", str(vm["mem"]), "-smp", str(vm["cpus"]), "-device", "VGA" if compat else "virtio-vga", "-display", "none",
+         "-vnc", f"127.0.0.1:{vnc_display},password=on", "-qmp", f"unix:{qmp_path},server=on,wait=off",
+         "-rtc", "base=localtime" if compat else "base=utc",
+         "-blockdev", f"driver=nbd,node-name=d0,server.type=unix,server.path={nbd_sock},export=disk0",
+         "-device", "ide-hd,drive=d0,bootindex=1" if compat else "virtio-blk-pci,drive=d0,bootindex=1",
+         "-virtfs", f"local,id=inbox,path={ram_vm_dir}/inbox,mount_tag=vmos_inbox,security_model=none,readonly=on",
+         "-virtfs", f"local,id=outbox,path={ram_vm_dir}/outbox,mount_tag=vmos_outbox,security_model=none",
+         "-device", "qemu-xhci", "-device", "usb-tablet",
+         "-device", "virtio-serial-pci",
+         "-chardev", f"socket,id=vmosagent,path={cfg.run_dir}/{vm['id']}.agent,server=on,wait=off",
+         "-device", "virtserialport,chardev=vmosagent,name=org.vmos.agent"]
+    if vm.get("has_cdrom"):
+        c += ["-blockdev", f"driver=nbd,node-name=cd0,server.type=unix,server.path={nbd_sock},export=cdrom,read-only=on",
+              "-device", "ide-cd,drive=cd0,bootindex=2"]
+    nic = "e1000e" if compat else "virtio-net-pci"
+    # The NIC is ALWAYS present so a frozen machine resumes whether or not the host network is up. Only its backend differs:
+    # the real private tap, or an isolated dead-end (restrict=on: the guest sees a link but can reach nothing).
+    backend = f"tap,id=n0,ifname={cfg.tap_if},script=no,downscript=no" if (net or cfg.net_mode) == "tap" else "user,id=n0,restrict=on"
+    c += ["-netdev", backend, "-device", f"{nic},netdev=n0"]
+    if cfg.qemu_sandbox:
+        c += ["-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
+    if incoming:
+        c += ["-incoming", "defer"]
+    return c
+
+
+def kill_stale_qemu(run_dir):
+    """A crash or `kill -9` of the control plane can leave QEMU processes running, holding RAM and dead sockets. Stop only OUR machines."""
+    import signal
+    n = 0
+    for pf in Path(run_dir).glob("*.pid"):
+        try:
+            pid = int(pf.read_text().strip())
+            cmd = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            if b"-name" in cmd and any(a.startswith(b"qemu-system") or b"/qemu-system" in a for a in cmd[:1]) and pf.stem.encode() in cmd:
+                os.kill(pid, signal.SIGKILL)
+                n += 1
+        except (OSError, ValueError):
+            pass
+        pf.unlink(missing_ok=True)
+    return n
+
+
+class Runtime:
+    def __init__(self, cfg):
+        self.cfg, self.proc, self.vm_id, self.qmp, self.log = cfg, None, None, None, None
+
+    @property
+    def active(self):
+        return self.vm_id if self.proc and self.proc.poll() is None else None
+
+    def _wait_status(self, want, timeout=60, fail=None):
+        end = time.time() + timeout
+        while time.time() < end:
+            if self.qmp.cmd("query-status")["status"] in want:
+                return
+            if fail and fail():                              # the data feeder already knows it is hopeless: don't wait out the clock
+                raise RuntimeError_(fail())
+            time.sleep(0.2)
+        raise RuntimeError_(f"guest did not reach {want}")
+
+    @staticmethod
+    def _free_display():
+        for d in range(0, 100):
+            with socket.socket() as s:
+                try:
+                    s.bind(("127.0.0.1", 5900 + d))
+                    return d
+                except OSError:
+                    continue
+        raise RuntimeError_("no free VNC port in 5900-5999")
+
+    def start(self, vm, nbd_sock, ram_state=None, key=None, vnc_display=None):
+        c = self.cfg
+        vnc_display = self._free_display() if vnc_display is None else vnc_display
+        rvm = c.ram_dir / vm["id"]
+        for d in ("inbox", "outbox"):
+            (rvm / d).mkdir(parents=True, exist_ok=True)
+        c.run_dir.mkdir(parents=True, exist_ok=True)
+        net, note = c.net_mode, ""
+        if net == "tap" and not Path(f"/sys/class/net/{c.tap_if}").exists():      # private network not running: start offline rather than not at all
+            net, note = "none", "The private machine network isn't running, so this machine started without network access. See the System page."
+        try:
+            info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, net)
+        except RuntimeError_ as e:
+            if net == "tap" and re.search(r"/dev/net/tun|ifname|tap", str(e), re.I):   # tap exists but cannot be attached (permissions): still start
+                info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, "none")
+                note = "VMOS couldn't attach this machine to its private network (permission problem on /dev/net/tun), so it started without network access. See the System page."
+            else:
+                raise
+        info["network_note"] = note
+        return info
+
+    def _launch(self, vm, nbd_sock, ram_state, key, vnc_display, rvm, net):
+        c = self.cfg
+        qmp_path = c.run_dir / f"{vm['id']}.qmp"
+        qmp_path.unlink(missing_ok=True)
+        (c.run_dir / f"{vm['id']}.agent").unlink(missing_ok=True)
+        cmd = build_cmd(c, vm, nbd_sock, qmp_path, vnc_display, rvm, incoming=bool(ram_state), net=net)
+        self.log = open(rvm / "qemu.log", "wb")
+        self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=self.log)
+        self.vm_id = vm["id"]
+        try:
+            self.qmp = Qmp(qmp_path)
+            pw = secrets.token_urlsafe(9)
+            self.qmp.cmd("set_password", protocol="vnc", password=pw)
+            if ram_state:
+                self._thaw(ram_state, key)
+            return {"vnc": f"127.0.0.1:{5900 + vnc_display}", "port": 5900 + vnc_display, "vnc_password": pw, "resumed": bool(ram_state)}
+        except Exception as e:
+            tail = ""
+            try:
+                self.log.flush()
+                tail = (rvm / "qemu.log").read_text(errors="replace").strip()[-500:]
+            except Exception:
+                pass
+            self.kill()
+            if tail:
+                raise RuntimeError_(f"{e} QEMU said: {tail}") from e
+            raise
+
+    def screendump(self):
+        """Raw PPM of the guest display (works for text and graphics modes)."""
+        p = self.cfg.ram_dir / self.vm_id / f"screen-{secrets.token_hex(4)}.ppm"
+        try:
+            self.qmp.cmd("screendump", filename=str(p))
+            return p.read_bytes()
+        finally:
+            p.unlink(missing_ok=True)
+
+    def vga_text(self):
+        """25 rows of the legacy text-mode screen, read straight from the guest's video memory (authoritative, not a picture)."""
+        p = self.cfg.ram_dir / self.vm_id / f"vga-{secrets.token_hex(4)}.bin"
+        try:
+            self.qmp.cmd("pmemsave", val=0xB8000, size=4000, filename=str(p))
+            raw = p.read_bytes()
+        finally:
+            p.unlink(missing_ok=True)
+        return [bytes(raw[r * 160:(r + 1) * 160:2]).decode("latin1").rstrip() for r in range(25)]
+
+    def screendump_png(self):
+        from .png import ppm_to_png
+        return ppm_to_png(self.screendump())
+
+    def exited(self):
+        """vm id if the QEMU process died on its own (guest powered off or crashed), else None."""
+        return self.vm_id if self.proc is not None and self.proc.poll() is not None else None
+
+    def request_powerdown(self):
+        self.qmp.cmd("system_powerdown")                  # ACPI power button: the guest shuts itself down cleanly
+
+    def connect_agent(self, timeout=10):
+        """Host end of the guest-agent channel (QEMU listens; we connect). Returns a connected socket or None."""
+        path = self.cfg.run_dir / f"{self.vm_id}.agent"
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                s = socket.socket(socket.AF_UNIX)
+                s.connect(str(path))
+                return s
+            except OSError:
+                s.close()
+                time.sleep(0.2)
+        return None
+
+    def _thaw(self, path, key):
+        r, w = os.pipe()
+        bad = []
+
+        def feed():
+            try:
+                with open(path, "rb") as f:
+                    if f.read(8) != b"VMOSRAM1":
+                        raise ValueError("not a VMOS memory image")
+                    for chunk in stream_decrypt(key, f.read):
+                        os.write(w, chunk)
+            except Exception as e:
+                bad.append(f"The saved memory image is unreadable ({e}).")
+            finally:
+                os.close(w)
+
+        t = threading.Thread(target=feed, daemon=True)
+        t.start()
+        self.qmp.getfd("mig", r)
+        os.close(r)
+        self.qmp.cmd("migrate-incoming", uri="fd:mig")
+        self._wait_status(("paused", "postmigrate"), 120, fail=lambda: bad[0] if bad else None)
+        t.join(5)
+        self.qmp.cmd("cont")
+
+    def freeze(self, out_path, key):
+        """Stop the guest, stream its RAM+device state through AES-GCM into the vault, then quit QEMU."""
+        r, w = os.pipe()
+        err = []
+
+        def drain():
+            try:
+                enc = StreamEnc(key)
+                tmp = str(out_path) + ".tmp"
+                with open(tmp, "wb") as f, os.fdopen(r, "rb", buffering=0) as src:
+                    f.write(b"VMOSRAM1")
+                    while chunk := src.read(CHUNK):
+                        f.write(enc.seal(chunk))
+                    f.write(enc.seal(b"", final=True))
+                    f.flush(); os.fsync(f.fileno())
+                os.replace(tmp, out_path)
+            except Exception as e:  # pragma: no cover
+                err.append(e)
+
+        t = threading.Thread(target=drain)
+        t.start()
+        self.qmp.cmd("stop")
+        self.qmp.getfd("mig", w)
+        os.close(w)
+        self.qmp.cmd("migrate", uri="fd:mig")
+        end = time.time() + 300
+        while True:
+            st = self.qmp.cmd("query-migrate").get("status")
+            if st == "completed":
+                break
+            if st in ("failed", "cancelled") or time.time() > end:
+                self.qmp.cmd("cont")
+                raise RuntimeError_(f"RAM freeze failed ({st})")
+            time.sleep(0.1)
+        t.join(30)
+        if err:
+            raise RuntimeError_(f"RAM freeze failed: {err[0]}")
+        self.stop()
+
+    def stop(self):
+        try:
+            if self.qmp:
+                self.qmp.cmd("quit")
+        except Exception:
+            pass
+        self.kill()
+
+    def kill(self):
+        if self.proc and self.proc.poll() is None:
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        if self.qmp:
+            self.qmp.close()
+        if self.log:
+            self.log.close()
+        if self.vm_id:
+            shutil.rmtree(self.cfg.ram_dir / self.vm_id, ignore_errors=True)   # purge staged RAM files
+        self.proc = self.qmp = self.vm_id = None

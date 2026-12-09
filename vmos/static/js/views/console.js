@@ -1,0 +1,63 @@
+import { h, icon, toast, modal, clear } from "../dom.js";
+import { api } from "../api.js";
+import { S, active } from "../store.js";
+import { go } from "../nav.js";
+import { emptyState, stateInfo } from "./common.js";
+import { openMachine, suspendActive, shutdownActive, forceOff, helperDialog } from "../actions.js";
+
+export function mount() {
+  const el = h("div", { class: "cwrap" });
+  let rfb = null, current = null, fit = true, token = 0;
+
+  let up = false;
+  function teardown() { token++; if (rfb && up) { try { rfb.disconnect(); } catch { /* already closed */ } } rfb = null; up = false; }
+
+  function empty() {
+    teardown(); current = null;
+    el.replaceChildren(h("div", { class: "card", style: { margin: "auto", maxWidth: "620px", width: "100%" } }, emptyState("monitor", "No machine is awake", S.vms.length ? "Pick one to wake. Its screen appears right here in your browser." : "Create a machine first, then its screen appears here.",
+      ...(S.vms.length ? S.vms.slice(0, 4).map((v) => h("button", { class: "btn primary", onclick: () => openMachine(v) }, icon("play", 16), `${v.state === "suspended" ? "Resume" : "Start"} ${v.name}`)) : [h("button", { class: "btn primary", onclick: () => go("machines") }, "Go to Machines")]))));
+  }
+
+  async function connect(vm) {
+    teardown(); current = vm.id; const my = token;
+    const cover = h("div", { class: "cover" }, h("div", {}, h("div", { class: "spin" }), h("p", { style: { marginTop: "12px" } }, "Connecting to the screen…")));
+    const screen = h("div", { "aria-label": `${vm.name} screen` });
+    const box = h("div", { class: "screenbox" }, screen, cover);
+    const helper = h("span", { class: "chip" });
+    const drawHelper = () => { clear(helper).append(h("span", { class: `dot ${S.agent?.connected ? "ok" : ""}` }), S.agent?.connected ? "Helper connected" : "Helper not installed"); helper.style.cursor = "pointer"; helper.onclick = helperDialog; };
+    drawHelper(); el.update = drawHelper;
+    const tool = h("div", { class: "ctool" },
+      h("button", { class: "btn sm", title: "Send Ctrl+Alt+Del to the machine", onclick: () => rfb && up && rfb.sendCtrlAltDel() }, icon("keyboard", 16), "Ctrl+Alt+Del"),
+      h("button", { class: "btn sm", onclick: (e) => { fit = !fit; if (rfb && up) { rfb.scaleViewport = fit; rfb.clipViewport = !fit; rfb.dragViewport = !fit; } e.currentTarget.lastChild.textContent = fit ? "Fit to window" : "Actual size"; } }, icon("max", 16), "Fit to window"),
+      h("button", { class: "btn sm", onclick: () => box.requestFullscreen && box.requestFullscreen() }, icon("max", 16), "Full screen"),
+      h("button", { class: "btn sm", onclick: pasteDialog }, icon("clip", 16), "Paste text"),
+      h("span", { class: "spacer" }), helper,
+      h("button", { class: "btn sm", onclick: suspendActive }, icon("pause", 16), "Suspend"), h("button", { class: "btn sm", onclick: shutdownActive }, icon("power", 16), "Shut down"), h("button", { class: "btn sm danger", onclick: forceOff }, "Force off"));
+    el.replaceChildren(tool, box);
+    function pasteDialog() {
+      const t = h("textarea", { class: "input", placeholder: "Text to type into the machine's clipboard" });
+      modal({ title: "Paste text into the machine", body: [h("p", { class: "muted", style: { marginBottom: "10px" } }, "This puts the text on the machine's clipboard. Then paste inside it as usual."), t],
+        actions: [{ label: "Cancel", kind: "ghost" }, { label: "Send to clipboard", kind: "primary", onclick: () => { if (rfb && up) rfb.clipboardPasteFrom(t.value); toast("Sent. Press Ctrl+V inside the machine.", "ok"); } }] });
+    }
+    const cov = (title, text, ...btns) => { clear(cover).append(h("div", {}, h("h3", {}, title), h("p", { style: { margin: "6px 0 14px", opacity: 0.8 } }, text), h("div", { class: "row", style: { justifyContent: "center" } }, btns))); cover.style.display = ""; };
+    try {
+      const [{ default: RFB }, con] = await Promise.all([import("/static/vendor/novnc/core/rfb.js"), api("/api/console")]);
+      if (my !== token) return;
+      if (!con.vm) throw new Error("The machine is no longer running.");
+      rfb = new RFB(screen, `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/console/ws`, { credentials: { password: con.password }, wsProtocols: ["binary"] });
+      rfb.scaleViewport = true; rfb.resizeSession = false; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 7; rfb.compressionLevel = 2;
+      rfb.addEventListener("connect", () => { up = true; cover.style.display = "none"; rfb.focus(); });
+      rfb.addEventListener("credentialsrequired", () => rfb.sendCredentials({ password: con.password }));
+      rfb.addEventListener("securityfailure", (e) => cov("The screen refused the connection", e.detail.reason || "Authentication failed.", h("button", { class: "btn primary", onclick: () => connect(vm) }, "Try again")));
+      rfb.addEventListener("disconnect", (e) => { up = false; if (my !== token) return; cov(e.detail.clean ? "The screen was closed" : "The screen connection dropped", e.detail.clean ? "The machine may have been suspended or shut down." : "VMOS could not keep the link to the machine's display.", h("button", { class: "btn primary", onclick: () => connect(vm) }, icon("refresh", 16), "Reconnect"), h("button", { class: "btn", onclick: () => go("machines") }, "Back to machines")); });
+    } catch (e) { cov("Can't show the screen", e.message, h("button", { class: "btn primary", onclick: () => connect(vm) }, "Try again")); }
+  }
+
+  function update() {
+    const vm = active();
+    if (!vm) { if (current !== null) empty(); else if (!el.firstChild) empty(); return; }
+    if (vm.id !== current) connect(vm); else if (el.update) el.update();
+  }
+  update();
+  return { el, update, destroy: teardown };
+}

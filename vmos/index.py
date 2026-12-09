@@ -1,0 +1,173 @@
+"""Master File Index: SQLite (+FTS5) held in RAM, persisted only as an AES-256-GCM blob."""
+import hashlib
+import os
+import re
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from .crypto import unwrap, wrap
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS vms(id TEXT PRIMARY KEY, name TEXT, state TEXT, size INT, mem INT, cpus INT, created REAL, has_cdrom INT DEFAULT 0, net TEXT DEFAULT 'nat', profile TEXT DEFAULT 'virtio');
+CREATE TABLE IF NOT EXISTS files(vm_id TEXT, path TEXT, size INT, mtime REAL, loc TEXT, version INT DEFAULT 1, fsid TEXT DEFAULT '', rel TEXT DEFAULT '', PRIMARY KEY(vm_id,path));
+CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(vm_id UNINDEXED, path, content, tokenize='porter unicode61');
+CREATE TABLE IF NOT EXISTS favorites(id INTEGER PRIMARY KEY, kind TEXT, vm_id TEXT, path TEXT, label TEXT);
+CREATE TABLE IF NOT EXISTS overlay(vm_id TEXT, path TEXT, version INT, blob TEXT, size INT, created REAL, status TEXT DEFAULT 'pending', detail TEXT DEFAULT '', sha TEXT DEFAULT '', base_sha TEXT DEFAULT '', fsid TEXT DEFAULT '', rel TEXT DEFAULT '', kind TEXT DEFAULT 'edit');
+CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+"""
+
+
+class Index:
+    def __init__(self, path: Path, key: bytes):
+        self.path, self.key, self.lock = Path(path), key, threading.RLock()
+        self.db = sqlite3.connect(":memory:", check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        if self.path.exists():
+            self.db.deserialize(unwrap(key, self.path.read_bytes(), b"index"))
+        self.db.executescript(SCHEMA)
+        self._migrate()
+
+    MIGRATIONS = {"vms": [("profile", "TEXT DEFAULT 'virtio'")],
+                  "files": [("fsid", "TEXT DEFAULT ''"), ("rel", "TEXT DEFAULT ''")],
+                  "overlay": [("status", "TEXT DEFAULT 'pending'"), ("detail", "TEXT DEFAULT ''"), ("sha", "TEXT DEFAULT ''"),
+                              ("base_sha", "TEXT DEFAULT ''"), ("fsid", "TEXT DEFAULT ''"), ("rel", "TEXT DEFAULT ''"), ("kind", "TEXT DEFAULT 'edit'")]}
+
+    def _migrate(self):
+        """Vaults created by v0.1.0 lack the guest-agent columns."""
+        for table, cols in self.MIGRATIONS.items():
+            have = {r["name"] for r in self.q(f"PRAGMA table_info({table})")}
+            for name, ddl in cols:
+                if name not in have:
+                    self.x(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+                    if table == "overlay" and name == "status":
+                        self.x("UPDATE overlay SET status='applied'")    # pre-agent overlays were delivered via the 9p inbox
+
+    def save(self):
+        with self.lock:
+            self.db.commit()
+            blob = wrap(self.key, self.db.serialize(), b"index")
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_bytes(blob)
+            os.replace(tmp, self.path)
+
+    def q(self, sql, *a):
+        with self.lock:
+            return [dict(r) for r in self.db.execute(sql, a).fetchall()]
+
+    def x(self, sql, *a):
+        with self.lock:
+            return self.db.execute(sql, a)
+
+    # kv ---------------------------------------------------------------------------------------------------------
+    def kv_get(self, k, default=None):
+        r = self.q("SELECT v FROM kv WHERE k=?", k)
+        return r[0]["v"] if r else default
+
+    def kv_set(self, k, v):
+        self.x("INSERT OR REPLACE INTO kv VALUES(?,?)", k, str(v))
+
+    # vms --------------------------------------------------------------------------------------------------------
+    def add_vm(self, vid, name, size, mem, cpus, has_cdrom=False, net="nat", profile="virtio"):
+        self.x("INSERT INTO vms(id,name,state,size,mem,cpus,created,has_cdrom,net,profile) VALUES(?,?,?,?,?,?,?,?,?,?)",
+               vid, name, "dormant", size, mem, cpus, time.time(), int(has_cdrom), net, profile)
+
+    def update_vm(self, vid, **fields):
+        allowed = {"name", "mem", "cpus", "profile"}
+        for k, v in fields.items():
+            if k in allowed and v is not None:
+                self.x(f"UPDATE vms SET {k}=? WHERE id=?", v, vid)
+
+    def vms(self):
+        return self.q("SELECT * FROM vms ORDER BY created")
+
+    def vm(self, vid):
+        r = self.q("SELECT * FROM vms WHERE id=?", vid)
+        if not r:
+            raise KeyError(vid)
+        return r[0]
+
+    def set_state(self, vid, state):
+        self.x("UPDATE vms SET state=? WHERE id=?", state, vid)
+
+    def delete_vm(self, vid):
+        for t in ("vms", "files", "fts", "favorites", "overlay"):
+            self.x(f"DELETE FROM {t} WHERE {'id' if t == 'vms' else 'vm_id'}=?", vid)
+
+    # files ------------------------------------------------------------------------------------------------------
+    def replace_files(self, vid, entries):
+        """entries: (path, size, mtime, loc, text[, fsid, rel])"""
+        with self.lock:
+            ver = {r["path"]: r["version"] for r in self.q("SELECT path,version FROM files WHERE vm_id=?", vid)}
+            self.x("DELETE FROM files WHERE vm_id=?", vid)
+            self.x("DELETE FROM fts WHERE vm_id=?", vid)
+            for e in entries:
+                p, size, mt, loc, text = e[:5]
+                fsid, rel = (e[5], e[6]) if len(e) > 6 else ("", "")
+                self.x("INSERT INTO files(vm_id,path,size,mtime,loc,version,fsid,rel) VALUES(?,?,?,?,?,?,?,?)", vid, p, size, mt, loc, ver.get(p, 1), fsid, rel)
+                self.x("INSERT INTO fts VALUES(?,?,?)", vid, p, text or "")
+
+    def update_file(self, vid, path, size, text, version):
+        with self.lock:
+            if self.file(vid, path):
+                self.x("UPDATE files SET size=?, mtime=?, version=? WHERE vm_id=? AND path=?", size, time.time(), version, vid, path)
+            else:
+                self.x("INSERT INTO files(vm_id,path,size,mtime,loc,version) VALUES(?,?,?,?,?,?)", vid, path, size, time.time(), "", version)
+            self.x("DELETE FROM fts WHERE vm_id=? AND path=?", vid, path)
+            self.x("INSERT INTO fts VALUES(?,?,?)", vid, path, text or "")
+
+    def file(self, vid, path):
+        r = self.q("SELECT * FROM files WHERE vm_id=? AND path=?", vid, path)
+        return r[0] if r else None
+
+    @staticmethod
+    def _match(query):
+        terms = [t.replace('"', "") for t in re.findall(r"\S+", query)]
+        return " ".join(f'"{t}"*' for t in terms if re.search(r"\w", t))
+
+    def search(self, query, limit=50):
+        m = self._match(query)
+        if not m:
+            return []
+        try:
+            return self.q("""SELECT f.vm_id, v.name AS vm_name, v.state AS vm_state, f.path, f.size, f.mtime, f.version,
+                               snippet(fts, 2, '[', ']', '…', 14) AS snippet
+                             FROM fts JOIN files f ON f.vm_id=fts.vm_id AND f.path=fts.path
+                             JOIN vms v ON v.id=f.vm_id WHERE fts MATCH ? ORDER BY rank LIMIT ?""", m, limit)
+        except sqlite3.OperationalError:
+            return []
+
+    # favorites / overlay ----------------------------------------------------------------------------------------
+    def add_favorite(self, kind, vid, path, label):
+        return self.x("INSERT INTO favorites(kind,vm_id,path,label) VALUES(?,?,?,?)", kind, vid, path, label).lastrowid
+
+    def favorites(self):
+        return self.q("SELECT f.*, v.name AS vm_name FROM favorites f LEFT JOIN vms v ON v.id=f.vm_id")
+
+    def del_favorite(self, fid):
+        self.x("DELETE FROM favorites WHERE id=?", fid)
+
+    def add_overlay(self, vid, path, blob, size, version=None, kind="edit", sha="", base_sha="", fsid="", rel=""):
+        """Returns (version, rowid)."""
+        with self.lock:
+            ver = version or (self.q("SELECT MAX(version) m FROM overlay WHERE vm_id=? AND path=?", vid, path)[0]["m"] or 0) + 1
+            cur = self.x("INSERT INTO overlay(vm_id,path,version,blob,size,created,status,kind,sha,base_sha,fsid,rel) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                         vid, path, ver, blob, size, time.time(), "pending", kind, sha, base_sha, fsid, rel)
+            return ver, cur.lastrowid
+
+    def overlay_latest(self, vid):
+        return self.q("""SELECT o.rowid AS id, o.* FROM overlay o WHERE vm_id=? AND version=
+                         (SELECT MAX(version) FROM overlay WHERE vm_id=o.vm_id AND path=o.path)""", vid)
+
+    def overlay_pending(self, vid):
+        return [o for o in self.overlay_latest(vid) if o["status"] in ("pending", "error", "unmapped")]
+
+    def overlay_status(self, rowid, status, detail="", sha=None):
+        self.x("UPDATE overlay SET status=?, detail=? WHERE rowid=?", status, detail[:300], rowid)
+        if sha:
+            self.x("UPDATE overlay SET sha=? WHERE rowid=?", sha, rowid)
+
+    def overlay_all_latest(self):
+        return self.q("""SELECT o.rowid AS id, o.vm_id, o.path, o.version, o.status, o.detail, o.created, v.name AS vm_name FROM overlay o
+                         LEFT JOIN vms v ON v.id=o.vm_id WHERE o.version=(SELECT MAX(version) FROM overlay WHERE vm_id=o.vm_id AND path=o.path)
+                         ORDER BY o.created DESC LIMIT 100""")
