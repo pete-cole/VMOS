@@ -455,3 +455,17 @@ def test_disc_problem_and_names(tmp_path):
     assert fetcher.disc_problem(ok) == ""
     assert fetcher._lead({"family": "windows", "version": "Windows Server 2022"}) == ""
     assert fetcher._lead({"family": "ubuntu", "version": "24.04"}) == "Ubuntu "
+
+
+def test_vendor_failure_is_not_fatal(tmp_path, monkeypatch):
+    import threading
+    from vmos import fetcher
+    from vmos.catalog import NetError
+    class C: pass
+    d = fetcher.Downloads.__new__(fetcher.Downloads)
+    d.core = C(); d.core.cfg = C(); d.core.cfg.cache_dir = tmp_path
+    def boom(name, url, dest, ev): raise NetError("Only https:// links are allowed.")
+    monkeypatch.setattr(fetcher.Downloads, "_fetch_vendor", staticmethod(boom))
+    files, missing = d._helper_files(threading.Event())
+    assert len(missing) == 2 and "Only https" in missing[0]
+    assert "/agent/vmos_agent.py" in files and not any(k.startswith("/vendor/") for k in files)

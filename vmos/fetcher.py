@@ -177,7 +177,10 @@ class Downloads:
             helper = None
             if a["bypass"] or a["agent"]:
                 self._set(jid, state="helper")
-                helper = {"bypass": a["bypass"], "first_logon": a["agent"], "files": self._helper_files(ev) if a["agent"] else {}}
+                files, missing = self._helper_files(ev) if a["agent"] else ({}, [])
+                helper = {"bypass": a["bypass"], "first_logon": a["agent"] and not missing, "files": files}
+                if missing:
+                    self._set(jid, warning="Could not download " + ", ".join(missing) + ", so the helper will not install by itself at first login. The Windows 11 check bypass is still applied. You can install the helper later from the agent folder.")
                 self._set(jid, state="sealing")
             vm = self.core.create_vm(job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(final), a["profile"], helper=helper)
             self.core.mark_install_disc(vm["id"], job["title"])
@@ -205,27 +208,36 @@ class Downloads:
                 raise NetError(f"The helper file {p.name} is missing from this VMOS installation.")
         cache = self.core.cfg.cache_dir / "vendor"
         cache.mkdir(parents=True, exist_ok=True)
+        missing = []
         for name, url in VENDOR.items():
             dest = cache / name
             if not dest.is_file() or dest.stat().st_size < 1 << 20:
-                tmp = cache / f".{name}.part"
                 try:
-                    with catalog.open_url(url, timeout=30) as r, open(tmp, "wb") as f:
-                        n = 0
-                        while chunk := r.read(1 << 20):
-                            if ev.is_set():
-                                raise Cancelled()
-                            n += len(chunk)
-                            if n > VENDOR_MAX:
-                                raise NetError(f"{name} is larger than expected; stopping.")
-                            f.write(chunk)
-                    if n < 1 << 20:
-                        raise NetError(f"{name} came back too small to be real ({n} bytes).")
-                    os.replace(tmp, dest)
-                finally:
-                    tmp.unlink(missing_ok=True)
+                    self._fetch_vendor(name, url, dest, ev)
+                except NetError as e:
+                    missing.append(f"{name} ({e})")
+                    continue
             files["/vendor/" + name] = dest
-        return files
+        return files, missing
+
+    @staticmethod
+    def _fetch_vendor(name, url, dest, ev):
+        tmp = dest.with_name(f".{name}.part")
+        try:
+            with catalog.open_url(url, timeout=30) as r, open(tmp, "wb") as f:
+                n = 0
+                while chunk := r.read(1 << 20):
+                    if ev.is_set():
+                        raise Cancelled()
+                    n += len(chunk)
+                    if n > VENDOR_MAX:
+                        raise NetError("larger than expected")
+                    f.write(chunk)
+            if n < 1 << 20:
+                raise NetError(f"only {n} bytes")
+            os.replace(tmp, dest)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def _room(self, total):
         """Peak need is the ISO itself plus its sealed copy in the vault; if both live on one drive, that is twice."""
