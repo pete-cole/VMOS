@@ -24,9 +24,49 @@ class Index:
         self.db = sqlite3.connect(":memory:", check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         if self.path.exists():
-            self.db.deserialize(unwrap(key, self.path.read_bytes(), b"index"))
+            self._load(unwrap(key, self.path.read_bytes(), b"index"))
         self.db.executescript(SCHEMA)
         self._migrate()
+
+    # sqlite3 serialize()/deserialize() exist only on Python 3.11+. Ubuntu 22.04 ships 3.10, so fall back to the backup API
+    # through a scratch file kept in RAM (tmpfs) and removed straight away.
+    @staticmethod
+    def _scratch():
+        import tempfile
+        d = "/dev/shm" if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK) else None
+        fd, name = tempfile.mkstemp(prefix="vmos-idx-", dir=d)
+        os.close(fd)
+        return name
+
+    def _load(self, data: bytes):
+        if hasattr(self.db, "deserialize"):
+            self.db.deserialize(data)
+            return
+        name = self._scratch()
+        try:
+            with open(name, "wb") as f:
+                f.write(data)
+            src = sqlite3.connect(name)
+            try:
+                src.backup(self.db)
+            finally:
+                src.close()
+        finally:
+            os.unlink(name)
+
+    def _dump(self) -> bytes:
+        if hasattr(self.db, "serialize"):
+            return self.db.serialize()
+        name = self._scratch()
+        try:
+            dst = sqlite3.connect(name)
+            try:
+                self.db.backup(dst)
+            finally:
+                dst.close()
+            return Path(name).read_bytes()
+        finally:
+            os.unlink(name)
 
     MIGRATIONS = {"vms": [("profile", "TEXT DEFAULT 'virtio'")],
                   "files": [("fsid", "TEXT DEFAULT ''"), ("rel", "TEXT DEFAULT ''")],
@@ -46,7 +86,7 @@ class Index:
     def save(self):
         with self.lock:
             self.db.commit()
-            blob = wrap(self.key, self.db.serialize(), b"index")
+            blob = wrap(self.key, self._dump(), b"index")
             tmp = self.path.with_suffix(".tmp")
             tmp.write_bytes(blob)
             os.replace(tmp, self.path)
