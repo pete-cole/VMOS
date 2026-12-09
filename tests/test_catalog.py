@@ -395,3 +395,39 @@ def test_server_evaluation_downloads_directly_with_helper_and_follows_redirect(a
     r.shutdown()
     assert j["state"] == "done", j
     assert core.index.kv_get(f"unattend:{j['vm_id']}") == "1" and core.index.vm(j["vm_id"])["has_cdrom"] == 1
+
+
+# ---- every drive needs its own SATA port (this was a real start-up failure on Windows machines) ----------------------------------------
+import re as _re, shutil as _sh, subprocess as _sp
+
+
+def _cmd(cfg, profile, cd, helper):
+    from vmos.runtime import build_cmd
+    return build_cmd(cfg, {"id": "v1", "mem": 256, "cpus": 1, "profile": profile, "has_cdrom": cd, "unattend": helper}, "/s", "/q", 0, "/r")
+
+
+@pytest.mark.parametrize("profile", ["virtio", "compat"])
+@pytest.mark.parametrize("cd,helper", [(0, 0), (1, 0), (1, 1)])
+def test_no_two_drives_share_a_sata_port(cfg, profile, cd, helper):
+    cmd = _cmd(cfg, profile, cd, helper)
+    ports = [m.group(1) for a in cmd if (m := _re.search(r"ide-(?:hd|cd),.*bus=(ide\.\d)", a))]
+    assert len(ports) == len(set(ports)) == (1 if profile == "compat" else 0) + cd + helper
+    if profile == "virtio" and cd:
+        assert "ide-cd,drive=cd0,bus=ide.0,bootindex=2" in cmd                     # unchanged for existing machines
+
+
+@pytest.mark.skipif(not _sh.which("qemu-system-x86_64"), reason="needs QEMU")
+@pytest.mark.parametrize("profile", ["virtio", "compat"])
+def test_real_qemu_accepts_every_drive_layout(cfg, profile):
+    """Take the drive arguments from the real command line (vault-backed disks swapped for empty ones) and let real QEMU initialise them."""
+    cmd = _cmd(cfg, profile, 1, 1)
+    keep = []
+    for flag, val in zip(cmd[1::2], cmd[2::2]):                          # cmd[0] is the binary; the rest are mostly "-flag value" pairs
+        if flag == "-blockdev" and _re.search(r"node-name=(d0|cd0|cd1)\b", val):
+            keep += [flag, _re.sub(r"driver=nbd,(node-name=\w+),.*", r"driver=null-co,\1,size=1048576", val)]
+        elif flag == "-device" and _re.search(r"drive=(d0|cd0|cd1)\b", val):
+            keep += [flag, val]
+    assert keep.count("-device") == 3
+    p = _sp.run(["timeout", "4", cmd[0], "-machine", "q35", "-accel", "tcg", "-display", "none", "-S", "-nodefaults", "-monitor", "none", "-m", "128"] + keep,
+                capture_output=True, text=True)
+    assert "Can't create IDE unit" not in p.stderr and p.returncode == 124, p.stderr          # 124 = still running when the timer stopped it

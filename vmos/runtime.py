@@ -70,7 +70,7 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
          "-vnc", f"127.0.0.1:{vnc_display},password=on", "-qmp", f"unix:{qmp_path},server=on,wait=off",
          "-rtc", "base=localtime" if compat else "base=utc",
          "-blockdev", f"driver=nbd,node-name=d0,server.type=unix,server.path={nbd_sock},export=disk0",
-         "-device", "ide-hd,drive=d0,bootindex=1" if compat else "virtio-blk-pci,drive=d0,bootindex=1",
+         "-device", "ide-hd,drive=d0,bus=ide.0,bootindex=1" if compat else "virtio-blk-pci,drive=d0,bootindex=1",
          "-virtfs", f"local,id=inbox,path={ram_vm_dir}/inbox,mount_tag=vmos_inbox,security_model=none,readonly=on",
          "-virtfs", f"local,id=outbox,path={ram_vm_dir}/outbox,mount_tag=vmos_outbox,security_model=none",
          "-device", "qemu-xhci", "-device", "usb-tablet",
@@ -78,11 +78,14 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
          "-chardev", f"socket,id=vmosagent,path={cfg.run_dir}/{vm['id']}.agent,server=on,wait=off",
          "-device", "virtserialport,chardev=vmosagent,name=org.vmos.agent"]
     if vm.get("has_cdrom"):
+        # Each q35 SATA port (ide.0 ... ide.5) holds exactly ONE drive, so every drive is given its own port. With the compat profile the hard disk
+        # owns ide.0; with the virtio profile the disk is not on SATA at all, so the install disc keeps ide.0 (as it always has, which keeps older frozen machines resumable).
+        p0 = 1 if compat else 0
         c += ["-blockdev", f"driver=nbd,node-name=cd0,server.type=unix,server.path={nbd_sock},export=cdrom,read-only=on",
-              "-device", "ide-cd,drive=cd0,bootindex=2"]
-        if vm.get("unattend"):                      # Windows 11 setup helper disc (answer file only); never a boot device
+              "-device", f"ide-cd,drive=cd0,bus=ide.{p0},bootindex=2"]
+        if vm.get("unattend"):                      # Windows setup helper disc (answer file + helper installers); never a boot device
             c += ["-blockdev", f"driver=nbd,node-name=cd1,server.type=unix,server.path={nbd_sock},export=unattend,read-only=on",
-                  "-device", "ide-cd,drive=cd1"]
+                  "-device", f"ide-cd,drive=cd1,bus=ide.{p0 + 1}"]
     nic = "e1000e" if compat else "virtio-net-pci"
     # The NIC is ALWAYS present so a frozen machine resumes whether or not the host network is up. Only its backend differs:
     # the real private tap, or an isolated dead-end (restrict=on: the guest sees a link but can reach nothing).
