@@ -102,7 +102,7 @@ export function downloadsPanel({ onDone }) {
       const pct = j.total ? Math.min(100, Math.round((j.got / j.total) * 100)) : 0, run = ["preparing", "helper", "downloading", "verifying", "sealing"].includes(j.state);
       const label = { preparing: "Getting ready…", downloading: j.total ? `Downloading ${fmtBytes(j.got)} of ${fmtBytes(j.total)}${j.speed ? ` · ${fmtBytes(j.speed)}/s` : ""}` : `Downloading ${fmtBytes(j.got)}`,
         helper: "Fetching the helper pieces for Windows (Python, drivers)…", verifying: "Checking the file against the publisher's checksum…", sealing: "Sealing it into your encrypted vault…",
-        done: j.vm_id ? "Ready. The installer file has been deleted; the sealed copy lives only inside the vault." : "Saved to your image library.", error: j.error, cancelled: "Cancelled." }[j.state];
+        done: (j.vm_id ? "Ready. The installer file has been deleted; the sealed copy lives only inside the vault." : "Saved to your image library.") + ` Downloaded ${fmtBytes(j.got)}${j.sha256 ? ` · SHA-256 ${j.sha256.slice(0, 12)}…` : ""}.`, error: j.error, cancelled: "Cancelled." }[j.state];
       el.append(h("div", { class: `card dl ${j.state}` }, h("div", { class: "row", style: { gap: "12px", flexWrap: "nowrap" } },
         h("span", { class: "ico" }, run ? h("span", { class: "spin" }) : icon(j.state === "done" ? "check" : "alert", 20)),
         h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, j.name), h("span", { class: "hint" }, "  " + j.title), h("div", { class: j.state === "error" ? "err" : "hint" }, label),

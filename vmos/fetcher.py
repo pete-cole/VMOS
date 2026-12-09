@@ -27,6 +27,19 @@ class Cancelled(Exception):
     pass
 
 
+def check_disc_image(path, got: int):
+    """Refuse anything that is not a CD/DVD image. Every real installer ISO has the ISO 9660 marker "CD001" (or UDF's "BEA01") in sector 16."""
+    with open(path, "rb") as f:
+        head = f.read(0x8800)
+    sample = head[:300].lstrip().lower()
+    if sample.startswith((b"<!doctype", b"<html", b"<?xml", b"{")) or b"<html" in sample:
+        raise NetError(f"The server sent a web page instead of an installer ({got} bytes). The link may have expired or been blocked; open it in a browser to see why.")
+    if got < 1 << 20:
+        raise NetError(f"The download is only {got} bytes, far too small to be an installer. The link may be wrong or expired.")
+    if head[0x8001:0x8006] not in (b"CD001", b"BEA01"):
+        raise NetError(f"The downloaded file ({got / 2**20:.0f} MB) is not a disc image: it has no CD/DVD signature. Nothing was installed. Try again, or use a different link.")
+
+
 def _safe_name(s: str) -> str:
     s = re.sub(r"[^A-Za-z0-9._ \-]+", " ", s)
     return re.sub(r"\s+", " ", s).strip(" .-")[:100] or "installer"
@@ -135,6 +148,7 @@ class Downloads:
                 if total and got != total:
                     raise NetError(f"The download ended early ({got} of {total} bytes). Try again.")
             self._set(jid, got=got, state="verifying", speed=0)
+            check_disc_image(part, got)
             if sha:
                 if h.hexdigest() != sha:
                     raise NetError("The downloaded file does not match the publisher's checksum, so it was thrown away. Try again, or try later (a mirror may be mid-update).")
@@ -142,9 +156,9 @@ class Downloads:
             final = cfg.images_dir / name
             os.replace(part, final)
             if job["keep_iso"]:
-                self._set(jid, state="done", checked=bool(sha))
+                self._set(jid, state="done", checked=bool(sha), sha256=h.hexdigest())
                 return
-            self._set(jid, state="sealing", checked=bool(sha))
+            self._set(jid, state="sealing", checked=bool(sha), sha256=h.hexdigest())
             if ev.is_set():
                 raise Cancelled()
             helper = None

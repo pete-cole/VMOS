@@ -128,12 +128,12 @@ def test_one_failing_source_does_not_hide_the_others(tmp_path, monkeypatch):
 
 
 # ---- full flow against a local server ---------------------------------------------------------------------------------------
-ISO = os.urandom(3 << 20)
+ISO = bytearray(os.urandom(3 << 20)); ISO[0x8001:0x8006] = b"CD001"; ISO = bytes(ISO)          # looks like a real disc image (ISO 9660 marker)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = ISO if self.path == "/good.iso" else b"nope" if self.path == "/bad.iso" else None
+        body = ISO if self.path == "/good.iso" else b"nope" if self.path == "/bad.iso" else b"<!DOCTYPE html><html>expired</html>" + b" " * (2 << 20) if self.path == "/page.iso" else os.urandom(2 << 20) if self.path == "/random.iso" else b"CD001" if self.path == "/tiny.iso" else None
         if body is None:
             self.send_response(404); self.end_headers(); return
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
@@ -431,3 +431,13 @@ def test_real_qemu_accepts_every_drive_layout(cfg, profile):
     p = _sp.run(["timeout", "4", cmd[0], "-machine", "q35", "-accel", "tcg", "-display", "none", "-S", "-nodefaults", "-monitor", "none", "-m", "128"] + keep,
                 capture_output=True, text=True)
     assert "Can't create IDE unit" not in p.stderr and p.returncode == 124, p.stderr          # 124 = still running when the timer stopped it
+
+
+def test_downloads_that_are_not_disc_images_are_refused(app, srv, cfg):
+    cl, core = app
+    for path, word in (("/page.iso", "web page"), ("/tiny.iso", "too small"), ("/random.iso", "not a disc image")):
+        j = wait(core, start(core, srv + path, ""))
+        assert j["state"] == "error" and word in j["error"], (path, j)
+    assert list(cfg.images_dir.iterdir()) == [] and core.index.vms() == []
+    ok = wait(core, start(core, srv + "/good.iso", hashlib.sha256(ISO).hexdigest()))
+    assert ok["state"] == "done" and ok["sha256"] == hashlib.sha256(ISO).hexdigest() and ok["got"] == len(ISO)
