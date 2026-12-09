@@ -338,6 +338,8 @@ WIN_NOTE_11 = ("Windows 11 normally refuses to install without a TPM chip, which
                "helper disc that switches those checks off for you. If you turn it off, at the “This PC can't run Windows 11” screen press Shift+F10, "
                "type regedit, create the key HKEY_LOCAL_MACHINE\\SYSTEM\\Setup\\LabConfig, add DWORD values BypassTPMCheck, BypassSecureBootCheck "
                "and BypassRAMCheck set to 1, close it, then click Back and Next. (Neither route is tested with a real Windows 11 yet.)")
+SERVER_NOTE = ("A free 180-day evaluation from Microsoft. When Setup asks which edition to install, choose one marked “Desktop Experience” for a normal "
+               "graphical Windows, or one without it for a text-only server.")
 GUIDED_HOSTS = ["microsoft.com", "windowsupdate.com", "azureedge.net", "akamaized.net", "dsp.mp.microsoft.com"]
 
 
@@ -350,8 +352,11 @@ def src_windows():
     return [
         w("Windows 11", "Home / Pro (multi-edition ISO)", "https://www.microsoft.com/software-download/windows11", WIN_NOTE_11, win11=True),
         w("Windows 10", "Home / Pro (multi-edition ISO)", "https://www.microsoft.com/software-download/windows10ISO"),
-        w("Windows Server 2025", "Evaluation (180 days)", "https://www.microsoft.com/evalcenter/evaluate-windows-server-2025"),
-        w("Windows Server 2022", "Evaluation (180 days)", "https://www.microsoft.com/evalcenter/evaluate-windows-server-2022"),
+        # Microsoft's evaluation ISOs have permanent shortcut links, so these download directly (no checksum is published for them).
+        entry("windows", "Windows Server 2025", "Evaluation, 180 days (English, US)", "https://go.microsoft.com/fwlink/?linkid=2273506", notes=SERVER_NOTE,
+              mem_mb=4096, cpus=2, size_gb=64, profile="compat"),
+        entry("windows", "Windows Server 2022", "Evaluation, 180 days (English, US)", "https://go.microsoft.com/fwlink/p/?linkid=2195333", notes=SERVER_NOTE,
+              mem_mb=4096, cpus=2, size_gb=64, profile="compat"),
     ]
 
 

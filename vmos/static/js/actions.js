@@ -164,7 +164,7 @@ export function createMachineDialog() {
         h("p", { class: "hint", style: { marginBottom: "14px" } }, "Disk space is only used as the machine fills it, so a big disk costs nothing up front."),
         st.source === "online" && st.os?.entry?.win11 ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.bypass, onchange: (e) => { st.bypass = e.target.checked; } }),
           h("span", {}, " Skip Windows 11's TPM, Secure Boot and memory checks automatically ", h("span", { class: "hint" }, "(recommended: VMOS attaches a small helper disc, and it is removed with the installer)"))) : null,
-        st.source === "online" && st.os?.entry?.guided ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.helper, onchange: (e) => { st.helper = e.target.checked; } }),
+        st.source === "online" && st.os?.entry?.family === "windows" ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.helper, onchange: (e) => { st.helper = e.target.checked; } }),
           h("span", {}, " Install the VMOS helper automatically the first time you sign in to Windows ", h("span", { class: "hint" }, "(recommended: lets VMOS write your offline edits into this machine. Adds Python and the virtio driver; about 40 MB downloaded from python.org and the virtio-win project, kept on the helper disc)"))) : null,
         st.source === "online" ? h("label", { class: "check", style: { margin: "0 0 14px" } }, h("input", { type: "checkbox", checked: st.keep, onchange: (e) => { st.keep = e.target.checked; } }),
           " Keep a copy of the installer in my image library ", h("span", { class: "hint" }, "(unencrypted; by default it is deleted once sealed in the vault)")) : null,
@@ -184,7 +184,7 @@ export function createMachineDialog() {
       const o = st.os, e = o.entry;
       m.setActions([{ label: "Starting…", kind: "primary", disabled: true, close: false }]);
       try {
-        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep, win11_helper: !!(e.win11 && st.bypass), windows_helper: !!(e.guided && st.helper) };
+        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep, win11_helper: !!(e.win11 && st.bypass), windows_helper: !!(e.family === "windows" && st.helper) };
         if (e.custom || e.guided) body.url = o.url;
         if (e.custom && o.sha) body.sha256 = o.sha;
         await api("/api/downloads", body);

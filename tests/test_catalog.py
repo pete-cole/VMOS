@@ -98,7 +98,12 @@ def test_debian_arch_kali_mint(monkeypatch):
 
 def test_windows_is_guided():
     w = C.src_windows()
-    assert all(e["guided"] and e["profile"] == "compat" for e in w) and any("TPM" in e["notes"] for e in w)
+    assert all(e["profile"] == "compat" for e in w) and any("TPM" in e["notes"] for e in w)
+    guided = {e["version"] for e in w if e["guided"]}
+    assert guided == {"Windows 11", "Windows 10"}                                    # Microsoft gives no permanent link for these
+    direct = {e["version"]: e for e in w if not e["guided"]}
+    assert direct["Windows Server 2022"]["url"] == "https://go.microsoft.com/fwlink/p/?linkid=2195333"
+    assert direct["Windows Server 2025"]["url"] == "https://go.microsoft.com/fwlink/?linkid=2273506"
 
 
 def test_refuses_http_and_private_addresses():
@@ -372,3 +377,21 @@ def test_failed_refresh_keeps_the_old_list(tmp_path, monkeypatch):
     _wait_scan(cat)
     s = {f["id"]: f for f in cat.snapshot()["families"]}["ubuntu"]
     assert s["status"] == "ok" and not s["refreshing"] and "mirror down" in s["note"] and cat.snapshot()["entries"]["ubuntu"]
+
+
+def test_server_evaluation_downloads_directly_with_helper_and_follows_redirect(app, srv, cfg, monkeypatch):
+    """The fwlink is a redirect; the download must follow it, and the Windows helper applies to these entries too."""
+    cl, core = app
+    from vmos import fetcher
+    monkeypatch.setattr(fetcher, "VENDOR", {"python-3.12.10-amd64.exe": srv + "/good.iso", "virtio-win-gt-x64.msi": srv + "/good.iso"})
+    class Redir(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302); self.send_header("Location", srv + "/good.iso"); self.end_headers()
+        def log_message(self, *a): pass
+    r = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redir); threading.Thread(target=r.serve_forever, daemon=True).start()
+    e = next(x for x in C.src_windows() if x["version"] == "Windows Server 2022")
+    e = {**e, "url": f"http://127.0.0.1:{r.server_address[1]}/fwlink"}
+    j = wait(core, core.downloads.start(e, "Server", 64, 4096, 2, "compat", windows_helper=True)["id"])
+    r.shutdown()
+    assert j["state"] == "done", j
+    assert core.index.kv_get(f"unattend:{j['vm_id']}") == "1" and core.index.vm(j["vm_id"])["has_cdrom"] == 1

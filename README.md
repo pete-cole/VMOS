@@ -37,7 +37,7 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
   lists what is available: Ubuntu, Debian, Fedora, Rocky, AlmaLinux, openSUSE, Linux Mint, Kali, Arch and Alpine, each with its versions and editions.
   Pick one and VMOS downloads it (https only, checked against the publisher's SHA-256 where one is published), seals it into the encrypted vault,
   and deletes the plain installer file. After you finish installing, **Installation finished…** removes the install disc from the machine and
-  deletes its sealed copy too. Windows downloads come from Microsoft's own page: it guides you to copy the link, because Microsoft's links
+  deletes its sealed copy too. Windows Server 2022 and 2025 evaluation editions download directly from Microsoft's permanent shortcut links. Windows 11 and 10 come from Microsoft's own page: VMOS guides you to copy the link, because those links
   are generated per visit and expire after 24 hours. For Windows, VMOS attaches a small **helper disc** (volume `VMOS_SETUP`) holding a Setup
   answer file: it can switch off Windows 11's TPM / Secure Boot / RAM checks, and at your first sign-in it installs Python, the virtio serial driver
   and the VMOS helper (the host fetches Python from python.org and the driver from the virtio-win project, caches them, and puts them on the disc).
