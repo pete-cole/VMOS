@@ -15,8 +15,10 @@ from pydantic import BaseModel, Field
 from .blockstore import IntegrityError
 from .config import Config
 from .catalog import NetError
+from .accounts import LoginError, Throttled
 from .core import VMOS, VMOSError
 from .crypto import PolicyError
+from .portal import Portal, PortalAuth, PortalLocked
 from . import selftest, syscheck
 from .vault import AuthError, LockedOut
 
@@ -44,6 +46,8 @@ class CreateIn(BaseModel):
     cpus: int = Field(2, ge=1, le=64)
     iso_image: str | None = None            # a file name from the image library
     profile: str = Field("virtio", pattern="^(virtio|compat)$")
+    owner: str | None = None                # a user id: the machine is made private to that person
+    recovery: bool = False                  # also make a one-time recovery code (shown once)
 
 
 class ImportIn(BaseModel):
@@ -66,6 +70,8 @@ class DownloadIn(BaseModel):
     keep_iso: bool = False
     windows_helper: bool = False                        # any Windows entry: install Python, the virtio driver and the VMOS helper at first sign-in
     win11_helper: bool = False                          # Windows 11 only: attach the setup answer file that skips the TPM / Secure Boot checks
+    owner: str | None = None
+    recovery: bool = False
 
 
 class PatchIn(BaseModel):
@@ -105,10 +111,61 @@ class PwChange(BaseModel):
     admin_password: str
 
 
+class UserIn(Pw):
+    name: str = Field(min_length=1, max_length=40)
+    password: str = Field(min_length=1, max_length=200)
+    role: str = "user"
+
+
+class UserPatch(Pw):
+    disabled: bool | None = None
+    role: str | None = None
+
+
+class RecoverIn(Pw):
+    code: str = Field(min_length=8, max_length=80)
+    user: str
+
+
+class LoginIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class OnlyPw(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+class EnterIn(BaseModel):
+    vm: str = Field(min_length=1, max_length=20)
+
+
+class OwnPwChange(BaseModel):
+    old_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=1, max_length=200)
+
+
 def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     core = core or VMOS(cfg)
     app = FastAPI(title="VMOS", docs_url=None, redoc_url=None, openapi_url=None)
     sessions: dict[str, float] = {}
+    portal = Portal(core)
+
+    @app.exception_handler(LoginError)
+    async def _login_err(_, e):
+        return JSONResponse({"error": str(e)}, 401)
+
+    @app.exception_handler(Throttled)
+    async def _throttled(_, e):
+        return JSONResponse({"error": str(e)}, 429)
+
+    @app.exception_handler(PortalAuth)
+    async def _pauth(_, e):
+        return JSONResponse({"error": str(e), "portal": "signed-out"}, 401)
+
+    @app.exception_handler(PortalLocked)
+    async def _plocked(_, e):
+        return JSONResponse({"error": str(e), "portal": "locked"}, 423)
 
     @app.exception_handler(AuthError)
     async def _auth(_, e):
@@ -191,6 +248,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return _login(response)
 
     def _login(response):
+        portal.start()
         tok = secrets.token_urlsafe(32)
         sessions[tok] = time.time() + core.cfg.session_idle_s
         response.set_cookie("vmos", tok, httponly=True, samesite="strict", secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"), max_age=core.cfg.session_idle_s)
@@ -206,6 +264,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/lock", dependencies=S)
     def lock():
+        portal.stop()                    # everyone signed in to the portal is signed out and their machines are frozen first
         core.lock()
         sessions.clear()
         return {"ok": True}
@@ -215,17 +274,22 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def vms():
         core.reap()
         out = []
+        names = {u["id"]: u["name"] for u in core.accounts.list()}
         for v in core.index.vms():
             if v["name"] == selftest.NAME:
                 continue
-            v["has_thumb"] = core.runtime.active == v["id"] or (core._vmdir(v["id"]) / "thumb.enc").exists()
+            v["private"] = core.accounts.keyed(v["id"])
+            v["has_thumb"] = not v["private"] and (core.runtime.active == v["id"] or (core._vmdir(v["id"]) / "thumb.enc").exists())
+            if v["private"]:
+                v["owners"] = [names.get(u, "?") for u in core.accounts.holders(v["id"])]
+                v["recovery"] = core.accounts.has_recovery(v["id"])
             out.append(v)
         return {"vms": out, "active": core.runtime.active, "last": core.index.kv_get("last_workspace")}
 
     @app.post("/api/vms", dependencies=S)
     def create(b: CreateIn):
         iso = str(core.image_path(b.iso_image)) if b.iso_image else None
-        return core.create_vm(b.name, b.size_gb, b.mem_mb, b.cpus, iso, b.profile)
+        return core.create_vm(b.name, b.size_gb, b.mem_mb, b.cpus, iso, b.profile, owner=b.owner, recovery=b.recovery)
 
     @app.post("/api/vms/import", dependencies=S)
     def imp(b: ImportIn):
@@ -337,7 +401,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             e = core.catalog.get(b.entry_id)
             if not e:
                 raise VMOSError("That operating system is no longer in the list. Refresh the list and pick it again.")
-        return core.downloads.start(e, b.name, b.size_gb, b.mem_mb, b.cpus, b.profile, url=b.url, sha256=b.sha256, keep_iso=b.keep_iso, win11_helper=b.win11_helper, windows_helper=b.windows_helper)
+        return core.downloads.start(e, b.name, b.size_gb, b.mem_mb, b.cpus, b.profile, url=b.url, sha256=b.sha256, keep_iso=b.keep_iso, win11_helper=b.win11_helper, windows_helper=b.windows_helper,
+                                  owner=b.owner, recovery=b.recovery)
 
     @app.get("/api/downloads", dependencies=S)
     def dl_list():
@@ -532,6 +597,181 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.vault.change_admin_password(b.admin_password, b.new_password)
         core.audit.log("credentials.admin_changed")
         return {"ok": True}
+
+    # ---- people (operator side): accounts, who is signed in, break-glass recovery
+    @app.get("/api/users", dependencies=S)
+    def users():
+        return {"users": core.users(), "sessions": portal.overview()}
+
+    @app.post("/api/users", dependencies=S)
+    def user_add(b: UserIn):
+        return core.create_user(b.name, b.password, b.role, b.admin_password)
+
+    @app.patch("/api/users/{uid}", dependencies=S)
+    def user_patch(uid: str, b: UserPatch):
+        u = core.set_user(uid, b.admin_password, b.disabled, b.role)
+        if b.disabled:
+            for s in list(portal.sessions.values()):      # a disabled person is signed out and their machine frozen at once, not at their next click
+                if s.uid == uid:
+                    try:
+                        portal.session(s.token, live=False)
+                    except PortalAuth:
+                        pass
+        return u
+
+    @app.post("/api/users/{uid}/delete", dependencies=S)
+    def user_del(uid: str, b: Pw):
+        for s in list(portal.sessions.values()):
+            if s.uid == uid:
+                portal.end_by_sid(s.sid)
+        core.delete_user(uid, b.admin_password)
+        return {"ok": True}
+
+    @app.post("/api/users/sessions/{sid}/end", dependencies=S)
+    def session_end(sid: str, b: Pw):
+        core.admin(b.admin_password, "portal.end_session", sid=sid)
+        return {"ended": portal.end_by_sid(sid)}
+
+    @app.post("/api/vms/{vid}/recover", dependencies=S)
+    def recover(vid: str, b: RecoverIn):
+        core.recover_vm(vid, b.code, b.user, b.admin_password)
+        return {"ok": True}
+
+    # ---- the user portal: each person signs in with their own password and lands on their own machine
+    def psession(request: Request):
+        return portal.session(request.cookies.get("vmos_u"))
+
+    def psession_any(request: Request):
+        return portal.session(request.cookies.get("vmos_u"), live=False)
+
+    @app.get("/portal")
+    def portal_page():
+        return FileResponse(STATIC / "portal.html")
+
+    @app.get("/api/portal/info")
+    def portal_info(request: Request):
+        return {"open": core.vault.unlocked, "secure": _secure(request), "version": __import__("vmos").__version__}
+
+    @app.post("/api/portal/login")
+    def portal_login(b: LoginIn, response: Response):
+        s = portal.login(b.name, b.password)
+        response.set_cookie("vmos_u", s.token, httponly=True, samesite="strict", max_age=core.cfg.portal_max_s,
+                            secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"))
+        return portal.state(s)
+
+    @app.get("/api/portal/me")
+    def portal_me(s=Depends(psession_any)):
+        st = portal.state(s)
+        if s.locked:                                  # a locked session shows who it is and nothing else
+            return {"locked": True, "user": {"name": st["user"]["name"]}}
+        return st
+
+    @app.post("/api/portal/enter")
+    def portal_enter(b: EnterIn, s=Depends(psession)):
+        return portal.enter(s, b.vm)
+
+    @app.post("/api/portal/backup")
+    def portal_backup(b: EnterIn, s=Depends(psession)):
+        return portal.backup(s, b.vm)
+
+    @app.post("/api/portal/cancel")
+    def portal_cancel(s=Depends(psession)):
+        portal.cancel(s)
+        return portal.state(s)
+
+    @app.post("/api/portal/active")
+    def portal_active(s=Depends(psession)):
+        portal.touch(s)
+        return {"ok": True}
+
+    @app.post("/api/portal/lock")
+    def portal_lock(s=Depends(psession_any)):
+        portal.lock(s)
+        return {"locked": True}
+
+    @app.post("/api/portal/unlock")
+    def portal_unlock(b: OnlyPw, request: Request):
+        s = portal.unlock(request.cookies.get("vmos_u"), b.password)
+        return portal.state(s)
+
+    @app.post("/api/portal/logout")
+    def portal_logout(request: Request, response: Response):
+        portal.logout(request.cookies.get("vmos_u"))
+        response.delete_cookie("vmos_u")
+        return {"ok": True}
+
+    @app.post("/api/portal/password")
+    def portal_password(b: OwnPwChange, s=Depends(psession)):
+        core.accounts.change_password(s.uid, b.old_password, b.new_password)
+        core.index.save()
+        core.audit.log("portal.password_changed", actor=s.uid)
+        return {"ok": True}
+
+    @app.get("/api/portal/console")
+    def portal_console(s=Depends(psession)):
+        st = portal.state(s)
+        c = core.console_info(actor=s.uid) if st["awake"] else None
+        return {"vm": c["vm"], "password": c["password"]} if c and c["vm"] == st["awake"] else {"vm": None}
+
+    @app.websocket("/api/portal/console/ws")
+    async def portal_console_ws(ws: WebSocket):
+        tok = ws.cookies.get("vmos_u")
+        try:
+            s = portal.session(tok)
+        except (PortalAuth, PortalLocked):
+            return await ws.close(code=4401)
+        origin = ws.headers.get("origin")
+        if origin and urlparse(origin).netloc != ws.headers.get("host"):
+            return await ws.close(code=4403)
+        st = portal.state(s)
+        info = core.console_info(actor=s.uid) if st["awake"] else None
+        if not info or info["vm"] != st["awake"]:
+            return await ws.close(code=4404)                 # only the screen of the machine this person woke, never anyone else's
+        await ws.accept(subprotocol="binary" if "binary" in (ws.scope.get("subprotocols") or []) else None)
+        try:
+            reader, writer = await asyncio.open_connection(info["host"], info["port"])
+        except OSError:
+            return await ws.close(code=1011)
+
+        async def up():
+            while True:
+                msg = await ws.receive()
+                if msg["type"] == "websocket.disconnect":
+                    return
+                data = msg.get("bytes") or (msg.get("text") or "").encode()
+                if data:
+                    writer.write(data)
+                    await writer.drain()
+
+        async def down():
+            while True:
+                data = await reader.read(65536)
+                if not data:
+                    return
+                await ws.send_bytes(data)
+
+        async def watch():                                   # the screen closes the moment the session locks, ends or loses the machine
+            while True:
+                await asyncio.sleep(1.5)
+                cur = portal.sessions.get(tok)
+                if not cur or cur.locked or portal.running != (tok, info["vm"]):
+                    return
+
+        tasks = [asyncio.create_task(up()), asyncio.create_task(down()), asyncio.create_task(watch())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for t in tasks:
+                t.cancel()
+            writer.close()
+            try:
+                await ws.close()
+            except Exception:
+                pass
+
+    app.state.portal = portal
+    if core.vault.unlocked:
+        portal.start()
 
     if core.cfg.host not in ("127.0.0.1", "localhost", "::1") and not core.cfg.setup_code and not core.initialised():
         alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"                 # no look-alike characters

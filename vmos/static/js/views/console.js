@@ -14,8 +14,8 @@ export function mount() {
 
   function empty() {
     teardown(); current = null;
-    el.replaceChildren(h("div", { class: "card", style: { margin: "auto", maxWidth: "620px", width: "100%" } }, emptyState("monitor", "No machine is awake", S.vms.length ? "Pick one to wake. Its screen appears right here in your browser." : "Create a machine first, then its screen appears here.",
-      ...(S.vms.length ? S.vms.slice(0, 4).map((v) => h("button", { class: "btn primary", onclick: () => openMachine(v) }, icon("play", 16), `${v.state === "suspended" ? "Resume" : "Start"} ${v.name}`)) : [h("button", { class: "btn primary", onclick: () => go("machines") }, "Go to Machines")]))));
+    el.replaceChildren(h("div", { class: "card", style: { margin: "auto", maxWidth: "620px", width: "100%" } }, emptyState("monitor", "No machine is awake", S.shared.length ? "Pick one to wake. Its screen appears right here in your browser." : "Create a machine first, then its screen appears here.",
+      ...(S.shared.length ? S.shared.slice(0, 4).map((v) => h("button", { class: "btn primary", onclick: () => openMachine(v) }, icon("play", 16), `${v.state === "suspended" ? "Resume" : "Start"} ${v.name}`)) : [h("button", { class: "btn primary", onclick: () => go("machines") }, "Go to Machines")]))));
   }
 
   async function connect(vm) {
@@ -33,6 +33,7 @@ export function mount() {
       h("button", { class: "btn sm", onclick: pasteDialog }, icon("clip", 16), "Paste text"),
       h("span", { class: "spacer" }), helper,
       h("button", { class: "btn sm", onclick: suspendActive }, icon("pause", 16), "Suspend"), h("button", { class: "btn sm", onclick: shutdownActive }, icon("power", 16), "Shut down"), h("button", { class: "btn sm danger", onclick: forceOff }, "Force off"));
+    if (vm.private) { [...tool.children].slice(0, 4).forEach((x) => x.remove()); helper.remove(); }      // the operator can only freeze or power off a private machine
     el.replaceChildren(tool, box);
     function pasteDialog() {
       const t = h("textarea", { class: "input", placeholder: "Text to type into the machine's clipboard" });
@@ -40,6 +41,7 @@ export function mount() {
         actions: [{ label: "Cancel", kind: "ghost" }, { label: "Send to clipboard", kind: "primary", onclick: () => { if (rfb && up) rfb.clipboardPasteFrom(t.value); toast("Sent. Press Ctrl+V inside the machine.", "ok"); } }] });
     }
     const cov = (title, text, ...btns) => { clear(cover).append(h("div", {}, h("h3", {}, title), h("p", { style: { margin: "6px 0 14px", opacity: 0.8 } }, text), h("div", { class: "row", style: { justifyContent: "center" } }, btns))); cover.style.display = ""; };
+    if (vm.private) return cov("This machine is private", `“${vm.name}” belongs to ${(vm.owners || []).join(", ") || "a person"}. Its screen is shown only to them, at the portal. You can still freeze it or switch it off with the buttons above.`);
     try {
       const [{ default: RFB }, con] = await Promise.all([import("/static/vendor/novnc/core/rfb.js"), api("/api/console")]);
       if (my !== token) return;

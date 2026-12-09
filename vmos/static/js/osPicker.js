@@ -1,6 +1,7 @@
 // "Download an operating system": live catalog -> family -> version -> edition.
 import { api, bus } from "./api.js";
 import { h, icon, fmtBytes, clear } from "./dom.js";
+import { recoveryBox } from "./views/common.js";
 
 const POLL_MS = 1200;
 
@@ -106,7 +107,8 @@ export function downloadsPanel({ onDone }) {
       el.append(h("div", { class: `card dl ${j.state}` }, h("div", { class: "row", style: { gap: "12px", flexWrap: "nowrap" } },
         h("span", { class: "ico" }, run ? h("span", { class: "spin" }) : icon(j.state === "done" ? "check" : "alert", 20)),
         h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, j.name), h("span", { class: "hint" }, "  " + j.title), h("div", { class: j.state === "error" ? "err" : "hint" }, label),
-          run ? h("div", { class: `meter ${["sealing", "verifying", "helper"].includes(j.state) ? "ok" : ""}`, role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100 }, h("i", { style: { width: `${["queued", "waiting"].includes(j.state) ? 0 : j.state === "downloading" ? pct : 100}%` } })) : null),
+          run ? h("div", { class: `meter ${["sealing", "verifying", "helper"].includes(j.state) ? "ok" : ""}`, role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100 }, h("i", { style: { width: `${["queued", "waiting"].includes(j.state) ? 0 : j.state === "downloading" ? pct : 100}%` } })) : null,
+          j.recovery_code ? recoveryBox(j.recovery_code) : null),
         run ? h("button", { class: "btn sm", onclick: async () => { await api(`/api/downloads/${j.id}/cancel`, {}); tick(); } }, "Cancel")
           : h("button", { class: "btn sm", onclick: async () => { await api(`/api/downloads/${j.id}`, undefined, "DELETE"); tick(); } }, "Dismiss"))));
       if (j.state === "done" && j.vm_id && !seenDone.has(j.id)) { seenDone.add(j.id); onDone(j); }

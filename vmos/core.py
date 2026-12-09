@@ -9,11 +9,12 @@ import time
 import uuid
 from pathlib import Path
 from . import catalog as _catalog, fetcher, gateway, prefetch, unattend as _unattend
+from .accounts import Accounts
 from .agent import AgentLink
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, RotationBlocked
 from .config import Config
-from .crypto import unwrap, wrap
+from .crypto import hkdf, unwrap, wrap
 from .index import Index
 from .nbd import Export, NbdServer
 from .selftest import NAME as SELFTEST_NAME
@@ -25,13 +26,18 @@ class VMOSError(Exception):
     pass
 
 
+class VMLocked(VMOSError):
+    """The machine has its own key and nobody who holds it is signed in."""
+
+
 class VMOS:
     def __init__(self, cfg: Config = None, runtime=None):
         self.cfg = cfg or Config()
         self.vault = Vault(self.cfg)
         self.mu = threading.RLock()
         self.runtime = runtime or Runtime(self.cfg)
-        self.nbd = self.stores = self.index = self.audit = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = None
+        self.vmkeys: dict[str, bytearray] = {}        # per-machine keys, only while an owner is signed in and the machine is awake
         self.buffers = prefetch.Buffers()
         self.agent = None
         self.console = None
@@ -63,6 +69,8 @@ class VMOS:
         kill_stale_qemu(c.run_dir)
         self.index = Index(c.vault_dir / "index.enc", v.subkey("index"))
         self.audit = Audit(c.vault_dir / "audit.log", v.subkey("audit"))
+        self.accounts = Accounts(self.index, c)
+        self.vmkeys = {}
         self.stores = {}
         self.nbd = NbdServer(c.run_dir / "nbd.sock")
         self.nbd.start()
@@ -80,31 +88,128 @@ class VMOS:
             self._stop.set()
             for s in (self.stores or {}).values():
                 s.close()
+            for vid in list(self.vmkeys):
+                self._forget_key(vid)
             if self.nbd:
                 self.nbd.stop()
             if self.index:
                 self.index.save()
             self.vault.lock()
-            self.stores = self.index = self.nbd = None
+            self.stores = self.index = self.nbd = self.accounts = None
 
     # ---- helpers ----------------------------------------------------------------------------------------------------
     def _vmdir(self, vid):
         return self.cfg.vault_dir / "vms" / vid
 
+    def _vsub(self, vid, label, n=32):
+        """A key for one purpose on one machine. A machine with its own key never uses the vault's master key, so the person running the
+        server cannot open it; an older machine (made before accounts existed) still derives from the master key."""
+        dek = self.vmkeys.get(vid)
+        if dek is not None:
+            return hkdf(bytes(dek), label, n)
+        if self.accounts.keyed(vid):
+            raise VMLocked("This machine is locked. Only the person it belongs to can open it, by signing in.")
+        return self.vault.subkey(label, n)
+
     def _store(self, vid, disk="disk0"):
         key = (vid, disk)
         if key not in self.stores:
-            v = self.vault
-            self.stores[key] = DiskStore.open(self._vmdir(vid), vid, v.subkey(f"disk:{vid}:{disk}", 64), v.subkey(f"mac:{vid}"),
-                                              v.subkey(f"meta:{vid}"), v.admin_pub, max_snaps=self.cfg.max_snapshots, name=disk)
+            self.stores[key] = DiskStore.open(self._vmdir(vid), vid, self._vsub(vid, f"disk:{vid}:{disk}", 64), self._vsub(vid, f"mac:{vid}"),
+                                              self._vsub(vid, f"meta:{vid}"), self.vault.admin_pub, max_snaps=self.cfg.max_snapshots, name=disk)
         return self.stores[key]
 
     def _new_store(self, vid, size, disk="disk0"):
-        v = self.vault
-        s = DiskStore.create(self._vmdir(vid), vid, size, v.subkey(f"disk:{vid}:{disk}", 64), v.subkey(f"mac:{vid}"),
-                             v.subkey(f"meta:{vid}"), v.admin_pub, name=disk, max_snaps=self.cfg.max_snapshots)
+        s = DiskStore.create(self._vmdir(vid), vid, size, self._vsub(vid, f"disk:{vid}:{disk}", 64), self._vsub(vid, f"mac:{vid}"),
+                             self._vsub(vid, f"meta:{vid}"), self.vault.admin_pub, name=disk, max_snaps=self.cfg.max_snapshots)
         self.stores[(vid, disk)] = s
         return s
+
+    def _forget_key(self, vid):
+        """Close the machine's stores and wipe its key from memory (best effort: Python cannot promise every copy is gone)."""
+        for k in [k for k in self.stores if k[0] == vid]:
+            try:
+                self.stores.pop(k).close()
+            except Exception:
+                pass
+        dek = self.vmkeys.pop(vid, None)
+        if dek is not None:
+            for i in range(len(dek)):
+                dek[i] = 0
+
+    def _not_private(self, vid, actor=None):
+        """Things the person running the server may do to a machine nobody has handed them: nothing that reads or rewrites its contents."""
+        if actor is None and self.accounts.keyed(vid):
+            raise VMLocked("This machine belongs to a person. Only they can do that, from the user portal.")
+
+    # ---- people (the operator's side; people sign in through the portal) ------------------------------------------------
+    def create_user(self, name, password, role, admin_pw):
+        with self.mu:
+            self.admin(admin_pw, "user.create", user=name, role=role)
+            u = self.accounts.create(name, password, role)
+            self.index.save()
+            return u
+
+    def users(self):
+        names = {v["id"]: v["name"] for v in self.index.vms()}
+        out = self.accounts.list()
+        for u in out:
+            u["machines"] = [{"id": m, "name": names.get(m, "?")} for m in u["machines"]]
+        return out
+
+    def set_user(self, uid, admin_pw, disabled=None, role=None):
+        with self.mu:
+            u = self.accounts.get(uid)
+            self.admin(admin_pw, "user.change", user=u["name"], disabled=disabled, role=role)
+            if disabled is not None:
+                self.accounts.set_disabled(uid, disabled)
+            if role is not None:
+                self.accounts.set_role(uid, role)
+            self.index.save()
+            return self.accounts.get(uid)
+
+    def delete_user(self, uid, admin_pw):
+        with self.mu:
+            u = self.accounts.get(uid)
+            names = {v["id"]: v["name"] for v in self.index.vms()}
+            stuck = [names.get(m, m) for m in self.accounts.sole_machines(uid)]
+            if stuck:
+                raise VMOSError(f"{u['name']} is the only one who can open: {', '.join(stuck)}. Those machines would be unreadable for ever. "
+                                "Delete them first, or give them a recovery code when you create machines.")
+            self.admin(admin_pw, "user.delete", user=u["name"])
+            self.accounts.delete(uid)
+            self.index.save()
+
+    def recover_vm(self, vid, code, uid, admin_pw):
+        """Break glass: a recovery code opens a machine's key, which is then given to a person. Logged, and needs the admin password."""
+        with self.mu:
+            self.index.vm(vid)
+            self.accounts.get(uid)
+            self.admin(admin_pw, "vm.recover", vm=vid, to=uid)
+            dek = self.accounts.open_recovery(vid, code)
+            if dek is None:
+                self.audit.log("vm.recover_failed", vm=vid)
+                raise VMOSError("That recovery code does not open this machine.")
+            self.accounts.give(vid, uid, dek)
+            self.index.save()
+            self.audit.log("vm.recovered", vm=vid, to=uid)
+
+    def key_is_loaded(self, vid):
+        return vid in self.vmkeys or not self.accounts.keyed(vid)
+
+    def unlock_vm(self, vid, uid, priv):
+        """Open a machine's key for a signed-in person. Raises if the machine was never given to them."""
+        with self.mu:
+            dek = self.accounts.open(vid, uid, priv)
+            if dek is None:
+                raise VMLocked("You do not have access to this machine.")
+            self.vmkeys[vid] = bytearray(dek)
+
+    def lock_vm(self, vid):
+        """Freeze the machine if it is awake, then forget its key."""
+        with self.mu:
+            if self.runtime.active == vid:
+                self.suspend_active()
+            self._forget_key(vid)
 
     def admin(self, admin_pw, action, **detail):
         try:
@@ -118,7 +223,7 @@ class VMOS:
         return shutil.disk_usage(self.cfg.vault_dir).free
 
     # ---- create / import / convert ---------------------------------------------------------------------------------
-    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", helper=None, firmware=None):
+    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", helper=None, firmware=None, owner=None, recovery=False):
         """firmware: None/"auto" picks UEFI only for discs that cannot start with BIOS (newer Windows discs); "bios" or "uefi" force it."""
         with self.mu:
             if iso_path and (why := fetcher.not_installer(iso_path)):
@@ -134,6 +239,26 @@ class VMOS:
             if self._free_bytes() <= size_needed * 0.02:   # disks are sparse; require headroom for metadata + snapshots
                 raise VMOSError("not enough free space on the vault drive")
             vid = uuid.uuid4().hex[:10]
+            if not owner:
+                return self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, helper, fw)
+            self.accounts.get(owner)                               # a machine for a person: its own random key, given to them alone
+            dek = os.urandom(32)
+            self.vmkeys[vid] = bytearray(dek)
+            try:
+                self.accounts.give(vid, owner, dek)                # recorded first, so the machine is private from its very first byte
+                code = self.accounts.add_recovery(vid, dek) if recovery else None
+                vm = self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, helper, fw)
+                self.audit.log("vm.private", vm=vid, owner=owner, recovery=bool(recovery))
+                self.index.save()
+                return {**vm, **({"recovery_code": code} if code else {})}
+            except Exception:
+                self._purge_vm(vid)                                # never leave a half-made private machine behind
+                raise
+            finally:
+                self._forget_key(vid)
+
+    def _create_vm_body(self, vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, helper, fw):
+        with self.mu:
             self._new_store(vid, size)
             if iso_path:
                 self._copy_raw(self._new_store(vid, os.path.getsize(iso_path), "cdrom"), iso_path)
@@ -237,6 +362,8 @@ class VMOS:
             return self.index.vm(vid)
 
     def reindex(self, vid):
+        if self.accounts.keyed(vid):
+            return 0          # the shared search index is readable by whoever runs the server, so it never holds a private machine's files
         st = self._store(vid)
         entries = list(prefetch.scan(st)) if prefetch.available() else []
         self.index.replace_files(vid, entries)
@@ -257,6 +384,7 @@ class VMOS:
                 self.runtime.stop()
             for k in [k for k in self.stores if k[0] == vid]:
                 self.stores.pop(k).close()
+            self._forget_key(vid)
             shutil.rmtree(self._vmdir(vid), ignore_errors=True)
             self.index.delete_vm(vid)
             self.index.save()
@@ -299,9 +427,15 @@ class VMOS:
             return {"ejected": self._eject(vid), "pending": False}
 
     # ---- foreground / switching ----------------------------------------------------------------------------------
-    def open_vm(self, vid):
+    def open_vm(self, vid, actor=None):
+        """actor: the id of the signed-in person opening their own machine (from the user portal). The operator console passes none."""
         with self.mu:
             vm = self.index.vm(vid)
+            if self.accounts.keyed(vid):
+                if actor is None:
+                    raise VMLocked(f"“{vm['name']}” belongs to a person. They open it themselves, by signing in to the user portal.")
+                if actor not in self.accounts.holders(vid) or vid not in self.vmkeys:
+                    raise VMLocked("You do not have access to this machine.")
             job = self.selftest_job
             if job and not job["done"] and vm["name"] != SELFTEST_NAME:      # the self-test needs the memory bay to itself
                 raise VMOSError("The self-test is running. Wait a few seconds for it to finish, then open your machine.")
@@ -322,7 +456,7 @@ class VMOS:
             self.nbd.exports.clear()
             self.nbd.exports.update(exports)
             ram = self._vmdir(vid) / "ram.state.enc"
-            key = self.vault.subkey(f"ram:{vid}")
+            key = self._vsub(vid, f"ram:{vid}")
             try:
                 info = self.runtime.start(vm, self.nbd.path, ram if ram.exists() else None, key)
             except Exception as e:
@@ -341,11 +475,13 @@ class VMOS:
                 ram.unlink()                               # single-use: resuming consumes the frozen state
             self.index.set_state(vid, "active")
             self.console = {"host": "127.0.0.1", "port": info.get("port") or int(str(info["vnc"]).rsplit(":", 1)[1]), "password": info["vnc_password"], "vm": vid}
-            self._attach_agent(vid)
-            if vm["name"] != SELFTEST_NAME:                  # the built-in self-test must leave no trace in the user's history
+            keyed = self.accounts.keyed(vid)
+            if not keyed:                                    # private machines have no helper link: it would put their files in the shared index
+                self._attach_agent(vid)
+            if vm["name"] != SELFTEST_NAME and not keyed:    # the built-in self-test must leave no trace in the user's history
                 self.index.kv_set("last_workspace", vid)
                 self.index.kv_set("ever_opened", 1)
-            self.audit.log("vm.open", vm=vid, resumed=info["resumed"])
+            self.audit.log("vm.open", vm=vid, resumed=info["resumed"], actor=actor or "operator")
             self.index.save()
             return {**info, "vm": vid}
 
@@ -371,7 +507,7 @@ class VMOS:
                 return None
             self._detach_agent()
             self._save_thumb(vid)
-            self.runtime.freeze(self._vmdir(vid) / "ram.state.enc", self.vault.subkey(f"ram:{vid}"))
+            self.runtime.freeze(self._vmdir(vid) / "ram.state.enc", self._vsub(vid, f"ram:{vid}"))
             self._after_stop(vid, "suspended")
             return vid
 
@@ -435,16 +571,18 @@ class VMOS:
             self.reindex(vid)
         except Exception as e:
             self.audit.log("index.error", vm=vid, err=str(e))
+        if self.accounts.keyed(vid):
+            self._forget_key(vid)                      # a private machine's key is held only while it is awake
 
     def restore_last_workspace(self):
         vid = self.index.kv_get("last_workspace")
-        if not vid:
+        if not vid or self.accounts.keyed(vid):
             raise VMOSError("no previous workspace")
         return {"vm": vid, **self.open_vm(vid)}
 
     def cycle(self, direction=1):
         """Alt-Shift-Tab: swap foreground to the next VM."""
-        vms = [v["id"] for v in self.index.vms()]
+        vms = [v["id"] for v in self.index.vms() if not self.accounts.keyed(v["id"])]     # private machines are only opened by their owners
         if len(vms) < 2:
             raise VMOSError("need at least two VMs")
         cur = self.runtime.active
@@ -504,21 +642,26 @@ class VMOS:
     def _save_thumb(self, vid):
         try:
             png = self.runtime.screendump_png()
-            (self._vmdir(vid) / "thumb.enc").write_bytes(wrap(self.vault.subkey(f"thumb:{vid}"), png, b"thumb"))
+            (self._vmdir(vid) / "thumb.enc").write_bytes(wrap(self._vsub(vid, f"thumb:{vid}"), png, b"thumb"))
         except Exception:
             pass                                                   # a missing thumbnail must never block a suspend
 
-    def thumbnail(self, vid):
+    def thumbnail(self, vid, actor=None):
+        if actor is None and self.accounts.keyed(vid):
+            return None                                    # a private machine's picture is for its owner only
         if self.runtime.active == vid and hasattr(self.runtime, "screendump_png"):
             try:
                 return self.runtime.screendump_png()
             except Exception:
                 return None
         p = self._vmdir(vid) / "thumb.enc"
-        return unwrap(self.vault.subkey(f"thumb:{vid}"), p.read_bytes(), b"thumb") if p.exists() else None
+        return unwrap(self._vsub(vid, f"thumb:{vid}"), p.read_bytes(), b"thumb") if p.exists() else None
 
-    def console_info(self):
-        return self.console
+    def console_info(self, actor=None):
+        c = self.console
+        if c and self.accounts.keyed(c["vm"]) and (actor is None or actor not in self.accounts.holders(c["vm"])):
+            return None                                    # the screen of a private machine goes to its owner, not to the operator
+        return c
 
     @staticmethod
     def _meminfo():
@@ -596,9 +739,11 @@ class VMOS:
         return {"id": s["id"], "created": s["created"], "kind": s["kind"], "protected": bool(s.get("sig"))}
 
     def snapshots(self, vid):
+        self._not_private(vid)
         return [self._api_snap(s) for s in reversed(self._store(vid).snaps)]    # slot 1 = newest
 
-    def snapshot(self, vid, kind="manual"):
+    def snapshot(self, vid, kind="manual", actor=None):
+        self._not_private(vid, actor)
         try:
             s = self._store(vid).take_snapshot(kind)
         except RotationBlocked as e:
@@ -607,12 +752,14 @@ class VMOS:
         return self._api_snap(s)
 
     def snapshot_override_rotate(self, vid, admin_pw):
+        self._not_private(vid)
         self.admin(admin_pw, "snapshot.override", vm=vid)
         st = self._store(vid)
         st.prune_oldest()
         return self._api_snap(st.take_snapshot("manual"))
 
     def protect(self, vid, sid, admin_pw, on=True):
+        self._not_private(vid)
         st = self._store(vid)
         self.admin(admin_pw, "snapshot.protect" if on else "snapshot.unprotect", vm=vid, snap=sid)
         if on:
@@ -621,6 +768,7 @@ class VMOS:
             st.unprotect(sid)
 
     def restore(self, vid, sid):
+        self._not_private(vid)
         if self.runtime.active == vid:
             raise VMOSError("suspend or stop the VM before rolling it back")
         ram = self._vmdir(vid) / "ram.state.enc"
@@ -637,6 +785,7 @@ class VMOS:
         return self.index.search(q)
 
     def preview(self, vid, path):
+        self._not_private(vid)
         f = self.index.file(vid, path)
         if not f:
             raise VMOSError("file not in index")
@@ -690,11 +839,11 @@ class VMOS:
         name = uuid.uuid4().hex
         d = self._vmdir(vid) / "overlay"
         d.mkdir(exist_ok=True)
-        (d / name).write_bytes(wrap(self.vault.subkey(f"overlay:{vid}"), data, path.encode()))
+        (d / name).write_bytes(wrap(self._vsub(vid, f"overlay:{vid}"), data, path.encode()))
         return self.index.add_overlay(vid, path, name, len(data), version, sha=hashlib.sha256(data).hexdigest(), **meta)
 
     def _read_overlay(self, vid, o):
-        return unwrap(self.vault.subkey(f"overlay:{vid}"), (self._vmdir(vid) / "overlay" / o["blob"]).read_bytes(), o["path"].encode())
+        return unwrap(self._vsub(vid, f"overlay:{vid}"), (self._vmdir(vid) / "overlay" / o["blob"]).read_bytes(), o["path"].encode())
 
     def _deliver_overlay(self, vid):
         inbox = self.cfg.ram_dir / vid / "inbox"
@@ -717,6 +866,9 @@ class VMOS:
 
     def transfer(self, src_vm, src_name, dst_vm, admin_pw, from_path=None):
         """Cross-VM transfer: default-deny, admin-approved, audit-logged. Source is the active VM's outbox or a dormant VM's file."""
+        for v in (src_vm, dst_vm):
+            if self.accounts.keyed(v):
+                raise VMOSError("Moving files to or from a private machine needs its owner's approval, which isn't available yet.")
         self.admin(admin_pw, "transfer", src=src_vm, dst=dst_vm, name=src_name)
         if from_path:
             f = self.index.file(src_vm, from_path)
@@ -747,12 +899,18 @@ class VMOS:
         return r
 
     # ---- backup ---------------------------------------------------------------------------------------------------
-    def backup(self):
+    def backup(self, only=None, actor=None):
+        """only: back up just these machines (a person backing up their own). Private machines are skipped unless their key is loaded."""
         with self.mu:
             dest = self.cfg.backup_dir / (time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}")
             dest.mkdir(parents=True)
-            n = 0
+            n, skipped = 0, []
             for vm in self.index.vms():
+                if only is not None and vm["id"] not in only:
+                    continue
+                if not self.key_is_loaded(vm["id"]):          # a private machine can only be copied while its owner has it open
+                    skipped.append(vm["name"])
+                    continue
                 for disk in ("disk0", "cdrom", "unattend", "nvram"):
                     if (self._vmdir(vm["id"]) / disk / "disk.xts").exists():
                         n += self._store(vm["id"], disk).export_diff(dest / f"{vm['id']}.{disk}.diff")
@@ -767,8 +925,8 @@ class VMOS:
             shutil.copy2(self.cfg.vault_dir / "index.enc", dest / "index.enc")   # already ciphertext
             shutil.copy2(self.cfg.vault_dir / "header.json", dest / "header.json")
             # differential chain: never prune individual sets (that would break restore). Archive whole chains offline.
-            self.audit.log("backup.done", dir=dest.name, sectors=n)
-            return {"dir": dest.name, "sectors": n}
+            self.audit.log("backup.done", dir=dest.name, sectors=n, skipped=len(skipped), actor=actor or "operator")
+            return {"dir": dest.name, "sectors": n, "skipped": skipped}
 
     def _scheduler(self):
         last_save = time.time()

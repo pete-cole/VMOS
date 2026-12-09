@@ -6,7 +6,7 @@ import { withAdmin, suspendActive } from "../actions.js";
 
 const KIND = { auto: "Automatic", manual: "Yours", "pre-restore": "Before a rollback" };
 export function mount() {
-  let vmId = S.restoreVm && S.vms.find((v) => v.id === S.restoreVm) ? S.restoreVm : (S.active || S.vms[0]?.id), snaps = [];
+  let vmId = S.restoreVm && S.shared.find((v) => v.id === S.restoreVm) ? S.restoreVm : (S.shared.find((v) => v.id === S.active)?.id || S.shared[0]?.id), snaps = [];
   delete S.restoreVm;
   const chips = h("div", { class: "seg" }), film = h("div", { class: "film" }), head = h("div");
   const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Restore points"), h("p", {}, "A rewind button for each machine. VMOS keeps the four most recent, and you can lock any of them so it is never thrown away.")),
@@ -18,7 +18,7 @@ export function mount() {
     draw();
   }
   function draw() {
-    clear(chips).append(...S.vms.map((v) => h("button", { "aria-pressed": String(v.id === vmId), onclick: () => { vmId = v.id; load(); } }, v.name)));
+    clear(chips).append(...S.shared.map((v) => h("button", { "aria-pressed": String(v.id === vmId), onclick: () => { vmId = v.id; load(); } }, v.name)));
     clear(film);
     for (let i = 0; i < 4; i++) {
       const s = snaps[i];
@@ -47,5 +47,5 @@ export function mount() {
     catch (e) { toast(e.message, "error"); }
   }
   load();
-  return { el, update: () => { if (!vmId && S.vms.length) { vmId = S.vms[0].id; load(); } }, destroy() {} };
+  return { el, update: () => { if (!vmId && S.shared.length) { vmId = S.shared[0].id; load(); } }, destroy() {} };
 }

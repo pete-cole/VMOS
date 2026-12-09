@@ -1,4 +1,4 @@
-import { h, icon, clear } from "../dom.js";
+import { h, icon, clear, copyText, toast } from "../dom.js";
 import { api } from "../api.js";
 
 /** A screen thumbnail that refreshes itself without flicker. Call .stop() when the view goes away. */
@@ -14,6 +14,12 @@ export function thumb(vm, { live = false } = {}) {
   load();
   if (live) timer = setInterval(load, 3000);
   return { img, reload: load, stop() { alive = false; clearInterval(timer); } };
+}
+/** A recovery code, shown once. Whoever holds it can open the machine, so it should go on paper or into a safe, not stay in a chat. */
+export function recoveryBox(code) {
+  return h("div", { style: { marginTop: "10px" } }, h("div", { class: "lbl", style: { marginBottom: "6px" } }, "Recovery code (shown only now)"),
+    h("div", { class: "codebox" }, code, h("button", { class: "btn sm", onclick: async () => { await copyText(code); toast("Copied.", "ok"); } }, icon("copy", 14))),
+    h("p", { class: "hint", style: { marginTop: "6px" } }, "Print it or put it in a safe. It opens this machine if its owner forgets their password, and anyone who holds it can open it, so keep it offline. VMOS does not keep a copy and cannot show it again."));
 }
 export function emptyState(ico, title, text, ...actions) {
   return h("div", { class: "empty-art" }, icon(ico, 40), h("h3", {}, title), h("p", {}, text), actions.length ? h("div", { class: "row", style: { justifyContent: "center", marginTop: "14px" } }, actions) : null);

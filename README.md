@@ -43,6 +43,16 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
   and the VMOS helper (the host fetches Python from python.org and the driver from the virtio-win project, caches them, and puts them on the disc).
   Wait for the helper window to finish before pressing *Installation finished…*, which removes both discs. *Something else* accepts any https link. Add your own entries in `/etc/vmos/catalog-extra.json`:
   `[{"family":"My distro","version":"1.0","edition":"Server","url":"https://…/x.iso","sha256":"…"}]`. A site that is down shows as "unavailable" and never blocks the others.
+- **Several people, one server (new).** *People → Add a person* creates an account; *New machine → Who is it for?* makes a **private machine**
+  for that person. Each person signs in at `/portal` with their own password and lands on their own machine, shown in the browser like a terminal
+  to a shared host. A private machine has its own random key. That key is stored only in sealed form, one copy for each person who holds it
+  (X25519 + AES-GCM), and a person's private key is itself locked by their password (Argon2id). Nobody else can open it, and nor can the operator:
+  the operator console cannot start, watch, snapshot, restore, search or transfer files to or from it. **Locking or signing out freezes the machine
+  (its memory is written to the vault, encrypted under that machine's key) and wipes the key from the server's memory;** an idle session locks itself
+  (`VMOS_PORTAL_IDLE_S`, default 10 minutes of no keyboard or mouse). There is room for **one awake machine at a time**, so when a second person
+  asks, they wait in line and are handed the slot the moment the first locks, signs out or goes idle. A person is never told who is using it.
+  An optional **recovery code** per machine (shown once at creation, kept offline) is the break-glass way in if a password is lost: using it
+  needs the admin password and is logged. Machines made before this feature are unchanged and stay on the operator console.
 - **Search without waking.** The Sleuth Kit reads ext2/3/4, NTFS and FAT filesystems straight from the encrypted blocks; text, PDF and Office files are indexed.
 - **Edits reach the guest through the helper**, which uses the guest's own filesystem driver: atomic writes, conflict copies instead of overwrites.
 - **Network.** Machines get a private tap network: internet yes, VMOS and your LAN no, IPv6 off, optional VPN kill-switch, and admin-approved
@@ -52,7 +62,7 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
 ## Settings
 
 `/etc/vmos/vmos.env` (created by the installer): bind address and port, TLS certificate, memory-only workspace (`VMOS_RAM`), image library folder,
-Argon2 cost, optional VPN interface (`VMOS_VPN_IF`), the catalog cache (`VMOS_CACHE`) and extra download entries (`VMOS_CATALOG_EXTRA`). Downloads: `VMOS_MAX_DOWNLOADS` (how many OS downloads run at once, default 2; the rest wait in a queue) and `VMOS_DL_MBIT` (optional cap on all downloads together, in megabits per second; 0 = none). Downloads share the line fairly: a fast one is held back just enough that a slow one is not starved, and two big downloads cannot both be promised the same free disk space. After editing: `sudo systemctl restart vmos`.
+Argon2 cost, how long a person's session may sit idle before it locks (`VMOS_PORTAL_IDLE_S`, default 600) and how long it may last in all (`VMOS_PORTAL_MAX_S`, default 12 hours), optional VPN interface (`VMOS_VPN_IF`), the catalog cache (`VMOS_CACHE`) and extra download entries (`VMOS_CATALOG_EXTRA`). Downloads: `VMOS_MAX_DOWNLOADS` (how many OS downloads run at once, default 2; the rest wait in a queue) and `VMOS_DL_MBIT` (optional cap on all downloads together, in megabits per second; 0 = none). Downloads share the line fairly: a fast one is held back just enough that a slow one is not starved, and two big downloads cannot both be promised the same free disk space. After editing: `sudo systemctl restart vmos`.
 
 ## Backups and restore
 
@@ -93,9 +103,27 @@ setup code; and three scripted browser journeys covering the wizard, every scree
   layout, that one family shows "unavailable" with the reason; send that text and the parser can be fixed in minutes.
 - The install-disc removal after a real operating-system installation, and that each installer boots under QEMU 6.2 (Ubuntu 22.04's version).
 
+## Several people: what is and is not there yet
+
+**There now:** local accounts with their own passwords; a private key per machine, per-person key wrapping; portal sign-in, lock, idle lock, sign-out; the
+wake-and-wait line for the single slot; the operator's People screen (add, turn off, remove, who is signed in, sign someone out); recovery codes and
+break-glass recovery; everything above checked against real QEMU (a guest booting from its owner's key, freezing on lock, resuming after unlock, and
+the screen relayed only to its owner).
+
+**Not there yet (planned, in this order):** sign-in with a passkey or security key, and with AD / LDAP / OIDC; RDP and SPICE (clipboard, audio, printing)
+alongside the browser screen; "request access → approve → logged, time-limited" for one person to reach another's machine; several machines awake at once
+(with a separate network per machine and process confinement); search, restore points and file transfer on private machines (today the shared search
+index would otherwise expose their file names, so private machines are left out of it); roles beyond "person" (they are recorded, not yet acted on).
+
+**Be clear-eyed about what "private" means.** It protects a machine's data on disk, in backups and in frozen memory, and keeps it from other people and
+from the operator's console. It does not stop someone with root on the server from reading a *running* machine's memory (the key is in memory while it is awake),
+nor from replacing the VMOS program itself. Treat root on the host as trusted. Private machines are skipped by the operator's backups, because a backup needs the key;
+the owner's machine is not in a backup until a ciphertext-level backup is added. After a restart the operator must unlock the vault once before anyone can sign in.
+Removing a person's access does not revoke a key they already used: to cut someone off for good, re-create the machine's key (not built yet).
+
 ## Known limits
 
 - Login lockout counters live in memory (they reset on restart); Argon2 cost still applies.
-- One vault and one session-holder at a time; sessions idle out after 15 minutes.
+- The operator's console is one session-holder at a time and idles out after 15 minutes.
 - Frozen-machine thumbnails and the memory image are encrypted at rest, but a memory dump of a *running* host can expose keys: Python cannot reliably wipe them.
 - XTS gives confidentiality, not tamper detection, for disk blocks; snapshots, backups and the audit log are authenticated.

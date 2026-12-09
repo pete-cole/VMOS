@@ -147,11 +147,12 @@ def test_guest_outbox_to_other_vm_inbox_via_agent(env):
 def test_old_vault_without_agent_columns_is_migrated(tmp_path):
     import sqlite3
     from vmos.index import Index
-    k = b"k" * 32; db = sqlite3.connect(":memory:")
+    k = b"k" * 32; db = sqlite3.connect(tmp_path / "old.db")        # a file, because Connection.serialize() only exists on Python 3.11+
     db.executescript("CREATE TABLE files(vm_id TEXT, path TEXT, size INT, mtime REAL, loc TEXT, version INT DEFAULT 1, PRIMARY KEY(vm_id,path));"
                      "CREATE TABLE overlay(vm_id TEXT, path TEXT, version INT, blob TEXT, size INT, created REAL);"
                      "INSERT INTO overlay VALUES('v','/a',1,'b',1,1.0);")
     from vmos.crypto import wrap
-    (tmp_path / "i.enc").write_bytes(wrap(k, db.serialize(), b"index"))
+    db.commit(); db.close()
+    (tmp_path / "i.enc").write_bytes(wrap(k, (tmp_path / "old.db").read_bytes(), b"index"))
     ix = Index(tmp_path / "i.enc", k)
     assert ix.overlay_latest("v")[0]["status"] == "applied" and ix.q("PRAGMA table_info(files)")[-1]["name"] == "rel"

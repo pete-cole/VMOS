@@ -7,7 +7,7 @@ import { mountSetup } from "./setup.js";
 import { startTour } from "./tour.js";
 import { wake } from "./actions.js";
 
-const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security", "shield"], ["system", "System", "pulse"], ["help", "Help", "help"]];
+const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security", "shield"], ["system", "System", "pulse"], ["help", "Help", "help"]];
 const root = $("#root");
 let cur = null, curId = null;
 

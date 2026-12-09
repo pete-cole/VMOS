@@ -181,7 +181,8 @@ class Downloads:
 
     # ---- public --------------------------------------------------------------------------------------------------------
     def start(self, entry: dict, name: str, size_gb: float, mem_mb: int, cpus: int, profile: str, url: str | None = None,
-              sha256: str = "", keep_iso: bool = False, win11_helper: bool = False, windows_helper: bool = False) -> dict:
+              sha256: str = "", keep_iso: bool = False, win11_helper: bool = False, windows_helper: bool = False,
+              owner: str | None = None, recovery: bool = False) -> dict:
         if entry.get("guided"):
             url = self._check_guided(entry, url)
         else:
@@ -197,7 +198,8 @@ class Downloads:
             self.cancel[jid] = threading.Event()
         args = dict(url=url, sha256=(sha256 or entry.get("sha256") or "").lower(), sha_url=entry.get("sha_url", ""),
                     size_gb=size_gb, mem_mb=mem_mb, cpus=cpus, profile=profile, family=entry["family"],
-                    bypass=bool(win11_helper and entry.get("win11")), agent=bool(windows_helper and entry.get("family") == "windows"))
+                    bypass=bool(win11_helper and entry.get("win11")), agent=bool(windows_helper and entry.get("family") == "windows"),
+                    owner=owner, recovery=bool(recovery))
         threading.Thread(target=self._run, args=(jid, args), daemon=True, name=f"vmos-dl-{jid}").start()
         return dict(job)
 
@@ -366,11 +368,12 @@ class Downloads:
                 if missing:
                     self._set(jid, warning="Could not download " + ", ".join(missing) + ", so the helper will not install by itself at first login. The Windows 11 check bypass is still applied. You can install the helper later from the agent folder.")
                 self._set(jid, state="sealing")
-            vm = self.core.create_vm(job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(final), a["profile"], helper=helper)
+            vm = self.core.create_vm(job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(final), a["profile"], helper=helper,
+                                     owner=a.get("owner"), recovery=a.get("recovery", False))
             self.core.mark_install_disc(vm["id"], job["title"])
             final.unlink(missing_ok=True)                  # the sealed, encrypted copy inside the vault is now the only one
             final = None
-            self._set(jid, state="done", vm_id=vm["id"])
+            self._set(jid, state="done", vm_id=vm["id"], recovery_code=vm.get("recovery_code", ""))     # shown to the person once, then gone with the job
         except Cancelled:
             self._set(jid, state="cancelled", error="Cancelled.")
         except Exception as e:

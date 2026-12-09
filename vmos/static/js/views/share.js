@@ -10,7 +10,7 @@ export function mount() {
   async function loadOut() {
     files = S.active ? (await api("/api/outbox").catch(() => ({ files: [] }))).files : [];
     clear(outSel).append(...(files.length ? files.map((f) => h("option", { value: f.name }, `${f.name} (${fmtBytes(f.size)})`)) : [h("option", { value: "" }, "No files waiting")]));
-    clear(dst).append(...S.vms.filter((v) => v.id !== S.active).map((v) => h("option", { value: v.id }, v.name)));
+    clear(dst).append(...S.shared.filter((v) => v.id !== S.active).map((v) => h("option", { value: v.id }, v.name)));
     send.disabled = !files.length || !dst.children.length;
   }
   const send = h("button", { class: "btn admin", onclick: async () => {

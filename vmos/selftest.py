@@ -151,7 +151,7 @@ def _run(core, job):
                 raise Fail("The saved memory image contains readable text. It is not encrypted.")
             rd = io.BytesIO(blob)
             rd.read(8)
-            plain = b"".join(stream_decrypt(core.vault.subkey(f"ram:{vid}"), rd.read))
+            plain = b"".join(stream_decrypt(core._vsub(vid, f"ram:{vid}"), rd.read))
             if marker not in plain:                          # proves the scan above is capable of finding text at all
                 raise Fail("The saved image could not be decrypted back to the original memory.")
             return f"Saved in {time.time() - t0:.2f} s; {len(blob) / 1024:.0f} KB on disk, unreadable without your key"

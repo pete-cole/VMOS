@@ -282,3 +282,76 @@ def test_bios_disc_stays_on_bios(real):
     p.write(str(iso)); p.close()
     vm = real.core.create_vm("bios box", 1, 256, 1, str(iso), "compat")
     assert real.core.index.kv_get(f"uefi:{vm['id']}") is None
+
+
+ALICE_PW, BOB_PW = "Alice-Pass-2026!x", "Bobby-Pass-2026!x"
+
+
+def _private_machines(real):
+    """Two people, each with a private machine whose disk has the self-test boot sector written under THEIR key."""
+    core = real.core
+    out = {}
+    for n, pw in (("alice", ALICE_PW), ("bob", BOB_PW)):
+        u = core.create_user(n, pw, "user", ADM)
+        vm = core.create_vm(f"{n} desk", 0.01, 64, 1, owner=u["id"])
+        user, priv = core.accounts.authenticate(n, pw)
+        core.unlock_vm(vm["id"], u["id"], priv)
+        core._store(vm["id"]).write(0, selftest.BOOT_SECTOR)
+        core._forget_key(vm["id"])
+        out[n] = (u, vm)
+    return out
+
+
+def test_private_machines_really_boot_freeze_and_resume_under_their_owners_keys(real):
+    from vmos.portal import Portal
+    core = real.core; portal = Portal(core)
+    m = _private_machines(real)
+    va, vb = m["alice"][1]["id"], m["bob"][1]["id"]
+    assert b"VMOS SELF" not in (core._vmdir(va) / "disk0" / "disk.xts").read_bytes()                # encrypted on disk
+    a, b = portal.login("alice", ALICE_PW), portal.login("bob", BOB_PW)
+    assert portal.enter(a, va)["awake"] == va
+    c1 = banner_up(core); assert c1 is not None                                                      # a real guest booted from her sealed disk
+    assert portal.enter(b, vb)["waiting"]["position"] == 1 and core.runtime.active == va            # Bob waits; her guest is undisturbed
+    portal.lock(a)                                                                                   # her RAM is frozen, encrypted under her machine's key
+    assert core.runtime.active == vb and core.vmkeys.keys() == {vb}
+    assert (core._vmdir(va) / "ram.state.enc").exists() and b"VMOS SELF" not in (core._vmdir(va) / "ram.state.enc").read_bytes()
+    assert banner_up(core) is not None                                                               # Bob's real guest is running now
+    portal.logout(b.token)
+    assert core.runtime.active is None and core.vmkeys == {}
+    portal.unlock(a.token, ALICE_PW)
+    assert portal.enter(a, va)["awake"] == va                                                        # her machine resumes where it stopped
+    assert selftest._counter(core.runtime.vga_text()) > c1
+    assert not (core._vmdir(va) / "ram.state.failed").exists()
+    portal.logout(a.token); portal.stop()
+
+
+def test_a_wrong_key_cannot_resume_someone_elses_frozen_machine(real):
+    from vmos.portal import Portal
+    core = real.core; portal = Portal(core)
+    m = _private_machines(real)
+    va = m["alice"][1]["id"]
+    a = portal.login("alice", ALICE_PW)
+    portal.enter(a, va); assert banner_up(core) is not None
+    portal.logout(a.token)
+    ram = core._vmdir(va) / "ram.state.enc"; assert ram.exists()
+    with pytest.raises(Exception):                                                                   # the vault's master key does not open it
+        core.runtime.start(core.index.vm(va), core.nbd.path, ram, core.vault.subkey(f"ram:{va}"))
+    portal.stop()
+
+
+def test_portal_screen_relay_reaches_real_qemu_vnc_for_the_owner_only(real):
+    from starlette.websockets import WebSocketDisconnect
+    m = _private_machines(real)
+    app = create_app(real.cfg, real.core)
+    op, alice, bob = TestClient(app), TestClient(app), TestClient(app)
+    post(op, "/api/unlock", volume_password=VOL)
+    post(alice, "/api/portal/login", name="alice", password=ALICE_PW); post(bob, "/api/portal/login", name="bob", password=BOB_PW)
+    va = m["alice"][1]["id"]
+    assert post(alice, "/api/portal/enter", vm=va).json()["awake"] == va
+    with alice.websocket_connect("/api/portal/console/ws", subprotocols=["binary"]) as ws:
+        assert ws.receive_bytes().startswith(b"RFB 003.00")
+    for c, url in ((bob, "/api/portal/console/ws"), (op, "/api/console/ws")):
+        with pytest.raises(WebSocketDisconnect):
+            with c.websocket_connect(url, subprotocols=["binary"]) as ws: ws.receive_bytes()
+    assert op.get("/api/console").json() == {"vm": None} and op.get("/api/vms/" + va + "/thumb").status_code == 204
+    post(op, "/api/lock"); assert real.core.vmkeys == {}

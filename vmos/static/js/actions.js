@@ -5,6 +5,7 @@ import { S, refreshCore, refreshExtra, refreshImages, active } from "./store.js"
 import { h, icon, toast, modal, confirmDialog, askAdmin, fmtBytes, copyText, clear, mark } from "./dom.js";
 import { bus } from "./api.js";
 import { osPicker } from "./osPicker.js";
+import { recoveryBox } from "./views/common.js";
 
 export const OS_NAME = { virtio: "Linux & most systems", compat: "Windows & older systems" };
 
@@ -111,7 +112,8 @@ const PRESETS = { light: { cpus: 1, mem: 2048, disk: 20, t: "Light", d: "Browsin
 export function createMachineDialog() {
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16, maxCpu = Math.max(2, Math.min(16, S.overview?.cpus || 8));
   const first = ram < 8 ? "light" : "standard";                      // never default to a size the server can't give
-  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, helper: true, os: null, osOk: false };
+  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, helper: true, os: null, osOk: false, owner: "", recovery: false, people: [] };
+  api("/api/users").then((r) => { st.people = r.users.filter((u) => !u.disabled); if (alive()) draw(true); }).catch(() => {});
   const m = modal({ title: "New machine", wide: true, body: h("div"), closable: true });
   const stepsBar = () => h("div", { class: "steps" }, ["What to run", "System type", "Power & name"].map((t, i) => h("div", { class: `s ${i === st.step ? "on" : ""} ${i < st.step ? "done" : ""}` }, h("i", {}, i < st.step ? icon("check", 13) : String(i + 1)), t)));
   const tile = (ico, title, desc, on, click) => h("button", { class: "opt", role: "radio", "aria-checked": on ? "true" : "false", onclick: click }, h("span", { class: "ico" }, icon(ico, 22)), h("span", {}, h("b", {}, title), h("span", { class: "d" }, desc)));
@@ -168,7 +170,12 @@ export function createMachineDialog() {
           h("span", {}, " Install the VMOS helper automatically the first time you sign in to Windows ", h("span", { class: "hint" }, "(recommended: lets VMOS write your offline edits into this machine. Adds Python and the virtio driver; about 40 MB downloaded from python.org and the virtio-win project, kept on the helper disc)"))) : null,
         st.source === "online" ? h("label", { class: "check", style: { margin: "0 0 14px" } }, h("input", { type: "checkbox", checked: st.keep, onchange: (e) => { st.keep = e.target.checked; } }),
           " Keep a copy of the installer in my image library ", h("span", { class: "hint" }, "(unencrypted; by default it is deleted once sealed in the vault)")) : null,
-        h("div", { class: "field" }, h("label", { for: "mname" }, "Name"), h("input", { class: "input", id: "mname", value: st.name, placeholder: "e.g. Work Linux", maxlength: 80, oninput: (e) => { st.name = e.target.value; refresh(); } }))];
+        h("div", { class: "field" }, h("label", { for: "mname" }, "Name"), h("input", { class: "input", id: "mname", value: st.name, placeholder: "e.g. Work Linux", maxlength: 80, oninput: (e) => { st.name = e.target.value; refresh(); } })),
+        st.people.length && st.source !== "disk" ? h("div", { class: "field" }, h("label", { for: "mowner" }, "Who is it for?"),
+          h("select", { class: "input", id: "mowner", onchange: (e) => { st.owner = e.target.value; if (!st.owner) st.recovery = false; draw(); } }, h("option", { value: "" }, "Shared: opened from this console, like every machine so far"), ...st.people.map((u) => h("option", { value: u.id, selected: st.owner === u.id }, `${u.name}: private, opened only by signing in at the portal`))),
+          st.owner ? h("p", { class: "hint", style: { marginTop: "6px" } }, "A private machine has its own key that only this person's password can open. You, running this console, cannot open, watch or back it up while they are signed out.") : null) : null,
+        st.owner ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.recovery, onchange: (e) => { st.recovery = e.target.checked; } }),
+          h("span", {}, " Also make a one-time recovery code ", h("span", { class: "hint" }, "(shown once. It is the only way back in if the person forgets their password. Without one, a forgotten password means the machine is gone for good)"))) : null];
       ok = st.name.trim().length > 0;
     }
     const refresh = () => { ok = st.step < 2 ? ok : st.name.trim().length > 0; m.setActions(actions(ok)); };
@@ -184,7 +191,7 @@ export function createMachineDialog() {
       const o = st.os, e = o.entry;
       m.setActions([{ label: "Starting…", kind: "primary", disabled: true, close: false }]);
       try {
-        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep, win11_helper: !!(e.win11 && st.bypass), windows_helper: !!(e.family === "windows" && st.helper) };
+        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep, win11_helper: !!(e.win11 && st.bypass), windows_helper: !!(e.family === "windows" && st.helper), owner: st.owner || null, recovery: !!(st.owner && st.recovery) };
         if (e.custom || e.guided) body.url = o.url;
         if (e.custom && o.sha) body.sha256 = o.sha;
         await api("/api/downloads", body);
@@ -197,11 +204,12 @@ export function createMachineDialog() {
     clear(m.body).append(h("div", { style: { textAlign: "center", padding: "30px 0" } }, h("div", { class: "spin" }), h("p", { class: "muted", style: { marginTop: "12px" } }, st.source === "disk" ? "Converting the disk and encrypting every block as it is copied. Large disks can take several minutes. Keep this window open." : "Creating the encrypted disk…")));
     try {
       const base = { name: st.name.trim(), mem_mb: st.mem, cpus: st.cpus, profile: st.profile };
-      const vm = st.source === "disk" ? await api("/api/vms/import", { ...base, image: st.image }) : await api("/api/vms", { ...base, size_gb: st.disk, iso_image: st.source === "iso" ? st.image : null });
+      const vm = st.source === "disk" ? await api("/api/vms/import", { ...base, image: st.image }) : await api("/api/vms", { ...base, size_gb: st.disk, iso_image: st.source === "iso" ? st.image : null, owner: st.owner || null, recovery: !!(st.owner && st.recovery) });
       await refreshCore(); refreshExtra().catch(() => {}); m.close("ok");
       const next = modal({ title: "Your machine is ready", body: [h("div", { class: "row", style: { gap: "14px", marginBottom: "10px" } }, mark(40, 4), h("div", {}, h("b", {}, vm.name), h("div", { class: "hint" }, `${vm.cpus} CPU${vm.cpus > 1 ? "s" : ""} · ${(vm.mem / 1024).toFixed(1)} GB memory · ${OS_NAME[vm.profile]}`))),
-        h("p", { class: "muted" }, st.source === "iso" || st.source === "online" ? "Start it and the installer will boot from the CD. Follow the installer's steps inside the machine's screen. When it asks to restart, restart it." : "Start it to see it run.")],
-        actions: [{ label: "Later", kind: "ghost" }, { label: "Start it now", kind: "primary", icon: "play", onclick: () => openMachine(vm) }] });
+        vm.recovery_code ? recoveryBox(vm.recovery_code) : null,
+        st.owner ? h("p", { class: "muted", style: { marginTop: "10px" } }, "It is private: the person signs in at the portal to start it. You cannot open it from here.") : h("p", { class: "muted" }, st.source === "iso" || st.source === "online" ? "Start it and the installer will boot from the CD. Follow the installer's steps inside the machine's screen. When it asks to restart, restart it." : "Start it to see it run.")],
+        actions: st.owner ? [{ label: "I have saved it", kind: "primary" }] : [{ label: "Later", kind: "ghost" }, { label: "Start it now", kind: "primary", icon: "play", onclick: () => openMachine(vm) }] });
     } catch (e) { toast(e.message, "error"); draw(); }
   }
   draw();

@@ -58,7 +58,7 @@ export function mount() {
     }
   }
   function sendTo(x) {
-    const others = S.vms.filter((v) => v.id !== x.vm_id);
+    const others = S.shared.filter((v) => v.id !== x.vm_id);
     if (!others.length) return toast("Create a second machine first.", "error");
     const sel = h("select", { class: "input", "aria-label": "Destination" }, others.map((v) => h("option", { value: v.id }, v.name)));
     modal({ title: "Send to another machine", body: [h("p", { class: "muted", style: { marginBottom: "12px" } }, `A copy of ${x.path.split("/").pop()} goes to the destination's inbox. Needs your admin password because it crosses machines.`), sel],

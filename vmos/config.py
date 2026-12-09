@@ -37,5 +37,7 @@ class Config:
     port_window_s: int = 10
     backup_interval_days: int = int(os.environ.get("VMOS_BACKUP_DAYS", 7))
     session_idle_s: int = int(os.environ.get("VMOS_SESSION_IDLE_S", 900))
+    portal_idle_s: int = int(os.environ.get("VMOS_PORTAL_IDLE_S", 600))        # no input for this long: a user's session locks and their machine freezes
+    portal_max_s: int = int(os.environ.get("VMOS_PORTAL_MAX_S", 43200))        # a user's session ends after this long, whatever they are doing
     host: str = os.environ.get("VMOS_HOST", "127.0.0.1")
     port: int = int(os.environ.get("VMOS_PORT", 8443))
