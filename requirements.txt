@@ -7,3 +7,4 @@ pydantic>=2
 pytsk3>=20240101
 pypdf>=4
 # tests only: pytest httpx playwright
+pycdlib>=1.14          # builds the tiny Windows 11 helper disc

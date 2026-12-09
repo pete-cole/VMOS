@@ -111,7 +111,7 @@ const PRESETS = { light: { cpus: 1, mem: 2048, disk: 20, t: "Light", d: "Browsin
 export function createMachineDialog() {
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16, maxCpu = Math.max(2, Math.min(16, S.overview?.cpus || 8));
   const first = ram < 8 ? "light" : "standard";                      // never default to a size the server can't give
-  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, os: null, osOk: false };
+  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, helper: true, os: null, osOk: false };
   const m = modal({ title: "New machine", wide: true, body: h("div"), closable: true });
   const stepsBar = () => h("div", { class: "steps" }, ["What to run", "System type", "Power & name"].map((t, i) => h("div", { class: `s ${i === st.step ? "on" : ""} ${i < st.step ? "done" : ""}` }, h("i", {}, i < st.step ? icon("check", 13) : String(i + 1)), t)));
   const tile = (ico, title, desc, on, click) => h("button", { class: "opt", role: "radio", "aria-checked": on ? "true" : "false", onclick: click }, h("span", { class: "ico" }, icon(ico, 22)), h("span", {}, h("b", {}, title), h("span", { class: "d" }, desc)));
@@ -123,7 +123,8 @@ export function createMachineDialog() {
     o.applied = o.entry.id;
     const e = o.entry, fam = o.cat?.families.find((f) => f.id === e.family);
     if (!e.custom) {
-      const auto = `${fam ? fam.label : e.label || ""} ${e.version} ${e.edition}`.replace(/\s+/g, " ").replace(/\s*\(.*?\)\s*/g, " ").trim().slice(0, 80);
+      const lead = fam && !e.version.toLowerCase().startsWith(fam.label.toLowerCase()) ? fam.label : "";      // "Windows 11", not "Windows Windows 11"
+      const auto = `${lead} ${e.version} ${e.edition}`.replace(/\s+/g, " ").replace(/\s*\(.*?\)\s*/g, " ").trim().slice(0, 80);
       if (!st.name || st.name === st.autoName) st.name = auto;
       st.autoName = auto;
       Object.assign(st, { mem: Math.min(e.mem_mb || 2048, memMax()), cpus: Math.min(e.cpus || 2, maxCpu), disk: e.size_gb || 20, preset: "", profile: e.profile || (e.family === "windows" ? "compat" : "virtio") });
@@ -161,6 +162,10 @@ export function createMachineDialog() {
       content = [h("h3", { style: { margin: "6px 0 12px" } }, "How much power, and what to call it?"), h("div", { class: "grid g3", style: { marginBottom: "16px" } }, Object.entries(PRESETS).map(([k, p]) => h("button", { class: "opt", role: "radio", "aria-checked": st.preset === k ? "true" : "false", style: { display: "block" }, onclick: () => { Object.assign(st, { preset: k, cpus: p.cpus, mem: p.mem, disk: p.disk }); draw(); } }, h("b", {}, p.t), h("span", { class: "d", style: { display: "block" } }, `${p.cpus} CPU · ${p.mem / 1024} GB memory · ${p.disk} GB disk`), h("span", { class: "d", style: { display: "block", marginTop: "4px" } }, p.d)))),
         h("div", { class: "grid g3" }, slider("CPUs", st.cpus, 1, maxCpu, 1, (v) => String(v), (v) => (st.cpus = v, st.preset = "")), slider("Memory", st.mem, 1024, Math.max(2048, Math.floor(ram * 0.75) * 1024), 512, (v) => `${(v / 1024).toFixed(1)} GB`, (v) => (st.mem = v, st.preset = "")), slider("Disk", st.disk, 5, 500, 5, (v) => `${v} GB`, (v) => (st.disk = v, st.preset = ""))), w,
         h("p", { class: "hint", style: { marginBottom: "14px" } }, "Disk space is only used as the machine fills it, so a big disk costs nothing up front."),
+        st.source === "online" && st.os?.entry?.win11 ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.bypass, onchange: (e) => { st.bypass = e.target.checked; } }),
+          h("span", {}, " Skip Windows 11's TPM, Secure Boot and memory checks automatically ", h("span", { class: "hint" }, "(recommended: VMOS attaches a small helper disc, and it is removed with the installer)"))) : null,
+        st.source === "online" && st.os?.entry?.guided ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.helper, onchange: (e) => { st.helper = e.target.checked; } }),
+          h("span", {}, " Install the VMOS helper automatically the first time you sign in to Windows ", h("span", { class: "hint" }, "(recommended: lets VMOS write your offline edits into this machine. Adds Python and the virtio driver; about 40 MB downloaded from python.org and the virtio-win project, kept on the helper disc)"))) : null,
         st.source === "online" ? h("label", { class: "check", style: { margin: "0 0 14px" } }, h("input", { type: "checkbox", checked: st.keep, onchange: (e) => { st.keep = e.target.checked; } }),
           " Keep a copy of the installer in my image library ", h("span", { class: "hint" }, "(unencrypted; by default it is deleted once sealed in the vault)")) : null,
         h("div", { class: "field" }, h("label", { for: "mname" }, "Name"), h("input", { class: "input", id: "mname", value: st.name, placeholder: "e.g. Work Linux", maxlength: 80, oninput: (e) => { st.name = e.target.value; refresh(); } }))];
@@ -179,7 +184,7 @@ export function createMachineDialog() {
       const o = st.os, e = o.entry;
       m.setActions([{ label: "Starting…", kind: "primary", disabled: true, close: false }]);
       try {
-        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep };
+        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep, win11_helper: !!(e.win11 && st.bypass), windows_helper: !!(e.guided && st.helper) };
         if (e.custom || e.guided) body.url = o.url;
         if (e.custom && o.sha) body.sha256 = o.sha;
         await api("/api/downloads", body);
@@ -249,7 +254,7 @@ export function helperDialog() {
 export function installDoneDialog(vm) {
   confirmDialog({ title: "Remove the install disc?", confirm: "Yes, installation is finished",
     message: `Only do this once ${vm.name} has finished installing and starts from its own disk. ` +
-      (S.active === vm.id ? "Shut it down from inside (or use Power off) and VMOS removes the disc and deletes its sealed copy the moment it stops." : "VMOS will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
+      "For Windows with the helper: first sign in once and wait for the helper window to say it finished. " + (S.active === vm.id ? "Shut it down from inside (or use Power off) and VMOS removes the disc and deletes its sealed copy the moment it stops." : "VMOS will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
     if (!yes) return;
     try {
       const r = await api(`/api/vms/${vm.id}/install-done`, {});

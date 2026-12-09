@@ -80,6 +80,9 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
     if vm.get("has_cdrom"):
         c += ["-blockdev", f"driver=nbd,node-name=cd0,server.type=unix,server.path={nbd_sock},export=cdrom,read-only=on",
               "-device", "ide-cd,drive=cd0,bootindex=2"]
+        if vm.get("unattend"):                      # Windows 11 setup helper disc (answer file only); never a boot device
+            c += ["-blockdev", f"driver=nbd,node-name=cd1,server.type=unix,server.path={nbd_sock},export=unattend,read-only=on",
+                  "-device", "ide-cd,drive=cd1"]
     nic = "e1000e" if compat else "virtio-net-pci"
     # The NIC is ALWAYS present so a frozen machine resumes whether or not the host network is up. Only its backend differs:
     # the real private tap, or an isolated dead-end (restrict=on: the guest sees a link but can reach nothing).

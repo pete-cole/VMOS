@@ -38,7 +38,10 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
   Pick one and VMOS downloads it (https only, checked against the publisher's SHA-256 where one is published), seals it into the encrypted vault,
   and deletes the plain installer file. After you finish installing, **Installation finished…** removes the install disc from the machine and
   deletes its sealed copy too. Windows downloads come from Microsoft's own page: it guides you to copy the link, because Microsoft's links
-  are generated per visit and expire after 24 hours. *Something else* accepts any https link. Add your own entries in `/etc/vmos/catalog-extra.json`:
+  are generated per visit and expire after 24 hours. For Windows, VMOS attaches a small **helper disc** (volume `VMOS_SETUP`) holding a Setup
+  answer file: it can switch off Windows 11's TPM / Secure Boot / RAM checks, and at your first sign-in it installs Python, the virtio serial driver
+  and the VMOS helper (the host fetches Python from python.org and the driver from the virtio-win project, caches them, and puts them on the disc).
+  Wait for the helper window to finish before pressing *Installation finished…*, which removes both discs. *Something else* accepts any https link. Add your own entries in `/etc/vmos/catalog-extra.json`:
   `[{"family":"My distro","version":"1.0","edition":"Server","url":"https://…/x.iso","sha256":"…"}]`. A site that is down shows as "unavailable" and never blocks the others.
 - **Search without waking.** The Sleuth Kit reads ext2/3/4, NTFS and FAT filesystems straight from the encrypted blocks; text, PDF and Office files are indexed.
 - **Edits reach the guest through the helper**, which uses the guest's own filesystem driver: atomic writes, conflict copies instead of overwrites.
@@ -77,7 +80,10 @@ setup code; and three scripted browser journeys covering the wizard, every scree
 - The helper running inside a real Linux guest over a real virtio-serial port; and any Windows guest (Windows support is written, untested).
 - NTFS/FAT path mapping on a real guest (ext4 mapping by UUID is tested).
 - Starting under real systemd on a fresh server, and the PXE image builder.
-- Windows 11 (needs TPM and Secure Boot, not provided; the picker shows the registry bypass for the "can't run Windows 11" screen, untested).
+- **Anything Windows.** No Windows machine has been run through VMOS. The helper disc's answer file, the first-sign-in script, the Python and virtio
+  driver installs, and the helper's connection through the virtio driver are all written to Microsoft's and the vendors' documented behaviour
+  but untested. The downloads from python.org and fedorapeople.org have no published checksum to verify against. If the helper does not install,
+  its log is `C:\ProgramData\VMOS\setup.log` inside Windows, and the manual steps in Help still work.
 - **The online catalog against the live vendor sites.** The sites could not be reached from where this was built, so every source was tested against
   sample data in the formats the vendors publish, plus a local mock server for the download, checksum, sealing and cleanup. If a vendor changed its
   layout, that one family shows "unavailable" with the reason; send that text and the parser can be fixed in minutes.

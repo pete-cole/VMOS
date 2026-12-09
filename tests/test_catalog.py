@@ -240,3 +240,87 @@ def test_api_roundtrip(app, srv, monkeypatch):
     assert cl.delete(f"/api/downloads/{jid}", headers=H).status_code == 200 and cl.get("/api/downloads").json()["jobs"] == []
     assert cl.post("/api/downloads", json={"entry_id": "nope", "name": "x"}, headers=H).status_code == 400
     assert cl.post("/api/downloads", json={"entry_id": eid, "name": "x"}).status_code == 403       # CSRF header required
+
+
+# ---- Windows 11 helper disc --------------------------------------------------------------------------------------------------
+def test_win11_answer_file_and_disc():
+    import io, xml.dom.minidom, pycdlib
+    from vmos import unattend as U
+    doc = xml.dom.minidom.parseString(U.answer_file())
+    paths = [n.firstChild.data for n in doc.getElementsByTagName("Path")]
+    assert len(paths) == 4 and all(p.startswith("reg add HKLM\\SYSTEM\\Setup\\LabConfig /v Bypass") and p.endswith("/t REG_DWORD /d 1 /f") for p in paths)
+    assert {p.split("/v ")[1].split(" ")[0] for p in paths} == {"BypassTPMCheck", "BypassSecureBootCheck", "BypassRAMCheck", "BypassCPUCheck"}
+    iso, out = pycdlib.PyCdlib(), io.BytesIO()
+    iso.open_fp(io.BytesIO(U.build_iso())); iso.get_file_from_iso_fp(out, joliet_path="/autounattend.xml"); iso.close()
+    assert out.getvalue() == U.answer_file()
+
+
+def test_runtime_attaches_helper_disc_only_when_present(cfg):
+    from vmos.runtime import build_cmd
+    vm = {"id": "v1", "mem": 1024, "cpus": 1, "profile": "compat", "has_cdrom": 1}
+    base = build_cmd(cfg, vm, "/s", "/q", 0, "/r")
+    assert "export=cdrom" in " ".join(base) and "export=unattend" not in " ".join(base)
+    withh = " ".join(build_cmd(cfg, {**vm, "unattend": True}, "/s", "/q", 0, "/r"))
+    assert "export=unattend,read-only=on" in withh and "drive=cd1" in withh and "bootindex=2" in withh
+
+
+def test_win11_flow_attaches_then_removes_helper(app, srv, cfg, monkeypatch):
+    cl, core = app
+    monkeypatch.setattr(core.downloads, "_check_guided", lambda e, u: u)
+    w = C.src_windows()[0]
+    assert w["win11"] and not C.src_windows()[1].get("win11")
+    w["url"] = "https://x/guided"
+    jid = core.downloads.start(w, "Win box", 64, 4096, 2, "compat", url=srv + "/good.iso", win11_helper=True)["id"]
+    j = wait(core, jid)
+    assert j["state"] == "done", j
+    vid = j["vm_id"]
+    assert core.index.kv_get(f"unattend:{vid}") == "1" and (core._vmdir(vid) / "unattend" / "disk.xts").exists()
+    core.open_vm(vid)
+    assert set(core.nbd.exports) == {"disk0", "cdrom", "unattend"} and core.nbd.exports["unattend"].ro
+    core.stop_active()
+    assert cl.post(f"/api/vms/{vid}/install-done", json={}, headers=H).json() == {"ejected": True, "pending": False}
+    assert not (core._vmdir(vid) / "unattend").exists() and not (core._vmdir(vid) / "cdrom").exists() and core.index.kv_get(f"unattend:{vid}") is None
+    core.open_vm(vid)
+    assert set(core.nbd.exports) == {"disk0"}
+    core.stop_active()
+    # the flag is ignored for anything that isn't the Windows 11 entry
+    j2 = wait(core, core.downloads.start(C.src_windows()[1], "Win10", 64, 4096, 2, "compat", url=srv + "/good.iso", win11_helper=True)["id"])
+    assert j2["state"] == "done" and core.index.kv_get(f"unattend:{j2['vm_id']}") is None
+
+
+def test_windows_helper_disc_carries_agent_and_installers(app, srv, cfg, monkeypatch):
+    import io, pycdlib
+    from vmos import fetcher
+    from vmos import unattend as U
+    cl, core = app
+    monkeypatch.setattr(core.downloads, "_check_guided", lambda e, u: u)
+    monkeypatch.setattr(fetcher, "VENDOR", {"python-3.12.10-amd64.exe": srv + "/good.iso", "virtio-win-gt-x64.msi": srv + "/good.iso"})
+    w10 = C.src_windows()[1]
+    j = wait(core, core.downloads.start(w10, "Win10 box", 64, 4096, 2, "compat", url=srv + "/good.iso", windows_helper=True)["id"])
+    assert j["state"] == "done", j
+    vid = j["vm_id"]
+    st = core._store(vid, "unattend")
+    iso = pycdlib.PyCdlib(); iso.open_fp(io.BytesIO(st.read(0, st.size)))
+    def get(p):
+        o = io.BytesIO(); iso.get_file_from_iso_fp(o, joliet_path=p); return o.getvalue()
+    xml = get("/autounattend.xml").decode()
+    assert "FirstLogonCommands" in xml and "VMOS_SETUP" in xml and "LabConfig" not in xml        # Windows 10: helper only, no Windows 11 bypass
+    assert b"VMOS guest agent" in get("/agent/vmos_agent.py")[:300]
+    assert b"VMOS_SETUP" in get("/setup/windows-first-logon.ps1") and len(get("/vendor/python-3.12.10-amd64.exe")) == len(ISO)
+    # Windows 11 with both options: bypass + helper in one answer file
+    w11 = C.src_windows()[0]
+    j2 = wait(core, core.downloads.start(w11, "Win11 box", 64, 4096, 2, "compat", url=srv + "/good.iso", win11_helper=True, windows_helper=True)["id"])
+    st2 = core._store(j2["vm_id"], "unattend"); i2 = pycdlib.PyCdlib(); i2.open_fp(io.BytesIO(st2.read(0, st2.size)))
+    o = io.BytesIO(); i2.get_file_from_iso_fp(o, joliet_path="/autounattend.xml")
+    assert b"BypassTPMCheck" in o.getvalue() and b"FirstLogonCommands" in o.getvalue()
+    # a custom (non-Windows) entry never gets a helper disc even if the flag is sent
+    e = {"id": "t", "family": "ubuntu", "version": "1", "edition": "x", "url": srv + "/good.iso", "sha256": "", "size": 0, "guided": False}
+    j3 = wait(core, core.downloads.start(e, "Linux", 8, 1024, 1, "virtio", windows_helper=True, win11_helper=True)["id"])
+    assert core.index.kv_get(f"unattend:{j3['vm_id']}") is None
+
+
+def test_first_logon_script_is_consistent_with_the_answer_file():
+    from pathlib import Path
+    ps = (Path(__file__).parent.parent / "agent" / "windows-first-logon.ps1").read_text()
+    from vmos import unattend as U
+    assert "VMOS_SETUP" in ps and "windows-first-logon.ps1" in U.LOGON and "/q" in ps and "install-windows.ps1" in ps

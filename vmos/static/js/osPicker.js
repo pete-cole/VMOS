@@ -99,19 +99,19 @@ export function downloadsPanel({ onDone }) {
     if (dead) return;
     clear(el);
     for (const j of jobs) {
-      const pct = j.total ? Math.min(100, Math.round((j.got / j.total) * 100)) : 0, run = ["preparing", "downloading", "verifying", "sealing"].includes(j.state);
+      const pct = j.total ? Math.min(100, Math.round((j.got / j.total) * 100)) : 0, run = ["preparing", "helper", "downloading", "verifying", "sealing"].includes(j.state);
       const label = { preparing: "Getting ready…", downloading: j.total ? `Downloading ${fmtBytes(j.got)} of ${fmtBytes(j.total)}${j.speed ? ` · ${fmtBytes(j.speed)}/s` : ""}` : `Downloading ${fmtBytes(j.got)}`,
-        verifying: "Checking the file against the publisher's checksum…", sealing: "Sealing it into your encrypted vault…",
+        helper: "Fetching the helper pieces for Windows (Python, drivers)…", verifying: "Checking the file against the publisher's checksum…", sealing: "Sealing it into your encrypted vault…",
         done: j.vm_id ? "Ready. The installer file has been deleted; the sealed copy lives only inside the vault." : "Saved to your image library.", error: j.error, cancelled: "Cancelled." }[j.state];
       el.append(h("div", { class: `card dl ${j.state}` }, h("div", { class: "row", style: { gap: "12px", flexWrap: "nowrap" } },
         h("span", { class: "ico" }, run ? h("span", { class: "spin" }) : icon(j.state === "done" ? "check" : "alert", 20)),
         h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, j.name), h("span", { class: "hint" }, "  " + j.title), h("div", { class: j.state === "error" ? "err" : "hint" }, label),
-          run ? h("div", { class: `meter ${j.state === "sealing" || j.state === "verifying" ? "ok" : ""}`, role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100 }, h("i", { style: { width: `${j.state === "downloading" ? pct : 100}%` } })) : null),
+          run ? h("div", { class: `meter ${["sealing", "verifying", "helper"].includes(j.state) ? "ok" : ""}`, role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100 }, h("i", { style: { width: `${j.state === "downloading" ? pct : 100}%` } })) : null),
         run ? h("button", { class: "btn sm", onclick: async () => { await api(`/api/downloads/${j.id}/cancel`, {}); tick(); } }, "Cancel")
           : h("button", { class: "btn sm", onclick: async () => { await api(`/api/downloads/${j.id}`, undefined, "DELETE"); tick(); } }, "Dismiss"))));
       if (j.state === "done" && j.vm_id && !seenDone.has(j.id)) { seenDone.add(j.id); onDone(j); }
     }
-    timer = setTimeout(tick, jobs.some((j) => ["preparing", "downloading", "verifying", "sealing"].includes(j.state)) ? 1000 : 4000);
+    timer = setTimeout(tick, jobs.some((j) => ["preparing", "helper", "downloading", "verifying", "sealing"].includes(j.state)) ? 1000 : 4000);
   }
   bus.addEventListener("downloads", tick);
   tick();

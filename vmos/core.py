@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from . import catalog as _catalog, fetcher, gateway, prefetch
+from . import catalog as _catalog, fetcher, gateway, prefetch, unattend as _unattend
 from .agent import AgentLink
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, RotationBlocked
@@ -118,7 +118,7 @@ class VMOS:
         return shutil.disk_usage(self.cfg.vault_dir).free
 
     # ---- create / import / convert ---------------------------------------------------------------------------------
-    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio"):
+    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", helper=None):
         with self.mu:
             size = int(size_gb * (1 << 30))
             if iso_path:
@@ -132,9 +132,26 @@ class VMOS:
             if iso_path:
                 self._copy_raw(self._new_store(vid, os.path.getsize(iso_path), "cdrom"), iso_path)
             self.index.add_vm(vid, name, size, mem_mb, cpus, bool(iso_path), profile=profile if profile in ("virtio", "compat") else "virtio")
+            if helper and iso_path:                             # a second, small disc for Windows: setup answer file + helper installers (see unattend.py)
+                self._make_helper_disc(vid, helper)
             self.audit.log("vm.create", vm=vid, name=name, iso=bool(iso_path))
             self.index.save()
             return self.index.vm(vid)
+
+    def _make_helper_disc(self, vid, helper):
+        """helper = {"bypass": bool, "first_logon": bool, "files": {joliet_path: Path}}"""
+        opened = {jp: open(p, "rb") for jp, p in helper.get("files", {}).items()}
+        try:
+            data = _unattend.build_iso(helper.get("bypass", False), helper.get("first_logon", False),
+                                       {jp: (f, os.fstat(f.fileno()).st_size) for jp, f in opened.items()})
+        finally:
+            for f in opened.values():
+                f.close()
+        st = self._new_store(vid, -(-len(data) // (1 << 20)) * (1 << 20), "unattend")
+        for off in range(0, len(data), 4 << 20):
+            st.write(off, data[off:off + (4 << 20)])
+        st.flush()
+        self.index.kv_set(f"unattend:{vid}", 1)
 
     def _copy_raw(self, store, src):
         h, off = hashlib.sha256(), 0
@@ -226,12 +243,13 @@ class VMOS:
                 return False
             if self.runtime.active == vid or vm["state"] == "suspended":
                 raise VMOSError("Power the machine off first (a suspended machine cannot lose its disc). Use Shut down inside it, or Power off.")
-            st = self.stores.pop((vid, "cdrom"), None)
-            if st:
-                st.close()
-            shutil.rmtree(self._vmdir(vid) / "cdrom", ignore_errors=True)
+            for disc in ("cdrom", "unattend"):                 # the installer disc and, if there is one, the Windows 11 helper disc
+                st = self.stores.pop((vid, disc), None)
+                if st:
+                    st.close()
+                shutil.rmtree(self._vmdir(vid) / disc, ignore_errors=True)
             self.index.x("UPDATE vms SET has_cdrom=0 WHERE id=?", vid)
-            self.index.x("DELETE FROM kv WHERE k IN (?,?)", f"autoeject:{vid}", f"install:{vid}")
+            self.index.x("DELETE FROM kv WHERE k IN (?,?,?)", f"autoeject:{vid}", f"install:{vid}", f"unattend:{vid}")
             self.audit.log("disc.eject", vm=vid)
             self.index.save()
             return True
@@ -263,6 +281,9 @@ class VMOS:
             exports = {"disk0": Export(self._store(vid))}
             if vm["has_cdrom"]:
                 exports["cdrom"] = Export(self._store(vid, "cdrom"), readonly=True)
+                if self.index.kv_get(f"unattend:{vid}"):
+                    exports["unattend"] = Export(self._store(vid, "unattend"), readonly=True)
+                    vm = {**vm, "unattend": True}
             self.nbd.exports.clear()
             self.nbd.exports.update(exports)
             ram = self._vmdir(vid) / "ram.state.enc"
@@ -691,7 +712,7 @@ class VMOS:
             dest.mkdir(parents=True)
             n = 0
             for vm in self.index.vms():
-                for disk in ("disk0", "cdrom"):
+                for disk in ("disk0", "cdrom", "unattend"):
                     if (self._vmdir(vm["id"]) / disk / "disk.xts").exists():
                         n += self._store(vm["id"], disk).export_diff(dest / f"{vm['id']}.{disk}.diff")
                 vd = self._vmdir(vm["id"])

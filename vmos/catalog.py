@@ -327,20 +327,21 @@ def src_alpine():
     return out
 
 
-WIN_NOTE_11 = ("Windows 11 setup will say “This PC can't run Windows 11”, because VMOS machines have no TPM chip. At that screen press "
-               "Shift+F10, type regedit, create the key HKEY_LOCAL_MACHINE\\SYSTEM\\Setup\\LabConfig, add DWORD values BypassTPMCheck, "
-               "BypassSecureBootCheck and BypassRAMCheck set to 1, close, and click Back then Next. (Not yet tested in VMOS.)")
+WIN_NOTE_11 = ("Windows 11 normally refuses to install without a TPM chip, which VMOS machines don't have. The option on the last step attaches a small "
+               "helper disc that switches those checks off for you. If you turn it off, at the “This PC can't run Windows 11” screen press Shift+F10, "
+               "type regedit, create the key HKEY_LOCAL_MACHINE\\SYSTEM\\Setup\\LabConfig, add DWORD values BypassTPMCheck, BypassSecureBootCheck "
+               "and BypassRAMCheck set to 1, close it, then click Back and Next. (Neither route is tested with a real Windows 11 yet.)")
 GUIDED_HOSTS = ["microsoft.com", "windowsupdate.com", "azureedge.net", "akamaized.net", "dsp.mp.microsoft.com"]
 
 
 def src_windows():
     """Microsoft hands out ISO links that are generated per visit and expire after 24 hours, so there is no stable list to scan.
     These entries walk the user through getting a link and then download it with the same checks as everything else."""
-    def w(ver, ed, page, notes=""):
+    def w(ver, ed, page, notes="", **kw):
         return entry("windows", ver, ed, "guided:" + page, guided=True, info_url=page, accept_hosts=GUIDED_HOSTS, notes=notes,
-                     mem_mb=4096, cpus=2, size_gb=64, profile="compat")
+                     mem_mb=4096, cpus=2, size_gb=64, profile="compat", **kw)
     return [
-        w("Windows 11", "Home / Pro (multi-edition ISO)", "https://www.microsoft.com/software-download/windows11", WIN_NOTE_11),
+        w("Windows 11", "Home / Pro (multi-edition ISO)", "https://www.microsoft.com/software-download/windows11", WIN_NOTE_11, win11=True),
         w("Windows 10", "Home / Pro (multi-edition ISO)", "https://www.microsoft.com/software-download/windows10ISO"),
         w("Windows Server 2025", "Evaluation (180 days)", "https://www.microsoft.com/evalcenter/evaluate-windows-server-2025"),
         w("Windows Server 2022", "Evaluation (180 days)", "https://www.microsoft.com/evalcenter/evaluate-windows-server-2022"),

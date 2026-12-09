@@ -64,6 +64,8 @@ class DownloadIn(BaseModel):
     url: str | None = Field(None, max_length=2000)       # only used for guided entries (Windows) and custom links
     sha256: str = Field("", pattern="^([0-9a-fA-F]{64})?$")
     keep_iso: bool = False
+    windows_helper: bool = False                        # any Windows entry: install Python, the virtio driver and the VMOS helper at first sign-in
+    win11_helper: bool = False                          # Windows 11 only: attach the setup answer file that skips the TPM / Secure Boot checks
 
 
 class PatchIn(BaseModel):
@@ -335,7 +337,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             e = core.catalog.get(b.entry_id)
             if not e:
                 raise VMOSError("That operating system is no longer in the list. Refresh the list and pick it again.")
-        return core.downloads.start(e, b.name, b.size_gb, b.mem_mb, b.cpus, b.profile, url=b.url, sha256=b.sha256, keep_iso=b.keep_iso)
+        return core.downloads.start(e, b.name, b.size_gb, b.mem_mb, b.cpus, b.profile, url=b.url, sha256=b.sha256, keep_iso=b.keep_iso, win11_helper=b.win11_helper, windows_helper=b.windows_helper)
 
     @app.get("/api/downloads", dependencies=S)
     def dl_list():

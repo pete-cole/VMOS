@@ -16,6 +16,11 @@ from . import catalog
 from .catalog import NetError
 
 MAX_ISO = 20 << 30
+# Pieces the Windows helper needs inside the guest. They are fetched by the host (https only, public addresses only), cached, and placed on the helper disc.
+PYTHON_URL = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
+VIRTIO_URL = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win-gt-x64.msi"
+VENDOR = {"python-3.12.10-amd64.exe": PYTHON_URL, "virtio-win-gt-x64.msi": VIRTIO_URL}
+VENDOR_MAX = 120 << 20
 
 
 class Cancelled(Exception):
@@ -36,14 +41,14 @@ class Downloads:
 
     # ---- public --------------------------------------------------------------------------------------------------------
     def start(self, entry: dict, name: str, size_gb: float, mem_mb: int, cpus: int, profile: str, url: str | None = None,
-              sha256: str = "", keep_iso: bool = False) -> dict:
+              sha256: str = "", keep_iso: bool = False, win11_helper: bool = False, windows_helper: bool = False) -> dict:
         if entry.get("guided"):
             url = self._check_guided(entry, url)
         else:
             url = entry["url"]
         catalog.check_url(url)
         with self.mu:
-            if sum(1 for j in self.jobs.values() if j["state"] in ("preparing", "downloading", "verifying", "sealing")) >= 2:
+            if sum(1 for j in self.jobs.values() if j["state"] in ("preparing", "helper", "downloading", "verifying", "sealing")) >= 2:
                 raise NetError("Two downloads are already running. Wait for one to finish or cancel it.")
             jid = uuid.uuid4().hex[:10]
             job = {"id": jid, "title": f'{catalog.LABEL.get(entry["family"], entry.get("label", entry["family"]))} {entry["version"]} – {entry["edition"]}', "name": name, "state": "preparing",
@@ -51,7 +56,8 @@ class Downloads:
             self.jobs[jid] = job
             self.cancel[jid] = threading.Event()
         args = dict(url=url, sha256=(sha256 or entry.get("sha256") or "").lower(), sha_url=entry.get("sha_url", ""),
-                    size_gb=size_gb, mem_mb=mem_mb, cpus=cpus, profile=profile, family=entry["family"])
+                    size_gb=size_gb, mem_mb=mem_mb, cpus=cpus, profile=profile, family=entry["family"],
+                    bypass=bool(win11_helper and entry.get("win11")), agent=bool(windows_helper and entry.get("family") == "windows"))
         threading.Thread(target=self._run, args=(jid, args), daemon=True, name=f"vmos-dl-{jid}").start()
         return dict(job)
 
@@ -141,7 +147,12 @@ class Downloads:
             self._set(jid, state="sealing", checked=bool(sha))
             if ev.is_set():
                 raise Cancelled()
-            vm = self.core.create_vm(job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(final), a["profile"])
+            helper = None
+            if a["bypass"] or a["agent"]:
+                self._set(jid, state="helper")
+                helper = {"bypass": a["bypass"], "first_logon": a["agent"], "files": self._helper_files(ev) if a["agent"] else {}}
+                self._set(jid, state="sealing")
+            vm = self.core.create_vm(job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(final), a["profile"], helper=helper)
             self.core.mark_install_disc(vm["id"], job["title"])
             final.unlink(missing_ok=True)                  # the sealed, encrypted copy inside the vault is now the only one
             final = None
@@ -156,6 +167,38 @@ class Downloads:
             self._set(jid, state="error", error=msg)
         finally:
             part.unlink(missing_ok=True)
+
+    def _helper_files(self, ev) -> dict:
+        from pathlib import Path
+        agent = Path(__file__).resolve().parent.parent / "agent"
+        files = {"/agent/vmos_agent.py": agent / "vmos_agent.py", "/agent/install-windows.ps1": agent / "install-windows.ps1",
+                 "/setup/windows-first-logon.ps1": agent / "windows-first-logon.ps1"}
+        for p in files.values():
+            if not p.is_file():
+                raise NetError(f"The helper file {p.name} is missing from this VMOS installation.")
+        cache = self.core.cfg.cache_dir / "vendor"
+        cache.mkdir(parents=True, exist_ok=True)
+        for name, url in VENDOR.items():
+            dest = cache / name
+            if not dest.is_file() or dest.stat().st_size < 1 << 20:
+                tmp = cache / f".{name}.part"
+                try:
+                    with catalog.open_url(url, timeout=30) as r, open(tmp, "wb") as f:
+                        n = 0
+                        while chunk := r.read(1 << 20):
+                            if ev.is_set():
+                                raise Cancelled()
+                            n += len(chunk)
+                            if n > VENDOR_MAX:
+                                raise NetError(f"{name} is larger than expected; stopping.")
+                            f.write(chunk)
+                    if n < 1 << 20:
+                        raise NetError(f"{name} came back too small to be real ({n} bytes).")
+                    os.replace(tmp, dest)
+                finally:
+                    tmp.unlink(missing_ok=True)
+            files["/vendor/" + name] = dest
+        return files
 
     def _room(self, total):
         """Peak need is the ISO itself plus its sealed copy in the vault; if both live on one drive, that is twice."""
