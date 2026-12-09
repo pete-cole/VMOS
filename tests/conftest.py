@@ -10,7 +10,7 @@ VOL, ADM = "Volume-Pass-2026!x", "Admin-Pass-2026!y"
 @pytest.fixture
 def cfg(tmp_path):
     return Config(vault_dir=tmp_path / "vault", run_dir=tmp_path / "run", ram_dir=tmp_path / "ram",
-                  backup_dir=tmp_path / "bk", images_dir=tmp_path / "images", net_mode="none", kdf_t=1, kdf_m=1024, kdf_p=1)
+                  backup_dir=tmp_path / "bk", images_dir=tmp_path / "images", cache_dir=tmp_path / "cache", catalog_extra=tmp_path / "none.json", net_mode="none", kdf_t=1, kdf_m=1024, kdf_p=1)
 
 
 @pytest.fixture

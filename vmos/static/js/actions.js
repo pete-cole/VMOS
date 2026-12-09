@@ -4,6 +4,7 @@ import { go } from "./nav.js";
 import { S, refreshCore, refreshExtra, refreshImages, active } from "./store.js";
 import { h, icon, toast, modal, confirmDialog, askAdmin, fmtBytes, copyText, clear, mark } from "./dom.js";
 import { bus } from "./api.js";
+import { osPicker } from "./osPicker.js";
 
 export const OS_NAME = { virtio: "Linux & most systems", compat: "Windows & older systems" };
 
@@ -110,25 +111,45 @@ const PRESETS = { light: { cpus: 1, mem: 2048, disk: 20, t: "Light", d: "Browsin
 export function createMachineDialog() {
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16, maxCpu = Math.max(2, Math.min(16, S.overview?.cpus || 8));
   const first = ram < 8 ? "light" : "standard";                      // never default to a size the server can't give
-  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "" };
+  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, os: null, osOk: false };
   const m = modal({ title: "New machine", wide: true, body: h("div"), closable: true });
   const stepsBar = () => h("div", { class: "steps" }, ["What to run", "System type", "Power & name"].map((t, i) => h("div", { class: `s ${i === st.step ? "on" : ""} ${i < st.step ? "done" : ""}` }, h("i", {}, i < st.step ? icon("check", 13) : String(i + 1)), t)));
   const tile = (ico, title, desc, on, click) => h("button", { class: "opt", role: "radio", "aria-checked": on ? "true" : "false", onclick: click }, h("span", { class: "ico" }, icon(ico, 22)), h("span", {}, h("b", {}, title), h("span", { class: "d" }, desc)));
 
-  async function draw() {
-    await refreshImages();
+  const alive = () => m.el.isConnected;
+  const memMax = () => Math.max(2048, Math.floor(ram * 0.75) * 1024);
+  function applyPicked(o) {                      // a download choice sets sensible defaults, without overriding a name the user typed
+    if (!o.entry || o.applied === o.entry.id) return;
+    o.applied = o.entry.id;
+    const e = o.entry, fam = o.cat?.families.find((f) => f.id === e.family);
+    if (!e.custom) {
+      const auto = `${fam ? fam.label : e.label || ""} ${e.version} ${e.edition}`.replace(/\s+/g, " ").replace(/\s*\(.*?\)\s*/g, " ").trim().slice(0, 80);
+      if (!st.name || st.name === st.autoName) st.name = auto;
+      st.autoName = auto;
+      Object.assign(st, { mem: Math.min(e.mem_mb || 2048, memMax()), cpus: Math.min(e.cpus || 2, maxCpu), disk: e.size_gb || 20, preset: "", profile: e.profile || (e.family === "windows" ? "compat" : "virtio") });
+    }
+  }
+  async function draw(soft = false) {
+    if (!alive()) return;
+    const keepScroll = m.body.scrollTop;
+    if (st.source !== "online") await refreshImages();
     const imgs = S.images.filter((i) => (st.source === "iso" ? i.kind === "cd" : i.kind === "disk"));
     let content, ok = false;
     if (st.step === 0) {
-      const pick = st.source && st.source !== "blank" ? h("div", { class: "stack", style: { marginTop: "16px", gap: "8px" } },
+      const picker = st.source === "online" ? osPicker(st, { redraw: () => draw(), refresh: (v) => { ok = !!v; m.setActions(actions(ok)); }, alive }) : null;
+      if (picker) applyPicked(st.os);
+      const pick = picker ? picker.el : st.source && st.source !== "blank" ? h("div", { class: "stack", style: { marginTop: "16px", gap: "8px" } },
         h("div", { class: "lbl" }, st.source === "iso" ? "Choose an installer from your library, or add one" : "Choose a disk from your library, or add one"),
         imgs.map((i) => h("button", { class: `libitem ${st.image === i.name ? "sel" : ""}`, style: { cursor: "pointer", color: "inherit", textAlign: "left" }, onclick: () => { st.image = i.name; if (!st.name) st.name = i.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "); draw(); } }, icon(st.image === i.name ? "check" : i.kind === "cd" ? "disc" : "drive", 18), h("span", { style: { flex: 1 } }, i.name), h("span", { class: "hint" }, fmtBytes(i.size)))),
         dropzone({ onDone: (n) => { st.image = n; if (!st.name) st.name = n.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "); draw(); }, label: st.source === "iso" ? "Drop an operating-system ISO here" : "Drop a .vmdk, .qcow2, .vhd, .vhdx, .vdi or .img here" })) : null;
-      content = [h("h3", { style: { margin: "6px 0 12px" } }, "What do you want to run?"), h("div", { class: "choice", role: "radiogroup" },
+      if (picker) { content = [h("div", { class: "row", style: { gap: "10px", marginBottom: "2px" } }, h("h3", { style: { margin: "6px 0", flex: 1 } }, "Download an operating system"),
+          h("button", { class: "btn sm", onclick: () => { st.source = null; draw(); } }, "Other ways to start")), pick]; ok = picker.ok; }
+      else content = [h("h3", { style: { margin: "6px 0 12px" } }, "What do you want to run?"), h("div", { class: "choice", role: "radiogroup" },
+        tile("download", "Download an operating system", "Pick Ubuntu, Debian, Fedora, Rocky, Windows and more from a live list. VMOS downloads it, checks it, and deletes the installer when you're done.", st.source === "online", () => { st.source = "online"; st.image = null; draw(); }),
         tile("disc", "Install a new operating system", "You have an installer file (.iso) for Linux, Windows or similar. VMOS acts like a CD drive.", st.source === "iso", () => { st.source = "iso"; st.image = null; draw(); }),
         tile("drive", "Bring an existing machine", "You have a disk file from VMware, VirtualBox, Hyper-V or a raw image. VMOS encrypts and imports it.", st.source === "disk", () => { st.source = "disk"; st.image = null; draw(); }),
         tile("box", "Start empty", "A blank machine with no system on it. For advanced use.", st.source === "blank", () => { st.source = "blank"; st.image = null; draw(); })), pick];
-      ok = st.source === "blank" || (st.source && st.image);
+      if (!picker) ok = st.source === "blank" || (st.source && st.image);
     } else if (st.step === 1) {
       content = [h("h3", { style: { margin: "6px 0 4px" } }, "What kind of system will it run?"), h("p", { class: "muted", style: { marginBottom: "12px" } }, "This chooses the virtual hardware. You can change it later in the machine's settings."), h("div", { class: "choice", role: "radiogroup" },
         tile("bolt", "Linux, BSD and most modern systems", "Fastest option. Uses paravirtual devices these systems already understand.", st.profile === "virtio", () => { st.profile = "virtio"; draw(); }),
@@ -140,17 +161,33 @@ export function createMachineDialog() {
       content = [h("h3", { style: { margin: "6px 0 12px" } }, "How much power, and what to call it?"), h("div", { class: "grid g3", style: { marginBottom: "16px" } }, Object.entries(PRESETS).map(([k, p]) => h("button", { class: "opt", role: "radio", "aria-checked": st.preset === k ? "true" : "false", style: { display: "block" }, onclick: () => { Object.assign(st, { preset: k, cpus: p.cpus, mem: p.mem, disk: p.disk }); draw(); } }, h("b", {}, p.t), h("span", { class: "d", style: { display: "block" } }, `${p.cpus} CPU · ${p.mem / 1024} GB memory · ${p.disk} GB disk`), h("span", { class: "d", style: { display: "block", marginTop: "4px" } }, p.d)))),
         h("div", { class: "grid g3" }, slider("CPUs", st.cpus, 1, maxCpu, 1, (v) => String(v), (v) => (st.cpus = v, st.preset = "")), slider("Memory", st.mem, 1024, Math.max(2048, Math.floor(ram * 0.75) * 1024), 512, (v) => `${(v / 1024).toFixed(1)} GB`, (v) => (st.mem = v, st.preset = "")), slider("Disk", st.disk, 5, 500, 5, (v) => `${v} GB`, (v) => (st.disk = v, st.preset = ""))), w,
         h("p", { class: "hint", style: { marginBottom: "14px" } }, "Disk space is only used as the machine fills it, so a big disk costs nothing up front."),
+        st.source === "online" ? h("label", { class: "check", style: { margin: "0 0 14px" } }, h("input", { type: "checkbox", checked: st.keep, onchange: (e) => { st.keep = e.target.checked; } }),
+          " Keep a copy of the installer in my image library ", h("span", { class: "hint" }, "(unencrypted; by default it is deleted once sealed in the vault)")) : null,
         h("div", { class: "field" }, h("label", { for: "mname" }, "Name"), h("input", { class: "input", id: "mname", value: st.name, placeholder: "e.g. Work Linux", maxlength: 80, oninput: (e) => { st.name = e.target.value; refresh(); } }))];
       ok = st.name.trim().length > 0;
     }
     const refresh = () => { ok = st.step < 2 ? ok : st.name.trim().length > 0; m.setActions(actions(ok)); };
     clear(m.body).append(stepsBar(), ...content);
+    m.body.scrollTop = keepScroll;
     m.setActions(actions(ok));
     setTimeout(() => m.body.querySelector("#mname")?.focus(), 30);
   }
   const actions = (ok) => [st.step > 0 ? { label: "Back", kind: "ghost", close: false, onclick: () => { st.step--; draw(); } } : { label: "Cancel", kind: "ghost" },
-    st.step < 2 ? { label: "Continue", kind: "primary", icon: "arrow", disabled: !ok, close: false, onclick: () => { st.step++; draw(); } } : { label: "Create machine", kind: "primary", icon: "plus", disabled: !ok, close: false, onclick: create }];
+    st.step < 2 ? { label: "Continue", kind: "primary", icon: "arrow", disabled: !ok, close: false, onclick: () => { st.step++; draw(); } } : { label: st.source === "online" ? "Download and install" : "Create machine", kind: "primary", icon: st.source === "online" ? "download" : "plus", disabled: !ok, close: false, onclick: create }];
   async function create() {
+    if (st.source === "online") {
+      const o = st.os, e = o.entry;
+      m.setActions([{ label: "Starting…", kind: "primary", disabled: true, close: false }]);
+      try {
+        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep };
+        if (e.custom || e.guided) body.url = o.url;
+        if (e.custom && o.sha) body.sha256 = o.sha;
+        await api("/api/downloads", body);
+        m.close("ok"); bus.dispatchEvent(new Event("downloads")); go("machines");
+        toast("Download started. You can leave this page; VMOS keeps going and will tell you when it's ready.", "info", 6500);
+      } catch (er) { toast(er.message, "error"); draw(); }
+      return;
+    }
     m.setActions([{ label: st.source === "disk" ? "Encrypting and importing…" : "Creating…", kind: "primary", disabled: true, close: false }]);
     clear(m.body).append(h("div", { style: { textAlign: "center", padding: "30px 0" } }, h("div", { class: "spin" }), h("p", { class: "muted", style: { marginTop: "12px" } }, st.source === "disk" ? "Converting the disk and encrypting every block as it is copied. Large disks can take several minutes. Keep this window open." : "Creating the encrypted disk…")));
     try {
@@ -158,7 +195,7 @@ export function createMachineDialog() {
       const vm = st.source === "disk" ? await api("/api/vms/import", { ...base, image: st.image }) : await api("/api/vms", { ...base, size_gb: st.disk, iso_image: st.source === "iso" ? st.image : null });
       await refreshCore(); refreshExtra().catch(() => {}); m.close("ok");
       const next = modal({ title: "Your machine is ready", body: [h("div", { class: "row", style: { gap: "14px", marginBottom: "10px" } }, mark(40, 4), h("div", {}, h("b", {}, vm.name), h("div", { class: "hint" }, `${vm.cpus} CPU${vm.cpus > 1 ? "s" : ""} · ${(vm.mem / 1024).toFixed(1)} GB memory · ${OS_NAME[vm.profile]}`))),
-        h("p", { class: "muted" }, st.source === "iso" ? "Start it and the installer will boot from the CD. Follow the installer's steps inside the machine's screen. When it asks to restart, restart it." : "Start it to see it run.")],
+        h("p", { class: "muted" }, st.source === "iso" || st.source === "online" ? "Start it and the installer will boot from the CD. Follow the installer's steps inside the machine's screen. When it asks to restart, restart it." : "Start it to see it run.")],
         actions: [{ label: "Later", kind: "ghost" }, { label: "Start it now", kind: "primary", icon: "play", onclick: () => openMachine(vm) }] });
     } catch (e) { toast(e.message, "error"); draw(); }
   }
@@ -206,4 +243,18 @@ export function helperDialog() {
   draw(); const on = () => draw(); bus.addEventListener("state", on);
   const m = modal({ title: "Install the helper", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, "The helper is a tiny program that lives inside a machine. It lets VMOS write the files you edit offline straight into that machine, and pass files between machines. Install it once per machine. It cannot run commands or read anything you haven't sent."), seg, box, h("div", { style: { marginTop: "16px" } }, status)], actions: [{ label: "Done", kind: "primary" }] });
   m.done.then(() => bus.removeEventListener("state", on));
+}
+
+/* ---------- install disc ---------- */
+export function installDoneDialog(vm) {
+  confirmDialog({ title: "Remove the install disc?", confirm: "Yes, installation is finished",
+    message: `Only do this once ${vm.name} has finished installing and starts from its own disk. ` +
+      (S.active === vm.id ? "Shut it down from inside (or use Power off) and VMOS removes the disc and deletes its sealed copy the moment it stops." : "VMOS will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
+    if (!yes) return;
+    try {
+      const r = await api(`/api/vms/${vm.id}/install-done`, {});
+      await refreshCore();
+      toast(r.ejected ? "Install disc removed. The installer is gone from your vault." : r.pending ? "OK. The disc will be removed when the machine powers off." : "There was no install disc.", "info", 6000);
+    } catch (e) { toast(e.message, "error"); }
+  });
 }

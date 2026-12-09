@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from . import gateway, prefetch
+from . import catalog as _catalog, fetcher, gateway, prefetch
 from .agent import AgentLink
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, RotationBlocked
@@ -37,6 +37,8 @@ class VMOS:
         self.console = None
         self.selftest_job = None
         self._stop = threading.Event()
+        self.catalog = _catalog.Catalog(self.cfg.cache_dir / "catalog.json", self.cfg.catalog_extra)
+        self.downloads = fetcher.Downloads(self)
 
     # ---- lifecycle ------------------------------------------------------------------------------------------------
     def initialised(self):
@@ -210,6 +212,42 @@ class VMOS:
             self.index.delete_vm(vid)
             self.index.save()
 
+    # ---- install disc (the installer ISO that a machine boots from the first time) ---------------------------------------
+    def mark_install_disc(self, vid, title):
+        with self.mu:
+            self.index.kv_set(f"install:{vid}", title)
+            self.index.save()
+
+    def _eject(self, vid):
+        """Remove the install disc from a machine that is powered off. The ISO's sealed copy is deleted from the vault."""
+        with self.mu:
+            vm = self.index.vm(vid)
+            if not vm["has_cdrom"]:
+                return False
+            if self.runtime.active == vid or vm["state"] == "suspended":
+                raise VMOSError("Power the machine off first (a suspended machine cannot lose its disc). Use Shut down inside it, or Power off.")
+            st = self.stores.pop((vid, "cdrom"), None)
+            if st:
+                st.close()
+            shutil.rmtree(self._vmdir(vid) / "cdrom", ignore_errors=True)
+            self.index.x("UPDATE vms SET has_cdrom=0 WHERE id=?", vid)
+            self.index.x("DELETE FROM kv WHERE k IN (?,?)", f"autoeject:{vid}", f"install:{vid}")
+            self.audit.log("disc.eject", vm=vid)
+            self.index.save()
+            return True
+
+    def install_done(self, vid):
+        """The user says the installation finished. Remove the disc now if the machine is off, otherwise the moment it powers off."""
+        with self.mu:
+            vm = self.index.vm(vid)
+            if not vm["has_cdrom"]:
+                return {"ejected": False, "pending": False}
+            if self.runtime.active == vid or vm["state"] == "suspended":
+                self.index.kv_set(f"autoeject:{vid}", 1)
+                self.index.save()
+                return {"ejected": False, "pending": True}
+            return {"ejected": self._eject(vid), "pending": False}
+
     # ---- foreground / switching ----------------------------------------------------------------------------------
     def open_vm(self, vid):
         with self.mu:
@@ -332,6 +370,11 @@ class VMOS:
         self.console = None
         self.index.set_state(vid, state)
         self.audit.log("vm.suspend" if state == "suspended" else "vm.stop", vm=vid)
+        if state != "suspended" and self.index.kv_get(f"autoeject:{vid}"):
+            try:
+                self._eject(vid)
+            except Exception as e:
+                self.audit.log("disc.error", vm=vid, err=str(e))
         try:
             self.reindex(vid)
         except Exception as e:

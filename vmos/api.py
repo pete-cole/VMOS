@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .blockstore import IntegrityError
 from .config import Config
+from .catalog import NetError
 from .core import VMOS, VMOSError
 from .crypto import PolicyError
 from . import selftest, syscheck
@@ -51,6 +52,18 @@ class ImportIn(BaseModel):
     mem_mb: int = Field(2048, ge=256, le=262144)
     cpus: int = Field(2, ge=1, le=64)
     profile: str = Field("virtio", pattern="^(virtio|compat)$")
+
+
+class DownloadIn(BaseModel):
+    entry_id: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=80)
+    size_gb: float = Field(20, gt=0, le=4096)
+    mem_mb: int = Field(2048, ge=256, le=262144)
+    cpus: int = Field(2, ge=1, le=64)
+    profile: str = Field("virtio", pattern="^(virtio|compat)$")
+    url: str | None = Field(None, max_length=2000)       # only used for guided entries (Windows) and custom links
+    sha256: str = Field("", pattern="^([0-9a-fA-F]{64})?$")
+    keep_iso: bool = False
 
 
 class PatchIn(BaseModel):
@@ -103,6 +116,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     async def _lock(_, e):
         return JSONResponse({"error": str(e)}, 429)
 
+    @app.exception_handler(NetError)
     @app.exception_handler(VMOSError)
     @app.exception_handler(PolicyError)
     @app.exception_handler(IntegrityError)
@@ -304,6 +318,43 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 pass
 
     # ---- image library
+    # ---- online OS catalog + downloads
+    @app.get("/api/catalog", dependencies=S)
+    def catalog_get(refresh: bool = False):
+        core.catalog.scan(force=refresh)
+        return core.catalog.snapshot()
+
+    @app.post("/api/downloads", dependencies=S)
+    def dl_start(b: DownloadIn):
+        if b.entry_id == "custom":
+            if not b.url:
+                raise VMOSError("Paste the https:// address of the installer.")
+            e = {"id": "custom", "family": "custom", "label": "Custom link", "version": "", "edition": b.url.rsplit("/", 1)[-1][:60] or "installer",
+                 "url": b.url, "sha256": "", "size": 0, "guided": False}
+        else:
+            e = core.catalog.get(b.entry_id)
+            if not e:
+                raise VMOSError("That operating system is no longer in the list. Refresh the list and pick it again.")
+        return core.downloads.start(e, b.name, b.size_gb, b.mem_mb, b.cpus, b.profile, url=b.url, sha256=b.sha256, keep_iso=b.keep_iso)
+
+    @app.get("/api/downloads", dependencies=S)
+    def dl_list():
+        return {"jobs": core.downloads.list()}
+
+    @app.post("/api/downloads/{jid}/cancel", dependencies=S)
+    def dl_cancel(jid: str):
+        core.downloads.cancel_job(jid)
+        return {"ok": True}
+
+    @app.delete("/api/downloads/{jid}", dependencies=S)
+    def dl_dismiss(jid: str):
+        core.downloads.dismiss(jid)
+        return {"ok": True}
+
+    @app.post("/api/vms/{vid}/install-done", dependencies=S)
+    def install_done(vid: str):
+        return core.install_done(vid)
+
     @app.get("/api/images", dependencies=S)
     def images():
         return {"images": core.images_list(), "folder": str(core.cfg.images_dir), "max_gb": core.cfg.max_upload_gb}

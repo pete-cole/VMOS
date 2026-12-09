@@ -16,6 +16,8 @@ class Config:
     kdf_t: int = int(os.environ.get("VMOS_KDF_T", 3))
     kdf_m: int = int(os.environ.get("VMOS_KDF_M", 262144))   # KiB (256 MiB)
     kdf_p: int = int(os.environ.get("VMOS_KDF_P", 4))
+    cache_dir: Path = _p("VMOS_CACHE", "/var/lib/vmos/cache")       # the OS catalog cache (public information, not secret)
+    catalog_extra: Path = _p("VMOS_CATALOG_EXTRA", "/etc/vmos/catalog-extra.json")   # optional: your own extra download links
     images_dir: Path = _p("VMOS_IMAGES", "/var/lib/vmos/images")   # the "library": ISOs and disk images you upload or copy in
     setup_code: str = os.environ.get("VMOS_SETUP_CODE", "")        # one-time code required to create the vault from the browser
     max_upload_gb: int = int(os.environ.get("VMOS_MAX_UPLOAD_GB", 64))

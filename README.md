@@ -33,6 +33,13 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
   saving edits, deleting, cross-machine transfers, network windows and protecting restore points. A hash-chained, encrypted audit log records it all.
 - **One awake machine.** QEMU/KVM runs the guest; its disk is decrypted block by block over NBD, never written to disk in the clear.
   Switching freezes the guest's RAM through an AES-GCM stream into the vault. Frozen machines resume where they stopped.
+- **Download an operating system.** *New machine → Download an operating system* scans the vendors' own download sites when you open it and
+  lists what is available: Ubuntu, Debian, Fedora, Rocky, AlmaLinux, openSUSE, Linux Mint, Kali, Arch and Alpine, each with its versions and editions.
+  Pick one and VMOS downloads it (https only, checked against the publisher's SHA-256 where one is published), seals it into the encrypted vault,
+  and deletes the plain installer file. After you finish installing, **Installation finished…** removes the install disc from the machine and
+  deletes its sealed copy too. Windows downloads come from Microsoft's own page: it guides you to copy the link, because Microsoft's links
+  are generated per visit and expire after 24 hours. *Something else* accepts any https link. Add your own entries in `/etc/vmos/catalog-extra.json`:
+  `[{"family":"My distro","version":"1.0","edition":"Server","url":"https://…/x.iso","sha256":"…"}]`. A site that is down shows as "unavailable" and never blocks the others.
 - **Search without waking.** The Sleuth Kit reads ext2/3/4, NTFS and FAT filesystems straight from the encrypted blocks; text, PDF and Office files are indexed.
 - **Edits reach the guest through the helper**, which uses the guest's own filesystem driver: atomic writes, conflict copies instead of overwrites.
 - **Network.** Machines get a private tap network: internet yes, VMOS and your LAN no, IPv6 off, optional VPN kill-switch, and admin-approved
@@ -42,7 +49,7 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
 ## Settings
 
 `/etc/vmos/vmos.env` (created by the installer): bind address and port, TLS certificate, memory-only workspace (`VMOS_RAM`), image library folder,
-Argon2 cost, optional VPN interface (`VMOS_VPN_IF`). After editing: `sudo systemctl restart vmos`.
+Argon2 cost, optional VPN interface (`VMOS_VPN_IF`), the catalog cache (`VMOS_CACHE`) and extra download entries (`VMOS_CATALOG_EXTRA`). After editing: `sudo systemctl restart vmos`.
 
 ## Backups and restore
 
@@ -70,7 +77,11 @@ setup code; and three scripted browser journeys covering the wizard, every scree
 - The helper running inside a real Linux guest over a real virtio-serial port; and any Windows guest (Windows support is written, untested).
 - NTFS/FAT path mapping on a real guest (ext4 mapping by UUID is tested).
 - Starting under real systemd on a fresh server, and the PXE image builder.
-- Windows 11 (needs TPM and Secure Boot, not provided).
+- Windows 11 (needs TPM and Secure Boot, not provided; the picker shows the registry bypass for the "can't run Windows 11" screen, untested).
+- **The online catalog against the live vendor sites.** The sites could not be reached from where this was built, so every source was tested against
+  sample data in the formats the vendors publish, plus a local mock server for the download, checksum, sealing and cleanup. If a vendor changed its
+  layout, that one family shows "unavailable" with the reason; send that text and the parser can be fixed in minutes.
+- The install-disc removal after a real operating-system installation, and that each installer boots under QEMU 6.2 (Ubuntu 22.04's version).
 
 ## Known limits
 
