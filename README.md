@@ -52,7 +52,7 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
 ## Settings
 
 `/etc/vmos/vmos.env` (created by the installer): bind address and port, TLS certificate, memory-only workspace (`VMOS_RAM`), image library folder,
-Argon2 cost, optional VPN interface (`VMOS_VPN_IF`), the catalog cache (`VMOS_CACHE`) and extra download entries (`VMOS_CATALOG_EXTRA`). After editing: `sudo systemctl restart vmos`.
+Argon2 cost, optional VPN interface (`VMOS_VPN_IF`), the catalog cache (`VMOS_CACHE`) and extra download entries (`VMOS_CATALOG_EXTRA`). Downloads: `VMOS_MAX_DOWNLOADS` (how many OS downloads run at once, default 2; the rest wait in a queue) and `VMOS_DL_MBIT` (optional cap on all downloads together, in megabits per second; 0 = none). Downloads share the line fairly: a fast one is held back just enough that a slow one is not starved, and two big downloads cannot both be promised the same free disk space. After editing: `sudo systemctl restart vmos`.
 
 ## Backups and restore
 

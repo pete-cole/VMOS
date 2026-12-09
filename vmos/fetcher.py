@@ -38,6 +38,21 @@ class Cancelled(Exception):
     pass
 
 
+def fair_caps(speeds: dict, peak: float, hard: float = 0.0, reserve: float = 0.5) -> dict:
+    """Bytes/s each running download may use, or None for no limit.
+    speeds: what each is getting now. peak: the best total the line has shown. hard: an optional total cap set by the owner.
+    Every download is guaranteed an equal share, and a fast one is held back just enough to leave each of the others room to grow to
+    at least `reserve` of its share, because a download from a slow, distant server will not take bandwidth a fast one is hogging."""
+    n = len(speeds)
+    total = hard or peak
+    if n == 0 or total <= 0:
+        return {k: None for k in speeds}
+    if n == 1:
+        return {k: (hard or None) for k in speeds}
+    fair = total / n
+    return {k: max(fair, total - sum(max(v, reserve * fair) for j, v in speeds.items() if j != k)) for k in speeds}
+
+
 def disc_label(path) -> str:
     """The volume label stored in sector 16 (e.g. SSS_X64FREE_EN-US_DV9 for a Windows Server installer), or ""."""
     try:
@@ -158,6 +173,11 @@ class Downloads:
         self.jobs: dict[str, dict] = {}
         self.cancel: dict[str, threading.Event] = {}
         self.mu = threading.Lock()
+        self.cv = threading.Condition(self.mu)
+        self.queue: list[str] = []            # waiting for a download slot, oldest first
+        self.slots: set[str] = set()          # downloads currently holding one
+        self.reserved: dict[str, int] = {}    # disk each running job still needs, so two big jobs cannot both be promised the same free space
+        self.peak = 0.0
 
     # ---- public --------------------------------------------------------------------------------------------------------
     def start(self, entry: dict, name: str, size_gb: float, mem_mb: int, cpus: int, profile: str, url: str | None = None,
@@ -168,10 +188,10 @@ class Downloads:
             url = entry["url"]
         catalog.check_url(url)
         with self.mu:
-            if sum(1 for j in self.jobs.values() if j["state"] in ("preparing", "helper", "downloading", "verifying", "sealing")) >= 2:
-                raise NetError("Two downloads are already running. Wait for one to finish or cancel it.")
+            if sum(1 for j in self.jobs.values() if j["state"] not in ("done", "error", "cancelled")) >= 20:
+                raise NetError("Too many downloads are waiting. Cancel some or wait for them to finish.")
             jid = uuid.uuid4().hex[:10]
-            job = {"id": jid, "title": f'{_lead(entry)}{entry["version"]} – {entry["edition"]}', "name": name, "state": "preparing",
+            job = {"id": jid, "title": f'{_lead(entry)}{entry["version"]} – {entry["edition"]}', "name": name, "state": "queued", "queue_pos": 0,
                    "got": 0, "total": entry.get("size") or 0, "speed": 0, "error": "", "vm_id": None, "started": time.time(), "keep_iso": keep_iso}
             self.jobs[jid] = job
             self.cancel[jid] = threading.Event()
@@ -207,6 +227,65 @@ class Downloads:
             raise NetError("Paste the download link that Microsoft's page gives you (it starts with https:// and belongs to a microsoft.com address).")
         return url
 
+    # ---- scheduling ----------------------------------------------------------------------------------------------------
+    def _wait_slot(self, jid, ev):
+        """First come, first served; at most cfg.max_downloads transfer at once, the rest show as queued."""
+        limit = max(1, int(getattr(self.core.cfg, "max_downloads", 2)))
+        with self.cv:
+            self.queue.append(jid)
+            try:
+                while True:
+                    if ev.is_set():
+                        raise Cancelled()
+                    if len(self.slots) < limit and self.queue[0] == jid:
+                        self.slots.add(jid)
+                        self.jobs[jid].update(state="preparing", queue_pos=0)
+                        return
+                    self.jobs[jid]["queue_pos"] = self.queue.index(jid) + 1
+                    self.cv.wait(0.5)
+            finally:
+                if jid in self.queue:
+                    self.queue.remove(jid)
+                self.cv.notify_all()
+
+    def _free_slot(self, jid):
+        with self.cv:
+            self.slots.discard(jid)
+            self.cv.notify_all()
+
+    def _reserve(self, jid, total, ev):
+        """Reserve the disk this job needs. If other running jobs have already been promised the free space, wait for them instead of failing."""
+        imgs, vault = self.core.cfg.images_dir, self.core.cfg.vault_dir
+        same = os.stat(imgs).st_dev == os.stat(vault).st_dev if vault.exists() else True
+        need = int(total * (2.1 if same else 1.1)) + (1 << 30)
+        with self.cv:
+            try:
+                while True:
+                    if ev.is_set():
+                        raise Cancelled()
+                    free = shutil.disk_usage(imgs).free
+                    others = sum(max(0, n - min(self.jobs[j]["got"], self.jobs[j]["total"] or n)) for j, n in self.reserved.items() if j != jid and j in self.jobs)
+                    if free - others >= need:
+                        self.reserved[jid] = need
+                        return
+                    if not others:
+                        raise NetError(f"Not enough free space: about {need / (1 << 30):.1f} GB is needed while installing, and only {free / (1 << 30):.1f} GB is free. "
+                                       "Free some space or point VMOS_IMAGES at a bigger drive.")
+                    self.jobs[jid]["state"] = "waiting"
+                    self.cv.wait(1.0)
+            finally:
+                self.cv.notify_all()
+
+    def _cap(self, jid):
+        """Bytes/s this download may use right now (None = unlimited). Called about once a second by each running download."""
+        cfg = self.core.cfg
+        with self.mu:
+            run = {j: float(self.jobs[j].get("speed") or 0) for j in self.slots if j in self.jobs and self.jobs[j]["state"] == "downloading"}
+            # The best total the line has shown while downloads were running. It only goes up (a fast download that is being held back must not
+            # make the line look slower, which would hold it back further) and starts over once nothing is downloading.
+            self.peak = max(self.peak, sum(run.values())) if run else 0.0
+            return fair_caps(run, self.peak, hard=float(getattr(cfg, "dl_mbit", 0) or 0) * 125_000).get(jid)
+
     def _set(self, jid, **kw):
         with self.mu:
             if jid in self.jobs:
@@ -218,6 +297,7 @@ class Downloads:
         part = cfg.images_dir / f".dl-{jid}.part"
         final = None
         try:
+            self._wait_slot(jid, ev)
             cfg.images_dir.mkdir(parents=True, exist_ok=True)
             sha = a["sha256"]
             if not sha and a["sha_url"]:
@@ -233,16 +313,23 @@ class Downloads:
                 total = int(r.headers.get("Content-Length") or 0) or job["total"]
                 if total > MAX_ISO:
                     raise NetError("That file is larger than 20 GB, which is more than an installer should be.")
-                self._room(total)
-                self._set(jid, state="downloading", total=total)
+                self._set(jid, total=total)
+                self._reserve(jid, total, ev)
+                self._set(jid, state="downloading")
                 h, got, t0, tl, lastgot = hashlib.sha256(), 0, time.time(), time.time(), 0
+                cap, win_t, win_n = self._cap(jid), time.time(), 0
                 with open(part, "wb") as f:
                     while True:
                         if ev.is_set():
                             raise Cancelled()
-                        chunk = r.read(1 << 20)
+                        chunk = r.read((256 << 10) if cap else (1 << 20))
                         if not chunk:
                             break
+                        if cap:                                  # pace to this download's fair share of the line
+                            win_n += len(chunk)
+                            due = win_t + win_n / cap
+                            while (wait := due - time.time()) > 0 and not ev.is_set():
+                                time.sleep(min(wait, 0.2))
                         got += len(chunk)
                         if got > MAX_ISO:
                             raise NetError("The download is larger than 20 GB; stopping.")
@@ -252,9 +339,12 @@ class Downloads:
                         if now - tl >= 1:
                             self._set(jid, got=got, speed=int((got - lastgot) / (now - tl)))
                             tl, lastgot = now, got
+                            cap = self._cap(jid)
+                            win_t, win_n = time.time(), 0
                 if total and got != total:
                     raise NetError(f"The download ended early ({got} of {total} bytes). Try again.")
             self._set(jid, got=got, state="verifying", speed=0)
+            self._free_slot(jid)                                 # the line is free again: the next queued download can start while this one is checked and sealed
             check_disc_image(part, got)
             if sha:
                 if h.hexdigest() != sha:
@@ -291,6 +381,10 @@ class Downloads:
             self._set(jid, state="error", error=msg)
         finally:
             part.unlink(missing_ok=True)
+            self._free_slot(jid)
+            with self.cv:
+                self.reserved.pop(jid, None)
+                self.cv.notify_all()
 
     def _helper_files(self, ev) -> dict:
         from pathlib import Path
@@ -332,13 +426,3 @@ class Downloads:
             os.replace(tmp, dest)
         finally:
             tmp.unlink(missing_ok=True)
-
-    def _room(self, total):
-        """Peak need is the ISO itself plus its sealed copy in the vault; if both live on one drive, that is twice."""
-        imgs, vault = self.core.cfg.images_dir, self.core.cfg.vault_dir
-        free_i = shutil.disk_usage(imgs).free
-        same = os.stat(imgs).st_dev == os.stat(vault).st_dev if vault.exists() else True
-        need = total * (2.1 if same else 1.1) + (1 << 30)
-        if free_i < need:
-            raise NetError(f"Not enough free space: about {need / (1 << 30):.1f} GB is needed while installing, and only {free_i / (1 << 30):.1f} GB is free. "
-                           "Free some space or point VMOS_IMAGES at a bigger drive.")

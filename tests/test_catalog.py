@@ -133,12 +133,12 @@ ISO = bytearray(os.urandom(3 << 20)); ISO[0x8001:0x8006] = b"CD001"; ISO = bytes
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = ISO if self.path == "/good.iso" else b"nope" if self.path == "/bad.iso" else b"<!DOCTYPE html><html>expired</html>" + b" " * (2 << 20) if self.path == "/page.iso" else os.urandom(2 << 20) if self.path == "/random.iso" else b"CD001" if self.path == "/tiny.iso" else None
+        body = ISO if self.path in ("/good.iso", "/slow.iso") else b"nope" if self.path == "/bad.iso" else b"<!DOCTYPE html><html>expired</html>" + b" " * (2 << 20) if self.path == "/page.iso" else os.urandom(2 << 20) if self.path == "/random.iso" else b"CD001" if self.path == "/tiny.iso" else None
         if body is None:
             self.send_response(404); self.end_headers(); return
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
         for i in range(0, len(body), 1 << 18):
-            self.wfile.write(body[i:i + (1 << 18)]); time.sleep(0.005)
+            self.wfile.write(body[i:i + (1 << 18)]); time.sleep(0.1 if self.path == "/slow.iso" else 0.005)
 
     def log_message(self, *a): pass
 
@@ -502,3 +502,74 @@ def test_language_pack_disc_is_not_an_installer(tmp_path):
     assert fetcher.disc_label(fod) == "SERVER_FOD_LP_X64FRE_MULTI_DV9"
     assert "Language Pack" in fetcher.not_installer(fod) and "Language Pack" in fetcher.disc_problem(fod)
     assert fetcher.not_installer(good) == "" and fetcher.disc_problem(good) == ""
+
+
+# ---- scheduling: queue, shared disk space, fair bandwidth ----------------------------------------------------------------------
+def test_fair_caps_leave_room_for_a_slow_download():
+    from vmos.fetcher import fair_caps
+    MB = 1_000_000
+    assert fair_caps({"a": 11 * MB}, 11 * MB) == {"a": None}                              # alone: no limit
+    c = fair_caps({"win": 11 * MB, "mint": 0.16 * MB}, 11 * MB)
+    assert c["win"] == pytest.approx(8.25 * MB)                                           # held back to leave a quarter of the line free
+    assert c["mint"] >= 11 * MB * 0.5 - 1                                                 # the slow one is never limited below its fair share
+    c = fair_caps({"a": 5 * MB, "b": 5 * MB}, 10 * MB)                                    # two equal downloads: each keeps its half
+    assert c["a"] == c["b"] == pytest.approx(5 * MB)
+    c = fair_caps({"a": 9 * MB, "b": 9 * MB, "c": 1 * MB}, 10 * MB, hard=6 * MB)          # an owner-set total cap wins over what the line showed
+    assert all(v <= 6 * MB for v in c.values()) and c["a"] >= 2 * MB
+    assert fair_caps({}, 5) == {} and fair_caps({"a": 1}, 0) == {"a": None}
+    assert fair_caps({"a": 1 * MB}, 0, hard=2 * MB) == {"a": 2 * MB}
+
+
+def test_extra_downloads_queue_in_order_and_can_be_cancelled(app, srv, cfg):
+    cl, core = app
+    cfg.max_downloads = 1
+    ids = [start(core, srv + "/slow.iso", "") for _ in range(3)]
+    time.sleep(0.4)
+    st = {j["id"]: j for j in core.downloads.list()}
+    assert st[ids[0]]["state"] in ("preparing", "downloading") and st[ids[1]]["state"] == "queued" and st[ids[2]]["state"] == "queued"
+    assert (st[ids[1]]["queue_pos"], st[ids[2]]["queue_pos"]) == (1, 2)
+    core.downloads.cancel_job(ids[1])                                                    # cancelling a waiting one just removes it from the line
+    seen_parallel = False
+    for _ in range(400):
+        js = {j["id"]: j for j in core.downloads.list()}
+        seen_parallel |= sum(1 for j in js.values() if j["state"] == "downloading") > 1
+        if js[ids[0]]["state"] == "done" and js[ids[2]]["state"] in ("done", "error"):
+            break
+        time.sleep(0.05)
+    js = {j["id"]: j for j in core.downloads.list()}
+    assert js[ids[0]]["state"] == "done" and js[ids[1]]["state"] == "cancelled" and js[ids[2]]["state"] == "done"
+    assert not seen_parallel
+
+
+def test_jobs_share_free_disk_space_instead_of_both_being_promised_it(app, srv, cfg, monkeypatch):
+    from collections import namedtuple
+    from vmos import fetcher
+    cl, core = app
+    cfg.max_downloads = 2
+    free = {"gib": 1.5}
+    U = namedtuple("U", "total used free")
+    real = shutil.disk_usage
+    monkeypatch.setattr(fetcher.shutil, "disk_usage", lambda p: U(1 << 40, 0, int(free["gib"] * (1 << 30))) if str(p).startswith(str(cfg.images_dir)) else real(p))
+    a, b = start(core, srv + "/slow.iso", ""), start(core, srv + "/slow.iso", "")
+    waited = False
+    for _ in range(600):
+        js = {j["id"]: j for j in core.downloads.list()}
+        waited |= "waiting" in (js[a]["state"], js[b]["state"])          # whichever reserved second has to wait
+        if js[a]["state"] in ("done", "error") and js[b]["state"] in ("done", "error"):
+            break
+        time.sleep(0.05)
+    assert waited and js[a]["state"] == "done" and js[b]["state"] == "done"               # one waited for the other rather than failing
+    free["gib"] = 0.4
+    c = wait(core, start(core, srv + "/good.iso", ""))
+    assert c["state"] == "error" and "Not enough free space" in c["error"]               # but one that can never fit still says so
+
+
+def test_owner_set_speed_cap_really_slows_the_download(app, srv, cfg):
+    cl, core = app
+    t0 = time.time()
+    assert wait(core, start(core, srv + "/good.iso", ""))["state"] == "done"
+    free_run = time.time() - t0
+    cfg.dl_mbit = 16                                                                     # 2 MB/s for everything together; the file is 3 MiB
+    t0 = time.time()
+    assert wait(core, start(core, srv + "/good.iso", ""))["state"] == "done"
+    assert time.time() - t0 >= 1.2 and time.time() - t0 > free_run + 0.8
