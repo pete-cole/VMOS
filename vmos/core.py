@@ -162,7 +162,23 @@ class VMOS:
                     store.write(off, chunk)
                 off += len(chunk)
         store.flush()
+        self._verify_copy(store, src, off)
         return h.hexdigest()
+
+    @staticmethod
+    def _verify_copy(store, src, size):
+        """Read the sealed copy back through the same path the machine will use and compare it with the source at the start, the end and 64 spots in between.
+        A copy that does not match is worse than no copy: the machine would just say 'no bootable device'."""
+        import random
+        spots = list(range(0, min(size, 1 << 20), 4096)) + [max(0, size - 8192)]
+        rnd = random.Random(size)
+        spots += [rnd.randrange(0, max(1, size - 4096)) // 4096 * 4096 for _ in range(64)]
+        with open(src, "rb") as f:
+            for pos in spots:
+                f.seek(pos)
+                want = f.read(4096)
+                if want and store.read(pos, len(want)) != want:
+                    raise VMOSError(f"The sealed copy does not match the original at byte {pos}. Nothing was installed; please try again.")
 
     def import_image(self, src_path, name, mem_mb=2048, cpus=2, profile="virtio"):
         """Convert .img/.raw/.vmdk/.qcow2/.vhd(x)/.iso into an encrypted VMOS VM. ISOs become a read-only boot CD + blank disk."""
@@ -436,7 +452,7 @@ class VMOS:
                 row = {"name": p.name, "size": st.st_size, "mtime": st.st_mtime, "kind": "cd" if p.suffix.lower() == ".iso" else "disk"}
                 if row["kind"] == "cd":
                     try:
-                        row["warning"] = fetcher.disc_problem(p, st.st_size)
+                        row["warning"] = fetcher.disc_problem(p, st.st_size) or fetcher.disc_warning(p)
                     except OSError:
                         row["warning"] = ""
                 out.append(row)

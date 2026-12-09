@@ -50,6 +50,63 @@ def disc_problem(path, size: int | None = None) -> str:
     if head[0x8001:0x8006] not in (b"CD001", b"BEA01"):
         return f"This file ({size / 2**20:.0f} MB) has no CD/DVD signature, so it is not a disc image and a machine will not boot from it."
     return ""
+    if lay["descriptors"] and not lay["bios"] and not lay["uefi"]:
+        return "This disc has no boot entry at all. It may be a data disc."
+    if lay["descriptors"] and not lay["boot_at_17"] and lay["bios"]:
+        return "This disc's boot record is not in the place old-style (BIOS) firmware reads, so it may not start in the Windows profile. Descriptors: " + ", ".join(f"{a}:{b}" for a, b in lay["descriptors"]) + "."
+    if lay["descriptors"] and lay["uefi"] and not lay["bios"]:
+        return "This disc can only start with UEFI firmware, which the Windows profile does not use yet."
+    return ""
+
+
+def disc_warning(path) -> str:
+    """Softer than disc_problem: the file is a disc, but it may not start in the Windows (BIOS) profile."""
+    try:
+        lay = disc_layout(path)
+    except (OSError, ValueError, IndexError):
+        return ""
+    if not lay["descriptors"]:
+        return ""
+    if not lay["bios"] and not lay["uefi"]:
+        return "This disc has no boot entry at all. It may be a data disc."
+    if lay["bios"] and not lay["boot_at_17"]:
+        return "This disc's boot record is not where old-style (BIOS) firmware looks for it, so it may not start in the Windows profile. Descriptors: " + ", ".join(f"{a}:{b}" for a, b in lay["descriptors"]) + "."
+    if lay["uefi"] and not lay["bios"]:
+        return "This disc can only start with UEFI firmware, which the Windows profile does not use yet."
+    return ""
+
+
+def disc_layout(path) -> dict:
+    """What a firmware sees on this disc: the volume descriptors (sector 16 on) and the El Torito boot entries. SeaBIOS (what the Windows profile uses) only
+    looks at sector 17 for the boot record, so a disc whose boot record is elsewhere, or that only has a UEFI entry, cannot start there."""
+    import struct
+    out = {"descriptors": [], "bios": False, "uefi": False, "boot_at_17": False}
+    with open(path, "rb") as f:
+        for i in range(16, 24):
+            f.seek(i * 2048)
+            d = f.read(2048)
+            if len(d) < 2048 or d[1:6] != b"CD001":
+                break
+            out["descriptors"].append((i, d[0]))
+            if d[0] == 0 and d[7:30] == b"EL TORITO SPECIFICATION":
+                out["boot_at_17"] = i == 17
+                cat = struct.unpack("<I", d[0x47:0x4B])[0]
+                f.seek(cat * 2048)
+                c = f.read(2048)
+                plat = c[1]
+                ents = [(plat, c[32])]                           # default entry; platform comes from the validation entry
+                j = 64
+                while j + 32 <= len(c) and c[j] in (0x90, 0x91):  # section headers: 0x91 = last
+                    ents.append((c[j + 1], c[j + 32] if j + 32 < len(c) else 0))
+                    if c[j] == 0x91:
+                        break
+                    j += 32 + 32 * struct.unpack("<H", c[j + 2:j + 4])[0]
+                for pl, boot in ents:
+                    out["bios"] |= pl == 0
+                    out["uefi"] |= pl == 0xEF
+            if d[0] == 255:
+                break
+    return out
 
 
 def check_disc_image(path, got: int):

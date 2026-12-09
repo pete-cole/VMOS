@@ -469,3 +469,19 @@ def test_vendor_failure_is_not_fatal(tmp_path, monkeypatch):
     files, missing = d._helper_files(threading.Event())
     assert len(missing) == 2 and "Only https" in missing[0]
     assert "/agent/vmos_agent.py" in files and not any(k.startswith("/vendor/") for k in files)
+
+
+def test_disc_layout_and_sealed_copy(tmp_path):
+    import io, pycdlib
+    from vmos import fetcher, selftest
+    iso = pycdlib.PyCdlib(); iso.new(interchange_level=3, joliet=3, udf="2.60", vol_ident="T")
+    b = selftest.BOOT_SECTOR.ljust(2048, b"\0")
+    iso.add_fp(io.BytesIO(b), len(b), "/BOOT.IMG;1", joliet_path="/boot.img", udf_path="/boot.img")
+    iso.add_eltorito("/BOOT.IMG;1", "/BOOT.CAT;1", media_name="noemul", boot_load_size=1, platform_id=0)
+    p = tmp_path / "t.iso"; iso.write(str(p)); iso.close()
+    lay = fetcher.disc_layout(p)
+    assert lay["bios"] and lay["boot_at_17"] and not lay["uefi"]
+    assert fetcher.disc_warning(p) == ""
+    plain = tmp_path / "p.iso"; plain.write_bytes(open(p, "rb").read())
+    raw = bytearray(plain.read_bytes()); raw[17 * 2048] = 2; plain.write_bytes(bytes(raw))   # boot record no longer at sector 17
+    assert "BIOS" in fetcher.disc_warning(plain) or "boot entry" in fetcher.disc_warning(plain)
