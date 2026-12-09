@@ -76,9 +76,9 @@ def run(cfg, secure=None):
 
     from .runtime import find_ovmf
     if find_ovmf():
-        out.append(item("uefi", "UEFI firmware (OVMF)", "ok", "Newer Windows and Windows Server installers, which cannot start with old-style BIOS, will use it automatically."))
+        out.append(item("uefi", "UEFI firmware (OVMF)", "ok", "Installer discs that can only start with UEFI firmware will use it automatically."))
     else:
-        out.append(item("uefi", "UEFI firmware (OVMF)", "warn", "Newer Windows and Windows Server installer discs (Server 2022/2025, recent Windows 11) can only start with UEFI firmware. Linux discs are not affected.",
+        out.append(item("uefi", "UEFI firmware (OVMF)", "warn", "Some installer discs can only start with UEFI firmware. Most discs, including Linux and Windows Server, do not need it.",
                         "Install it:", "sudo apt install ovmf"))
 
     # 3 decrypted staging area must be RAM

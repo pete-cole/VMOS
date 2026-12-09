@@ -74,7 +74,9 @@ proven from the guest's own video memory); Windows-compatible hardware profile; 
 its self-expiring windows; the private-network script (tap, DHCP daemon, nftables); the installer, run as the unprivileged service user; the
 setup code; and three scripted browser journeys covering the wizard, every screen, the tour, light theme and a phone-sized layout.
 
-**UEFI:** newer Microsoft installer discs (Windows Server 2022/2025 and recent Windows 11) have no old-style BIOS boot record, so they only start with UEFI firmware. VMOS detects this from the disc itself and gives that machine OVMF firmware automatically (needs `sudo apt install ovmf`; the installer does it). The firmware's settings are kept in their own encrypted store inside the vault. Checked with real QEMU 6.2 and 8.2 and Ubuntu 22.04's OVMF using a disc shaped like Microsoft's; not yet checked with an actual Windows installer.
+**UEFI:** some installer discs have no old-style BIOS boot record and only start with UEFI firmware. VMOS detects this from the disc itself and gives that machine OVMF firmware automatically (needs `sudo apt install ovmf`; the installer does it). The firmware's settings are kept in their own encrypted store inside the vault. Checked with real QEMU 6.2 and 8.2 and Ubuntu 22.04's OVMF using a synthetic disc; not yet checked with a real Windows installer.
+
+**Look-alike Microsoft discs:** Microsoft also publishes "Features on Demand / Language Pack" discs (volume label contains `FOD_LP`). They are data, not installers, and cannot boot; VMOS rejects them and flags them in the Image library. `tools/discinfo.py <iso>` prints a disc's volume label, boot records and UDF layout.
 
 **Not verified** (please confirm on your hardware; the System page and self-test check most of it):
 - Fast mode with KVM (the test machine had none).
