@@ -34,10 +34,10 @@ export function osPicker(st, { redraw, refresh, alive }) {
 
   el.append(h("div", { class: "osgrid" }, fams.map((f) => {
     const sel = o.fam === f.id, ready = f.status === "ok", bad = f.status === "error";
-    return h("button", { class: `osfam ${sel ? "sel" : ""} ${bad ? "bad" : ""}`, "aria-pressed": sel ? "true" : "false", disabled: f.status === "loading" || f.status === "idle",
-      title: bad ? f.error : f.blurb, onclick: () => { if (bad) return load(true); if (o.fam !== f.id) Object.assign(o, { fam: f.id, ver: null, entry: null, url: "" }); redraw(); } },
+    return h("button", { class: `osfam ${sel ? "sel" : ""} ${bad ? "bad" : ""}`, "aria-pressed": sel ? "true" : "false", disabled: (f.status === "loading" || f.status === "idle") && !f.count,
+      title: bad ? f.error : f.note || f.blurb, onclick: () => { if (bad) return load(true); if (o.fam !== f.id) Object.assign(o, { fam: f.id, ver: null, entry: null, url: "" }); redraw(); } },
       h("b", {}, f.label), h("span", { class: "d" }, f.blurb),
-      h("span", { class: "st" }, f.status === "loading" || f.status === "idle" ? [h("span", { class: "spin" }), " scanning"] : ready ? `${f.count} choice${f.count === 1 ? "" : "s"}` : [icon("alert", 13), " unavailable – tap to retry"]));
+      h("span", { class: "st" }, f.status === "loading" || f.status === "idle" ? [h("span", { class: "spin" }), " scanning"] : ready ? [`${f.count} choice${f.count === 1 ? "" : "s"}`, f.refreshing ? [" · ", h("span", { class: "spin" }), " refreshing"] : f.note ? [" · ", icon("alert", 12), " old list"] : ""] : [icon("alert", 13), " unavailable – tap to retry"]));
   }), h("button", { class: `osfam ${o.fam === "custom" ? "sel" : ""}`, "aria-pressed": o.fam === "custom" ? "true" : "false", onclick: () => { Object.assign(o, { fam: "custom", ver: null, entry: null }); redraw(); } },
     h("b", {}, "Something else"), h("span", { class: "d" }, "Paste the address of any installer you trust."), h("span", { class: "st" }, "your own link"))));
 

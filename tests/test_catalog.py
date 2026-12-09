@@ -324,3 +324,51 @@ def test_first_logon_script_is_consistent_with_the_answer_file():
     ps = (Path(__file__).parent.parent / "agent" / "windows-first-logon.ps1").read_text()
     from vmos import unattend as U
     assert "VMOS_SETUP" in ps and "windows-first-logon.ps1" in U.LOGON and "/q" in ps and "install-windows.ps1" in ps
+
+
+# ---- scanning behaviour: no source waits behind another, slow ones time out, refresh keeps old results ---------------------------
+def _wait_scan(cat):
+    for _ in range(300):
+        if not cat.scanning:
+            return
+        time.sleep(0.05)
+    raise AssertionError("scan did not finish")
+
+
+def _fams(monkeypatch, behaviour):
+    fams = [(f[0], f[1], f[2], f[3], behaviour.get(f[0], f[4] if f[5] else (lambda i=f[0]: [C.entry(i, "1", "x", f"https://h/{i}.iso")])), f[5]) for f in C.FAMILIES]
+    monkeypatch.setattr(C, "FAMILIES", fams)
+
+
+def test_windows_is_ready_instantly_and_never_scans(tmp_path, monkeypatch):
+    cat = C.Catalog(tmp_path / "c.json")
+    s = {f["id"]: f for f in cat.snapshot()["families"]}
+    assert s["windows"]["status"] == "ok" and s["windows"]["count"] == 4 and s["ubuntu"]["status"] == "idle"
+    cat.scan(True)
+    assert cat.snapshot()["families"][[f["id"] for f in cat.snapshot()["families"]].index("windows")]["status"] == "ok"      # never flips to "loading"
+    _wait_scan(cat)
+
+
+def test_a_slow_source_times_out_without_holding_up_the_rest(tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "SOURCE_DEADLINE", 0.3)
+    _fams(monkeypatch, {"opensuse": lambda: time.sleep(5) or []})
+    cat = C.Catalog(tmp_path / "c.json")
+    t0 = time.time(); cat.scan(True); _wait_scan(cat)
+    assert time.time() - t0 < 3
+    s = {f["id"]: f for f in cat.snapshot()["families"]}
+    assert s["opensuse"]["status"] == "error" and "did not answer" in s["opensuse"]["error"]
+    assert s["ubuntu"]["status"] == "ok" and s["windows"]["status"] == "ok"
+
+
+def test_failed_refresh_keeps_the_old_list(tmp_path, monkeypatch):
+    _fams(monkeypatch, {})
+    cat = C.Catalog(tmp_path / "c.json"); cat.scan(True); _wait_scan(cat)
+    assert cat.snapshot()["entries"]["ubuntu"]
+    def boom(): raise NetError("mirror down")
+    _fams(monkeypatch, {"ubuntu": boom})
+    cat.scan(True)
+    s = {f["id"]: f for f in cat.snapshot()["families"]}["ubuntu"]
+    assert s["status"] == "ok" and s["refreshing"] is True                                  # still usable while refreshing
+    _wait_scan(cat)
+    s = {f["id"]: f for f in cat.snapshot()["families"]}["ubuntu"]
+    assert s["status"] == "ok" and not s["refreshing"] and "mirror down" in s["note"] and cat.snapshot()["entries"]["ubuntu"]

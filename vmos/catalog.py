@@ -22,6 +22,7 @@ from pathlib import Path
 
 UA = "VMOS/0.3 (+https://github.com/pete-cole/VMOS)"
 TTL = 12 * 3600
+SOURCE_DEADLINE = 45          # seconds one vendor may take before its tile reports an error instead of spinning
 
 
 class NetError(Exception):
@@ -227,9 +228,9 @@ def src_alma():
 
 
 def src_opensuse():
-    out, errs = [], []
     base = "https://download.opensuse.org/distribution/leap/"
-    try:
+
+    def leap():
         vers = sorted({d.strip("/") for d in dirs(get_text(base)) if re.fullmatch(r"\d+\.\d+/", d)}, key=vkey, reverse=True)[:3]
 
         def one(v):
@@ -240,17 +241,23 @@ def src_opensuse():
                     ed = re.sub(r"^openSUSE-Leap-[\d.]+-?|-?x86_64|\.iso$|-Media\d*", "", n).strip("-.") or "Installer"
                     res.append(entry("opensuse", f"Leap {v}", ed.replace("-", " "), d + n, sha_url=d + n + ".sha256", **_rec(ed, n)))
             return res
-        out += _par(vers, one)
-    except NetError as e:
-        errs.append(e)
-    try:
+        return _par(vers, one)
+
+    def tumbleweed():
         d = "https://download.opensuse.org/tumbleweed/iso/"
+        res = []
         for n in files(get_text(d)):
             if re.fullmatch(r"openSUSE-Tumbleweed-(DVD|NET)-x86_64-Current\.iso", n):
                 ed = "Full installer (DVD)" if "DVD" in n else "Network installer"
-                out.append(entry("opensuse", "Tumbleweed (rolling)", ed, d + n, sha_url=d + n + ".sha256", **_rec(ed, n)))
-    except NetError as e:
-        errs.append(e)
+                res.append(entry("opensuse", "Tumbleweed (rolling)", ed, d + n, sha_url=d + n + ".sha256", **_rec(ed, n)))
+        return res
+    out, errs = [], []
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:                  # the two halves are independent, so a slow one doesn't hold up the other
+        for fut in [ex.submit(leap), ex.submit(tumbleweed)]:
+            try:
+                out += fut.result()
+            except NetError as e:
+                errs.append(e)
     if not out:
         raise errs[0] if errs else NetError("No openSUSE images were listed.")
     return out
@@ -386,6 +393,10 @@ class Catalog:
         self.status: dict[str, dict] = {f[0]: {"status": "idle", "count": 0, "error": "", "at": 0} for f in FAMILIES}
         self.scanning = False
         self._load()
+        for f in FAMILIES:                                   # sources that need no internet (Windows) are ready at once and never "scan"
+            if f[5]:
+                self.entries[f[0]] = f[4]()
+                self.status[f[0]] = {"status": "ok", "count": len(self.entries[f[0]]), "error": "", "at": time.time()}
 
     def _load(self):
         try:
@@ -412,12 +423,16 @@ class Catalog:
         with self.mu:
             if self.scanning:
                 return False
-            due = [f for f in FAMILIES if force or f[5] or time.time() - self.status[f[0]]["at"] > TTL or self.status[f[0]]["status"] != "ok"]
+            due = [f for f in FAMILIES if not f[5] and (force or time.time() - self.status[f[0]]["at"] > TTL or self.status[f[0]]["status"] != "ok")]
             if not due:
                 return False
             self.scanning = True
             for f in due:
-                self.status[f[0]]["status"] = "loading"
+                st = self.status[f[0]]
+                if f[0] in self.entries:                     # keep showing what we have while it refreshes
+                    st["refreshing"] = True
+                else:
+                    st["status"] = "loading"
         threading.Thread(target=self._run, args=(due,), daemon=True, name="vmos-catalog").start()
         return True
 
@@ -425,17 +440,27 @@ class Catalog:
         def one(f):
             fid = f[0]
             try:
-                ents = f[4]()
+                with cf.ThreadPoolExecutor(max_workers=1) as inner:
+                    fut = inner.submit(f[4])
+                    try:
+                        ents = fut.result(timeout=SOURCE_DEADLINE)
+                    except cf.TimeoutError:
+                        raise NetError(f"{LABEL[fid]}'s download site did not answer within {SOURCE_DEADLINE} seconds.")
+                    finally:
+                        inner.shutdown(wait=False, cancel_futures=True)
                 ents.sort(key=lambda e: (vkey(re.sub(r"[^\d.]", "", e["version"].split()[0])) if re.search(r"\d", e["version"]) else (0,), e["edition"]), reverse=True)
                 with self.mu:
                     self.entries[fid] = ents
-                    self.status[fid] = {"status": "ok", "count": len(ents), "error": "", "at": time.time()}
+                    self.status[fid] = {"status": "ok", "count": len(ents), "error": "", "at": time.time(), "refreshing": False}
             except Exception as e:                                                  # any parser surprise stays inside its own source
                 msg = str(e) if isinstance(e, NetError) else f"Unexpected format ({type(e).__name__}: {e})"
                 with self.mu:
-                    self.status[fid] = {**self.status[fid], "status": "error", "error": msg, "at": time.time() if fid not in self.entries else self.status[fid]["at"]}
+                    if fid in self.entries:                  # a refresh failed but older results are still good: keep them, say so
+                        self.status[fid] = {**self.status[fid], "refreshing": False, "note": f"Could not refresh: {msg}"}
+                    else:
+                        self.status[fid] = {**self.status[fid], "status": "error", "error": msg, "at": time.time(), "refreshing": False}
         try:
-            with cf.ThreadPoolExecutor(max_workers=6) as ex:
+            with cf.ThreadPoolExecutor(max_workers=max(1, len(due))) as ex:        # all at once: no source waits behind another
                 list(ex.map(one, due))
         finally:
             with self.mu:
@@ -458,7 +483,8 @@ class Catalog:
 
     def snapshot(self) -> dict:
         with self.mu:
-            fams = [{"id": f[0], "label": f[1], "group": f[2], "blurb": f[3], **{k: self.status[f[0]][k] for k in ("status", "count", "error", "at")}} for f in FAMILIES]
+            fams = [{"id": f[0], "label": f[1], "group": f[2], "blurb": f[3], **{k: self.status[f[0]][k] for k in ("status", "count", "error", "at")},
+                     "refreshing": bool(self.status[f[0]].get("refreshing")), "note": self.status[f[0]].get("note", "")} for f in FAMILIES]
             ents = {k: list(v) for k, v in self.entries.items()}
             scanning = self.scanning
         for e in self.extras():
