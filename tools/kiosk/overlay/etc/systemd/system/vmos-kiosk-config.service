@@ -1,0 +1,12 @@
+[Unit]
+Description=Read the VMOS kiosk configuration disc
+After=systemd-udevd.service local-fs.target
+Before=vmos-kiosk.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/vmos-kiosk-config
+
+[Install]
+WantedBy=multi-user.target

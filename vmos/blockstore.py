@@ -131,6 +131,18 @@ class DiskStore:
                 self._put(n, ZERO if plain == ZERO else xts(self.dk, n, plain, True))
                 pos += take
 
+    def data_extents(self):
+        """(start, end) byte ranges that hold anything at all. The disk file is sparse, so a mostly empty 80 GB disk is walked in moments."""
+        end, pos = os.fstat(self.fd).st_size, 0
+        while pos < end:
+            try:
+                start = os.lseek(self.fd, pos, os.SEEK_DATA)
+            except OSError:                               # ENXIO: nothing but empty space is left
+                return
+            stop = os.lseek(self.fd, start, os.SEEK_HOLE)
+            yield start // SECTOR * SECTOR, -(-stop // SECTOR) * SECTOR
+            pos = stop
+
     # ---- undo logs / snapshots -------------------------------------------------------------------------------------
     def _lp(self, sid):
         return self.dir / "snap" / f"{sid}.undo"

@@ -1,0 +1,304 @@
+#!/usr/bin/python3
+"""VMOS kiosk browser: a full-screen web browser that is the only program on the machine.
+
+What the person sees: a thin bar with their bookmarks (and Back / Forward / Reload), and the page. Nothing else.
+There is no address bar, no tabs, no menus, no developer tools, no downloads, no printing, no file access and no
+way to open another window or leave the program. Keys that would normally close, hide or reconfigure a browser are
+swallowed. Locking, signing out and shutting down are done from the VMOS bar above the screen, not from in here.
+
+Configuration (written by VMOS when the person was set up) is /run/vmos-kiosk/kiosk.json:
+  {"version": 1, "title": "...", "person": "Alice", "restrict": true,
+   "bookmarks": [{"name": "Intranet", "url": "https://intranet.example.com/"}, ...],
+   "allow": ["extra-host.example.com"]}
+"restrict": only the bookmarked sites (and `allow`) may be opened; every other address is refused.
+"""
+import json
+import os
+import sys
+from html import escape
+from urllib.parse import urlsplit
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("WebKit", "6.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
+
+CONFIG_PATHS = tuple(x for x in (os.environ.get("VMOS_KIOSK_CONFIG"), "/run/vmos-kiosk/kiosk.json", "/etc/vmos-kiosk/kiosk.json") if x)
+MAX_BOOKMARKS = 60
+
+CSS = b"""
+window { background: #0f1424; }
+.bar { background: #161c33; padding: 6px 8px; border-bottom: 1px solid #2a3356; }
+.bar button { background: #222b4a; color: #e6eaf7; border: 1px solid #323d66; border-radius: 8px; padding: 6px 14px; min-height: 22px; box-shadow: none; background-image: none; }
+.bar button:hover { background: #2d3866; }
+.bar button.current { background: #4a6cf7; border-color: #7f98ff; color: #fff; }
+.bar button.nav { padding: 6px 11px; font-weight: bold; }
+.bar button:disabled { opacity: .35; }
+.who { color: #8f9bc4; padding: 0 10px; }
+"""
+
+
+def load_config():
+    for path in CONFIG_PATHS:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                return clean(raw)
+        except (OSError, ValueError):
+            continue
+    return clean({})
+
+
+def clean(raw):
+    """Never trust the file: keep only well-formed http(s) bookmarks, without embedded passwords."""
+    marks = []
+    for b in raw.get("bookmarks") or []:
+        if not isinstance(b, dict):
+            continue
+        name, url = str(b.get("name") or "").strip()[:60], str(b.get("url") or "").strip()[:600]
+        try:
+            u = urlsplit(url)
+        except ValueError:
+            continue
+        if u.scheme in ("http", "https") and u.hostname and not u.username and not u.password and name:
+            marks.append({"name": name, "url": url})
+        if len(marks) >= MAX_BOOKMARKS:
+            break
+    allow = [str(h).lower().strip() for h in (raw.get("allow") or []) if isinstance(h, str) and h.strip()][:100]
+    return {"title": str(raw.get("title") or "")[:80], "person": str(raw.get("person") or "")[:80], "restrict": bool(raw.get("restrict")),
+            "bookmarks": marks, "allow": allow, "home": str(raw.get("home") or "")}
+
+
+def page(title, body):
+    return ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<style>html,body{height:100%;margin:0;background:#0f1424;color:#e6eaf7;font:18px/1.5 'DejaVu Sans',sans-serif}"
+            "main{max-width:640px;margin:0 auto;padding:12vh 24px}h1{font-size:28px;margin:0 0 12px}p{color:#aab4d8}"
+            "code{background:#222b4a;padding:2px 8px;border-radius:6px;color:#e6eaf7}</style>"
+            f"<main><h1>{escape(title)}</h1>{body}</main>")
+
+
+class Kiosk(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.vmos.Kiosk", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.cfg = load_config()
+        self.hosts = {urlsplit(b["url"]).hostname.lower() for b in self.cfg["bookmarks"]} | set(self.cfg["allow"])
+        self.buttons = []
+
+    # ---- rules -----------------------------------------------------------------------------------------------------
+    def allowed(self, uri):
+        try:
+            u = urlsplit(uri)
+        except ValueError:
+            return False
+        if u.scheme == "about":
+            return uri == "about:blank"
+        if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+            return False
+        if not self.cfg["restrict"]:
+            return True
+        h = u.hostname.lower()
+        return any(h == a or h.endswith("." + a) for a in self.hosts)
+
+    # ---- window ----------------------------------------------------------------------------------------------------
+    def do_activate(self):
+        css = Gtk.CssProvider()
+        css.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        self.win = win = Gtk.ApplicationWindow(application=self)
+        win.set_title(self.cfg["title"] or "VMOS kiosk")
+        win.set_decorated(False)
+        win.connect("close-request", lambda *_: True)                      # nothing closes this window
+        win.connect("notify::is-active", lambda *_: None)
+
+        session = WebKit.NetworkSession.new_ephemeral()                    # no cookies, history or cache survive the session
+        session.connect("download-started", lambda s, d: d.cancel())
+        self.view = view = WebKit.WebView(network_session=session)
+        view.set_vexpand(True)
+        view.set_hexpand(True)
+        st = view.get_settings()
+        for name, val in (("enable_developer_extras", False), ("javascript_can_open_windows_automatically", False),
+                          ("allow_file_access_from_file_urls", False), ("allow_universal_access_from_file_urls", False),
+                          ("enable_write_console_messages_to_stdout", False), ("enable_webgl", False), ("enable_site_specific_quirks", True),
+                          ("enable_fullscreen", False), ("enable_back_forward_navigation_gestures", False)):
+            try:
+                getattr(st, "set_" + name)(val)
+            except Exception:
+                pass
+        try:
+            st.set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.NEVER)
+        except Exception:
+            pass
+        view.connect("create", self.on_create)
+        view.connect("decide-policy", self.on_policy)
+        view.connect("context-menu", lambda *a: True)
+        view.connect("permission-request", lambda v, r: (r.deny(), True)[1])
+        view.connect("load-failed", self.on_failed)
+        view.connect("load-failed-with-tls-errors", self.on_tls)
+        view.connect("notify::uri", self.on_uri)
+        view.connect("load-changed", self.on_uri)
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        bar.add_css_class("bar")
+        self.back = self.nav("‹", "Back", lambda *_: view.go_back())
+        self.fwd = self.nav("›", "Forward", lambda *_: view.go_forward())
+        self.reload = self.nav("↻", "Reload", lambda *_: view.reload())
+        for b in (self.back, self.fwd, self.reload):
+            bar.append(b)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for b in self.cfg["bookmarks"]:
+            btn = Gtk.Button(label=b["name"])
+            btn.set_tooltip_text(urlsplit(b["url"]).hostname)
+            btn.connect("clicked", lambda _b, url=b["url"]: self.view.load_uri(url))
+            row.append(btn)
+            self.buttons.append((btn, b["url"]))
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        scroll.set_hexpand(True)
+        scroll.set_child(row)
+        bar.append(scroll)
+        if self.cfg["person"]:
+            who = Gtk.Label(label=self.cfg["person"])
+            who.add_css_class("who")
+            bar.append(who)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(bar)
+        box.append(view)
+        win.set_child(box)
+
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.on_key)
+        win.add_controller(keys)
+
+        win.fullscreen()
+        win.present()
+        self.go_home()
+        self.on_uri()
+
+    def nav(self, text, tip, cb):
+        b = Gtk.Button(label=text)
+        b.add_css_class("nav")
+        b.set_tooltip_text(tip)
+        b.connect("clicked", cb)
+        return b
+
+    def go_home(self):
+        marks = self.cfg["bookmarks"]
+        home = self.cfg["home"]
+        if home and self.allowed(home):
+            self.view.load_uri(home)
+        elif marks:
+            self.view.load_uri(marks[0]["url"])
+        else:
+            self.view.load_html(page("Nothing is set up here yet",
+                                     "<p>No web sites have been added to your account. Ask the person who runs your system to add the sites you need.</p>"), None)
+
+    # ---- keys ------------------------------------------------------------------------------------------------------
+    # Ctrl+letter: close, quit, new window/tab, bookmark, open, save, location, print, view-source, history, downloads, mute ...
+    # Copy, paste, cut, undo, select-all, find, reload and zoom stay: people need them.
+    BLOCK_CTRL = set("wqntdoeslpuhjkbym")
+    BLOCK_SHIFT = set("ijcqwntpodr") - {"r"}                              # developer tools, private window ... (Ctrl+Shift+R, a hard reload, stays)
+    BLOCK_KEYS = {Gdk.KEY_F1, Gdk.KEY_F3, Gdk.KEY_F4, Gdk.KEY_F6, Gdk.KEY_F7, Gdk.KEY_F8, Gdk.KEY_F9, Gdk.KEY_F10, Gdk.KEY_F11, Gdk.KEY_F12,
+                  Gdk.KEY_Menu, Gdk.KEY_Super_L, Gdk.KEY_Super_R, Gdk.KEY_Meta_L, Gdk.KEY_Meta_R}
+
+    def on_key(self, ctl, keyval, keycode, state):
+        ctrl, alt = bool(state & Gdk.ModifierType.CONTROL_MASK), bool(state & Gdk.ModifierType.ALT_MASK)
+        sup = bool(state & (Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK))
+        if sup:
+            return True
+        if alt and keyval not in (Gdk.KEY_Left, Gdk.KEY_Right):         # Alt+Left / Alt+Right stay: back / forward
+            return True
+        if keyval in self.BLOCK_KEYS:
+            return True
+        if ctrl:
+            ch = chr(keyval).lower() if 0 < keyval < 128 else ""
+            if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_Page_Up, Gdk.KEY_Page_Down, Gdk.KEY_Delete):
+                return True
+            if state & Gdk.ModifierType.SHIFT_MASK:
+                return ch in self.BLOCK_SHIFT
+            return ch in self.BLOCK_CTRL
+        return False
+
+    # ---- navigation rules ------------------------------------------------------------------------------------------
+    def on_create(self, view, action):
+        uri = action.get_request().get_uri()
+        if self.allowed(uri):
+            GLib.idle_add(lambda: (self.view.load_uri(uri), False)[1])
+        return None                                                      # no second window, ever
+
+    def on_policy(self, view, decision, kind):
+        T = WebKit.PolicyDecisionType
+        if kind in (T.NAVIGATION_ACTION, T.NEW_WINDOW_ACTION):
+            action = decision.get_navigation_action()
+            uri = action.get_request().get_uri()
+            if self.internal or self.allowed(uri):
+                if kind == T.NEW_WINDOW_ACTION:
+                    decision.ignore()
+                    GLib.idle_add(lambda: (self.view.load_uri(uri), False)[1])
+                else:
+                    decision.use()
+            else:
+                decision.ignore()
+                GLib.idle_add(self.blocked, uri)
+            return True
+        if kind == T.RESPONSE:
+            if decision.is_mime_type_supported():
+                decision.use()
+            else:
+                decision.ignore()                                        # files are never saved
+            return True
+        return False
+
+    internal = False
+
+    def blocked(self, uri):
+        host = urlsplit(uri).hostname or uri[:80]
+        self.internal = True
+        self.view.load_html(page("That site isn’t available here",
+                                 f"<p>You can only open the sites in the bar at the top.</p><p><code>{escape(host)}</code> isn’t one of them.</p>"), None)
+        GLib.timeout_add(300, self._clear_internal)
+
+    def _clear_internal(self):
+        self.internal = False
+        return False
+
+    def on_failed(self, view, event, uri, error):
+        self.internal = True
+        view.load_alternate_html(page("This page can’t be reached",
+                                      f"<p>The site <code>{escape(urlsplit(uri).hostname or uri[:80])}</code> didn’t answer. "
+                                      "Check your connection and press Reload (↻), or ask the person who runs your system.</p>"), uri, None)
+        GLib.timeout_add(300, self._clear_internal)
+        return True
+
+    def on_tls(self, view, uri, cert, errors):
+        self.internal = True
+        view.load_alternate_html(page("This connection isn’t secure",
+                                      f"<p>The certificate of <code>{escape(urlsplit(uri).hostname or uri[:80])}</code> can’t be trusted, so the page was not opened. "
+                                      "Tell the person who runs your system.</p>"), uri, None)
+        GLib.timeout_add(300, self._clear_internal)
+        return True
+
+    def on_uri(self, *_):
+        cur = self.view.get_uri() or ""
+        best = None
+        for btn, url in self.buttons:
+            btn.remove_css_class("current")
+            if cur.startswith(url.rstrip("/")) and (best is None or len(url) > len(best[1])):
+                best = (btn, url)
+        if best:
+            best[0].add_css_class("current")
+        self.back.set_sensitive(self.view.can_go_back())
+        self.fwd.set_sensitive(self.view.can_go_forward())
+
+
+def main():
+    sys.exit(Kiosk().run([sys.argv[0]]))
+
+
+if __name__ == "__main__":
+    main()

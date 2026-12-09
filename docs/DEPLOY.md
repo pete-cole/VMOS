@@ -1,0 +1,151 @@
+# Deploying VMOS and signing in
+
+This is the whole path from a fresh Ubuntu to "people sign in at one address and land on their own machine".
+It assumes the setup you described: **Ubuntu 22.04 desktop running in Hyper-V on a Windows laptop**, VMOS installed inside that Ubuntu.
+
+Two words used throughout:
+
+- **The server** is the Ubuntu machine VMOS is installed on (your Hyper-V VM).
+- **The console** is the administrator's screen. **The portal** is the one sign-in page everyone uses.
+
+## 1. One-time preparation on the Windows side (for speed)
+
+VMOS runs its machines with QEMU inside your Ubuntu VM. Without hardware help they still work, but slowly (a Windows machine would be painful).
+Nested virtualization gives the speed. With the Ubuntu VM **switched off**, in an administrator PowerShell on Windows:
+
+```powershell
+Set-VMProcessor -VMName "YourUbuntuVMName" -ExposeVirtualizationExtensions $true
+Set-VMMemory   -VMName "YourUbuntuVMName" -DynamicMemoryEnabled $false      # fixed memory: VMOS reasons about free RAM
+```
+
+Give the VM at least 8 GB of RAM (12 or more is better on your 16 GB laptop; 24 GB when it arrives). Start it again.
+Inside Ubuntu, `ls /dev/kvm` should now exist. (If it doesn't, VMOS still runs; the System page says it is in slow mode.)
+
+## 2. Install (on the server)
+
+```bash
+git clone https://github.com/pete-cole/VMOS.git ~/VMOS      # first time; later: cd ~/VMOS && git pull
+cd ~/VMOS
+./deploy/preflight.sh                  # optional: checks the computer, changes nothing
+sudo ./deploy/install.sh --lan         # --lan: other computers (your Windows laptop) can open it, over HTTPS
+```
+
+`--lan` makes a certificate on the server and listens on port 8443 for the network. `--local` (the default) listens only on the server itself.
+The installer prints:
+
+- **the address**, for example `https://192.168.x.y:8443`, and
+- **a one-time setup code** such as `K7QM-4XNP`. (Lost it? `sudo grep VMOS_SETUP_CODE /etc/vmos/vmos.env`.)
+
+Running the installer again later is safe: it updates the program and keeps your vault, your passwords and your settings.
+
+## 3. Open it from Windows
+
+Open the printed address in any browser on the laptop, for example `https://192.168.x.y:8443`.
+
+- **Your browser will warn** that the certificate is not from a known authority. That is expected: the certificate was made on the server.
+  Choose *Advanced* → *Continue*. (The connection is still encrypted.)
+- **Finding the address later:** in Ubuntu run `hostname -I`. With Hyper-V's *Default Switch* the address can change after a restart; Windows can usually also
+  reach the VM by name, as `https://<ubuntu-hostname>.mshome.net:8443`. For a fixed address, give the VM a static IP or use an *External* virtual switch.
+- **From inside Ubuntu itself** (its own browser): `https://127.0.0.1:8443` with `--lan`, or `http://127.0.0.1:8443` with `--local`.
+- **Nothing answers?** `systemctl status vmos` and `journalctl -u vmos -n 40` on the server. If Ubuntu's firewall (ufw) is on, the installer opens port 8443 for `--lan`.
+
+## 4. First run (once)
+
+The page asks for the setup code, checks the server, and has you choose **two passwords**:
+
+| Password | What it does | Where you type it |
+|---|---|---|
+| **Volume password** | Unlocks the encrypted vault. Without it nothing can be read. | The console's unlock page (`/`) |
+| **Admin password** | Approves sensitive actions: adding people, creating roles, deleting, restoring. | A pop-up, each time |
+
+Then it boots a tiny test machine from your new vault to prove everything works. **Write both passwords down somewhere safe: nobody can recover them.**
+
+## 5. The addresses (this is the part to keep)
+
+| Address | Who | What happens there |
+|---|---|---|
+| **`/portal`** (for example `https://192.168.x.y:8443/portal`) | **Everyone**: staff, administrators, auditors | The one sign-in page. The person's role decides where they land (below). |
+| `/` (for example `https://192.168.x.y:8443/`) | Whoever knows the volume password | The console's **unlock** page. Needed **once after the server starts**. After that, administrators reach the console from the portal with no second sign-in. |
+
+What each kind of person sees after signing in at `/portal`:
+
+- **A person** lands on **their own machine** (it wakes, or they wait in line: one machine is awake at a time).
+  The bar above the screen has **Lock**, **Shut down** and **Sign out**.
+- **An administrator** lands on a card, **Open the admin console**, plus their own machine if they have one. Sensitive actions still ask for the admin password.
+- **An auditor** lands on the **audit log** (read-only, with an "is the chain intact" check). They can never open a machine.
+
+If `/portal` says **"The system is sealed"**, the server was restarted: open `/` once and type the volume password.
+
+## 6. Your first people
+
+Everything is done in the console (sign in at `/portal` as an administrator, or open `/`).
+
+1. **Make your own administrator account.** *People → Add a person*: user name, role **Administrator**. VMOS shows a **first password** once.
+   Open `/portal` in a private window, sign in with it, and choose your own password. (Do this once so you are not working as "the operator".)
+2. **Decide what people get.** *Roles* has four built in: **Administrator**, **Auditor**, **Person**, and **Web apps only** (the locked-down browser, section 8).
+   Add your own: a role says which machine is built, how much memory, how long before the idle lock, and which software and folders should be there.
+3. **Make a template** (for roles that need a full desktop). Build a machine the way you want it, switch it off, then *Templates → Make a template*.
+   Each person gets their **own re-encrypted copy**, under their own key. Personal data inside the template is copied to everyone, so keep it clean.
+4. **Add the person.** *People → Add a person*: user name, role, (for the browser role) tick their web sites, and optionally **make a recovery code**.
+   VMOS shows the sign-in address, user name and a **first password** once. **Copy the message for them** and send it privately.
+5. **They sign in** at `/portal` with the first password and are asked to **choose their own** straight away. Only then is their key made, so nothing you typed can ever open
+   their machine. Their machine is built right after and appears when it is ready. The first password stops working after 7 days (*New first password* makes another).
+
+**About recovery.** A forgotten password cannot be reset: the password protects the machine's key. If you ticked *recovery code* when adding the person, you hold a code that
+opens the machine (it needs your admin password and is logged). If not, a lost password means that machine can never be opened again.
+
+## 7. What is applied today, honestly
+
+| In a role | Today |
+|---|---|
+| Kind of person (person / administrator / auditor) | **Applied** |
+| Which machine is built (template copy, or the browser kiosk), memory, CPUs | **Applied** |
+| Idle lock and longest session | **Applied** |
+| Software list, folder access | **Recorded only.** Shown on the Roles screen, not yet installed or mounted into machines. |
+
+Not built yet: sign-in with passkeys / AD / LDAP / OIDC, RDP/SPICE, "request access" for one person to reach another's machine, several machines awake at once.
+
+## 8. The locked-down browser machine ("Web apps only")
+
+For people who only need your intranet and web apps. They sign in and see **one full-screen browser with their bookmarks and nothing else**:
+no address bar, no tabs, no desktop underneath. The keys and mouse actions that would normally close, minimise or leave the browser do nothing
+(Ctrl+W, Ctrl+Q, Alt+F4, F11, Ctrl+N/T, Alt+Tab, the Windows key, the developer tools, printing, saving, opening files, downloads), and a link that wants a new
+window opens in the same window. **Lock, Shut down and Sign out** are in the VMOS bar above the screen, outside the machine.
+
+**Build the disc once on the server** (roughly 10 to 20 minutes depending on your connection and CPU; it downloads a few hundred MB of Ubuntu packages from `archive.ubuntu.com` and needs 4 GB free):
+
+```bash
+cd ~/VMOS && sudo ./tools/kiosk/build.sh
+```
+
+It writes `VMOS-Kiosk-Browser.iso` into the **Image library** (*Machines → Image library*) and you will see it listed there.
+Until it exists, *Roles* says it isn't built and nobody can be given the machine.
+
+Then:
+
+1. *Roles → Web apps only → Edit* (or a new role with **Machine to build: Browser only**). List the **pool** of sites, one per line as `Name | address`.
+   Tick **Only these sites** to refuse every other address. Set memory (1 GB is comfortable) and the idle lock.
+2. *People → Add a person*, choose that role. The pool appears as tick-boxes: tick the ones this person needs and add more just for them.
+   Each person ends up with **their own list**; later changes to the pool don't move anyone already added.
+3. Change a person's sites any time with **Sites** on their card (needs your admin password). It takes effect the next time they open their machine;
+   a machine that was frozen with the old list starts fresh instead of resuming.
+
+Each person's browser machine is private like any other: its own key, its own sealed copy of the kiosk disc, a 512 MB blank disk that is never used, and a tiny configuration disc carrying their bookmarks.
+Nothing is kept between sessions inside the browser (no cookies, history or downloads survive a shutdown), so a web app that needs a sign-in will ask again each time the machine is started.
+
+Rebuilding the disc (for example for newer security updates) is the same command; machines already created keep the copy they were built with.
+
+## 9. Updating, stopping, uninstalling
+
+```bash
+cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan      # update; keeps the vault
+sudo systemctl restart vmos                                  # restart (then unlock once at /)
+journalctl -u vmos -f                                        # watch the log
+sudo ./deploy/uninstall.sh                                   # remove the program, keep the vault   (--purge deletes everything)
+```
+
+## 10. Planning memory on a 16 GB laptop
+
+VMOS keeps **one machine awake at a time**; the others are frozen to disk (encrypted). So memory use is roughly *Ubuntu + VMOS + the largest machine you will wake*.
+With 16 GB: give the Ubuntu VM 12 GB, leave 4 GB for Windows, and keep person machines at 4 GB or less (the browser machine needs 1 GB). When the 24 GB arrives, raise the Hyper-V VM's memory and
+the roles' memory; nothing in VMOS needs to change. Someone who asks for their machine while another is awake waits in line and gets it the moment the first locks, signs out or goes idle.

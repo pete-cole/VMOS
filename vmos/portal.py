@@ -25,6 +25,10 @@ class PortalLocked(Exception):
     """Signed in, but the session is locked: the password must be typed again."""
 
 
+class PortalMustChange(Exception):
+    """A new person's first password only lets them choose their own. Nothing else is open to them until they have."""
+
+
 @dataclass
 class Sess:
     token: str
@@ -38,6 +42,10 @@ class Sess:
     locked: bool = False
     wants: str | None = None    # machine they are waiting for
     note: str = ""              # something to tell them on their next look (e.g. why they were not let in)
+    kind: str = "user"          # user / admin / auditor, from their role
+    pending: bool = False       # invited and has not yet chosen their own password: no key exists yet
+    idle: int = 0               # this role's own idle lock and longest session (0 = the system's setting)
+    maxs: int = 0
 
 
 class Portal:
@@ -59,6 +67,20 @@ class Portal:
     @property
     def max_s(self):
         return self.core.cfg.portal_max_s
+
+    def _apply(self, s, u):
+        s.name, s.role, s.kind, s.pending = u["name"], u["role"], u["kind"], bool(u.get("invited"))
+        try:
+            r = self.core.accounts.role(u["role"])
+            s.idle, s.maxs = r["idle_s"], r["max_s"]
+        except Exception:
+            s.idle = s.maxs = 0
+
+    def idle_for(self, s):
+        return s.idle or self.idle_s
+
+    def max_for(self, s):
+        return s.maxs or self.max_s
 
     def start(self):
         if self._thread:
@@ -96,7 +118,8 @@ class Portal:
                 c.audit.log("portal.login_failed", user=str(name or "")[:40])
             raise
         t = self.now()
-        s = Sess(secrets.token_urlsafe(32), secrets.token_hex(4), user["id"], user["name"], user["role"], bytearray(priv), t, t)
+        s = Sess(secrets.token_urlsafe(32), secrets.token_hex(4), user["id"], user["name"], user["role"], bytearray(priv) if priv is not None else None, t, t)
+        self._apply(s, user)
         with self.mu:
             self.sessions[s.token] = s
         c.audit.log("portal.login", actor=user["id"], user=user["name"])
@@ -109,7 +132,7 @@ class Portal:
             if not s:
                 raise PortalAuth("Please sign in.")
             c, now = self.core, self.now()
-            if not c.vault.unlocked or now - s.created > self.max_s:
+            if not c.vault.unlocked or now - s.created > self.max_for(s):
                 self._end(s, "expired")
                 self._drain()
                 raise PortalAuth("Your session ended. Please sign in again.")
@@ -121,14 +144,35 @@ class Portal:
                 self._end(s, "disabled")
                 self._drain()
                 raise PortalAuth("This account is no longer active.")
-            s.name, s.role = u["name"], u["role"]
+            self._apply(s, u)
             if live:
-                if not s.locked and now - s.active > self.idle_s:
+                if s.pending:
+                    raise PortalMustChange("Choose your own password first.")
+                if not s.locked and now - s.active > self.idle_for(s):
                     self._lock(s, "idle")
                     self._drain()
                 if s.locked:
                     raise PortalLocked("Your session is locked. Type your password to continue.")
             return s
+
+    def first_password(self, token, old, new):
+        """A new person chooses their own password. That is the moment their key pair is made; then their machine starts being built."""
+        with self.mu:
+            s = self.sessions.get(token or "")
+            if not s or not s.pending:
+                raise PortalAuth("Please sign in.")
+        c = self.core
+        priv = c.accounts.activate(s.uid, old, new)
+        c.index.save()
+        with self.mu:
+            s.priv, s.pending, s.active = bytearray(priv), False, self.now()
+            self._apply(s, c.accounts.get(s.uid))
+        c.audit.log("portal.activated", actor=s.uid, user=s.name)
+        try:
+            c.provision(s.uid)
+        except VMOSError:
+            pass                                                         # a role without a template: nothing to build, and the person is told so
+        return s
 
     def touch(self, s):
         s.active = self.now()
@@ -154,7 +198,7 @@ class Portal:
         if user["id"] != s.uid:
             raise LoginError("Wrong user name or password.")
         with self.mu:
-            s.priv, s.locked, s.active, s.note = bytearray(priv), False, self.now(), ""
+            s.priv, s.locked, s.active, s.note = bytearray(priv) if priv is not None else None, False, self.now(), ""
         self.core.audit.log("portal.unlock", actor=s.uid)
         return s
 
@@ -218,11 +262,15 @@ class Portal:
         s = self.sessions.get(tok)
         if not s or self.core.runtime.active != vid:
             self.running = None
+            try:
+                self.core._forget_key(vid)                       # it powered itself off (or died): its key has no business staying in memory
+            except Exception:
+                pass
             return None
         return s
 
     def _stale(self, s):
-        return self.now() - s.active > self.idle_s
+        return self.now() - s.active > self.idle_for(s)
 
     def enter(self, s, vid):
         """Ask for your machine to be woken. Returns at once: it is either awake, or you are in line for it."""
@@ -237,6 +285,33 @@ class Portal:
                 self.queue.append(s.token)
             self._drain()
             return self.state(s)
+
+    def shutdown(self, s, force=False):
+        """Switch the person's awake machine off, like the power button, then let go of its key. force=True pulls the plug (unsaved work inside is lost)."""
+        with self.mu:
+            if s.locked or s.priv is None:
+                raise PortalLocked("Your session is locked. Type your password to continue.")
+            self.touch(s)
+            if not (self.running and self.running[0] == s.token and self.core.runtime.active == self.running[1]):
+                raise VMOSError("Your machine isn't running.")
+            vid = self.running[1]
+        c = self.core
+        if force:
+            c.stop_active()
+        else:
+            try:
+                c.shutdown_active(timeout=40)
+            except VMOSError as e:
+                if "did not shut down" in str(e):
+                    raise VMOSError("The machine didn't switch itself off. Save your work inside it and try again, or choose Force off.") from None
+                raise
+        with self.mu:
+            if self.running and self.running[0] == s.token:
+                self.running = None
+            c.audit.log("portal.shutdown", actor=s.uid, vm=vid, force=bool(force))
+            c._forget_key(vid)
+            self._drain()
+        return self.state(s)
 
     def cancel(self, s):
         with self.mu:
@@ -274,6 +349,7 @@ class Portal:
                 try:
                     c.unlock_vm(vid, s.uid, bytes(s.priv))
                     try:
+                        c.kiosk_sync(vid, s.uid)                       # a browser-only machine picks up changes to its person's list of sites
                         c.open_vm(vid, actor=s.uid)
                     except Exception:
                         c._forget_key(vid)
@@ -314,9 +390,9 @@ class Portal:
                 return
             now = self.now()
             for s in list(self.sessions.values()):
-                if now - s.created > self.max_s:
+                if now - s.created > self.max_for(s):
                     self._end(s, "expired")
-                elif not s.locked and now - s.active > self.idle_s:
+                elif not s.locked and now - s.active > self.idle_for(s):
                     self._lock(s, "idle")
             self._running_session()
             self._drain()
@@ -324,6 +400,8 @@ class Portal:
     # ---- what the person sees --------------------------------------------------------------------------------------------
     def state(self, s):
         c = self.core
+        if s.pending:
+            return {"user": {"id": s.uid, "name": s.name, "role": s.role, "kind": s.kind}, "must_change": True, "locked": False}
         with self.mu:
             mine, awake = self._mine(s), None
             if self.running and self.running[0] == s.token and c.runtime.active == self.running[1]:
@@ -337,9 +415,15 @@ class Portal:
             if s.wants and s.token in self.queue:
                 waiting = {"vm": s.wants, "position": self.queue.index(s.token) + 1, "ahead": self.queue.index(s.token)}
             busy = bool(c.runtime.active) and awake is None
-            return {"user": {"id": s.uid, "name": s.name, "role": s.role}, "locked": s.locked, "machines": machines, "awake": awake,
+            try:
+                label = c.accounts.role(s.role)["label"]
+            except Exception:
+                label = s.role
+            pv = c.provisions.get(s.uid)
+            return {"user": {"id": s.uid, "name": s.name, "role": s.role, "kind": s.kind, "role_label": label}, "locked": s.locked, "machines": machines, "awake": awake,
                     "waiting": waiting, "note": s.note, "pool": {"slots": 1, "busy": busy},
-                    "idle_s": self.idle_s, "idle_left": max(0, int(self.idle_s - (self.now() - s.active)))}
+                    "provision": {k: pv[k] for k in ("status", "pct", "error")} if pv and not machines else None,
+                    "idle_s": self.idle_for(s), "idle_left": max(0, int(self.idle_for(s) - (self.now() - s.active)))}
 
     def overview(self):
         """For the operator: who is signed in and what they hold. Never anything that opens a machine."""
@@ -353,7 +437,7 @@ class Portal:
                         name = self.core.index.vm(awake)["name"]
                     except KeyError:
                         pass
-                out.append({"sid": s.sid, "user": s.name, "role": s.role, "locked": s.locked, "idle": int(self.now() - s.active),
+                out.append({"sid": s.sid, "user": s.name, "role": s.role, "kind": s.kind, "pending": s.pending, "locked": s.locked, "idle": int(self.now() - s.active),
                             "awake": name, "waiting": bool(s.wants and s.token in self.queue)})
             return out
 

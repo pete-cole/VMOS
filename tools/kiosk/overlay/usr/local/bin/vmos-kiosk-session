@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs inside the kiosk compositor (cage): the browser is the only program, always full screen.
+export GSK_RENDERER=cairo
+export WEBKIT_DISABLE_COMPOSITING_MODE=1
+export WEBKIT_DISABLE_DMABUF_RENDERER=1
+export NO_AT_BRIDGE=1 GTK_A11Y=none
+export LC_ALL=C.UTF-8
+exec /usr/bin/python3 /usr/local/bin/vmos-kiosk-browser

@@ -104,7 +104,7 @@ export function confirmDialog({ title, message, confirm = "Confirm", danger = fa
 /** Admin re-authentication. Resolves to the password, or null if cancelled. */
 export function askAdmin(why) {
   return new Promise((res) => {
-    const inp = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", onkeydown: (e) => e.key === "Enter" && go() });
+    const inp = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } } });   // preventDefault: otherwise the Enter also "presses" the button that gets focus back when this closes, and the question is asked twice
     let val = null;
     const go = () => { if (inp.value) { val = inp.value; m.close("ok"); } };
     const m = modal({ title: "Admin password", kind: "admin", body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, why), inp,

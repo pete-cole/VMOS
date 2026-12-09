@@ -94,3 +94,5 @@ if [ "$MODE" = lan ]; then echo "  ${D}Your browser will warn that the certifica
 [ "$MODE" = local ] && echo "  ${D}From another computer, first run:  ssh -L ${PORT}:127.0.0.1:${PORT} you@this-server   then open  http://127.0.0.1:${PORT}${N}" && echo
 if [ -n "$CODE" ]; then echo "  ${B}Setup code (the page asks for it once):${N}   ${Y}${B}${CODE}${N}"; echo; fi
 echo "  The page guides you through the rest: a check of this computer, two passwords, and a quick test."
+echo "  ${D}Everyone signs in at  ${SCHEME}://${SHOW}:${PORT}/portal   (after a restart, unlock once at the address above).${N}"
+echo "  ${D}Optional, for a locked-down web-browser-only machine:  sudo ./tools/kiosk/build.sh   (about 15 minutes). Guide: docs/DEPLOY.md${N}"

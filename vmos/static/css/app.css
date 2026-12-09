@@ -172,3 +172,9 @@ kbd{font:500 12px var(--mono);background:var(--surface2);border:1px solid var(--
 .pmain{padding:28px;max-width:1100px;width:100%;margin:0 auto;flex:1}
 .pmain .pcon{height:calc(100vh - 64px - 56px)}
 @media (max-width:640px){.ptop{padding:10px 14px}.pmain{padding:18px 14px}}
+/* admin console: roles, people, templates, audit */
+.given{display:grid;gap:10px}.given .kv{display:grid;grid-template-columns:120px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface2)}.given .kv b{color:var(--muted);font-size:12.5px}.given .kv code{font-family:var(--mono);font-size:14px;word-break:break-all}
+.audit{width:100%;border-collapse:collapse;font-size:13px}.audit th{text-align:left;color:var(--muted);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}.audit td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}.audit td.m{font-family:var(--mono);font-size:12px;word-break:break-word;color:var(--muted)}.audit tr:hover td{background:var(--surface2)}
+.steps li{color:var(--muted)}.steps li b{color:var(--text)}
+textarea.input{height:auto;padding:10px 12px;line-height:1.45;resize:vertical}
+@media (max-width:640px){.given .kv{grid-template-columns:1fr auto}.given .kv b{grid-column:1/-1}}

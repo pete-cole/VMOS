@@ -1,0 +1,22 @@
+#!/bin/sh
+# Looks for the small configuration disc that VMOS attaches to a kiosk machine (volume label VMOSKIOSK)
+# and copies kiosk.json out of it. No disc, or a bad one: the browser shows a plain "nothing set up yet" page.
+D=/run/vmos-kiosk
+mkdir -p "$D"
+udevadm settle --timeout=10 2>/dev/null
+dev=""
+for i in 1 2 3 4 5 6 7 8; do
+  dev=$(blkid -L VMOSKIOSK 2>/dev/null) && [ -n "$dev" ] && break
+  dev=""
+  sleep 1
+done
+if [ -n "$dev" ]; then
+  mkdir -p "$D/mnt"
+  if mount -t iso9660 -o ro,nosuid,nodev,noexec "$dev" "$D/mnt" 2>/dev/null; then
+    if [ -f "$D/mnt/kiosk.json" ] && [ "$(wc -c < "$D/mnt/kiosk.json")" -lt 262144 ]; then
+      cp "$D/mnt/kiosk.json" "$D/kiosk.json" && chmod 0644 "$D/kiosk.json"
+    fi
+    umount "$D/mnt" 2>/dev/null
+  fi
+fi
+exit 0

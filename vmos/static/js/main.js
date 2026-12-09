@@ -1,4 +1,4 @@
-import { $, h, icon, mark, clear, toast, modal } from "./dom.js";
+import { $, h, icon, mark, clear, toast, modal, confirmDialog } from "./dom.js";
 import { api, bus } from "./api.js";
 import { S, refreshCore, refreshExtra, refreshImages, startPolling, stopPolling, active } from "./store.js";
 import { go, here } from "./nav.js";
@@ -7,7 +7,7 @@ import { mountSetup } from "./setup.js";
 import { startTour } from "./tour.js";
 import { wake } from "./actions.js";
 
-const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security", "shield"], ["system", "System", "pulse"], ["help", "Help", "help"]];
+const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security", "shield"], ["system", "System", "pulse"], ["help", "Help", "help"]];
 const root = $("#root");
 let cur = null, curId = null;
 
@@ -35,10 +35,15 @@ function shell() {
   const nav = (id, label, ic, cls = "") => h("a", { class: `nav ${cls}`, id: `${cls ? "tab" : "nav"}-${id}`, href: `#/${id}`, "aria-label": label }, icon(ic, 20), h("span", { class: "lb" }, label), id === "console" ? h("span", { class: "dot lit", id: "nav-dot", style: { display: "none" } }) : null);
   const resident = h("button", { class: "resident", onclick: () => go("console"), "aria-label": "Awake machine" });
   const theme = h("button", { class: "icon-btn", "aria-label": "Switch light or dark theme", onclick: () => { const t = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"; document.documentElement.setAttribute("data-theme", t); localStorage.setItem("vmos.theme", t); } }, icon("sun", 19));
-  const lock = h("button", { class: "icon-btn", id: "lock-btn", "aria-label": "Lock vault", onclick: async () => { try { await api("/api/lock", {}); } catch { /* already locked */ } boot(); } }, icon("lock", 19));
+  const lock = h("button", { class: "icon-btn", id: "lock-btn", "aria-label": "Lock vault", title: "Lock the whole system", onclick: async () => {
+    if (!(await confirmDialog({ title: "Lock the whole system?", message: "Everyone who is signed in is signed out and their machines are frozen. Unlocking it again needs the volume password.", confirm: "Lock it", danger: true }))) return;
+    try { await api("/api/lock", {}); } catch { /* already locked */ } if (S.info && S.info.person) location.href = "/portal"; else boot(); } }, icon("lock", 19));
+  const who = S.info && S.info.person;
+  const person = who ? [h("a", { class: "btn sm", href: "/portal", title: "Start one of your own machines" }, icon("monitor", 15), "My machines"),
+    h("button", { class: "btn sm", onclick: async () => { try { await api("/api/portal/logout", {}); } catch { /* already out */ } location.href = "/portal"; } }, icon("user", 15), `Sign out ${who.name}`)] : [];
   clear(root).append(h("div", { class: "shell" },
     h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand" }, mark(30, 4), h("span", {}, "VMOS")), ...ROUTES.map(([id, l, i]) => nav(id, l, i)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), h("button", { class: "icon-btn", "aria-label": "Take the tour", onclick: startTour }, icon("spark", 19)), theme, lock), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take the tour", onclick: startTour }, icon("spark", 19)), theme, lock), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i]) => nav(id, l, i, "tabs")))));
   paintChrome();
 }
@@ -58,6 +63,9 @@ async function route() {
   cur = mod.mount(); page.append(cur.el); page.focus({ preventScroll: true }); scrollTo(0, 0);
 }
 addEventListener("hashchange", route);
+// An administrator who signed in at the portal is also a person with a session there: real activity here keeps it alive.
+let lastPing = 0;
+for (const ev of ["keydown", "pointerdown", "wheel", "touchstart"]) addEventListener(ev, () => { const t = Date.now(); if (S.info && S.info.person && t - lastPing > 15000) { lastPing = t; api("/api/portal/active", {}).catch(() => {}); } }, { capture: true, passive: true });
 bus.addEventListener("state", () => { paintChrome(); cur && cur.update && cur.update(); });
 bus.addEventListener("locked", () => boot());
 // Capture phase: when the machine's screen has focus, noVNC forwards every key into the guest. VMOS's own switch shortcut must win.

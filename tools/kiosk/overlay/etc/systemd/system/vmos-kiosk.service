@@ -1,0 +1,32 @@
+[Unit]
+Description=VMOS kiosk browser (the only thing on this screen)
+After=systemd-user-sessions.service systemd-logind.service seatd.service vmos-kiosk-config.service
+Wants=vmos-kiosk-config.service seatd.service
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+User=kiosk
+PAMName=vmos-kiosk
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+# The browser needs no privileges at all (its own sandbox makes its own user namespaces). Without this line the service inherits one
+# ambient capability that makes the sandbox helper (bubblewrap) refuse to start.
+CapabilityBoundingSet=
+AmbientCapabilities=
+Environment=LIBSEAT_BACKEND=seatd WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 XKB_DEFAULT_LAYOUT=us
+# cage has no desktop, no panel and no way to switch away; if the browser ever exits it is simply started again
+ExecStart=/usr/bin/cage -d -- /usr/local/bin/vmos-kiosk-session
+Restart=always
+RestartSec=1
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

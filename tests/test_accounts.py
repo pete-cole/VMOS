@@ -110,4 +110,5 @@ def test_users_listing_never_contains_secrets(acc):
     a, _ = acc
     a.create("alice", PW)
     row = a.list()[0]
-    assert set(row) == {"id", "name", "role", "disabled", "created", "machines"}
+    assert not {"salt", "wrapped_priv", "pub", "recpub", "kt", "km", "kp"} & set(row)         # nothing that could help open a key ever leaves the server
+    assert {"id", "name", "role", "kind", "state", "machines"} <= set(row)

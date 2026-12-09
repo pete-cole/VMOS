@@ -8,8 +8,8 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from . import catalog as _catalog, fetcher, gateway, prefetch, unattend as _unattend
-from .accounts import Accounts
+from . import catalog as _catalog, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
+from .accounts import Accounts, make_password
 from .agent import AgentLink
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, RotationBlocked
@@ -38,6 +38,9 @@ class VMOS:
         self.runtime = runtime or Runtime(self.cfg)
         self.nbd = self.stores = self.index = self.audit = self.accounts = None
         self.vmkeys: dict[str, bytearray] = {}        # per-machine keys, only while an owner is signed in and the machine is awake
+        self.provisions: dict[str, dict] = {}         # person id -> progress of building their machine from a template
+        self._cloning: set[str] = set()               # templates being copied right now: they must not start meanwhile
+        self._prov_mu = threading.Lock()              # one copy at a time: two at once would only make both slower
         self.buffers = prefetch.Buffers()
         self.agent = None
         self.console = None
@@ -154,7 +157,321 @@ class VMOS:
         out = self.accounts.list()
         for u in out:
             u["machines"] = [{"id": m, "name": names.get(m, "?")} for m in u["machines"]]
+            u["provision"] = self.provisions.get(u["id"])
         return out
+
+    # ---- inviting people, roles, templates ---------------------------------------------------------------------------------
+    def invite_person(self, name, role, password, display, recovery, admin_pw, sites=None):
+        """The first password is made here when none is given. It is shown once, and it can only prove who the person is.
+        sites: for a browser-only role, the bookmarks this person gets (default: the role's whole list)."""
+        with self.mu:
+            self.admin(admin_pw, "person.invite", user=name, role=role, recovery=bool(recovery))
+            password = password or make_password()
+            u, code = self.accounts.invite(name, role, password, display, recovery, sites=sites)
+            self.index.save()
+            return {"user": u, "initial_password": password, "recovery_code": code}
+
+    def reinvite(self, uid, password, admin_pw):
+        with self.mu:
+            u = self.accounts.get(uid)
+            self.admin(admin_pw, "person.reinvite", user=u["name"])
+            password = password or make_password()
+            self.accounts.reinvite(uid, password)
+            self.index.save()
+            return {"user": self.accounts.get(uid), "initial_password": password}
+
+    def roles(self):
+        labels = {t["vm_id"]: t["label"] for t in self.templates()}
+        out = self.accounts.roles()
+        for r in out:
+            r["template_label"] = labels.get(r["template"], "")
+        return out
+
+    def save_role(self, name, fields, admin_pw, create):
+        with self.mu:
+            self.admin(admin_pw, "role.create" if create else "role.change", role=name)
+            r = self.accounts.save_role(name, fields, create)
+            self.index.save()
+            return r
+
+    def delete_role(self, name, admin_pw):
+        with self.mu:
+            self.admin(admin_pw, "role.delete", role=name)
+            self.accounts.delete_role(name)
+            self.index.save()
+
+    def templates(self):
+        rows = self.index.q("SELECT t.vm_id, t.label, t.note, t.created, v.name AS vm_name, v.size, v.mem, v.cpus, v.profile FROM templates t JOIN vms v ON v.id=t.vm_id ORDER BY t.created")
+        for r in rows:
+            r["roles"] = [x["name"] for x in self.index.q("SELECT name FROM roles WHERE template=?", r["vm_id"])]
+            r["busy"] = r["vm_id"] in self._cloning or self.runtime.active == r["vm_id"]
+        return rows
+
+    def make_template(self, vid, label, note, admin_pw):
+        """Seal a finished, switched-off machine as a template. New people get their own re-encrypted copy of its disk."""
+        with self.mu:
+            vm = self.index.vm(vid)
+            if self.accounts.keyed(vid):
+                raise VMOSError("A private machine cannot be a template: its files would be copied to other people.")
+            if self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
+                raise VMOSError("That machine is already a template.")
+            if vm["has_cdrom"]:
+                raise VMOSError("Finish the installation first: press “Installation finished” on the machine, so its install disc is removed.")
+            if self.runtime.active == vid or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
+                raise VMOSError("Shut the machine down first. A template must be switched off: a frozen machine keeps its memory, which must not be copied to anyone.")
+            label = re.sub(r"[\x00-\x1f]", "", label or vm["name"]).strip()[:60] or vm["name"]
+            self.admin(admin_pw, "template.create", vm=vid, label=label)
+            self.index.x("INSERT INTO templates(vm_id,label,note,created) VALUES(?,?,?,?)", vid, label, re.sub(r"[\x00-\x1f]", " ", note or "").strip()[:200], time.time())
+            self.audit.log("template.create", vm=vid, label=label)
+            self.index.save()
+            return {"vm_id": vid, "label": label}
+
+    def drop_template(self, vid, admin_pw):
+        with self.mu:
+            used = [r["name"] for r in self.index.q("SELECT name FROM roles WHERE template=?", vid)]
+            if used:
+                raise VMOSError(f"The role {', '.join(used)} still uses this template. Change the role first.")
+            self.admin(admin_pw, "template.remove", vm=vid)
+            self.index.x("DELETE FROM templates WHERE vm_id=?", vid)
+            self.audit.log("template.remove", vm=vid)
+            self.index.save()
+
+    def audit_view(self, n=300):
+        ok, bad = self.audit.verify()
+        names = {u["id"]: u["name"] for u in self.accounts.list()}
+        events = self.audit.read(n)
+        for e in events:
+            for k in ("actor", "owner", "to"):
+                if e.get(k) in names:
+                    e[f"{k}_name"] = names[e[k]]
+        return {"chain_ok": ok, "bad_line": bad, "events": events}
+
+    # ---- building a person's machine from a template ----------------------------------------------------------------------
+    @staticmethod
+    def _copy_sparse(src, dst, progress=None):
+        """Re-encrypt the template's disk into the new machine's store, skipping everything that was never written."""
+        total = sum(b - a for a, b in src.data_extents()) or 1
+        done = 0
+        for a, b in src.data_extents():
+            off, b = a, min(b, src.size)
+            while off < b:
+                n = min(1 << 20, b - off)
+                chunk = src.read(off, n)
+                if chunk.count(0) != len(chunk):
+                    dst.write(off, chunk)
+                off, done = off + n, done + n
+                if progress:
+                    progress(min(1.0, done / total))
+        dst.flush()
+
+    @staticmethod
+    def _verify_clone(src, dst):
+        import random
+        spots = []
+        for a, b in src.data_extents():
+            spots += [a, max(a, min(b, src.size) - 4096)]
+        rnd = random.Random(src.size)
+        spots = spots[:8] + [rnd.choice(spots) // 4096 * 4096 + rnd.randrange(0, 64) * 4096 for _ in range(64)] if spots else []
+        for pos in spots:
+            if pos + 4096 <= src.size and src.read(pos, 4096) != dst.read(pos, 4096):
+                raise VMOSError(f"The copy does not match the template at byte {pos}. Nothing was kept; please try again.")
+
+    def clone_vm(self, src_vid, name, owner, mem_mb=0, cpus=0, recpub="", progress=None):
+        """A private machine for `owner`, copied from a template and sealed under a brand-new key that only they hold."""
+        with self.mu:
+            tpl = self.index.vm(src_vid)
+            if not self.index.q("SELECT 1 FROM templates WHERE vm_id=?", src_vid):
+                raise VMOSError("That machine is not a template.")
+            if self.runtime.active == src_vid:
+                raise VMOSError("The template is awake right now. Shut it down first, then try again.")
+            if src_vid in self._cloning:
+                raise VMOSError("That template is being copied right now.")
+            self.accounts.get(owner)
+            src = self._store(src_vid)
+            need = sum(b - a for a, b in src.data_extents())
+            if self._free_bytes() < need + (1 << 30):
+                raise VMOSError("There isn't enough free space on the vault drive to copy this template. Free some space, or remove machines you no longer need.")
+            vid, dek = uuid.uuid4().hex[:10], os.urandom(32)
+            self._cloning.add(src_vid)
+        try:
+            with self.mu:
+                self.vmkeys[vid] = bytearray(dek)
+                self.accounts.give(vid, owner, dek)               # recorded first, so the machine is private from its very first byte
+                if recpub:
+                    self.accounts.give_recovery(vid, recpub, dek)
+                dst = self._new_store(vid, src.size)
+            self._copy_sparse(src, dst, progress)
+            with self.mu:
+                self._verify_clone(src, dst)
+                if self.index.kv_get(f"uefi:{src_vid}"):
+                    ns = self._store(src_vid, "nvram")
+                    nv = self._new_store(vid, ns.size, "nvram")
+                    nv.write(0, ns.read(0, ns.size))
+                    nv.flush()
+                    self.index.kv_set(f"uefi:{vid}", 1)
+                self.index.add_vm(vid, name, src.size, mem_mb or tpl["mem"], cpus or tpl["cpus"], False, profile=tpl["profile"])
+                self.audit.log("vm.cloned", vm=vid, template=src_vid, owner=owner, recovery=bool(recpub))
+                self.index.save()
+                return self.index.vm(vid)
+        except BaseException:
+            try:
+                self._purge_vm(vid)                               # never leave half a machine behind
+            except Exception:
+                pass
+            raise
+        finally:
+            try:
+                with self.mu:
+                    self._cloning.discard(src_vid)
+                    self._forget_key(vid)
+            except Exception:
+                pass
+
+    def provision(self, uid):
+        """Build a person's machine from their role's template, in the background. It needs only their public key, never their password."""
+        with self.mu:
+            u = self.accounts.get(uid)
+            if u["state"] != "active":
+                raise VMOSError(f"{u['name']} has not chosen their own password yet. Their machine is built right after they do.")
+            role = self.accounts.role(u["role"])
+            if role["machine"] == "kiosk":
+                self.kiosk_ready()
+            elif not role["template"]:
+                raise VMOSError("This person's role has no template, so there is nothing to build. Pick one on the Roles screen.")
+            cur = self.provisions.get(uid)
+            if cur and cur["status"] in ("queued", "copying"):
+                return cur
+            job = {"status": "queued", "pct": 0, "vm": None, "error": "", "started": time.time()}
+            self.provisions[uid] = job
+        threading.Thread(target=self._provision_run, args=(uid, role, job), daemon=True, name="vmos-provision").start()
+        return job
+
+    def _provision_run(self, uid, role, job):
+        with self._prov_mu:
+            job["status"] = "copying"
+            try:
+                with self.mu:
+                    u = self.accounts.get(uid)
+                    recpub = self.accounts.recpub(uid)
+                    if role["machine"] != "kiosk":
+                        label = (self.index.q("SELECT label FROM templates WHERE vm_id=?", role["template"]) or [{"label": "machine"}])[0]["label"]
+                if role["machine"] == "kiosk":
+                    vm = self.create_kiosk(f"{u['display'] or u['name']}'s browser", uid, role["mem"], role["cpus"], recpub,
+                                           progress=lambda f: job.__setitem__("pct", int(f * 100)))
+                else:
+                    vm = self.clone_vm(role["template"], f"{u['display'] or u['name']}'s {label}", uid, role["mem"], role["cpus"], recpub,
+                                       progress=lambda f: job.__setitem__("pct", int(f * 100)))
+                job.update(status="done", pct=100, vm=vm["id"])
+                self.audit.log("person.provisioned", user=uid, vm=vm["id"])
+            except Exception as e:
+                job.update(status="error", error=str(e) if isinstance(e, VMOSError) else "The machine could not be prepared. Ask your administrator to try again.")
+                try:
+                    self.audit.log("person.provision_failed", user=uid, err=str(e)[:200])
+                except Exception:
+                    pass
+
+    # ---- browser-only (kiosk) machines -------------------------------------------------------------------------------------
+    def kiosk_status(self):
+        """Is the kiosk disc in the image library, and is it usable? (Shown on the Roles screen and in the library.)"""
+        p = self.cfg.images_dir / _kiosk.IMAGE
+        if not p.is_file():
+            return {"ready": False, "name": _kiosk.IMAGE, "why": "not built yet", "build": "sudo ./tools/kiosk/build.sh"}
+        why = fetcher.disc_problem(p)
+        return {"ready": not why, "name": _kiosk.IMAGE, "why": why, "size": p.stat().st_size, "build": "sudo ./tools/kiosk/build.sh"}
+
+    def kiosk_ready(self):
+        st = self.kiosk_status()
+        if not st["ready"]:
+            if st["why"] == "not built yet":
+                raise VMOSError("The kiosk browser disc has not been built yet. On the server, run:  sudo ./tools/kiosk/build.sh   "
+                                "(it adds “" + _kiosk.IMAGE + "” to the Image library), then try again.")
+            raise VMOSError(f"The kiosk browser disc in the Image library can't be used: {st['why']}")
+        return self.cfg.images_dir / _kiosk.IMAGE
+
+    def kiosk_config(self, uid):
+        """What this person's browser machine should show: their name, their own list of sites, and whether anything else is refused."""
+        u = self.accounts.get(uid)
+        role = self.accounts.role(u["role"])
+        return _kiosk.config(u["display"] or u["name"], role["label"], u["sites"], role["restrict"])
+
+    def _write_disc(self, vid, disc, data):
+        """(Re)make one of a machine's small helper discs from bytes. The machine's key must be loaded."""
+        st = self.stores.pop((vid, disc), None)
+        if st:
+            st.close()
+        shutil.rmtree(self._vmdir(vid) / disc, ignore_errors=True)
+        st = self._new_store(vid, -(-len(data) // (1 << 20)) * (1 << 20), disc)
+        for off in range(0, len(data), 4 << 20):
+            st.write(off, data[off:off + (4 << 20)])
+        st.flush()
+
+    def create_kiosk(self, name, owner, mem_mb=0, cpus=0, recpub="", progress=None):
+        """A private browser-only machine for `owner`: a tiny blank disk, the kiosk disc (sealed copy) and the configuration disc with their bookmarks."""
+        img = self.kiosk_ready()
+        cfg = self.kiosk_config(owner)
+        size, mem_mb, cpus = 512 << 20, mem_mb or 1024, cpus or 2
+        with self.mu:
+            if self._free_bytes() < os.path.getsize(img) + (512 << 20):
+                raise VMOSError("There isn't enough free space on the vault drive to make this machine. Free some space and try again.")
+            vid, dek = uuid.uuid4().hex[:10], os.urandom(32)
+            self.vmkeys[vid] = bytearray(dek)
+        try:
+            with self.mu:
+                self.accounts.give(vid, owner, dek)               # recorded first, so the machine is private from its very first byte
+                if recpub:
+                    self.accounts.give_recovery(vid, recpub, dek)
+                self._new_store(vid, size)
+                disc = self._new_store(vid, os.path.getsize(img), "cdrom")
+            self._copy_raw(disc, img, progress)
+            with self.mu:
+                self._write_disc(vid, "unattend", _kiosk.config_iso(cfg))
+                self.index.kv_set(f"unattend:{vid}", 1)
+                self.index.kv_set(f"kiosk:{vid}", _kiosk.digest(cfg))
+                self.index.add_vm(vid, name, size, mem_mb, cpus, True, profile="virtio")
+                self.audit.log("vm.kiosk", vm=vid, owner=owner, sites=len(cfg["bookmarks"]), recovery=bool(recpub))
+                self.index.save()
+                return self.index.vm(vid)
+        except BaseException:
+            try:
+                self._purge_vm(vid)                               # never leave half a machine behind
+            except Exception:
+                pass
+            raise
+        finally:
+            try:
+                with self.mu:
+                    self._forget_key(vid)
+            except Exception:
+                pass
+
+    def kiosk_sync(self, vid, uid):
+        """Called with the machine's key loaded, just before it wakes: if the person's sites changed since the configuration disc was written,
+        write it again. The browser reads it only at start-up, so a machine frozen with the old list is started fresh instead of resumed."""
+        with self.mu:
+            want = self.index.kv_get(f"kiosk:{vid}")
+            if want is None or vid not in self.vmkeys or self.runtime.active == vid:
+                return False
+            cfg = self.kiosk_config(uid)
+            if _kiosk.digest(cfg) == want:
+                return False
+            self._write_disc(vid, "unattend", _kiosk.config_iso(cfg))
+            self.index.kv_set(f"kiosk:{vid}", _kiosk.digest(cfg))
+            ram = self._vmdir(vid) / "ram.state.enc"
+            if ram.exists():
+                ram.unlink()
+                self.index.set_state(vid, "dormant")
+            self.audit.log("vm.kiosk_sync", vm=vid, actor=uid, sites=len(cfg["bookmarks"]))
+            self.index.save()
+            return True
+
+    def set_sites(self, uid, sites, admin_pw):
+        with self.mu:
+            u = self.accounts.get(uid)
+            self.admin(admin_pw, "person.sites", user=u["name"])
+            mine = self.accounts.set_sites(uid, sites)
+            self.audit.log("person.sites", user=uid, sites=len(mine))
+            self.index.save()
+            return self.accounts.get(uid)
 
     def set_user(self, uid, admin_pw, disabled=None, role=None):
         with self.mu:
@@ -177,6 +494,7 @@ class VMOS:
                                 "Delete them first, or give them a recovery code when you create machines.")
             self.admin(admin_pw, "user.delete", user=u["name"])
             self.accounts.delete(uid)
+            self.provisions.pop(uid, None)
             self.index.save()
 
     def recover_vm(self, vid, code, uid, admin_pw):
@@ -294,14 +612,16 @@ class VMOS:
         st.flush()
         self.index.kv_set(f"unattend:{vid}", 1)
 
-    def _copy_raw(self, store, src):
-        h, off = hashlib.sha256(), 0
+    def _copy_raw(self, store, src, progress=None):
+        h, off, total = hashlib.sha256(), 0, max(1, os.path.getsize(src))
         with open(src, "rb") as f:
             while chunk := f.read(4 << 20):
                 h.update(chunk)
                 if chunk.count(0) != len(chunk):
                     store.write(off, chunk)
                 off += len(chunk)
+                if progress:
+                    progress(min(1.0, off / total))
         store.flush()
         self._verify_copy(store, src, off)
         return h.hexdigest()
@@ -374,6 +694,11 @@ class VMOS:
         return len(entries)
 
     def delete_vm(self, vid, admin_pw):
+        used = [r["name"] for r in self.index.q("SELECT name FROM roles WHERE template=?", vid)]
+        if used:
+            raise VMOSError(f"This machine is the template for the role {', '.join(used)}. Change the role first.")
+        if vid in self._cloning:
+            raise VMOSError("This template is being copied for someone right now. Try again in a few minutes.")
         self.admin(admin_pw, "vm.delete", vm=vid)
         self._purge_vm(vid)
 
@@ -431,6 +756,8 @@ class VMOS:
         """actor: the id of the signed-in person opening their own machine (from the user portal). The operator console passes none."""
         with self.mu:
             vm = self.index.vm(vid)
+            if vid in self._cloning:
+                raise VMOSError("This template is being copied for someone right now. Try again in a few minutes.")
             if self.accounts.keyed(vid):
                 if actor is None:
                     raise VMLocked(f"“{vm['name']}” belongs to a person. They open it themselves, by signing in to the user portal.")
@@ -607,6 +934,8 @@ class VMOS:
             if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in self.IMG_EXT:
                 st = p.stat()
                 row = {"name": p.name, "size": st.st_size, "mtime": st.st_mtime, "kind": "cd" if p.suffix.lower() == ".iso" else "disk"}
+                if p.name == _kiosk.IMAGE:
+                    row["note"] = "VMOS Kiosk Browser: a machine that shows one locked-down web browser with a fixed set of bookmarks. Give it to people with a browser-only role."
                 if row["kind"] == "cd":
                     try:
                         row["warning"] = fetcher.disc_problem(p, st.st_size) or fetcher.disc_warning(p)

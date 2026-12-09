@@ -18,7 +18,7 @@ from .catalog import NetError
 from .accounts import LoginError, Throttled
 from .core import VMOS, VMOSError
 from .crypto import PolicyError
-from .portal import Portal, PortalAuth, PortalLocked
+from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
 from . import selftest, syscheck
 from .vault import AuthError, LockedOut
 
@@ -145,10 +145,59 @@ class OwnPwChange(BaseModel):
     new_password: str = Field(min_length=1, max_length=200)
 
 
+class PersonIn(Pw):
+    name: str = Field(min_length=1, max_length=40)
+    display: str = Field("", max_length=60)
+    role: str = "user"
+    password: str = Field("", max_length=200)          # blank: VMOS makes one
+    recovery: bool = False                              # also make a recovery code for their machine (shown once, to the administrator)
+    sites: list[dict] | None = Field(None, max_length=80)   # browser-only roles: this person's bookmarks (default: the role's whole list)
+
+
+class ShutIn(BaseModel):
+    force: bool = False
+
+
+class SitesIn(Pw):
+    sites: list[dict] = Field(max_length=80)
+
+
+class ReinviteIn(Pw):
+    password: str = Field("", max_length=200)
+
+
+class RoleIn(Pw):
+    name: str = ""
+    label: str | None = Field(None, max_length=40)
+    kind: str | None = None
+    template: str | None = Field(None, max_length=20)
+    mem_mb: int | None = Field(None, ge=0, le=262144)
+    cpus: int | None = Field(None, ge=0, le=64)
+    software: list[str] | None = Field(None, max_length=60)
+    folders: list[dict] | None = Field(None, max_length=60)
+    idle_s: int | None = Field(None, ge=0, le=86400)
+    max_s: int | None = Field(None, ge=0, le=604800)
+    machine: str | None = Field(None, max_length=12)       # none | template | kiosk
+    sites: list[dict] | None = Field(None, max_length=80)  # browser-only roles: the pool of bookmarks people are given from
+    restrict: bool | None = None                           # browser-only roles: refuse every site that is not on the list
+
+
+class TemplateIn(Pw):
+    vm: str = Field(min_length=1, max_length=20)
+    label: str = Field("", max_length=60)
+    note: str = Field("", max_length=200)
+
+
+class FirstPw(BaseModel):
+    old_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=1, max_length=200)
+
+
 def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     core = core or VMOS(cfg)
     app = FastAPI(title="VMOS", docs_url=None, redoc_url=None, openapi_url=None)
     sessions: dict[str, float] = {}
+    linked: dict[str, str] = {}              # operator cookie -> the portal session that earned it (an administrator who signed in at the portal)
     portal = Portal(core)
 
     @app.exception_handler(LoginError)
@@ -166,6 +215,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.exception_handler(PortalLocked)
     async def _plocked(_, e):
         return JSONResponse({"error": str(e), "portal": "locked"}, 423)
+
+    @app.exception_handler(PortalMustChange)
+    async def _pmust(_, e):
+        return JSONResponse({"error": str(e), "portal": "must-change"}, 403)
 
     @app.exception_handler(AuthError)
     async def _auth(_, e):
@@ -201,6 +254,19 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if not exp or exp < time.time() or not core.vault.unlocked:
             return False
         sessions[tok] = time.time() + core.cfg.session_idle_s
+        lk = linked.get(tok)
+        if lk:                                  # an administrator's console lasts only while their own sign-in does, and only while they are still one
+            s = portal.sessions.get(lk)
+            try:
+                if not s:
+                    raise PortalAuth("signed out")
+                portal.session(lk, live=False)
+                if s.kind != "admin" or s.pending:
+                    raise PortalAuth("not an administrator")
+            except PortalAuth:
+                sessions.pop(tok, None)
+                linked.pop(tok, None)
+                return False
         return True
 
     def session(request: Request):
@@ -224,8 +290,14 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.get("/api/system/info")
     def sys_info(request: Request):
         tok = request.cookies.get("vmos")
+        person = None
+        try:
+            ps = portal.session(request.cookies.get("vmos_u"), live=False)
+            person = {"name": ps.name, "kind": ps.kind}
+        except (PortalAuth, PortalLocked, PortalMustChange):
+            pass
         return {"version": __import__("vmos").__version__, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
-                "unlocked": valid_token(tok), "secure": _secure(request)}
+                "unlocked": valid_token(tok), "secure": _secure(request), "person": person}
 
     @app.get("/api/system/check")
     def sys_check(request: Request):
@@ -247,10 +319,12 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.init(b.volume_password, b.admin_password)
         return _login(response)
 
-    def _login(response):
+    def _login(response, link=None):
         portal.start()
         tok = secrets.token_urlsafe(32)
         sessions[tok] = time.time() + core.cfg.session_idle_s
+        if link:
+            linked[tok] = link
         response.set_cookie("vmos", tok, httponly=True, samesite="strict", secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"), max_age=core.cfg.session_idle_s)
         return {"ok": True}
 
@@ -267,6 +341,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         portal.stop()                    # everyone signed in to the portal is signed out and their machines are frozen first
         core.lock()
         sessions.clear()
+        linked.clear()
         return {"ok": True}
 
     # ---- VMs
@@ -275,9 +350,12 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.reap()
         out = []
         names = {u["id"]: u["name"] for u in core.accounts.list()}
+        tpls = {t["vm_id"]: t for t in core.templates()}
         for v in core.index.vms():
             if v["name"] == selftest.NAME:
                 continue
+            v["template"] = v["id"] in tpls
+            v["template_label"] = tpls[v["id"]]["label"] if v["id"] in tpls else ""
             v["private"] = core.accounts.keyed(v["id"])
             v["has_thumb"] = not v["private"] and (core.runtime.active == v["id"] or (core._vmdir(v["id"]) / "thumb.enc").exists())
             if v["private"]:
@@ -424,7 +502,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.get("/api/images", dependencies=S)
     def images():
-        return {"images": core.images_list(), "folder": str(core.cfg.images_dir), "max_gb": core.cfg.max_upload_gb}
+        return {"images": core.images_list(), "folder": str(core.cfg.images_dir), "max_gb": core.cfg.max_upload_gb, "kiosk": core.kiosk_status()}
 
     @app.put("/api/images/{name}", dependencies=S)
     async def upload(name: str, request: Request):
@@ -637,6 +715,62 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.recover_vm(vid, b.code, b.user, b.admin_password)
         return {"ok": True}
 
+    # ---- inviting people, roles and templates (the administrator's console)
+    @app.post("/api/people", dependencies=S)
+    def person_add(b: PersonIn):
+        r = core.invite_person(b.name, b.role, b.password, b.display, b.recovery, b.admin_password, sites=b.sites)
+        return {**r, "sign_in": "/portal", "days": 7}
+
+    @app.post("/api/people/{uid}/sites", dependencies=S)
+    def person_sites(uid: str, b: SitesIn):
+        return core.set_sites(uid, b.sites, b.admin_password)
+
+    @app.post("/api/people/{uid}/reinvite", dependencies=S)
+    def person_reinvite(uid: str, b: ReinviteIn):
+        return {**core.reinvite(uid, b.password, b.admin_password), "sign_in": "/portal", "days": 7}
+
+    @app.post("/api/people/{uid}/provision", dependencies=S)
+    def person_provision(uid: str, b: Pw):
+        u = core.accounts.get(uid)
+        core.admin(b.admin_password, "person.provision", user=u["name"])
+        return core.provision(uid)
+
+    @app.get("/api/roles", dependencies=S)
+    def roles_list():
+        return {"roles": core.roles(), "templates": core.templates(), "kiosk": core.kiosk_status()}
+
+    def _role_fields(b: RoleIn) -> dict:
+        f = b.model_dump(exclude_none=True, exclude={"admin_password", "name", "mem_mb"})
+        if b.mem_mb is not None:
+            f["mem"] = b.mem_mb
+        return f
+
+    @app.post("/api/roles", dependencies=S)
+    def role_add(b: RoleIn):
+        return core.save_role(b.name, _role_fields(b), b.admin_password, True)
+
+    @app.patch("/api/roles/{name}", dependencies=S)
+    def role_patch(name: str, b: RoleIn):
+        return core.save_role(name, _role_fields(b), b.admin_password, False)
+
+    @app.post("/api/roles/{name}/delete", dependencies=S)
+    def role_del(name: str, b: Pw):
+        core.delete_role(name, b.admin_password)
+        return {"ok": True}
+
+    @app.get("/api/templates", dependencies=S)
+    def templates_list():
+        return {"templates": core.templates()}
+
+    @app.post("/api/templates", dependencies=S)
+    def template_add(b: TemplateIn):
+        return core.make_template(b.vm, b.label, b.note, b.admin_password)
+
+    @app.post("/api/templates/{vid}/delete", dependencies=S)
+    def template_del(vid: str, b: Pw):
+        core.drop_template(vid, b.admin_password)
+        return {"ok": True}
+
     # ---- the user portal: each person signs in with their own password and lands on their own machine
     def psession(request: Request):
         return portal.session(request.cookies.get("vmos_u"))
@@ -657,7 +791,23 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         s = portal.login(b.name, b.password)
         response.set_cookie("vmos_u", s.token, httponly=True, samesite="strict", max_age=core.cfg.portal_max_s,
                             secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"))
+        if s.kind == "admin" and not s.pending:
+            _login(response, link=s.token)                    # one sign-in: an administrator's own password also opens the console
         return portal.state(s)
+
+    @app.post("/api/portal/first-password")
+    def portal_first_password(b: FirstPw, request: Request, response: Response):
+        s = portal.first_password(request.cookies.get("vmos_u"), b.old_password, b.new_password)
+        if s.kind == "admin":
+            _login(response, link=s.token)
+        return portal.state(s)
+
+    @app.get("/api/portal/audit")
+    def portal_audit(s=Depends(psession)):
+        if s.kind not in ("auditor", "admin"):
+            raise HTTPException(403, "Only auditors and administrators can read the audit log.")
+        core.audit.log("audit.read", actor=s.uid)
+        return core.audit_view(300)
 
     @app.get("/api/portal/me")
     def portal_me(s=Depends(psession_any)):
@@ -679,6 +829,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         portal.cancel(s)
         return portal.state(s)
 
+    @app.post("/api/portal/shutdown")
+    def portal_shutdown(b: ShutIn, s=Depends(psession)):
+        return portal.shutdown(s, b.force)
+
     @app.post("/api/portal/active")
     def portal_active(s=Depends(psession)):
         portal.touch(s)
@@ -696,8 +850,15 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/portal/logout")
     def portal_logout(request: Request, response: Response):
-        portal.logout(request.cookies.get("vmos_u"))
+        tok = request.cookies.get("vmos_u")
+        portal.logout(tok)
+        gone = [k for k, v in linked.items() if v == tok]            # the console they opened with this sign-in closes too
+        for k in gone:
+            linked.pop(k, None)
+            sessions.pop(k, None)
         response.delete_cookie("vmos_u")
+        if gone:
+            response.delete_cookie("vmos")
         return {"ok": True}
 
     @app.post("/api/portal/password")

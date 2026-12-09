@@ -28,6 +28,7 @@ async function poll() {
 function render(st) {
   last = st;
   if (st.locked) return locked(st.user.name);
+  if (st.must_change) return first(st);
   app(st);
 }
 function card(...kids) { clear(root).append(h("div", { class: "lockcard" }, h("div", { style: { display: "grid", placeItems: "center", marginBottom: "18px" } }, mark(64, 4)), ...kids)); }
@@ -37,7 +38,8 @@ function fatal(msg) { stopAll(); card(h("h1", {}, "Can't reach VMOS"), h("p", { 
 function sealed() {
   view = "sealed"; stopAll();
   card(h("h1", {}, "Not open yet"), h("p", { class: "muted", style: { margin: "8px 0 20px" } }, "This system is sealed. The person who runs it needs to unlock it before anyone can sign in."),
-    h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Check again"));
+    h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Check again"),
+    h("p", { class: "hint", style: { marginTop: "18px" } }, "If you run this system, unlock it with the volume password at ", h("a", { href: "/" }, location.origin + "/"), "."));
   timer = setInterval(async () => { try { if ((await api("/api/portal/info")).open) boot(); } catch { /* keep waiting */ } }, 5000);
 }
 function login() {
@@ -53,6 +55,26 @@ function login() {
   card(h("h1", {}, "Sign in"), h("p", { class: "muted", style: { margin: "6px 0 22px" } }, "You will land on your own machine."), form,
     !secure ? h("div", { class: "chip warn", style: { marginTop: "18px", whiteSpace: "normal", textAlign: "left", borderRadius: "14px", padding: "10px 12px" } }, icon("alert", 15), "This connection isn't encrypted. Don't type your password until your administrator gives you an https:// address.") : null);
   setTimeout(() => name.focus(), 30);
+}
+/* A new person's first sign-in: choose their own password. Nothing else is open until they do. */
+function first(st) {
+  if (view === "first") return;
+  stopAll(); view = "first";
+  const err = h("div", { class: "err", role: "alert" }), btn = h("button", { class: "btn primary block", type: "submit" }, icon("key", 18), "Set my password");
+  const mk = (label, ac) => h("input", { class: "input", type: "password", autocomplete: ac, "aria-label": label, style: { height: "48px" } });
+  const old = mk("The password you were given", "current-password"), n1 = mk("Your new password", "new-password"), n2 = mk("Your new password again", "new-password");
+  const form = h("form", { onsubmit: async (e) => {
+    e.preventDefault(); err.textContent = "";
+    if (n1.value !== n2.value) { err.textContent = "The two new passwords are not the same."; return n2.select(); }
+    btn.disabled = true;
+    try { const r = await api("/api/portal/first-password", { old_password: old.value, new_password: n1.value }); old.value = n1.value = n2.value = ""; view = ""; render(r); }
+    catch (er) { err.textContent = er.message; form.classList.remove("shake"); void form.offsetWidth; form.classList.add("shake"); btn.disabled = false; }
+  } }, h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "The password you were given"), old), h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "Choose your own password"), n1),
+    h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "Type it again"), n2), btn, err);
+  card(h("h1", {}, `Welcome, ${st.user.name}`), h("p", { class: "muted", style: { margin: "6px 0 18px" } }, "Choose a password of your own. The one you were given only gets you this far."), form,
+    h("p", { class: "hint", style: { marginTop: "16px", textAlign: "left" } }, "At least 12 characters, with upper and lower case, a digit and a symbol. Your password locks your machine's key, so nobody, including your administrator, can reset it for you. Keep it somewhere safe."),
+    h("button", { class: "btn ghost", style: { marginTop: "6px" }, onclick: async () => { try { await api("/api/portal/logout", {}); } catch { /* already out */ } boot(); } }, "Sign out"));
+  setTimeout(() => old.focus(), 30);
 }
 function locked(who) {
   if (view === "locked") return;
@@ -76,6 +98,15 @@ async function signOut() {
   try { await api("/api/portal/logout", {}); } catch { /* already out */ }
   boot();
 }
+async function shutDown(force = false) {
+  if (!force && !(await confirmDialog({ title: "Shut down your machine?", message: "It is switched off, like pressing its power button, and its key is forgotten. Anything you haven't saved inside it is lost. Next time it starts from scratch.", confirm: "Shut down", danger: true }))) return;
+  try { await api("/api/portal/shutdown", { force }); toast("Your machine is off.", "ok"); view = ""; teardown(); boot(); }
+  catch (e) {
+    if (e.status === 401) return boot();
+    if (!force && /Force off/.test(e.message) && (await confirmDialog({ title: "It didn't switch itself off", message: "Force it off now? Anything you haven't saved inside it is lost.", confirm: "Force off", danger: true }))) return shutDown(true);
+    toast(e.message, "error");
+  }
+}
 async function lockNow() { try { await api("/api/portal/lock", {}); } catch { /* ignore */ } view = ""; teardown(); locked(last?.user?.name || "You"); }
 function changePassword() {
   const o = h("input", { class: "input", type: "password", autocomplete: "current-password", "aria-label": "Current password" }), n = h("input", { class: "input", type: "password", autocomplete: "new-password", "aria-label": "New password" });
@@ -91,17 +122,19 @@ function app(st) {
     stopAll(); view = "app"; lastPing = 0;
     const idle = h("span", { class: "chip", title: "Your machine freezes if you stop typing for a while" }), nm = h("span", {});
     const main = h("div", { class: "pmain" });
-    ui = { idle, main, nm, key: "" };
+    const shut = h("button", { class: "btn sm", style: { display: "none" }, title: "Switch your machine off", onclick: () => shutDown() }, icon("power", 15), "Shut down");
+    ui = { idle, main, nm, key: "", shut };
     clear(root).append(h("div", { class: "pshell" }, h("header", { class: "ptop" }, h("div", { class: "brand", style: { padding: 0 } }, mark(28, 4), h("span", {}, "VMOS")), h("span", { class: "spacer" }), idle,
       h("span", { class: "chip" }, icon("user", 14), nm),
-      h("button", { class: "btn sm", onclick: changePassword }, icon("key", 15), "Password"), h("button", { class: "btn sm", onclick: lockNow }, icon("lock", 15), "Lock"), h("button", { class: "btn sm", onclick: signOut }, "Sign out")), main));
+      h("button", { class: "btn sm", onclick: changePassword }, icon("key", 15), "Password"), h("button", { class: "btn sm", onclick: lockNow }, icon("lock", 15), "Lock"), shut, h("button", { class: "btn sm", onclick: signOut }, "Sign out")), main));
     timer = setInterval(poll, 2500);
     tick = setInterval(() => { idleLeft = Math.max(0, idleLeft - 1); paintIdle(); }, 1000);
   }
-  ui.nm.textContent = st.user.name; idleLeft = st.idle_left; paintIdle();
+  ui.nm.textContent = st.user.name; idleLeft = st.idle_left; paintIdle(); ui.shut.style.display = st.awake ? "" : "none";
+  if (st.user.kind === "auditor") return audit();
   if (st.awake) return console_(st);
   if (shown) teardown();
-  const key = JSON.stringify([st.machines, st.waiting, st.note, st.pool]);
+  const key = JSON.stringify([st.machines, st.waiting, st.note, st.pool, st.provision, st.user.kind]);
   if (key === ui.key) return;
   ui.key = key; list(st);
 }
@@ -112,7 +145,14 @@ function paintIdle() {
 }
 
 function list(st) {
-  const body = [h("div", { class: "page-head" }, h("div", {}, h("h1", {}, `Hello, ${st.user.name}`), h("p", {}, st.machines.length ? "Your machine is private to you. Wake it and its screen appears here." : "Nothing is assigned to you yet. Ask the person who runs this system to set up a machine for you.")))];
+  const isAdmin = st.user.kind === "admin", pv = st.provision, building = pv && (pv.status === "queued" || pv.status === "copying");
+  const body = [h("div", { class: "page-head" }, h("div", {}, h("h1", {}, `Hello, ${st.user.name}`), h("p", {}, st.machines.length ? (isAdmin ? "Your own machines are private to you. Pick one to start for this session, or open the admin console." : "Your machine is private to you. Wake it and its screen appears here.")
+    : building ? "Your machine is being prepared." : isAdmin ? "You have no machine of your own. The admin console is open to you." : "Nothing is assigned to you yet. Ask the person who runs this system to set up a machine for you.")))];
+  if (isAdmin) body.push(h("div", { class: "card", style: { marginBottom: "16px", borderColor: "color-mix(in srgb,var(--admin) 45%,var(--line))" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("key", 22), h("div", { style: { flex: 1 } }, h("b", {}, "Administrator"), h("p", { class: "muted" }, "People, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.")),
+    h("a", { class: "btn primary", href: "/" }, icon("arrow", 16), "Open the admin console"))));
+  if (building) body.push(h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, h("div", { class: "spin" }), h("div", { style: { flex: 1 } }, h("b", {}, pv.status === "queued" ? "Waiting for its turn…" : `Preparing your machine… ${pv.pct}%`),
+    h("p", { class: "muted" }, "It is being copied from your role's template and sealed with a key only you hold. You can leave this page open: it appears here when it is ready.")), ), h("div", { class: "meter", style: { marginTop: "10px" } }, h("i", { style: { width: `${pv.pct || 3}%` } }))));
+  if (pv && pv.status === "error" && !st.machines.length) body.push(h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px", marginBottom: "16px" } }, icon("alert", 15), pv.error, " Tell your administrator."));
   if (st.note) body.push(h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px", marginBottom: "16px" } }, icon("alert", 15), st.note));
   if (st.waiting) {
     const n = st.waiting.ahead;
@@ -133,6 +173,25 @@ function list(st) {
 }
 async function wake(m) {
   try { const st = await api("/api/portal/enter", { vm: m.id }); ui.key = ""; render(st); } catch (e) { toast(e.message, "error"); }
+}
+
+/* ---------- the audit log: what an auditor sees ---------- */
+async function audit() {
+  if (ui.key === "audit") return;
+  ui.key = "audit"; shown && teardown();
+  const body = h("div", {}), chip = h("span", { class: "chip" });
+  clear(ui.main).append(h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Audit log"), h("p", {}, "Every sign-in, lock, machine start, grant and change, in order. Each entry is chained to the one before it, so a removed or altered line shows up. Newest first.")), chip,
+    h("button", { class: "btn", onclick: () => { ui.key = ""; audit(); } }, icon("refresh", 16), "Refresh")), body);
+  try {
+    const r = await api("/api/portal/audit"); if (ui.key !== "audit") return;
+    chip.className = `chip ${r.chain_ok ? "ok" : "bad"}`; chip.append(icon(r.chain_ok ? "check" : "alert", 14), r.chain_ok ? "Chain intact" : `Chain broken at line ${r.bad_line}`);
+    const rows = r.events.slice().reverse().map((e) => {
+      const { ts, event, actor, actor_name, ...rest } = e;
+      const more = Object.entries(rest).filter(([k]) => !k.endsWith("_name")).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join("  ");
+      return h("tr", {}, h("td", { style: { whiteSpace: "nowrap" } }, new Date(ts * 1000).toLocaleString()), h("td", {}, h("b", {}, event)), h("td", {}, actor_name || (actor ? String(actor).slice(0, 10) : "")), h("td", { class: "m" }, more));
+    });
+    clear(body).append(h("div", { class: "card", style: { padding: 0, overflowX: "auto" } }, h("table", { class: "audit" }, h("thead", {}, h("tr", {}, ["When", "What", "Who", "Details"].map((t) => h("th", {}, t)))), h("tbody", {}, rows))));
+  } catch (e) { body.append(h("p", { class: "muted" }, e.message)); }
 }
 
 /* ---------- the screen ---------- */

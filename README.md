@@ -4,6 +4,7 @@ A private "computer inside a computer", used from your web browser. Each **machi
 Only one machine is awake at a time; the rest stay sealed. Freeze, resume, rewind, search and share, all with a point-and-click interface.
 
 **New here? Open `docs/START-HERE.html` in any browser.** It walks through everything with screenshots.
+**Deploying for several people? Read [`docs/DEPLOY.md`](docs/DEPLOY.md):** install, the one sign-in address, first administrator, roles, templates and the browser-only kiosk machine.
 
 ## Quick start
 
@@ -20,12 +21,14 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
 | Path | What it is |
 |---|---|
 | `docs/START-HERE.html` | Visual guide: install, first run, daily use, troubleshooting (works offline) |
+| `docs/DEPLOY.md` | Deploying for several people: install, addresses, sign-in, roles, templates, kiosk |
+| `tools/kiosk/` | Builds the **VMOS Kiosk Browser** ISO (a locked-down full-screen browser as an operating system) |
 | `vmos/` | The engine: vault, encrypted disks, QEMU control, search, snapshots, firewall, web API |
 | `vmos/static/` | The web interface (bundled fonts and noVNC; no internet needed) |
 | `agent/` | The "helper" you install inside a machine so edits can be written into it |
 | `deploy/` | Installer, uninstaller, preflight, systemd units, private-network script, PXE image builder |
 | `selftest/` | Source of the 512-byte test guest used by the built-in self-test |
-| `tests/` | 80+ automated tests, including ones that boot real QEMU guests |
+| `tests/` | 190+ automated tests, including ones that boot real QEMU guests |
 
 ## How it works (short)
 
@@ -84,6 +87,11 @@ proven from the guest's own video memory); Windows-compatible hardware profile; 
 its self-expiring windows; the private-network script (tap, DHCP daemon, nftables); the installer, run as the unprivileged service user; the
 setup code; and three scripted browser journeys covering the wizard, every screen, the tour, light theme and a phone-sized layout.
 
+**Several people, checked here (software emulation, no KVM):** invitation, first sign-in, the per-person machine build, the wake-and-wait line, idle and longest-session limits, and the
+administrator / auditor landings were driven through a real browser against a real QEMU guest. The **Kiosk Browser** disc was built from scratch, booted in real QEMU as the unprivileged
+`kiosk` user with the web engine's own sandbox active, showed the bookmarks from a configuration disc, refused an off-list site by mouse click, ignored about 30 escape key combinations
+(including Ctrl+Alt+F2, Alt+F4, Alt+Tab, the Windows key, Ctrl+Alt+Delete) with the screen unchanged, and powered itself off from an ACPI request. The built-in tests cover the same rules at the code level.
+
 **UEFI:** some installer discs have no old-style BIOS boot record and only start with UEFI firmware. VMOS detects this from the disc itself and gives that machine OVMF firmware automatically (needs `sudo apt install ovmf`; the installer does it). The firmware's settings are kept in their own encrypted store inside the vault. Checked with real QEMU 6.2 and 8.2 and Ubuntu 22.04's OVMF using a synthetic disc; not yet checked with a real Windows installer.
 
 **Look-alike Microsoft discs:** Microsoft also publishes "Features on Demand / Language Pack" discs (volume label contains `FOD_LP`). They are data, not installers, and cannot boot; VMOS rejects them and flags them in the Image library. `tools/discinfo.py <iso>` prints a disc's volume label, boot records and UDF layout.
@@ -94,6 +102,7 @@ setup code; and three scripted browser journeys covering the wizard, every scree
 - The helper running inside a real Linux guest over a real virtio-serial port; and any Windows guest (Windows support is written, untested).
 - NTFS/FAT path mapping on a real guest (ext4 mapping by UUID is tested).
 - Starting under real systemd on a fresh server, and the PXE image builder.
+- The kiosk disc and the Add-a-person / Roles screens for it **on your hardware**: the whole path (role, person, sign-in, noVNC showing the browser) has not been run end to end with the real disc through the app, only each half separately. Boot speed with KVM, Hyper-V's display and the mouse/keyboard path through the in-browser console are untested; keyboard layout in the kiosk is US.
 - **Anything Windows.** No Windows machine has been run through VMOS. The helper disc's answer file, the first-sign-in script, the Python and virtio
   driver installs, and the helper's connection through the virtio driver are all written to Microsoft's and the vendors' documented behaviour
   but untested. The downloads from python.org and fedorapeople.org have no published checksum to verify against. If the helper does not install,
@@ -105,15 +114,24 @@ setup code; and three scripted browser journeys covering the wizard, every scree
 
 ## Several people: what is and is not there yet
 
-**There now:** local accounts with their own passwords; a private key per machine, per-person key wrapping; portal sign-in, lock, idle lock, sign-out; the
-wake-and-wait line for the single slot; the operator's People screen (add, turn off, remove, who is signed in, sign someone out); recovery codes and
-break-glass recovery; everything above checked against real QEMU (a guest booting from its owner's key, freezing on lock, resuming after unlock, and
-the screen relayed only to its owner).
+**There now:** one sign-in page (`/portal`) for everyone; the person's **role** decides what they land on (their own machine, the admin console, or the read-only audit log).
+Local accounts with their own passwords; a private key per machine, wrapped for each holder; lock, idle lock (per role), longest session (per role), sign-out and **Shut down**;
+the wake-and-wait line for the single awake slot; the operator's **People**, **Roles** and **Templates** screens. *Add a person* creates an invitation: the person chooses their own
+password at first sign-in (only then is their key made, so what the administrator typed can never open their machine), and their machine is built then, from the role's template
+(each person gets their own re-encrypted copy) or from the **Kiosk Browser** disc (below). Recovery codes can be made in advance and are logged break-glass.
+Administrators sign in once at `/portal` and reach the console from there; ordinary people can never reach it; auditors only read the log.
+
+**VMOS Kiosk Browser.** A role can build a *browser-only* machine: the person sees one full-screen browser with preset bookmarks (a pool of pages set on the role,
+chosen per person when they are added) and nothing else: no address bar, tabs or desktop, no way to minimise or leave it with the mouse or keyboard,
+no downloads, a refusal of every site that is not on their list if the role says so. Lock, Shut down and Sign out are in the VMOS bar outside the machine.
+`sudo ./tools/kiosk/build.sh` builds the disc into the Image library (see `docs/DEPLOY.md`).
+
+**Recorded, not yet applied:** the software list and folder grants on a role (the Roles screen says so).
 
 **Not there yet (planned, in this order):** sign-in with a passkey or security key, and with AD / LDAP / OIDC; RDP and SPICE (clipboard, audio, printing)
 alongside the browser screen; "request access → approve → logged, time-limited" for one person to reach another's machine; several machines awake at once
-(with a separate network per machine and process confinement); search, restore points and file transfer on private machines (today the shared search
-index would otherwise expose their file names, so private machines are left out of it); roles beyond "person" (they are recorded, not yet acted on).
+(with a separate network per machine and process confinement); installing a role's software and mounting its folders; search, restore points and file transfer on private machines (today the shared search
+index would otherwise expose their file names, so private machines are left out of it).
 
 **Be clear-eyed about what "private" means.** It protects a machine's data on disk, in backups and in frozen memory, and keeps it from other people and
 from the operator's console. It does not stop someone with root on the server from reading a *running* machine's memory (the key is in memory while it is awake),
