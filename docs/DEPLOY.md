@@ -82,6 +82,8 @@ What each kind of person sees after signing in at `/portal`:
 - **An administrator** lands on a card, **Open the admin console**, plus their own machine if they have one. Sensitive actions still ask for the admin password.
 - **An auditor** lands on the **audit log** (read-only, with an "is the chain intact" check). They can never open a machine.
 
+**The How-To Guide** is built in. At the top right of every screen (the console, the portal, and the sign-in and unlock pages) there are two links: **How to use this page** opens the matching page of the guide in a new tab (on *Share & network* and *Security and Vulnerabilities* it follows the tab, so Firewall, VPN, Web filtering and so on each have their own page), and **Guide** downloads the whole guide as one PDF. The guide is also readable without signing in at `/guide/` (for example `https://192.168.x.y:8443/guide/`). It ships with the program, so updating VMOS (`git pull`, then `sudo ./deploy/install.sh`) updates the guide too.
+
 If `/portal` says **"The system is sealed"**, the server was restarted: open `/` once and type the volume password.
 
 ## 6. Your first people

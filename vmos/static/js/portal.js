@@ -1,5 +1,6 @@
 import { $, h, icon, mark, clear, toast, modal, confirmDialog } from "./dom.js";
 import { api } from "./api.js";
+import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guide.js";
 
 const root = $("#root");
 let view = "", timer = null, tick = null, secure = true;
@@ -31,8 +32,8 @@ function render(st) {
   if (st.must_change) return first(st);
   app(st);
 }
-function card(...kids) { clear(root).append(h("div", { class: "lockcard" }, h("div", { style: { display: "grid", placeItems: "center", marginBottom: "18px" } }, mark(64, 4)), ...kids)); }
-function fatal(msg) { stopAll(); card(h("h1", {}, "Can't reach VMOS"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg), h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Try again")); }
+function card(...kids) { clear(root).append(h("div", { class: "lockcard" }, h("div", { style: { display: "grid", placeItems: "center", marginBottom: "18px" } }, mark(64, 4)), ...kids)); floatingGuide("signin", "signing in"); }
+function fatal(msg) { stopAll(); card(h("h1", {}, "Can't reach VMOS"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg), h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Try again")); floatingGuide("index", "VMOS"); }
 
 /* ---------- sealed, sign in, locked ---------- */
 function sealed() {
@@ -119,17 +120,18 @@ for (const ev of ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"
 
 function app(st) {
   if (view !== "app") {
-    stopAll(); view = "app"; lastPing = 0;
+    stopAll(); view = "app"; lastPing = 0; removeFloatingGuide();
     const idle = h("span", { class: "chip", title: "Your machine freezes if you stop typing for a while" }), nm = h("span", {});
     const main = h("div", { class: "pmain" });
     const shut = h("button", { class: "btn sm", style: { display: "none" }, title: "Switch your machine off", onclick: () => shutDown() }, icon("power", 15), "Shut down");
     ui = { idle, main, nm, key: "", shut };
     clear(root).append(h("div", { class: "pshell" }, h("header", { class: "ptop" }, h("div", { class: "brand", style: { padding: 0 } }, mark(28, 4), h("span", {}, "VMOS")), h("span", { class: "spacer" }), idle,
       h("span", { class: "chip" }, icon("user", 14), nm),
-      h("button", { class: "btn sm", onclick: changePassword }, icon("key", 15), "Password"), h("button", { class: "btn sm", onclick: lockNow }, icon("lock", 15), "Lock"), shut, h("button", { class: "btn sm", onclick: signOut }, "Sign out")), main));
+      h("button", { class: "btn sm", onclick: changePassword }, icon("key", 15), "Password"), h("button", { class: "btn sm", onclick: lockNow }, icon("lock", 15), "Lock"), shut, h("button", { class: "btn sm", onclick: signOut }, "Sign out"), guideLinks()), main));
     timer = setInterval(poll, 2500);
     tick = setInterval(() => { idleLeft = Math.max(0, idleLeft - 1); paintIdle(); }, 1000);
   }
+  setHowto(st.user.kind === "auditor" ? "sec-log" : "portal", st.user.kind === "auditor" ? "the activity log" : "your machine");
   ui.nm.textContent = st.user.name; idleLeft = st.idle_left; paintIdle(); ui.shut.style.display = st.awake ? "" : "none";
   if (st.user.kind === "auditor") return audit();
   if (st.awake) return console_(st);

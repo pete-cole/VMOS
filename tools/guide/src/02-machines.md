@@ -1,0 +1,81 @@
+title: Machines
+group: Everyday
+lead: Create a machine, start it, freeze it, change it, recover it or delete it.
+
+![Machines](shot:02-machines)
+
+Each card is one machine. A green dot means it is **awake**. A snowflake or "Frozen" means it is **suspended** (saved exactly as it was, and it carries on from that moment). "Sealed" or "Off" means it is switched off and stored encrypted.
+
+!!! note "One at a time"
+    Only one machine is awake at a time. Starting another one freezes the awake one first, and says so.
+
+## Create a machine
+
+1. Press **New machine**.
+2. Choose what to do:
+    * **Download an operating system**: pick Ubuntu, Debian, Fedora, Rocky, Windows and more from a live list. VMOS downloads and checks it for you.
+    * **Install a new operating system**: you have an installer (`.iso`). Drop the file in, or choose one from the image library.
+    * **Bring an existing machine**: you have a disk file from VMware, VirtualBox or Hyper-V (`.vmdk`, `.qcow2`, `.vhd`, `.vhdx`, `.vdi`, `.img`).
+    * **A blank machine**: advanced.
+3. Say what kind of system it will run. **Linux, BSD and most modern systems** is fastest. Choose **Windows, or something older / not sure** for Windows or anything that fails to start the first way.
+4. Pick a size and a name.
+
+   | Size | CPUs | Memory | Disk |
+   |---|---|---|---|
+   | Light | 1 | 2 GB | 20 GB |
+   | Standard | 2 | 4 GB | 60 GB |
+   | Heavy | 4 | 8 GB | 120 GB |
+
+   Disk space is only used as the machine fills it.
+5. Under **Who is it for?** choose **Shared** (opened from this console) or a person. A person's machine is **private**: it has its own key that only their password opens. If you tick **Also make a one-time recovery code**, it is shown once; keep it offline.
+6. Press **Continue** through the pages, then **Create machine** (or **Download and install** when VMOS is fetching the system for you). For an installer, the machine starts and the installer appears on the [Screen](topic:screen).
+
+![Choosing an installer](shot:03-new-1)
+
+![Choosing the kind of system](shot:03-new-iso)
+
+![Size and name](shot:03-new-2)
+
+![Who the machine is for](shot:03-new-3)
+
+!!! tip "Windows"
+    On the size page there are two ticked-by-default options for Windows: skip the Windows 11 checks, and install the VMOS helper at first sign-in. Leave both on unless you have a reason.
+
+## When the installer finishes
+
+1. Let the installer finish and restart the machine from inside.
+2. On the machine card, press **Installation finished…** (it shows while the install disc is still attached) and confirm **Yes, installation is finished**. VMOS removes the install disc. If the machine is still running, this happens when it powers off.
+3. For Windows with the helper, sign in once first and wait for the helper window to say it finished.
+
+## Start, freeze and switch off
+
+1. **Start** (or **Resume** for a frozen machine) wakes it and opens its screen.
+2. **Suspend** freezes it. Its memory is encrypted into the vault.
+3. **Shut down** presses the power button. If the machine does not respond within 45 seconds, use **Force off** on the [Screen](topic:screen) page, which is like pulling the plug: anything unsaved inside is lost.
+
+![A frozen machine](shot:07-machines-frozen)
+
+## The ⋮ menu
+
+![The machine menu](shot:04-machine-menu)
+
+| Choice | What it does |
+|---|---|
+| **Settings** | Name, memory, CPUs and hardware type. Only the name can be changed while the machine is awake or frozen. |
+| **Restore points** | Opens [Restore points](topic:restore-points) for this machine. |
+| **Recover with a code…** | For a private machine whose person forgot their password: gives access to someone you choose, with the recovery code. Needs the admin password. |
+| **Delete…** | Erases the machine, its restore points and its saved memory. Cannot be undone. |
+
+![Machine settings](shot:25-machine-settings)
+
+## The image library
+
+Press **Image library** to see installers and disks you have added. You can drop in a file, remove one, or copy a large file straight into the folder shown on the server (for example with `scp`). The **VMOS Kiosk Browser** disc appears here once built (see [Roles](topic:roles)).
+
+![The image library](shot:24-image-library)
+
+## If something goes wrong
+
+* **A machine will not start.** Check [System](topic:system): it must say the server is ready, and *No KVM* means machines run very slowly.
+* **Not enough memory.** The new-machine page warns when the server has little memory free. Pick a smaller size.
+* **The screen is black.** Press **Reconnect** on the [Screen](topic:screen). If that fails, start the machine again from here.

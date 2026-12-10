@@ -1,6 +1,7 @@
 // Share & network: the firewall. Zones (separate networks), access rules, publishing, objects, a connection tester and a way back.
 import { h, icon, toast, clear, modal, confirmDialog, ago } from "../dom.js";
 import { api } from "../api.js";
+import { setTabHowto } from "../guide.js";
 import { change, send, context, zoneLabel, field, input, check, sel, zoneItems, suggestSubnet, shortName, note, onEditLock, lockEditing, heldUntil, editingUnlocked, FIXED } from "./netkit.js";
 import * as rules from "./netrules.js";
 import * as objects from "./netobjects.js";
@@ -29,6 +30,7 @@ export function mount() {
   }
   async function reapply() { if (await change("Apply the firewall settings again.", async (pw) => { const r = await send("/api/fw/apply", pw); if (!r.ok) throw new Error(r.error || "It could not be applied."); toast("Applied.", "ok"); })) app.reload(); }
   async function paint() {
+    setTabHowto("net", app.tab, TABS);                                    // the how-to link follows the tab
     view && view.destroy && view.destroy(); view = null; clear(body);
     if (app.tab === "files") { view = files.mount(); body.append(view.el); return; }
     if (!app.d) { try { await load(); } catch (e) { body.append(note("bad", e.message)); return; } }

@@ -1,0 +1,43 @@
+title: The person's portal
+group: System and help
+lead: What a person sees after signing in: waking their machine, using its screen, and what to do when it is busy.
+
+![A person's machine in the portal](shot:26-portal-machine)
+
+Everything here is for people who use a machine of their own. Administrators use the [console](topic:home).
+
+## Open your machine
+
+1. Sign in (see [Sign in and unlock](topic:signin)).
+2. Your machine appears as a card with its size (CPUs and memory). Press **Start** (or **Resume** if it was frozen).
+3. Its screen appears right on the page. Click in it and use it as a computer.
+
+If you see **Your machine is being prepared**, it is being copied from your role's template. Leave the page open: the screen appears when it is ready.
+
+## When the system is busy
+
+VMOS keeps **one machine awake at a time**. If someone else is using it you see *Waiting for the next free slot*. Your machine wakes by itself the moment it is free, and the page shows where you are in the queue. You can leave the page open.
+
+## Buttons above the screen
+
+| Button | What it does |
+|---|---|
+| **Ctrl+Alt+Del** | Sends that key combination to your machine. |
+| **Full screen** | Fills your whole screen. Press Esc to leave. |
+| **Paste text** | Puts text on the machine's clipboard. Then press Ctrl+V inside the machine. |
+| **Lock** | Freezes your machine and locks the page. |
+| **Shut down** | Switches it off. If it does not respond, you are asked to force it off. |
+
+*Browser only* roles get a locked-down browser with bookmarks and nothing else.
+
+## If the screen drops
+
+*The screen connection dropped* means your machine may have been frozen or the link was lost. Press **Try again**.
+
+## Auditors
+
+If your role is **Auditor** you land on the activity log instead: every sign-in, lock, machine start, grant and change, in order. You cannot open any machine. See [Activity log](topic:sec-log).
+
+## Administrators
+
+If you are an administrator the portal also shows a card with **Open the admin console**: people, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.

@@ -1,6 +1,7 @@
 // Security and Vulnerabilities: what is installed where, what is known to be wrong with it, the daily check, one-click patching with proof, and the vault's own passwords, backups and log.
 import { h, icon, toast, clear, ago } from "../dom.js";
 import { api, bus } from "../api.js";
+import { setTabHowto } from "../guide.js";
 import { S } from "../store.js";
 import { tourNudge } from "../tour.js";
 import { note } from "./netkit.js";
@@ -27,6 +28,7 @@ export function mount() {
   }
   async function reload() { try { await load(); paintBanner(); } catch (e) { toast(e.message, "error"); } await paint(); }
   async function paint() {
+    setTabHowto("sec", app.tab, TABS);                                    // the how-to link follows the tab
     view && view.destroy && view.destroy(); view = null; clear(body);
     if (!app.d && !["account", "log"].includes(app.tab)) { try { await load(); } catch (e) { body.append(note("bad", e.message)); return; } paintBanner(); }
     if (dead) return;

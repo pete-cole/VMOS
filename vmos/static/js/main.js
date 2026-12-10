@@ -6,6 +6,7 @@ import { mountUnlock } from "./unlock.js";
 import { mountSetup } from "./setup.js";
 import { startTour, tourChooser } from "./tour.js";
 import { wake } from "./actions.js";
+import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
 const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["system", "System", "pulse"], ["help", "Help", "help"]];
 const root = $("#root");
@@ -16,13 +17,18 @@ async function boot() {
   let info;
   try { info = await api("/api/system/info"); } catch (e) { return fatal(e.message); }
   S.info = info;
-  if (!info.initialised) return mountSetup(root, info, { done: async (tour) => { await boot(); if (tour) setTimeout(startTour, 400); } });
-  if (!info.unlocked) return mountUnlock(root, info, { done: boot });
+  if (!info.initialised) {                                  // pages without a top bar get the guide links in the corner
+    floatingGuide(PAGE_GUIDE.setup, "setting up VMOS");
+    return mountSetup(root, info, { done: async (tour) => { await boot(); if (tour) setTimeout(startTour, 400); } });
+  }
+  if (!info.unlocked) { floatingGuide(PAGE_GUIDE.unlock, "unlocking VMOS"); return mountUnlock(root, info, { done: boot }); }
+  removeFloatingGuide();
   try { await Promise.all([refreshCore(), refreshExtra(), refreshImages()]); } catch (e) { return fatal(e.message); }
   shell(); startPolling(); route();
   if (!localStorage.getItem("vmos.tour")) setTimeout(offerTour, 700);
 }
 function fatal(msg) {
+  floatingGuide("index", "VMOS");
   clear(root).append(h("div", { class: "lockcard" }, h("div", { style: { display: "grid", placeItems: "center", marginBottom: "16px" } }, mark(56, 0)), h("h1", {}, "Can't reach VMOS"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg),
     h("p", { class: "hint", style: { marginBottom: "18px" } }, "If you just started it, wait a few seconds. Otherwise check the service is running: ", h("code", {}, "systemctl status vmos")), h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Try again")));
 }
@@ -43,7 +49,7 @@ function shell() {
     h("button", { class: "btn sm", onclick: async () => { try { await api("/api/portal/logout", {}); } catch { /* already out */ } location.href = "/portal"; } }, icon("user", 15), `Sign out ${who.name}`)] : [];
   clear(root).append(h("div", { class: "shell" },
     h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand" }, mark(30, 4), h("span", {}, "VMOS")), ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, lock), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, lock, guideLinks()), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   paintChrome();
 }
@@ -60,6 +66,7 @@ function paintBadge() {
 }
 async function route() {
   const id = ROUTES.find((r) => r[0] === here()) ? here() : "home";
+  setHowto(ROUTE_GUIDE[id], ROUTES.find((r) => r[0] === id)[1]);          // the "How to use this page" link follows the screen (tabs refine it)
   document.querySelectorAll(".nav").forEach((a) => { const on = a.getAttribute("href") === `#/${id}`; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
   if (id === curId && cur) return;
   cur && cur.destroy && cur.destroy();

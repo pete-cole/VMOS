@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Share &amp; network: VPN · VMOS How-To Guide</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1d2430;--muted:#5a6678;--line:#dfe3ea;--brand:#2f5fd0;--brand2:#e8eefc;--ok:#1d7a46;--warn:#9a5b00;--warnbg:#fff4de;--bad:#b3261e;--badbg:#fde8e6;--tipbg:#e7f5ec;--code:#eef1f6}
+@media (prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1a2029;--text:#e6e9ef;--muted:#9aa5b6;--line:#2b3441;--brand:#8fb0ff;--brand2:#202b45;--ok:#6fd39b;--warn:#f0b35a;--warnbg:#3a2d12;--bad:#ff9c93;--badbg:#3d1c1a;--tipbg:#16301f;--code:#222a36}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+a{color:var(--brand)}
+header.gtop{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:10px 20px;min-height:56px}
+header.gtop .brand{font-weight:700;color:var(--text);text-decoration:none;font-size:17px;white-space:nowrap}
+header.gtop .sp{flex:1}
+.gbtn{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);text-decoration:none;font-size:14px;font-weight:600;white-space:nowrap}
+.gbtn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.gbtn:hover{filter:brightness(.96)}
+.wrap{display:flex;gap:28px;max-width:1180px;margin:0 auto;padding:24px 20px 60px}
+nav.gnav{flex:0 0 250px;position:sticky;top:76px;align-self:flex-start;max-height:calc(100vh - 96px);overflow:auto;font-size:14px}
+nav.gnav h4{margin:18px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+nav.gnav h4:first-child{margin-top:0}
+nav.gnav a{display:block;padding:5px 10px;border-radius:8px;color:var(--text);text-decoration:none}
+nav.gnav a:hover{background:var(--brand2)}
+nav.gnav a.on{background:var(--brand2);color:var(--brand);font-weight:700}
+details.gnavm{display:none}
+main{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:30px 36px}
+main h1{margin:0 0 6px;font-size:30px;line-height:1.2}
+main p.lead{margin:0 0 22px;font-size:18px;color:var(--muted)}
+main .crumb{font-size:13px;color:var(--muted);margin-bottom:10px}
+main h2{margin:34px 0 10px;font-size:22px;padding-top:6px;border-top:1px solid var(--line)}
+main h2:first-of-type{border-top:0;margin-top:20px}
+main h3{margin:24px 0 6px;font-size:18px}
+main ol{padding-left:0;counter-reset:step;list-style:none}
+main ol>li{counter-increment:step;position:relative;padding:4px 0 8px 44px;min-height:34px}
+main ol>li::before{content:counter(step);position:absolute;left:0;top:2px;width:28px;height:28px;border-radius:50%;background:var(--brand);color:#fff;font-weight:700;font-size:14px;display:grid;place-items:center}
+main ol ol{margin-top:6px}
+main ul{padding-left:22px}
+main li{margin:3px 0}
+main code{background:var(--code);padding:1px 6px;border-radius:6px;font:0.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+main pre{background:var(--code);padding:12px 14px;border-radius:10px;overflow:auto}
+main pre code{padding:0;background:none}
+main table{border-collapse:collapse;width:100%;margin:12px 0;font-size:15px;display:block;overflow-x:auto}
+main th,main td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+main th{background:var(--brand2)}
+main figure{margin:16px 0;text-align:center}
+main figure img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+main figcaption{font-size:13px;color:var(--muted);margin-top:6px}
+.admonition{border-left:4px solid var(--brand);background:var(--brand2);border-radius:10px;padding:10px 16px;margin:16px 0}
+.admonition p{margin:6px 0}
+.admonition-title{font-weight:700;margin:0 0 2px!important}
+.admonition.tip{border-color:var(--ok);background:var(--tipbg)}
+.admonition.warning{border-color:var(--warn);background:var(--warnbg)}
+.admonition.danger{border-color:var(--bad);background:var(--badbg)}
+.pn{display:flex;gap:12px;justify-content:space-between;margin-top:34px;padding-top:18px;border-top:1px solid var(--line)}
+.pn a{flex:1;border:1px solid var(--line);border-radius:12px;padding:10px 14px;text-decoration:none;color:var(--text)}
+.pn a small{display:block;color:var(--muted);font-size:12px}
+.pn a.next{text-align:right}
+.toc{columns:2;column-gap:28px;padding:0;list-style:none}
+.toc li{break-inside:avoid;margin:0 0 4px;padding:0}
+.toc li::before{display:none}
+.toc h3{margin-top:14px}
+footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--muted);font-size:13px}
+@media (max-width:900px){
+ .wrap{display:block;padding:14px 12px 40px}
+ nav.gnav{display:none}
+ details.gnavm{display:block;margin-bottom:14px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:2px 12px;font-size:15px}
+ details.gnavm summary{cursor:pointer;font-weight:700;padding:12px 2px}
+ details.gnavm nav{padding-bottom:10px}
+ details.gnavm h4{margin:14px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+ details.gnavm a{display:block;padding:7px 8px;border-radius:8px;color:var(--text);text-decoration:none}
+ details.gnavm a.on{background:var(--brand2);color:var(--brand);font-weight:700}
+ main{padding:20px 16px;border-radius:12px}
+ main h1{font-size:25px}
+ .toc{columns:1}
+ header.gtop{padding:8px 12px}
+ .gbtn .t{display:none}
+ .gbtn.primary .t{display:inline}
+}
+
+@page{size:A4;margin:16mm 14mm 18mm}
+@media print{
+ body{background:#fff;color:#111;font-size:11pt}
+ header.gtop,nav.gnav,.pn,footer.gfoot,.noprint{display:none!important}
+ .wrap{display:block;padding:0;max-width:none}
+ main{border:0;padding:0;border-radius:0;background:#fff}
+ section.topic{break-before:page}
+ section.topic:first-of-type{break-before:auto}
+ main figure{break-inside:avoid;margin:10px 0}
+ main figure img{max-height:105mm;width:auto;max-width:100%;box-shadow:none}
+ main h2,main h3{break-after:avoid}
+ main table,.admonition{break-inside:avoid}
+}
+</style></head><body>
+<header class="gtop"><a class="brand" href="index.html">VMOS How-To Guide</a><span class="sp"></span>
+<a class="gbtn" href="VMOS-How-To-Guide.pdf" download><span class="t">Download the whole guide (PDF)</span><span aria-hidden="true">⬇</span></a>
+<a class="gbtn primary" href="/portal"><span class="t">Open VMOS</span></a></header>
+<div class="wrap"><nav class="gnav" aria-label="Guide contents"><h4>Start</h4><a href="index.html">Start here</a><h4>Everyday</h4><a href="home.html">Home</a><a href="machines.html">Machines</a><a href="screen.html">Screen</a><a href="find-files.html">Find files</a><a href="restore-points.html">Restore points</a><h4>People and access</h4><a href="people.html">People</a><a href="roles.html">Roles</a><a href="templates.html">Templates</a><h4>Share &amp; network</h4><a href="net-overview.html">Overview</a><a href="net-zones.html">Zones</a><a href="net-rules.html">Access rules</a><a href="net-publish.html">Publish</a><a href="net-objects.html">Objects</a><a href="net-names.html">Addresses &amp; names</a><a href="net-limits.html">Speed limits</a><a href="net-filter.html">Web filtering</a><a href="net-threat.html">Threat blocking</a><a href="net-vpn.html" class="on" aria-current="page">VPN</a><a href="net-test.html">Test</a><a href="net-connections.html">Connections</a><a href="net-history.html">History</a><a href="net-files.html">Files &amp; windows</a><h4>Security and Vulnerabilities</h4><a href="sec-vulns.html">Vulnerabilities</a><a href="sec-machines.html">Machines &amp; software</a><a href="sec-history.html">Alerts &amp; history</a><a href="sec-sources.html">Sources &amp; alerts</a><a href="sec-account.html">Passwords &amp; backups</a><a href="sec-log.html">Activity log</a><h4>System and help</h4><a href="system.html">System</a><a href="help.html">Help</a><a href="signin.html">Sign in and unlock</a><a href="portal.html">The person&#x27;s portal</a><h4>Testing</h4><a href="testing.html">Test plan</a><a href="limits.html">Known limits</a></nav><details class="gnavm"><summary>Contents</summary><nav aria-label="Guide contents"><h4>Start</h4><a href="index.html">Start here</a><h4>Everyday</h4><a href="home.html">Home</a><a href="machines.html">Machines</a><a href="screen.html">Screen</a><a href="find-files.html">Find files</a><a href="restore-points.html">Restore points</a><h4>People and access</h4><a href="people.html">People</a><a href="roles.html">Roles</a><a href="templates.html">Templates</a><h4>Share &amp; network</h4><a href="net-overview.html">Overview</a><a href="net-zones.html">Zones</a><a href="net-rules.html">Access rules</a><a href="net-publish.html">Publish</a><a href="net-objects.html">Objects</a><a href="net-names.html">Addresses &amp; names</a><a href="net-limits.html">Speed limits</a><a href="net-filter.html">Web filtering</a><a href="net-threat.html">Threat blocking</a><a href="net-vpn.html" class="on" aria-current="page">VPN</a><a href="net-test.html">Test</a><a href="net-connections.html">Connections</a><a href="net-history.html">History</a><a href="net-files.html">Files &amp; windows</a><h4>Security and Vulnerabilities</h4><a href="sec-vulns.html">Vulnerabilities</a><a href="sec-machines.html">Machines &amp; software</a><a href="sec-history.html">Alerts &amp; history</a><a href="sec-sources.html">Sources &amp; alerts</a><a href="sec-account.html">Passwords &amp; backups</a><a href="sec-log.html">Activity log</a><h4>System and help</h4><a href="system.html">System</a><a href="help.html">Help</a><a href="signin.html">Sign in and unlock</a><a href="portal.html">The person&#x27;s portal</a><h4>Testing</h4><a href="testing.html">Test plan</a><a href="limits.html">Known limits</a></nav></details><main id="top"><div class="crumb">Share &amp; network</div><h1>Share &amp; network: VPN</h1><p class="lead">Let people reach their machine from outside with the free WireGuard app, and join this server to another office.</p><figure><img src="img/42-vpn-on.jpg" alt="VPN" loading="lazy"><figcaption>VPN</figcaption></figure>
+<p>There are two parts on this tab: <strong>Remote access</strong> (phones and laptops connecting to this server) and <strong>Site tunnels</strong> (joining another office or network).</p>
+<div class="admonition note">
+<p class="admonition-title">Orange or red notes at the top</p>
+<p><em>WireGuard is not installed on this server</em> means nothing can connect yet. Run <code>sudo apt install wireguard-tools</code>, then press <strong>Save</strong> again (the installer does this for you). <em>Saved but not running</em> means machine networking is switched off on this server, so settings work only as a preview.</p>
+</div>
+<h2>Before you start</h2>
+<ul>
+<li>Open <strong>UDP port 51820</strong> (or the port you choose) on the server's own firewall, for example <code>sudo ufw allow 51820/udp</code>, and forward it from your router to this server. <strong>VMOS opens nothing on the outside by itself.</strong></li>
+<li>Tunnels start only after the vault is unlocked.</li>
+</ul>
+<h2>Switch on remote access</h2>
+<ol>
+<li>Tick <strong>Let people connect from outside</strong>.</li>
+<li>Under <strong>Name or address people connect to</strong>, type how the server is seen from outside, for example <code>vpn.example.com</code> or its public address.</li>
+<li>Check the <strong>UDP port</strong> (1024 to 65535) and the <strong>Tunnel network</strong> for devices. The server takes the first address; the network must not overlap a zone. The tunnel network is fixed while devices exist: remove them first to change it.</li>
+<li>Optionally list up to three <strong>DNS servers for devices</strong>, comma separated.</li>
+<li>Choose <strong>what a device sends through the tunnel</strong>: <em>Only my networks</em> (the rest of the phone's traffic goes the normal way) or <em>Everything</em> (the Internet goes through this server, and needs a role that gives Internet over the VPN).</li>
+<li>Tick the options you want: <strong>Devices may talk to each other</strong>, <strong>Devices may ping the server</strong>, <strong>Devices may open the VMOS sign-in page</strong> (so people can open their machine over the VPN; nothing else of the server is reachable unless you add a rule).</li>
+<li>Press <strong>Save</strong> and type the admin password.</li>
+</ol>
+<h2>Add a device</h2>
+<p>One device per phone or laptop. A device is switched off automatically when its person can no longer sign in.</p>
+<ol>
+<li>Press <strong>Add a device</strong>.</li>
+<li>Give it a <strong>name</strong> (for example <em>Anna's phone</em>) and choose the <strong>person</strong> it belongs to. A device that belongs to nobody gets no access from roles: add a rule if it should reach something.</li>
+<li>Save with the admin password.</li>
+<li>VMOS shows the device's <strong>QR code</strong> and a file. <strong>This is the only time the key is shown.</strong> VMOS does not keep it, and whoever has the file or picture can connect as this device, so do not send it by e-mail or leave it on a shared screen.</li>
+<li><strong>Phone:</strong> open the WireGuard app, tap <strong>+</strong>, then <strong>Scan from QR code</strong>. <strong>Laptop:</strong> press <strong>Download file</strong> and choose <strong>Import tunnel(s) from file</strong> in the WireGuard app.</li>
+</ol>
+<figure><img src="img/49-vpn-devices.jpg" alt="The device list" loading="lazy"><figcaption>The device list</figcaption></figure>
+<figure><img src="img/47-vpn-add-device.jpg" alt="Adding a device" loading="lazy"><figcaption>Adding a device</figcaption></figure>
+<figure><img src="img/48-vpn-device-file.jpg" alt="The device&#x27;s file and QR code" loading="lazy"><figcaption>The device&#x27;s file and QR code</figcaption></figure>
+<p>What the person can reach is decided by their <a href="roles.html">role</a> (Roles, Network, Remote access): <em>Their own machine</em> or <em>Every machine in the zone</em>. You can also write rules for VPN users in <a href="net-rules.html">Access rules</a>.</p>
+<h2>Manage devices</h2>
+<table>
+<thead>
+<tr>
+<th>Button</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Toggle</td>
+<td>Switches the device on or off. Off: it cannot connect, and it stays in the list.</td>
+</tr>
+<tr>
+<td><strong>New key</strong></td>
+<td>Use for a lost or replaced phone. The old file stops working the moment you approve; the new QR code is shown once.</td>
+</tr>
+<tr>
+<td><strong>Remove</strong></td>
+<td>The device can no longer connect. Its file and QR code become useless.</td>
+</tr>
+<tr>
+<td><strong>Make a new key</strong> (server)</td>
+<td>Only if you think the server key leaked. Every device file made so far stops working and each device needs <strong>New key</strong>.</td>
+</tr>
+</tbody>
+</table>
+<p>Each device shows when it last connected and how much data it moved.</p>
+<h2>Join another office (site tunnel)</h2>
+<p>A tunnel joins this server to another office's WireGuard (another VMOS, a router, a Linux box). Traffic between the two sites is then judged by your <a href="net-rules.html">access rules</a> like traffic between any two zones: <strong>nothing passes until you add a rule</strong>. The addresses at the two sites must be different, because there is no address translation between them.</p>
+<ol>
+<li>Press <strong>Add a site tunnel</strong>.</li>
+<li>Name it (for example <em>Head office</em>).</li>
+<li>Paste <strong>their public key</strong> (44 characters ending in <code>=</code>). The other site's WireGuard shows it (<code>wg show</code>, or the router's WireGuard page).</li>
+<li>Fill <strong>Networks at the other site</strong>, one per line (for example <code>192.168.50.0/24</code>). They must not overlap your zones or each other.</li>
+<li>If you connect out to them, fill <strong>Their address</strong> (<code>host:port</code>). Leave it empty if only they connect to you. Keep <strong>25</strong> as the keepalive through home routers.</li>
+<li>Save with the admin password.</li>
+<li>Press <strong>Settings for the other site</strong>. Give that text to whoever runs the other end. It holds no secret: our public key and what to route to us. <strong>Copy text</strong> copies it.</li>
+<li>Add an access rule from the tunnel's zone to a zone of yours (and back), so traffic is allowed.</li>
+</ol>
+<p>Each tunnel shows whether it is connected, when it was last seen and the data moved. It can be switched off, edited, given a <strong>New key</strong> or removed.</p><div class="pn"><a class="prev" href="net-threat.html"><small>← Previous</small>Share &amp; network: Threat blocking</a><a class="next" href="net-test.html"><small>Next →</small>Share &amp; network: Test</a></div></main></div>
+<footer class="gfoot">VMOS 0.5.0 · This guide is served by your VMOS server, so it is always the version that matches what you installed.</footer>
+</body></html>

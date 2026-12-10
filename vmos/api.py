@@ -280,6 +280,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     S = [Depends(session)]
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    # The How-To Guide (built by tools/build_guide.py): pages for every screen plus the whole guide as a PDF. Public on purpose, so it can be read
+    # from the sign-in and unlock pages too; it holds documentation only.
+    app.mount("/guide", StaticFiles(directory=STATIC / "guide", html=True), name="guide")
 
     @app.get("/")
     def home():
