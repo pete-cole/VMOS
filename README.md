@@ -111,7 +111,7 @@ e-mail and web hook against local test servers, and the whole screen in a real b
 - Fast mode with KVM (the test machine had none).
 - A real guest receiving an address from the DHCP service and reaching the internet through the private network (the firewall was tested with real packets between network namespaces, and with a real DHCP client, but not with a real guest).
 - The firewall under real systemd on Ubuntu 22.04 (the helper service, bridges per zone, `ufw` forwarding), and its screens against a live ruleset (they were driven in a browser against the saved-but-not-enforced mode).
-- Several machines running at once (needed for machine-to-machine traffic between running machines), VPN and intrusion prevention: planned (see `docs/FIREWALL.md`).
+- Several machines running at once (needed for machine-to-machine traffic between running machines) and intrusion prevention: planned. The VPN is built; remote access was run on real WireGuard on an Ubuntu 22.04 server, while site-to-site tunnels and a real phone app are not yet verified (see `docs/FIREWALL.md`).
 - The helper running inside a real Linux guest over a real virtio-serial port; and any Windows guest (Windows support is written, untested).
 - **Vulnerability feeds against the live sites** (OSV, Microsoft, NVD, EPSS): the sites could not be reached from where this was built, so they were tested against sample data in the published formats. **Reading and patching a real Windows machine** (including IIS and .NET) and a real Linux guest through the helper are untested. Ubuntu Pro / ESM-only fixes show as "no fix published yet", and RPM-based systems are inventory only. See `docs/VULNERABILITIES.md`.
 - NTFS/FAT path mapping on a real guest (ext4 mapping by UUID is tested).
