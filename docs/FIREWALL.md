@@ -3,6 +3,8 @@
 VMOS machines live in **zones**, which are separate networks, and **rules** decide who may talk to whom. Everything is on one screen,
 *Share & network*, and every change needs your admin password.
 
+A three-minute tour of the screen is behind the ✦ button at the top.
+
 This page explains how it works, how it maps to a SonicWall (the design reference), what has been checked, and what is deliberately not copied.
 
 ## The ideas in one minute

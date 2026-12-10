@@ -1,5 +1,5 @@
 import os, sys
-os.environ.update(VMOS_KDF_T="1", VMOS_KDF_M="1024", VMOS_KDF_P="1")
+os.environ.update(VMOS_KDF_T="1", VMOS_KDF_M="1024", VMOS_KDF_P="1", VMOS_VULN_AUTO="0")        # no test may start the daily check, which would reach for the Internet
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import pytest
 from vmos.config import Config
@@ -10,7 +10,7 @@ VOL, ADM = "Volume-Pass-2026!x", "Admin-Pass-2026!y"
 @pytest.fixture
 def cfg(tmp_path):
     return Config(vault_dir=tmp_path / "vault", run_dir=tmp_path / "run", ram_dir=tmp_path / "ram",
-                  backup_dir=tmp_path / "bk", images_dir=tmp_path / "images", cache_dir=tmp_path / "cache", catalog_extra=tmp_path / "none.json", net_mode="none", kdf_t=1, kdf_m=1024, kdf_p=1)
+                  backup_dir=tmp_path / "bk", images_dir=tmp_path / "images", cache_dir=tmp_path / "cache", catalog_extra=tmp_path / "none.json", net_mode="none", kdf_t=1, kdf_m=1024, kdf_p=1, vuln_auto=False)
 
 
 @pytest.fixture
@@ -25,3 +25,15 @@ def store(vault, cfg, tmp_path):
     d = tmp_path / "vm"
     return DiskStore.create(d, "vm1", 64 * 4096, vault.subkey("disk:vm1", 64), vault.subkey("mac:vm1"),
                             vault.subkey("meta:vm1"), vault.admin_pub)
+
+
+@pytest.fixture
+def lab(cfg, tmp_path):
+    """The vulnerability laboratory: a real vault and service, pretend machines that run the real guest helper, and a pretend Internet (see vulnkit.py)."""
+    import vulnkit
+    L = vulnkit.Lab(cfg, tmp_path)
+    yield L
+    try:
+        L.core.lock()
+    except Exception:
+        pass

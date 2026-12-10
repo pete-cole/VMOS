@@ -1,0 +1,96 @@
+// The things that change machines or accept a risk: the patch plan, the proof afterwards, restarting, checking every machine, setting a weakness aside. All of them need the admin password.
+import { h, icon, toast, modal, askAdmin, clear } from "../dom.js";
+import { api } from "../api.js";
+import { check, note } from "./netkit.js";
+import { plural, names, whoHas, fixLine } from "./vkit.js";
+
+const pwInput = () => h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", placeholder: "Admin password" });
+const pwBox = (inp) => h("div", { class: "field" }, h("label", {}, "Admin password, to approve this"), inp, h("span", { class: "hint" }, "This is the second password you chose, not the one that unlocks your vault. Every change is written to the activity log."));
+
+/** Shows what patching would do, then does it. vids: limit to these machines (null: every machine that has something to install). cves: limit to these weaknesses. */
+export async function patchDialog(app, { vids = null, cves = null, title = "Patch" } = {}) {
+  let plan;
+  try { plan = await api("/api/vuln/plan", { vids, cves }); } catch (e) { toast(e.message, "error"); return; }
+  const work = plan.machines.filter((r) => r.plan && !r.plan.empty);
+  const rest = plan.machines.filter((r) => !work.includes(r));
+  if (!work.length) {
+    modal({ title, body: [h("p", { class: "muted", style: { marginBottom: "12px" } }, "There is nothing VMOS can install automatically right now."),
+      h("div", { class: "stack", style: { gap: "8px" } }, rest.map((r) => h("div", { class: "libitem" }, icon("info", 18, "faint"), h("div", { style: { flex: 1 } }, h("b", {}, r.name), h("div", { class: "hint" }, r.skip || "Nothing to patch.")))))], actions: [{ label: "Close", kind: "ghost" }] });
+    return;
+  }
+  const st = app.d.settings;
+  const rp = check("Make a restore point first", st.restore_point, "If anything goes wrong you can rewind the machine from Restore points.");
+  const rs = check("Restart afterwards when an update needs it", st.restart_after, "Kernel and Windows updates only protect the machine once it has restarted. Each machine is read again after its restart.");
+  const pw = pwInput();
+  const row = (r) => {
+    const p = r.plan, ups = [...p.debs, ...p.kbs.map((k) => `KB${k}`)];
+    return h("div", { class: "prow" }, h("div", { class: "row", style: { flexWrap: "nowrap", gap: "10px" } }, icon("cube", 18, "faint"), h("b", { style: { flex: 1 } }, r.name),
+      r.awake ? h("span", { class: "chip lit" }, "Awake") : h("span", { class: "chip" }, "Will be started, then put back"), p.restart_advised ? h("span", { class: "chip warn" }, "May need a restart") : null),
+    h("div", { class: "hint" }, `${plural(p.cves.length, "weakness", "weaknesses")} fixed by ${plural(ups.length, "update")}: `, h("span", { class: "mono" }, ups.slice(0, 8).join(", ") + (ups.length > 8 ? ` and ${ups.length - 8} more` : ""))),
+    p.manual_n || p.nofix_n ? h("div", { class: "hint faint" }, [p.manual_n ? `${plural(p.manual_n, "fix")} must be installed by hand` : "", p.nofix_n ? `${plural(p.nofix_n, "weakness", "weaknesses")} ha${p.nofix_n === 1 ? "s" : "ve"} no fix yet` : ""].filter(Boolean).join(" · ")) : null);
+  };
+  const freeze = plan.awake && plan.wakes > 0 && work.some((r) => !r.awake);
+  const body = [h("p", { class: "muted", style: { marginBottom: "12px" } }, `${plural(plan.packages, "update")} will be installed on ${plural(work.length, "machine")}. VMOS reads every machine again afterwards to prove the weaknesses are gone.`),
+    h("div", { class: "stack", style: { gap: "8px", marginBottom: "14px" } }, work.map(row)),
+    freeze ? note("info", h("b", {}, `${plan.awake} is open now. `), "It is frozen while the others are patched, one at a time, and resumed exactly where you left it when the last one is done.") : null,
+    h("div", { class: "stack", style: { gap: "10px", margin: "14px 0" } }, rp.el, rs.el), rest.length ? h("p", { class: "hint", style: { marginBottom: "12px" } }, `Left out: ${names(rest.map((r) => `${r.name} (${(r.skip || "nothing to do").replace(/\.$/, "").toLowerCase()})`))}.`) : null, pwBox(pw)];
+  const m = modal({ title: `${title}: ${plural(work.length, "machine")}`, kind: "admin", wide: true, body, actions: [{ label: "Cancel", kind: "ghost" },
+    { label: work.length === 1 ? `Patch ${work[0].name}` : `Patch ${work.length} machines`, kind: "admin", icon: "key", close: false, onclick: async (e) => {
+      if (!pw.value) { toast("Enter your admin password to approve.", "error"); pw.focus(); return false; }
+      const b = e.currentTarget; b.disabled = true;
+      try { await api("/api/vuln/patch", { admin_password: pw.value, vids: work.map((r) => r.vid), cves, restart: rs.i.checked, restore_point: rp.i.checked }); pw.value = ""; m.close("ok"); app.watch(); toast("Patching has started. You can follow it here.", "ok"); }
+      catch (er) { b.disabled = false; toast(er.message, "error"); }
+    } }] });
+  setTimeout(() => pw.focus(), 50);
+}
+
+const STATUS = { fixed: ["ok", "check", "Fixed and confirmed"], restart: ["warn", "refresh", "Installed. Restart needed"], partial: ["warn", "alert", "Updated, still below the fix"], still: ["bad", "alert", "Still vulnerable"] };
+const statusChip = (s) => { const [k, ic, t] = STATUS[s] || ["", "info", s]; return h("span", { class: `chip ${k}` }, icon(ic, 13), t); };
+
+/** The proof: what each patched machine looked like when it was read again. */
+export function resultsDialog(app, rec) {
+  const res = (rec && rec.result) || rec;
+  const ms = (res && res.machines) || [];
+  const card = (r) => h("div", { class: "card", style: { padding: "16px" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon(r.ok && !r.restart_needed ? "check" : r.ok ? "refresh" : "alert", 20, r.ok && !r.restart_needed ? "ok" : r.ok ? "" : "bad"),
+    h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, r.name), h("div", { class: "hint" }, r.error ? r.error : r.results && r.results.length ? `${plural(r.tally.fixed || 0, "weakness", "weaknesses")} confirmed fixed${r.tally.restart ? `, ${r.tally.restart} waiting for a restart` : ""}${r.restarted ? ". The machine was restarted and read again." : "."}` : r.note || "Nothing was left to install.")),
+    r.restart_needed ? h("button", { class: "btn sm admin", onclick: () => restartDialog(app, { vid: r.vid, name: r.name }) }, icon("key", 14), "Restart now") : null),
+  r.results && r.results.length ? h("div", { class: "proof" }, r.results.map((x) => h("div", { class: "pr" }, h("span", { class: "mono cve" }, x.cve), h("span", { class: "pn" }, x.name, h("span", { class: "hint mono" }, ` ${x.before || "?"} → ${x.after || x.before || "?"}`)), statusChip(x.status), x.why ? h("div", { class: "hint why" }, x.why) : null))) : null,
+  r.restore_point ? h("div", { class: "hint", style: { marginTop: "8px" } }, icon("rewind", 13), " A restore point was made first. Roll back from Restore points if you need to.") : null,
+  r.manual && r.manual.length ? h("div", { class: "hint", style: { marginTop: "8px" } }, `Left for you: ${plural(r.manual.length, "fix")} that need${r.manual.length === 1 ? "s" : ""} installing by hand.`) : null);
+  const m = modal({ title: "Patching finished", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "12px" } }, "Every machine was read again after patching. Only what that second reading confirms is shown as fixed."), h("div", { class: "stack", style: { gap: "12px" } }, ms.map(card))], actions: [{ label: "Close", kind: "primary" }] });
+  return m;
+}
+
+export async function restartDialog(app, { vid, name }) {
+  const pw = await askAdmin(`Restart “${name}”. If it is not the machine that is open, it is started first and put back afterwards. Whatever is open on a machine that is restarted is closed.`);
+  if (pw == null) return;
+  try { await api("/api/vuln/restart", { admin_password: pw, vid }); app.watch(); toast(`Restarting ${name}…`, "ok"); } catch (e) { toast(e.message, "error"); }
+}
+
+/** Reading one machine that is asleep, or all of them: both start machines, so both need the password. */
+export async function checkDialog(app, { vid = null, name = "", all = false } = {}) {
+  const why = all ? "Checking every machine starts each sleeping machine in turn, reads what is installed, and puts it back. The machine that is open is frozen meanwhile and resumed after." : `“${name}” is asleep. Reading it means starting it for a moment. The machine that is open is frozen meanwhile and resumed after.`;
+  const pw = await askAdmin(why);
+  if (pw == null) return;
+  try { await api(all ? "/api/vuln/check" : "/api/vuln/scan", all ? { scope: "all", admin_password: pw } : { vid, admin_password: pw }); app.watch(); } catch (e) { toast(e.message, "error"); }
+}
+
+/** Set a weakness aside on one machine (or everywhere) for a while, with a reason. */
+export function ignoreDialog(app, g, m) {
+  const days = h("select", { class: "input", "aria-label": "For how long" }, [["30", "30 days"], ["90", "90 days"], ["365", "A year"], ["0", "Until I change my mind"]].map(([v, t]) => h("option", { value: v }, t)));
+  const reason = h("input", { class: "input", maxlength: 200, placeholder: "For example: not reachable from outside", "aria-label": "Why" });
+  const where = h("select", { class: "input", "aria-label": "Where" }, m ? [h("option", { value: m.vid }, `Only on ${m.name}`), h("option", { value: "" }, "On every machine")] : [h("option", { value: "" }, "On every machine")]);
+  const pw = pwInput();
+  const dlg = modal({ title: `Set ${g.cve} aside`, kind: "admin", body: [h("p", { class: "muted", style: { marginBottom: "12px" } }, "Use this when you have decided the risk is acceptable, for example because the machine cannot be reached from outside. The weakness stays on record and comes back by itself when the time is up. It is not counted or patched meanwhile."),
+    h("div", { class: "field" }, h("label", {}, "Where"), where), h("div", { class: "field" }, h("label", {}, "For how long"), days), h("div", { class: "field" }, h("label", {}, "Reason (kept in the record)"), reason), pwBox(pw)],
+  actions: [{ label: "Cancel", kind: "ghost" }, { label: "Set aside", kind: "admin", icon: "key", close: false, onclick: async () => {
+    if (!pw.value) { toast("Enter your admin password to approve.", "error"); return false; }
+    try { await api("/api/vuln/ignore", { cve: g.cve, vid: where.value, days: +days.value, reason: reason.value, admin_password: pw.value }); pw.value = ""; dlg.close("ok"); toast("Set aside.", "ok"); app.reload(); } catch (e) { toast(e.message, "error"); }
+  } }] });
+}
+export async function unignore(app, g, m) {
+  const pw = await askAdmin(`Stop setting ${g.cve} aside${m ? ` on ${m.name}` : ""}.`);
+  if (pw == null) return;
+  try { await api("/api/vuln/unignore", { cve: g.cve, vid: m ? m.vid : "", admin_password: pw }); toast("It counts again.", "ok"); app.reload(); } catch (e) { toast(e.message, "error"); }
+}
+export { whoHas, fixLine, clear };

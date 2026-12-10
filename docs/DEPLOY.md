@@ -199,3 +199,15 @@ sudo ./deploy/uninstall.sh                                   # remove the progra
 VMOS keeps **one machine awake at a time**; the others are frozen to disk (encrypted). So memory use is roughly *Ubuntu + VMOS + the largest machine you will wake*.
 With 16 GB: give the Ubuntu VM 12 GB, leave 4 GB for Windows, and keep person machines at 4 GB or less (the browser machine needs 1 GB). When the 24 GB arrives, raise the Hyper-V VM's memory and
 the roles' memory; nothing in VMOS needs to change. Someone who asks for their machine while another is awake waits in line and gets it the moment the first locks, signs out or goes idle.
+
+## 12. Vulnerability checks and patching (*Security and Vulnerabilities*)
+
+After an update, open **Security and Vulnerabilities** in the left menu. VMOS keeps a list of the software in each machine, checks it every day (03:00 by default)
+against CISA's exploited-vulnerability list, OSV (Ubuntu and Debian), Microsoft's Security Update Guide, NIST's database and FIRST's exploit-likelihood scores, and tells you which machines are affected.
+**Patch** installs the fixes (after a restore point), restarts the machine if needed, and then reads it again to prove the fix is in. There is a three-minute tour behind the ✦ button.
+
+- **One thing to do once per existing machine:** the list is read by version 2 of the helper. Copy the new `agent/vmos_agent.py` into each machine that already has the helper and run its installer again
+  (`agent/install-linux.sh`, or `agent\install-windows.ps1` as administrator). New machines get the new helper from the normal steps. Checking a machine that still has the old one stops with a message saying so.
+- **Internet from the machine:** patching downloads the updates from the vendor, inside the machine. If a firewall rule blocks its Internet, the proof will say the fix did not arrive.
+- **After a server restart** unlock the vault once; a check that was missed runs then.
+- Alerts by e-mail or web hook, the sources, and the limits (live feeds and real Windows are not yet tested) are in [`VULNERABILITIES.md`](VULNERABILITIES.md).

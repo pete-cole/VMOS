@@ -3,7 +3,7 @@ import { S, active } from "../store.js";
 import { go } from "../nav.js";
 import { thumb, emptyState } from "./common.js";
 import { createMachineDialog, helperDialog, openMachine, suspendActive, shutdownActive } from "../actions.js";
-import { startTour } from "../tour.js";
+import { startTour, tourChooser } from "../tour.js";
 
 const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? "Working late" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening"; };
 
@@ -38,7 +38,7 @@ export function mount() {
     }
     const path = h("div", { class: "card" }, h("div", { class: "row" }, h("h3", { style: { flex: 1 } }, "Your path"), h("span", { class: "chip " + (done === 5 ? "ok" : "ice") }, `${done} of 5 done`)), h("div", { class: "meter " + (done === 5 ? "ok" : ""), style: { margin: "12px 0 8px" } }, h("i", { style: { width: `${done * 20}%` } })),
       h("div", { class: "path" }, steps.map((x) => h("button", { class: `pstep ${j[x.k] ? "done" : x.k === nextK ? "next" : ""}`, onclick: x.run }, h("span", { class: "tick" }, icon("check", 16)), h("span", { style: { flex: 1 } }, h("b", {}, x.t), h("span", { class: "d" }, x.d)), icon("right", 16, "faint")))),
-      h("div", { class: "row", style: { marginTop: "8px" } }, h("button", { class: "btn sm ghost", onclick: () => startTour() }, icon("spark", 16), "Take the 2-minute tour")));
+      h("div", { class: "row", style: { marginTop: "8px" } }, h("button", { class: "btn sm ghost", onclick: () => startTour() }, icon("spark", 16), "Take the 2-minute tour"), h("button", { class: "btn sm ghost", onclick: tourChooser }, "More tours")));
     const tiles = ov ? h("div", { class: "grid g3", style: { gridTemplateColumns: "repeat(auto-fit,minmax(210px,1fr))" } },
       tile("drive", "Storage", fmtBytes(ov.disk_free) + " free", h("div", { class: "meter " + (ov.disk_free / ov.disk_total < 0.1 ? "warn" : "") }, h("i", { style: { width: `${100 - (ov.disk_free / ov.disk_total) * 100}%` } }))),
       tile("cpu", "Memory", `${fmtBytes(ov.ram_available)} free`, h("div", { class: "meter" }, h("i", { style: { width: `${100 - (ov.ram_available / ov.ram_total) * 100}%` } }))),

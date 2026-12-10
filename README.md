@@ -22,13 +22,15 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
 |---|---|
 | `docs/START-HERE.html` | Visual guide: install, first run, daily use, troubleshooting (works offline) |
 | `docs/DEPLOY.md` | Deploying for several people: install, addresses, sign-in, roles, templates, kiosk |
+| `docs/VULNERABILITIES.md` | Daily vulnerability checks, one-click patching with proof, alerts, sources and limits |
+| `docs/FIREWALL.md` | The firewall: zones, rules, publishing, filtering, VPN |
 | `tools/kiosk/` | Builds the **VMOS Kiosk Browser** ISO (a locked-down full-screen browser as an operating system) |
 | `vmos/` | The engine: vault, encrypted disks, QEMU control, search, snapshots, firewall, web API |
 | `vmos/static/` | The web interface (bundled fonts and noVNC; no internet needed) |
 | `agent/` | The "helper" you install inside a machine so edits can be written into it |
 | `deploy/` | Installer, uninstaller, preflight, systemd units (including the firewall helper), PXE image builder |
 | `selftest/` | Source of the 512-byte test guest used by the built-in self-test |
-| `tests/` | 190+ automated tests, including ones that boot real QEMU guests |
+| `tests/` | 700+ automated tests, including ones that boot real QEMU guests |
 
 ## How it works (short)
 
@@ -97,6 +99,10 @@ administrator / auditor landings were driven through a real browser against a re
 `kiosk` user with the web engine's own sandbox active, showed the bookmarks from a configuration disc, refused an off-list site by mouse click, ignored about 30 escape key combinations
 (including Ctrl+Alt+F2, Alt+F4, Alt+Tab, the Windows key, Ctrl+Alt+Delete) with the screen unchanged, and powered itself off from an ACPI request. The built-in tests cover the same rules at the code level.
 
+**Vulnerability checks and patching, checked here:** matching a machine's software against advisories (Ubuntu and Debian package versions, Windows and .NET builds, NVD ranges, exploited-in-the-wild priority), the helper's
+read, patch and restart requests over a simulated link (with a real `dpkg` database for the Linux reader), the plan that is built per machine, the second reading that decides *fixed* or *still vulnerable*, restart handling, set-aside rules, alerts by
+e-mail and web hook against local test servers, and the whole screen in a real browser (desktop and phone) with its tour. The shape of CISA's exploited-vulnerability file was confirmed against the live file.
+
 **UEFI:** some installer discs have no old-style BIOS boot record and only start with UEFI firmware. VMOS detects this from the disc itself and gives that machine OVMF firmware automatically (needs `sudo apt install ovmf`; the installer does it). The firmware's settings are kept in their own encrypted store inside the vault. Checked with real QEMU 6.2 and 8.2 and Ubuntu 22.04's OVMF using a synthetic disc; not yet checked with a real Windows installer.
 
 **Look-alike Microsoft discs:** Microsoft also publishes "Features on Demand / Language Pack" discs (volume label contains `FOD_LP`). They are data, not installers, and cannot boot; VMOS rejects them and flags them in the Image library. `tools/discinfo.py <iso>` prints a disc's volume label, boot records and UDF layout.
@@ -107,6 +113,7 @@ administrator / auditor landings were driven through a real browser against a re
 - The firewall under real systemd on Ubuntu 22.04 (the helper service, bridges per zone, `ufw` forwarding), and its screens against a live ruleset (they were driven in a browser against the saved-but-not-enforced mode).
 - Several machines running at once (needed for machine-to-machine traffic between running machines), VPN and intrusion prevention: planned (see `docs/FIREWALL.md`).
 - The helper running inside a real Linux guest over a real virtio-serial port; and any Windows guest (Windows support is written, untested).
+- **Vulnerability feeds against the live sites** (OSV, Microsoft, NVD, EPSS): the sites could not be reached from where this was built, so they were tested against sample data in the published formats. **Reading and patching a real Windows machine** (including IIS and .NET) and a real Linux guest through the helper are untested. Ubuntu Pro / ESM-only fixes show as "no fix published yet", and RPM-based systems are inventory only. See `docs/VULNERABILITIES.md`.
 - NTFS/FAT path mapping on a real guest (ext4 mapping by UUID is tested).
 - Starting under real systemd on a fresh server, and the PXE image builder.
 - The kiosk disc and the Add-a-person / Roles screens for it **on your hardware**: the whole path (role, person, sign-in, noVNC showing the browser) has not been run end to end with the real disc through the app, only each half separately. Boot speed with KVM, Hyper-V's display and the mouse/keyboard path through the in-browser console are untested; keyboard layout in the kiosk is US.

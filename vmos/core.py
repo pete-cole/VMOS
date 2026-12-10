@@ -36,7 +36,8 @@ class VMOS:
         self.vault = Vault(self.cfg)
         self.mu = threading.RLock()
         self.runtime = runtime or Runtime(self.cfg)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = None
+        self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
         self.vmkeys: dict[str, bytearray] = {}        # per-machine keys, only while an owner is signed in and the machine is awake
         self.provisions: dict[str, dict] = {}         # person id -> progress of building their machine from a template
         self._cloning: set[str] = set()               # templates being copied right now: they must not start meanwhile
@@ -75,6 +76,8 @@ class VMOS:
         self.accounts = Accounts(self.index, c)
         from .fw.store import Firewall
         self.fw = Firewall(self)
+        from .vuln.service import VulnService
+        self.vuln = VulnService(self)
         self.vmkeys = {}
         self.stores = {}
         self.nbd = NbdServer(c.run_dir / "nbd.sock")
@@ -85,6 +88,12 @@ class VMOS:
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     def lock(self):
+        v = self.vuln
+        if v and v.patching():
+            raise VMOSError("Patches are being installed right now. Locking now would freeze a machine halfway through. Wait for it to finish, or cancel it from Security and Vulnerabilities.")
+        self.vuln = None
+        if v:
+            v.stop()                                       # before taking the lock: the check may be waiting for it
         with self.mu:
             self._detach_agent()
             if self.runtime.active:
@@ -766,9 +775,15 @@ class VMOS:
             return {"ejected": self._eject(vid), "pending": False}
 
     # ---- foreground / switching ----------------------------------------------------------------------------------
-    def open_vm(self, vid, actor=None):
+    def _bay_check(self, ok=False):
+        h = self.bay_hold
+        if h and not ok:
+            raise VMOSError(f"The security check is using the machine bay right now ({h['what']}). Try again in a few minutes, when it has finished.")
+
+    def open_vm(self, vid, actor=None, _hold_ok=False):
         """actor: the id of the signed-in person opening their own machine (from the user portal). The operator console passes none."""
         with self.mu:
+            self._bay_check(_hold_ok)
             vm = self.index.vm(vid)
             if vid in self._cloning:
                 raise VMOSError("This template is being copied for someone right now. Try again in a few minutes.")
@@ -783,7 +798,7 @@ class VMOS:
             if self.runtime.active == vid:
                 return {"already": True}
             if self.runtime.active:
-                self.suspend_active()
+                self.suspend_active(_hold_ok=True)
             self._deliver_overlay(vid)
             exports = {"disk0": Export(self._store(vid))}
             if vm["has_cdrom"]:
@@ -845,8 +860,9 @@ class VMOS:
         detail = " ".join(l.strip() for l in m.splitlines() if l.strip() and not noise.search(l))
         return VMOSError(f"The machine could not start. {detail[:320]}")
 
-    def suspend_active(self):
+    def suspend_active(self, _hold_ok=False):
         with self.mu:
+            self._bay_check(_hold_ok)
             vid = self.runtime.active
             if not vid:
                 return None
@@ -856,8 +872,9 @@ class VMOS:
             self._after_stop(vid, "suspended")
             return vid
 
-    def stop_active(self):
+    def stop_active(self, _hold_ok=False):
         with self.mu:
+            self._bay_check(_hold_ok)
             vid = self.runtime.active
             if vid:
                 self._detach_agent()
@@ -866,9 +883,10 @@ class VMOS:
                 self._after_stop(vid, "dormant")
             return vid
 
-    def shutdown_active(self, timeout=45):
+    def shutdown_active(self, timeout=45, _hold_ok=False):
         """Ask the guest to shut itself down (ACPI power button) and wait. Raises if it ignores us."""
         with self.mu:
+            self._bay_check(_hold_ok)
             vid = self.runtime.active
             if not vid:
                 raise VMOSError("no machine is running")
@@ -1277,9 +1295,12 @@ class VMOS:
 
     def _scheduler(self):
         last_save = time.time()
-        last_fw = 0.0
+        last_fw = last_vuln = 0.0
         while not self._stop.wait(5):
             try:
+                if self.vuln and self.cfg.vuln_auto and time.time() - last_vuln >= 30:      # the daily vulnerability check, and reading the awake machine now and then
+                    last_vuln = time.time()
+                    self.vuln.tick()
                 if self.fw and time.time() - last_fw >= 30:               # schedules, changed web names, a restarted firewall service
                     last_fw = time.time()
                     self.fw.tick()

@@ -4,10 +4,10 @@ import { S, refreshCore, refreshExtra, refreshImages, startPolling, stopPolling,
 import { go, here } from "./nav.js";
 import { mountUnlock } from "./unlock.js";
 import { mountSetup } from "./setup.js";
-import { startTour } from "./tour.js";
+import { startTour, tourChooser } from "./tour.js";
 import { wake } from "./actions.js";
 
-const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security", "shield"], ["system", "System", "pulse"], ["help", "Help", "help"]];
+const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["system", "System", "pulse"], ["help", "Help", "help"]];
 const root = $("#root");
 let cur = null, curId = null;
 
@@ -32,7 +32,7 @@ function offerTour() {
 }
 
 function shell() {
-  const nav = (id, label, ic, cls = "") => h("a", { class: `nav ${cls}`, id: `${cls ? "tab" : "nav"}-${id}`, href: `#/${id}`, "aria-label": label }, icon(ic, 20), h("span", { class: "lb" }, label), id === "console" ? h("span", { class: "dot lit", id: "nav-dot", style: { display: "none" } }) : null);
+  const nav = (id, label, ic, cls = "", short = "") => h("a", { class: `nav ${cls}`, id: `${cls ? "tab" : "nav"}-${id}`, href: `#/${id}`, "aria-label": label }, icon(ic, 20), h("span", { class: "lb" }, cls && short ? short : label), id === "console" ? h("span", { class: "dot lit", id: "nav-dot", style: { display: "none" } }) : null, id === "security" ? h("span", { class: "nbadge", id: `${cls ? "tab" : "nav"}-badge`, hidden: true }) : null);
   const resident = h("button", { class: "resident", onclick: () => go("console"), "aria-label": "Awake machine" });
   const theme = h("button", { class: "icon-btn", "aria-label": "Switch light or dark theme", onclick: () => { const t = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"; document.documentElement.setAttribute("data-theme", t); localStorage.setItem("vmos.theme", t); } }, icon("sun", 19));
   const lock = h("button", { class: "icon-btn", id: "lock-btn", "aria-label": "Lock vault", title: "Lock the whole system", onclick: async () => {
@@ -42,15 +42,21 @@ function shell() {
   const person = who ? [h("a", { class: "btn sm", href: "/portal", title: "Start one of your own machines" }, icon("monitor", 15), "My machines"),
     h("button", { class: "btn sm", onclick: async () => { try { await api("/api/portal/logout", {}); } catch { /* already out */ } location.href = "/portal"; } }, icon("user", 15), `Sign out ${who.name}`)] : [];
   clear(root).append(h("div", { class: "shell" },
-    h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand" }, mark(30, 4), h("span", {}, "VMOS")), ...ROUTES.map(([id, l, i]) => nav(id, l, i)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take the tour", onclick: startTour }, icon("spark", 19)), theme, lock), h("main", { class: "page", id: "page", tabindex: "-1" })),
-    h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i]) => nav(id, l, i, "tabs")))));
+    h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand" }, mark(30, 4), h("span", {}, "VMOS")), ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
+    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, lock), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   paintChrome();
 }
 function paintChrome() {
   const vm = active(), r = $(".resident"); if (!r) return;
   r.classList.toggle("on", !!vm); clear(r).append(h("span", { class: `dot ${vm ? "lit" : ""}` }), h("span", { class: "nm" }, vm ? `${vm.name} is awake` : "Nothing awake"));
   const d = $("#nav-dot"); if (d) d.style.display = vm ? "" : "none";
+  paintBadge();
+}
+/** A number on the Security and Vulnerabilities menu item: weaknesses being exploited (red), otherwise what can be patched or needs a restart (amber). Nothing when all is well. */
+function paintBadge() {
+  const v = S.vuln, n = v ? (v.exploited || v.sev.critical || 0) : 0, m = v ? v.fixable + v.restart : 0, k = n ? "bad" : "warn", t = n || m;
+  for (const id of ["nav-badge", "tab-badge"]) { const b = document.getElementById(id); if (!b) continue; b.hidden = !t; b.textContent = t > 99 ? "99+" : String(t); b.className = `nbadge ${k}`; b.title = n ? `${n} being exploited or critical` : `${m} to patch or restart`; }
 }
 async function route() {
   const id = ROUTES.find((r) => r[0] === here()) ? here() : "home";

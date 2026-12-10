@@ -1,5 +1,5 @@
 import { api, bus } from "./api.js";
-export const S = { info: null, vms: [], shared: [], active: null, last: null, agent: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false };
+export const S = { info: null, vms: [], shared: [], active: null, last: null, agent: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false, vuln: null };
 const emit = () => bus.dispatchEvent(new Event("state"));
 let timer = null, busy = false;
 
@@ -17,12 +17,18 @@ export async function refreshExtra() {
 export async function refreshImages() { S.images = (await api("/api/images")).images; emit(); return S.images; }
 export const active = () => S.vms.find((v) => v.id === S.active) || null;
 
+/** The small summary behind the badge on the Security and Vulnerabilities menu item. Quiet when it cannot be read (not an administrator, or locked). */
+export async function refreshVuln() {
+  try { S.vuln = await api("/api/vuln/summary"); emit(); } catch { /* the badge simply stays as it was */ }
+}
+let vtimer = null;
 export function startPolling(ms = 3000) {
   stopPolling();
+  refreshVuln(); vtimer = setInterval(() => { if (!document.hidden) refreshVuln(); }, 30000);
   timer = setInterval(async () => {
     if (document.hidden || busy) return;
     busy = true;
     try { await refreshCore(); } catch { /* transient */ } finally { busy = false; }
   }, ms);
 }
-export function stopPolling() { clearInterval(timer); timer = null; }
+export function stopPolling() { clearInterval(timer); timer = null; clearInterval(vtimer); vtimer = null; }

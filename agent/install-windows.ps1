@@ -11,5 +11,7 @@ $action  = New-ScheduledTaskAction -Execute $py -Argument "`"$dir\vmos_agent.py`
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $princ   = New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest
 Register-ScheduledTask -TaskName "VMOS Agent" -Action $action -Trigger $trigger -Principal $princ -Force | Out-Null
+Stop-ScheduledTask -TaskName "VMOS Agent" -ErrorAction SilentlyContinue      # so re-running this installer also switches to a newer helper
+Start-Sleep -Seconds 1
 Start-ScheduledTask -TaskName "VMOS Agent"
 Write-Host "Installed. Drop files in $dir\Outbox to offer them to the host."

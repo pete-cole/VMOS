@@ -942,7 +942,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.cfg.setup_code = f"{code[:4]}-{code[4:]}"
         print(f"\n  VMOS setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
     app.state.core = core
-    from . import fwapi
+    from . import fwapi, vulnapi
     fwapi.register(app, core, S)
+    vulnapi.register(app, core, S)
 
     return app

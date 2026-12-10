@@ -37,6 +37,7 @@ class Config:
     fw_wait_s: int = int(os.environ.get("VMOS_FW_WAIT_S", 20))
     filter_dir_env: str = os.environ.get("VMOS_FILTER_DIR", "")            # where the downloaded web-filter lists are kept (blank = next to the cache)
     autosave_s: int = int(os.environ.get("VMOS_AUTOSAVE_S", 300))
+    vuln_auto: bool = os.environ.get("VMOS_VULN_AUTO", "1") != "0"                  # the daily vulnerability check and reading the awake machine now and then
     max_snapshots: int = 4
     port_window_s: int = 10
     backup_interval_days: int = int(os.environ.get("VMOS_BACKUP_DAYS", 7))
@@ -49,6 +50,10 @@ class Config:
     @property
     def filter_dir(self) -> Path:
         return Path(self.filter_dir_env) if self.filter_dir_env else Path(self.cache_dir).parent / "filter"
+
+    @property
+    def vuln_dir(self) -> Path:
+        return Path(self.cache_dir) / "vuln"                             # the public advisory database (CVE records); nothing about any machine is kept here
 
     @property
     def threat_dir(self) -> Path:

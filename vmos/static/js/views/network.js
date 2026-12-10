@@ -10,6 +10,7 @@ import * as filter from "./netfilter.js";
 import * as threat from "./netthreat.js";
 import * as vpn from "./netvpn.js";
 import * as files from "./sharefiles.js";
+import { tourNudge } from "../tour.js";
 
 const TABS = [["overview", "Overview"], ["zones", "Zones"], ["rules", "Access rules"], ["publish", "Publish"], ["objects", "Objects"], ["names", "Addresses & names"], ["limits", "Speed limits"], ["filter", "Web filtering"], ["threat", "Threat blocking"], ["vpn", "VPN"], ["test", "Test"], ["connections", "Connections"], ["history", "History"], ["files", "Files & windows"]];
 let lastTab = "overview";
@@ -57,7 +58,7 @@ export function mount() {
   };
   const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Share & network"),
       h("p", {}, "Machines live in zones: separate networks with their own address range. Rules decide who may talk to whom. Anything you haven't allowed is blocked. Changes need your admin password and can be undone from History.")), lockChip),
-    banner, strip, body);
+    tourNudge("network"), banner, strip, body);
   paint();
   return { el, update() {}, destroy() { dead = true; clearInterval(tick); clearInterval(soft); off(); view && view.destroy && view.destroy(); } };
 }

@@ -1,0 +1,859 @@
+"""The vulnerability service: keeps what is installed on every machine, checks it each day against public sources, tells the administrator, patches
+on request and then checks that the patch really worked.
+
+What runs where. Reading and matching never wakes anything: the stored list of what is installed on each machine is matched against the
+advisory database, so a CVE published this morning is found for machines that are switched off. Re-reading a machine's software needs its helper,
+so it happens for the machine that is awake (always), and for the others only when nothing else is in the way (see Rolling scans) or when the
+administrator asks. One job runs at a time because only one machine can be awake at a time.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import importlib.util
+import re
+import secrets
+import threading
+import time
+from pathlib import Path
+
+from . import aliases as A, inventory as I, match as M, notify as N, plan as P
+from .db import VulnDB
+from .net import Http
+from .patching import PatchMixin
+from .sources import INFO, ORDER, epss, kev, msrc, nvd, osv
+from .store import Store
+
+SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "unknown": 0}
+MOD = {"kev": kev, "osv": osv, "msrc": msrc, "nvd": nvd, "epss": epss}
+TTL = {"kev": 6 * 3600, "msrc": 6 * 3600, "epss": 12 * 3600}
+RESCAN_H, STALE_H, DAY = 6, 36, 86400
+HOST = "host"
+MAX_NOTES, MAX_RUNS, MAX_HISTORY = 100, 40, 80
+
+
+class VulnError(ValueError):
+    """A problem to show to the person, in plain words. (A ValueError, so the web layer reports it as a 400.)"""
+
+
+class Cancelled(Exception):
+    pass
+
+
+def default_settings() -> dict:
+    return {"daily": True, "hour": 3, "rolling": True, "restore_point": True, "restart_after": True, "min_notify": "medium", "nvd_key": "",
+            "email": N.clean_email({}), "hook": N.clean_hook({}), "aliases": []}
+
+
+def agent_module():
+    """The guest helper's own collectors, used to read this server's package list the same way (read-only)."""
+    p = Path(__file__).resolve().parents[2] / "agent" / "vmos_agent.py"
+    if not p.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("vmos_agent_host", p)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def day_start(ts: float) -> float:
+    d = dt.datetime.fromtimestamp(ts)
+    return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+class VulnService(PatchMixin):
+    def __init__(self, core, http=None, notifier=None, now=time.time, sleep=time.sleep, host_inventory=None):
+        self.c, self.now, self.sleep = core, now, sleep
+        self.http = http or Http()
+        self.notifier = notifier or N.Notifier()
+        self.db = VulnDB(Path(core.cfg.vuln_dir) / "advisories.db", clock=lambda: self.now())
+        self.store = Store(Path(core.cfg.vault_dir) / "vuln", core.vault.subkey("vuln"))
+        self.mu = threading.RLock()
+        self.docs: dict = {}
+        self.job = None
+        self._thread = None
+        self._cancel = threading.Event()
+        self._stopped = False
+        self.started = now()
+        self.retry_at = 0.0
+        self.backoff: dict[str, float] = {}
+        self._active_seen = (None, 0.0)
+        self._job_what = ""
+        self.host_inventory = host_inventory
+        self.wait = {"boot_first": 120, "boot": 300, "resume": 60, "scan": 600, "patch": 7200, "back": 900, "settle": 90, "stable": 15}
+
+    # ------------------------------------------------------------------------------------------------ lifecycle
+    def stop(self):
+        self._stopped = True
+        self._cancel.set()
+        t = self._thread
+        if t and t.is_alive():
+            t.join(20)
+        self.c.bay_hold = None
+        try:
+            self.db.close()
+        except Exception:
+            pass
+
+    def _audit(self, event, **kw):
+        if self.c.audit:
+            self.c.audit.log(event, **kw)
+
+    # ------------------------------------------------------------------------------------------------ stored documents
+    def _get(self, name, default):
+        with self.mu:
+            if name not in self.docs:
+                self.docs[name] = self.store.load(name, default)
+            return self.docs[name]
+
+    def _put(self, name, obj):
+        with self.mu:
+            self.docs[name] = obj
+            self.store.save(name, obj)
+
+    def settings(self) -> dict:
+        s = default_settings()
+        s.update(self._get("settings", {}))
+        return s
+
+    def public_settings(self) -> dict:
+        s = self.settings()
+        return {"daily": s["daily"], "hour": s["hour"], "rolling": s["rolling"], "restore_point": s["restore_point"], "restart_after": s["restart_after"], "min_notify": s["min_notify"],
+                "nvd_key_set": bool(s["nvd_key"]), "email": N.public_email(s["email"]), "hook": s["hook"], "aliases": s["aliases"]}
+
+    def save_settings(self, admin_pw: str, raw: dict) -> dict:
+        self.c.admin(admin_pw, "vuln.settings")
+        s = self.settings()
+        raw = raw if isinstance(raw, dict) else {}
+        if "daily" in raw:
+            s["daily"] = bool(raw["daily"])
+        if "hour" in raw:
+            if isinstance(raw["hour"], bool) or not isinstance(raw["hour"], int) or not 0 <= raw["hour"] <= 23:
+                raise VulnError("Choose an hour between 0 and 23.")
+            s["hour"] = raw["hour"]
+        for k in ("rolling", "restore_point", "restart_after"):
+            if k in raw:
+                s[k] = bool(raw[k])
+        if "min_notify" in raw:
+            if raw["min_notify"] not in ("low", "medium", "high", "critical"):
+                raise VulnError("Choose which severity to be told about: low, medium, high or critical.")
+            s["min_notify"] = raw["min_notify"]
+        if raw.get("clear_nvd_key"):
+            s["nvd_key"] = ""
+        elif raw.get("nvd_key"):
+            key = str(raw["nvd_key"]).strip()
+            if not re.fullmatch(r"[A-Za-z0-9\-]{20,80}", key):
+                raise VulnError("That does not look like an NVD API key (it is letters, numbers and dashes, about 36 characters).")
+            s["nvd_key"] = key
+        if "email" in raw:
+            s["email"] = N.clean_email(raw["email"], s["email"])
+        if "hook" in raw:
+            s["hook"] = N.clean_hook(raw["hook"])
+        if "aliases" in raw:
+            s["aliases"] = self._clean_aliases(raw["aliases"])
+        self._put("settings", s)
+        if "aliases" in raw:
+            self.rematch()
+        self._audit("vuln.settings", keys=sorted(k for k in raw if k not in ("nvd_key",)), nvd_key_changed=bool(raw.get("nvd_key") or raw.get("clear_nvd_key")))
+        return self.public_settings()
+
+    def _clean_aliases(self, rows) -> list[dict]:
+        if not isinstance(rows, list) or len(rows) > 200:
+            raise VulnError("The list of software names is not in the expected form.")
+        out = []
+        for r in rows:
+            if not isinstance(r, dict):
+                raise VulnError("The list of software names is not in the expected form.")
+            m = re.sub(r"\s+", " ", str(r.get("match", ""))).strip().lower()[:80]
+            pair = A.clean_pair(f"{r.get('vendor', '')}:{r.get('product', '')}")
+            if not m or not pair:
+                raise VulnError("Each entry needs part of the program's name as it appears on the machine, and the vendor and product names used by the public database (letters, numbers, dots and dashes).")
+            out.append({"match": m, "vendor": pair[0], "product": pair[1]})
+        return out
+
+    # ------------------------------------------------------------------------------------------------ machines
+    def targets(self) -> list[dict]:
+        from ..selftest import NAME as SELFTEST_NAME
+        tpl = {r["vm_id"]: r["label"] for r in self.c.index.q("SELECT vm_id, label FROM templates")}
+        out = []
+        for vm in self.c.index.vms():
+            if vm["name"] == SELFTEST_NAME:
+                continue
+            out.append({"vid": vm["id"], "name": vm["name"], "state": vm["state"], "private": bool(self.c.accounts.keyed(vm["id"])), "template": vm["id"] in tpl, "label": tpl.get(vm["id"], "")})
+        return out
+
+    def _mdoc(self, vid) -> dict:
+        return self._get(f"m-{vid}", {})
+
+    def _save_m(self, vid, doc):
+        self._put(f"m-{vid}", doc)
+
+    def _reports(self) -> dict:
+        out = {}
+        for n in self.store.names("m-"):
+            d = self._get(n, {})
+            if d.get("report"):
+                out[n[2:]] = d["report"]
+        return out
+
+    def _forget_gone(self):
+        """A machine that no longer exists no longer has weaknesses."""
+        live = {t["vid"] for t in self.targets()} | {HOST}
+        for n in self.store.names("m-"):
+            if n[2:] not in live:
+                self.store.delete(n)
+                self.docs.pop(n, None)
+
+    # ------------------------------------------------------------------------------------------------ jobs
+    def _start(self, kind, title, fn, detail=None):
+        with self.mu:
+            if self._stopped:
+                raise VulnError("The vulnerability check is stopped because the vault is locked.")
+            if self.job and self.job["state"] == "running":
+                raise VulnError(f"{self.job['title']} is still running. Wait for it to finish, or cancel it.")
+            self._cancel.clear()
+            job = self.job = {"id": secrets.token_hex(4), "kind": kind, "title": title, "state": "running", "started": self.now(), "finished": 0, "steps": [], "log": [], "pct": 0, "result": None, "error": "", "detail": detail or {}}
+            self._thread = threading.Thread(target=self._run, args=(job, fn), daemon=True)
+            self._thread.start()
+        return {"job": job["id"]}
+
+    def _run(self, job, fn):
+        try:
+            job["result"] = fn(job)
+            job["state"] = "cancelled" if self._cancel.is_set() else "done"
+        except Cancelled:
+            job["state"] = "cancelled"
+        except Exception as e:
+            job["state"] = "error"
+            job["error"] = str(e) if isinstance(e, VulnError) else f"{type(e).__name__}: {str(e)[:200]}"
+            self._audit("vuln.error", kind=job["kind"], error=job["error"][:200])
+        finally:
+            job["finished"] = self.now()
+            job["pct"] = 100 if job["state"] == "done" else job["pct"]
+            self._job_what = ""
+            self.c.bay_hold = None
+
+    def job_view(self) -> dict | None:
+        j = self.job
+        if not j:
+            return None
+        return {k: j[k] for k in ("id", "kind", "title", "state", "started", "finished", "steps", "log", "pct", "error", "detail")} | {"result": j["result"] if j["state"] != "running" else None}
+
+    def patching(self) -> bool:
+        j = self.job
+        return bool(j and j["state"] == "running" and j["kind"] in ("patch", "restart"))
+
+    def cancel(self):
+        if not (self.job and self.job["state"] == "running"):
+            raise VulnError("Nothing is running.")
+        self._cancel.set()
+        return {"cancelling": True}
+
+    def _check_cancel(self):
+        if self._cancel.is_set() or self._stopped:
+            raise Cancelled()
+
+    def _step(self, job, name):
+        s = {"name": name, "state": "running", "text": "", "at": self.now()}
+        job["steps"].append(s)
+        job["log"].append(name)
+        del job["log"][:-60]
+        return s
+
+    @staticmethod
+    def _end(step, ok=True, text=""):
+        step["state"] = "done" if ok else "failed"
+        if text:
+            step["text"] = text
+
+    def _say(self, job, step, text, pct=None):
+        step["text"] = text[:200]
+        if text:
+            job["log"].append(text[:200])
+            del job["log"][:-60]
+        if isinstance(pct, int):
+            job["pct"] = max(job["pct"], min(99, pct))
+
+    # ------------------------------------------------------------------------------------------------ the machine bay
+    def _hold(self, vid, name, what):
+        self.c.bay_hold = {"vid": vid, "name": name, "what": f"{what} “{name}”"}
+
+    def _hold_job(self, what):
+        """Keep the machine bay for the whole job, so nobody can pull a machine away between two steps."""
+        self._job_what = what
+        self.c.bay_hold = {"vid": "", "name": "", "what": what}
+
+    def _release(self):
+        w = self._job_what
+        self.c.bay_hold = {"vid": "", "name": "", "what": w} if w else None
+
+    def _helper(self, t, wait, job=None, step=None):
+        """The helper connection of the machine that is awake, once it has said hello."""
+        end = self.now() + wait
+        while True:
+            if self.c.runtime.active != t["vid"]:
+                raise VulnError(f"“{t['name']}” was switched off or replaced while it was being checked.")
+            a = self.c.agent
+            if a and a.connected:
+                caps = a.info.get("caps") or []
+                if "scan" not in caps:
+                    raise VulnError(f"The helper inside “{t['name']}” is an old version (it can only move files). Install the new one from the Help page, then check again.")
+                return a
+            if self.now() >= end:
+                raise VulnError(f"The helper inside “{t['name']}” did not answer within {int(wait)} seconds. It may not be installed, or the machine may still be starting. The Help page explains how to install it.")
+            self._check_cancel()
+            if job is not None and step is not None:
+                self._say(job, step, f"Waiting for “{t['name']}” to start its helper…")
+            self.sleep(1)
+
+    def _wake(self, t, job, step) -> object:
+        """Bring a machine up (freezing whatever else is awake) and wait for its helper."""
+        vid, name = t["vid"], t["name"]
+        prior = self.c.index.vm(vid)["state"]
+        self._hold(vid, name, "checking")
+        self._say(job, step, f"Starting “{name}”…" if prior == "dormant" else f"Waking “{name}”…")
+        self.c.open_vm(vid, _hold_ok=True)
+        known = bool(self._mdoc(vid).get("report"))
+        return self._helper(t, self.wait["resume"] if prior == "suspended" else self.wait["boot"] if known else self.wait["boot_first"], job, step)
+
+    def _settle(self, t, prior, job):
+        """Put a machine back as it was: switched off stays switched off, frozen stays frozen."""
+        vid = t["vid"]
+        if self.c.runtime.active != vid:
+            return
+        try:
+            if prior == "dormant":
+                try:
+                    self.c.shutdown_active(timeout=self.wait["settle"], _hold_ok=True)
+                except Exception:
+                    self.c.suspend_active(_hold_ok=True)              # it would not switch off by itself: freeze it instead of pulling the plug
+                    job["log"].append(f"“{t['name']}” did not switch itself off, so it was frozen instead.")
+            else:
+                self.c.suspend_active(_hold_ok=True)
+        except Exception as e:
+            job["log"].append(f"“{t['name']}” could not be put back: {str(e)[:120]}")
+
+    # ------------------------------------------------------------------------------------------------ reading a machine
+    def _store_report(self, t, rep: dict):
+        doc = self._mdoc(t["vid"])
+        doc = dict(doc, vid=t["vid"], name=t["name"], report=rep, scanned=rep["at"], error="", private=False)
+        self._save_m(t["vid"], doc)
+        att = dict(self._get("attempts", {}))
+        att[t["vid"]] = {"at": self.now(), "ok": True, "error": ""}
+        self._put("attempts", att)
+        self.backoff.pop(t["vid"], None)
+
+    def _fail(self, t, why):
+        att = dict(self._get("attempts", {}))
+        att[t["vid"]] = {"at": self.now(), "ok": False, "error": why[:300]}
+        self._put("attempts", att)
+        self.backoff[t["vid"]] = self.now() + 1800
+
+    def _scan_via(self, t, link, job, step) -> dict:
+        res = link.request("scan", timeout=self.wait["scan"], idle=120, on_progress=lambda s, p: self._say(job, step, s, p))
+        try:
+            rep = I.clean_report(res, now=self.now())
+        except ValueError as e:
+            raise VulnError(f"“{t['name']}” sent a report that could not be understood: {e}")
+        self._store_report(t, rep)
+        return rep
+
+    def _scan_one(self, t, job, switch_ok: bool) -> str:
+        """Read one machine. Returns '' when read, otherwise why it was not."""
+        step = self._step(job, f"Reading “{t['name']}”")
+        prior = t["state"]
+        try:
+            if t["private"]:
+                self._end(step, False, "Belongs to one person, so the administrator cannot look inside it.")
+                return "private"
+            if self.c.runtime.active == t["vid"]:
+                link = self._helper(t, 25, job, step)
+                self._scan_via(t, link, job, step)
+            elif switch_ok:
+                try:
+                    link = self._wake(t, job, step)
+                    self._scan_via(t, link, job, step)
+                finally:
+                    self._settle(t, prior, job)
+                    self._release()
+            else:
+                self._end(step, True, "Not awake; its last list is used.")
+                return "asleep"
+            self._end(step, True, "Done")
+            return ""
+        except Cancelled:
+            self._end(step, False, "Cancelled")
+            raise
+        except Exception as e:
+            why = str(e) if isinstance(e, (VulnError,)) or type(e).__name__ in ("AgentError", "VMOSError", "VMLocked") else f"{type(e).__name__}: {str(e)[:160]}"
+            self._fail(t, why)
+            self._end(step, False, why)
+            return why
+
+    def _scan_host(self, job):
+        step = self._step(job, "Reading this server")
+        try:
+            inv = self.host_inventory
+            if inv is None:
+                m = agent_module()
+                if m is None or m.IS_WIN:
+                    raise VulnError("This server's package list could not be read here.")
+                inv = m.linux_inventory
+            rep = I.clean_report(inv(), now=self.now())
+            self._save_m(HOST, dict(self._mdoc(HOST), vid=HOST, name="This server (VMOS)", host=True, report=rep, scanned=rep["at"], error=""))
+            self._end(step, True, f"{len(rep['items'])} packages")
+        except Exception as e:
+            self._end(step, False, str(e)[:160])
+
+    # ------------------------------------------------------------------------------------------------ feeds and matching
+    def _queries(self, reports):
+        extra = self.settings()["aliases"]
+        osvq, prods = set(), set()
+        for rep in reports:
+            eco = I.osv_ecosystem(rep["os"])
+            for it in rep["items"]:
+                if it.get("i"):
+                    continue
+                if it["k"] == "deb" and eco:
+                    osvq.add((eco, it["s"], it["sv"]))
+                elif it["k"] in ("win", "dotnet"):
+                    pair = A.cpe_of(it, extra)
+                    if pair:
+                        prods.add(pair)
+        return sorted(osvq), sorted(prods)
+
+    def feed_status(self) -> list[dict]:
+        reports = list(self._reports().values())
+        any_win = any(r["os"]["family"] == "windows" for r in reports)
+        osvq, prods = self._queries(reports)
+        rel = {"kev": True, "epss": True, "osv": bool(osvq), "msrc": any_win, "nvd": bool(prods)}
+        out = []
+        for s in ORDER:
+            st = self.db.meta(f"status:{s}", {})
+            out.append({"id": s, **{k: INFO[s][k] for k in ("label", "about", "url", "covers")}, "relevant": rel[s], "at": st.get("at", 0), "ok": st.get("ok"), "last_ok": st.get("last_ok", 0),
+                        "n": st.get("n", 0), "note": st.get("note", ""), "error": st.get("error", ""), "warn": st.get("warn", "")})
+        return out
+
+    def _record(self, src, r):
+        old = self.db.meta(f"status:{src}", {})
+        now = self.now()
+        self.db.set_meta(f"status:{src}", {"at": now, "ok": bool(r.get("ok")), "n": r.get("n", 0), "note": str(r.get("note", ""))[:200], "error": str(r.get("error", ""))[:300], "warn": str(r.get("warn", ""))[:300],
+                                           "last_ok": now if r.get("ok") else old.get("last_ok", 0)})
+
+    def refresh_feeds(self, job=None, force=False) -> dict:
+        reports = list(self._reports().values())
+        osvq, prods = self._queries(reports)
+        any_win = any(r["os"]["family"] == "windows" for r in reports)
+        key = self.settings()["nvd_key"]
+        now = self.now()
+        todo = [("kev", {})]
+        if osvq:
+            todo.append(("osv", {"queries": osvq, "force": force}))
+        if any_win:
+            todo.append(("msrc", {"months": 3, "now": now}))
+        if prods:
+            todo.append(("nvd", {"products": prods, "api_key": key, "now": now}))
+        out = {}
+        for src, kw in todo:
+            self._check_cancel()
+            st = self.db.meta(f"status:{src}", {})
+            if src in TTL and not force and st.get("ok") and now - st.get("at", 0) < TTL[src]:
+                out[src] = {"ok": True, "skipped": True}
+                continue
+            step = self._step(job, f"Reading {INFO[src]['label']}") if job is not None else None
+            try:
+                r = MOD[src].update(self.db, self.http, **kw)
+            except Exception as e:
+                r = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:150]}"}
+            self._record(src, r)
+            out[src] = r
+            if step is not None:
+                self._end(step, bool(r.get("ok")), r.get("error") or r.get("warn") or (f"{r.get('n', 0)} records" if r.get("n") else r.get("note", "")))
+        return out
+
+    def rematch(self) -> dict:
+        """Match every stored report against the advisory database. Returns {vid: [new findings]} (those not told to the administrator yet)."""
+        extra, now, fresh = self.settings()["aliases"], self.now(), {}
+        for n in self.store.names("m-"):
+            doc = self._get(n, {})
+            rep = doc.get("report")
+            if not rep:
+                continue
+            raw = M.findings_for(self.db, rep, extra)
+            M.tag_components(raw, self.db.get([f["cve"] for f in raw]), rep)
+            prev = {(f["cve"], f["item"]["n"]): f for f in doc.get("findings", [])}
+            for f in raw:
+                p = prev.get((f["cve"], f["item"]["n"]))
+                f["first"] = p["first"] if p else now
+                f["last"] = now
+                f["noted"] = bool(p and p.get("noted"))
+            doc = dict(doc, findings=raw, matched=now)
+            self._save_m(n[2:], doc)
+            fresh[n[2:]] = [f for f in raw if not f["noted"]]
+        return fresh
+
+    # ------------------------------------------------------------------------------------------------ what is wrong (reading)
+    def _ignores(self) -> list[dict]:
+        now = self.now()
+        return [r for r in self._get("ignores", []) if not r.get("until") or r["until"] > now]
+
+    @staticmethod
+    def _ignored(rules, cve, vid):
+        for r in rules:
+            if r["cve"] == cve and r["vid"] in ("", vid):
+                return r
+        return None
+
+    def groups(self) -> list[dict]:
+        """Every open weakness, one row per CVE, with the machines it touches."""
+        rules, now = self._ignores(), self.now()
+        names = {}
+        by: dict[str, list] = {}
+        for n in self.store.names("m-"):
+            d = self._get(n, {})
+            for f in d.get("findings", []):
+                by.setdefault(f["cve"], []).append((d, f))
+                names[d["vid"]] = d.get("name", d["vid"])
+        meta = self.db.get(list(by))
+        day = dt.datetime.fromtimestamp(now - 2 * DAY).strftime("%Y-%m-%d")
+        out = []
+        for cve, rows in by.items():
+            c = meta.get(cve, {})
+            ms = []
+            for d, f in rows:
+                ig = self._ignored(rules, cve, d["vid"])
+                rep = d["report"]
+                kern = rep.get("kernel") or {}
+                restart = P.is_kernel(f) and bool(kern.get("newest")) and kern.get("newest") != kern.get("running")
+                ms.append({"vid": d["vid"], "name": d.get("name", d["vid"]), "host": bool(d.get("host")), "software": P.label(f), "base": f["item"]["n"], "have": f["item"]["v"], "fixed": f["fixed"], "how": f["how"],
+                           "kb": f["kb"], "state": "ignored" if ig else "restart" if restart else "open", "first": f["first"], "new": now - f["first"] < DAY, "ignore": {"until": ig.get("until", 0), "reason": ig.get("reason", ""), "vid": ig.get("vid", "")} if ig else None,
+                           "component": f.get("component", ""), "kind": f["item"]["k"], "auto": P.can_automate(f), "note": f.get("note", "")})
+            if not ms:
+                continue
+            live = [m for m in ms if m["state"] != "ignored"]
+            out.append({"cve": cve, "title": c.get("title") or cve, "summary": (c.get("summary") or "")[:400], "sev": c.get("sev", "unknown"), "score": c.get("score"), "kev": c.get("kev", False), "kev_due": c.get("kev_due", ""),
+                        "ransom": c.get("ransom", False), "epss": c.get("epss"), "published": c.get("published", ""), "published_today": bool(c.get("published")) and c["published"][:10] >= day, "refs": c.get("refs", [])[:4],
+                        "known": bool(c), "machines": sorted(ms, key=lambda m: m["name"].lower()), "open": len(live), "ignored": len(ms) - len(live), "new": any(m["new"] and m["state"] != "ignored" for m in ms),
+                        "fixable": any(m["auto"] and not m["host"] and m["state"] == "open" for m in ms), "component": next((m["component"] for m in ms if m["component"]), "")})
+        out.sort(key=lambda g: (not g["kev"], not g["ransom"], -SEV_RANK.get(g["sev"], 0), -(g["epss"] or 0), -(g["score"] or 0), g["cve"]))
+        return out
+
+    def machines(self) -> list[dict]:
+        now, rules = self.now(), self._ignores()
+        att = self._get("attempts", {})
+        out = []
+        tg = self.targets()
+        rows = [dict(t, host=False) for t in tg] + [{"vid": HOST, "name": "This server (VMOS)", "state": "active", "private": False, "template": False, "label": "", "host": True}]
+        for t in rows:
+            d = self._mdoc(t["vid"])
+            rep = d.get("report")
+            sev = {"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0}
+            kevn = 0
+            if d.get("findings"):
+                meta = self.db.get([f["cve"] for f in d["findings"]])
+                for f in d["findings"]:
+                    if self._ignored(rules, f["cve"], t["vid"]):
+                        continue
+                    m = meta.get(f["cve"], {})
+                    sev[m.get("sev", "unknown")] = sev.get(m.get("sev", "unknown"), 0) + 1
+                    kevn += 1 if m.get("kev") else 0
+            a = att.get(t["vid"]) or {}
+            if t["private"]:
+                cover, why = "private", "Belongs to one person, so it cannot be read from here. Patch its template, or ask the person to check it from their portal."
+            elif not rep:
+                cover, why = ("failed", a.get("error", "")) if a.get("error") else ("never", "Not read yet.")
+            elif now - rep["at"] > STALE_H * 3600:
+                cover, why = "stale", "Last read more than a day and a half ago."
+            else:
+                cover, why = "ok", ""
+            hv = (rep or {}).get("agent", {}).get("v", 0)
+            out.append({"vid": t["vid"], "name": t["name"], "host": t["host"], "template": t["template"], "label": t["label"], "state": t["state"], "private": t["private"], "cover": cover, "why": why,
+                        "scanned": rep["at"] if rep else 0, "os": I.os_label(rep["os"]) if rep else "", "items": len(rep["items"]) if rep else 0, "family": rep["os"]["family"] if rep else "",
+                        "sev": sev, "open": sum(sev.values()), "exploited": kevn, "reboot": bool(rep and rep.get("reboot_required")), "reasons": (rep or {}).get("reboot_reasons", []), "helper": hv,
+                        "error": a.get("error", "") if not a.get("ok", True) else "", "pending": len(rep["pending"]) if rep else 0, "dropped": rep["dropped"] if rep else 0})
+        return out
+
+    def machine_detail(self, vid) -> dict:
+        d = self._mdoc(vid)
+        if not d.get("report"):
+            raise KeyError(vid)
+        rep = d["report"]
+        rules = self._ignores()
+        meta = self.db.get([f["cve"] for f in d.get("findings", [])])
+        fs = []
+        for f in d.get("findings", []):
+            c = meta.get(f["cve"], {})
+            fs.append({"cve": f["cve"], "title": c.get("title") or f["cve"], "sev": c.get("sev", "unknown"), "kev": c.get("kev", False), "software": P.label(f), "have": f["item"]["v"], "fixed": f["fixed"], "how": f["how"], "kb": f["kb"],
+                       "ignored": bool(self._ignored(rules, f["cve"], vid))})
+        fs.sort(key=lambda x: (not x["kev"], -SEV_RANK.get(x["sev"], 0), x["cve"]))
+        items = [{"k": i["k"], "n": i["n"], "v": i["v"], "i": bool(i.get("i"))} for i in rep["items"]]
+        return {"vid": vid, "name": d.get("name", vid), "scanned": rep["at"], "os": rep["os"], "items": items, "hotfixes": rep["hotfixes"], "pending": rep["pending"], "pending_known": rep["pending_known"],
+                "reboot": rep["reboot_required"], "reasons": rep["reboot_reasons"], "kernel": rep["kernel"], "findings": fs, "dropped": rep["dropped"]}
+
+    def summary(self) -> dict:
+        gs = self.groups()
+        op = [g for g in gs if g["open"]]
+        sev = {s: sum(1 for g in op if g["sev"] == s) for s in ("critical", "high", "medium", "low", "unknown")}
+        ms = self.machines()
+        real = [m for m in ms if not m["host"]]
+        scanned = [m for m in real if m["scanned"]]
+        st = self.settings()
+        s = {"cves": len(op), "sev": sev, "exploited": sum(1 for g in op if g["kev"]), "new": sum(1 for g in op if g["new"]), "fixable": sum(1 for g in op if g["fixable"]),
+             "machines": len(real), "scanned": len(scanned), "stale": sum(1 for m in real if m["cover"] == "stale"), "private": sum(1 for m in real if m["private"]), "uncovered": sum(1 for m in real if m["cover"] in ("never", "failed")),
+             "last_check": self.db.meta("last_check", 0), "next_check": self.next_check() if st["daily"] else 0, "unread": sum(1 for n in self._get("notes", []) if not n.get("read")), "job": self.job_view() and {"state": self.job["state"], "title": self.job["title"]},
+             "data_age_h": self._data_age_h(), "restart": sum(1 for m in real if m["reboot"])}
+        s["level"] = "none" if not scanned and not self._mdoc(HOST).get("report") else "act" if s["exploited"] or sev["critical"] else "watch" if op else "ok"
+        return s
+
+    def _data_age_h(self):
+        ok = [x["last_ok"] for x in self.feed_status() if x["relevant"] and x["id"] != "epss"]
+        if not ok or not all(ok):
+            return None
+        return round((self.now() - min(ok)) / 3600, 1)
+
+    def overview(self) -> dict:
+        return {"now": self.now(), "summary": self.summary(), "cves": self.groups()[:1500], "machines": self.machines(), "runs": self._get("runs", [])[:15], "history": self._get("history", [])[:30],
+                "notes": self._get("notes", [])[:40], "feeds": self.feed_status(), "settings": self.public_settings(), "job": self.job_view(), "db": self.db.stats(), "ignores": self._ignores()}
+
+    # ------------------------------------------------------------------------------------------------ schedule
+    def next_check(self) -> float:
+        s = self.settings()
+        now = self.now()
+        d = dt.datetime.fromtimestamp(now).replace(hour=s["hour"], minute=0, second=0, microsecond=0)
+        if d.timestamp() <= now:
+            d += dt.timedelta(days=1)
+        return d.timestamp()
+
+    def _due(self) -> bool:
+        s = self.settings()
+        if not s["daily"] or self.now() < self.retry_at:
+            return False
+        last = self.db.meta("last_check", 0)
+        if not last:
+            return self.now() - self.started > 90                             # first run: a minute and a half after the vault was opened
+        sched = dt.datetime.fromtimestamp(self.now()).replace(hour=s["hour"], minute=0, second=0, microsecond=0)
+        if sched.timestamp() > self.now():
+            sched -= dt.timedelta(days=1)
+        return last < sched.timestamp()
+
+    def tick(self):
+        """Called by the scheduler every half minute. Starts the daily check when it is due and reads the awake machine now and then; never waits."""
+        if self._stopped or not self.c.index or (self.job and self.job["state"] == "running"):
+            return
+        sj = self.c.selftest_job
+        if sj and not sj["done"]:
+            return                                                                # the self-test needs the machine bay to itself
+        try:
+            if self._due():
+                self.check(scope="auto", kind="daily")
+                return
+            vid = self.c.runtime.active
+            if not vid:
+                self._active_seen = (None, 0.0)
+                return
+            if self._active_seen[0] != vid:
+                self._active_seen = (vid, self.now())
+            a = self.c.agent
+            t = next((x for x in self.targets() if x["vid"] == vid), None)
+            if not (a and a.connected and t) or t["private"] or "scan" not in (a.info.get("caps") or []) or self.now() - self._active_seen[1] < 40:
+                return
+            last = self._mdoc(vid).get("scanned", 0)
+            if self.now() - last > RESCAN_H * 3600 and self.now() >= self.backoff.get(vid, 0):
+                self.check(scope="awake", kind="auto")
+        except VulnError:
+            pass
+        except Exception as e:
+            self._audit("vuln.error", where="tick", error=f"{type(e).__name__}: {str(e)[:150]}")
+
+    # ------------------------------------------------------------------------------------------------ checking
+    def _awake_blocker(self):
+        vid = self.c.runtime.active
+        if not vid:
+            return None
+        t = next((x for x in self.targets() if x["vid"] == vid), None)
+        return t
+
+    def check(self, scope="awake", kind="manual", admin_pw=None):
+        """scope: 'awake' reads only the machine that is awake (no disruption); 'all' wakes the others in turn (needs the admin password);
+        'auto' is the daily run: it reads the others only when nothing is awake and the administrator allowed rolling checks."""
+        if scope not in ("awake", "all", "auto"):
+            raise VulnError("Unknown kind of check.")
+        if scope == "all":
+            if not admin_pw:
+                raise VulnError("The administrator's password is needed to check every machine, because machines are switched on and off in turn.")
+            self.c.admin(admin_pw, "vuln.check.all")
+            cur = self._awake_blocker()
+            if cur and cur["private"]:
+                raise VulnError(f"“{cur['name']}” belongs to a person who is using it now. Checking the other machines would freeze their session. Try again when they have signed out.")
+        title = {"awake": "Checking this machine and the advisory sources", "all": "Checking every machine", "auto": "Daily vulnerability check"}[scope]
+        return self._start("check", title, lambda job: self._check_job(job, scope, kind), {"scope": scope})
+
+    def scan(self, vid, admin_pw=None):
+        """Read one machine now. The machine that is awake needs no password; waking another one (which freezes the awake one for a few minutes) does."""
+        if vid == HOST:
+            return self._start("scan", "Reading this server", lambda job: self._after_scan(job, lambda: self._scan_host(job), None, ""), {"vid": vid})
+        t = next((x for x in self.targets() if x["vid"] == vid), None)
+        if not t:
+            raise KeyError(vid)
+        if t["private"]:
+            raise VulnError("This machine belongs to one person, so the administrator cannot look inside it.")
+        if self.c.runtime.active != vid:
+            if not admin_pw:
+                raise VulnError(f"“{t['name']}” is not awake. Reading it means starting it, which freezes whatever is open for a few minutes, so the administrator's password is needed.")
+            self.c.admin(admin_pw, "vuln.scan", vm=vid)
+            cur = self._awake_blocker()
+            if cur and cur["private"]:
+                raise VulnError(f"“{cur['name']}” belongs to a person who is using it now. Try again when they have signed out.")
+        return self._start("scan", f"Reading “{t['name']}”", lambda job: self._after_scan(job, lambda: self._scan_one(t, job, switch_ok=True), self.c.runtime.active, f"checking “{t['name']}”"), {"vid": vid})
+
+    def _after_scan(self, job, read, origin, what=""):
+        try:
+            if what:
+                self._hold_job(what)
+            why = read()
+        finally:
+            self._release()
+            if origin and self.c.runtime.active != origin:
+                try:
+                    self.c.open_vm(origin, _hold_ok=True)
+                except Exception as e:
+                    job["log"].append(f"Could not resume the machine that was open before: {str(e)[:120]}")
+        self.refresh_feeds(job)
+        fresh = self.rematch()
+        self._announce(fresh, False, {n[2:] for n in self.store.names("m-")}, job)
+        return {"why": why or ""}
+
+    def _check_job(self, job, scope, kind) -> dict:
+        t0, now = self.now(), self.now()
+        prev_docs = {n[2:] for n in self.store.names("m-") if self._get(n, {}).get("report")}
+        first_run = not self.db.meta("last_check", 0)
+        self._forget_gone()
+        tg = self.targets()
+        awake_id = self.c.runtime.active
+        counts = {"read": 0, "skipped": 0, "failed": 0, "asleep": 0}
+        self._scan_host(job)
+        rolling = scope == "all" or (scope == "auto" and self.settings()["rolling"] and not awake_id)
+        if rolling:
+            self._hold_job("checking the machines in turn")
+        order = sorted(tg, key=lambda t: (t["vid"] != awake_id, self._mdoc(t["vid"]).get("scanned", 0)))
+        origin = awake_id
+        stale_after = (STALE_H - 16) * 3600 if scope == "auto" else 0
+        try:
+            for t in order:
+                self._check_cancel()
+                awake = t["vid"] == awake_id
+                if not awake and not rolling:
+                    continue
+                if not awake and t["private"]:
+                    counts["skipped"] += 1
+                    continue
+                if not awake and scope == "auto" and self.now() - self._mdoc(t["vid"]).get("scanned", 0) < stale_after:
+                    continue                                                   # read recently enough: let it sleep
+                r = self._scan_one(t, job, switch_ok=rolling)
+                counts["read" if not r else "asleep" if r == "asleep" else "skipped" if r == "private" else "failed"] += 1
+                job["pct"] = max(job["pct"], 5 + int(35 * (order.index(t) + 1) / max(1, len(order))))
+        finally:
+            self._release()
+            if origin and self.c.runtime.active != origin:
+                try:
+                    self.c.open_vm(origin, _hold_ok=True)                    # whoever was working comes back to exactly what they left
+                    job["log"].append("The machine that was open before has been resumed.")
+                except Exception as e:
+                    job["log"].append(f"Could not resume the machine that was open before: {str(e)[:120]}")
+        self._check_cancel()
+        feeds = self.refresh_feeds(job, force=(kind == "manual" and scope != "awake"))
+        step = self._step(job, "Matching what is installed against known weaknesses")
+        fresh = self.rematch()
+        self._end(step, True, "")
+        job["pct"] = max(job["pct"], 85)
+        cves = sorted({f["cve"] for fl in (self._mdoc(n[2:]).get("findings", []) for n in self.store.names("m-")) for f in fl})
+        if cves:
+            st = self.db.meta("status:epss", {})
+            if kind == "manual" or not st.get("ok") or self.now() - st.get("at", 0) > TTL["epss"]:
+                step = self._step(job, f"Reading {INFO['epss']['label']}")
+                try:
+                    r = epss.update(self.db, self.http, cves=cves)
+                except Exception as e:
+                    r = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:150]}"}
+                self._record("epss", r)
+                feeds["epss"] = r
+                self._end(step, bool(r.get("ok")), r.get("error", ""))
+        note = self._announce(fresh, first_run, prev_docs, job)
+        if not any(r.get("ok") for k, r in feeds.items() if k != "epss") and any(not r.get("ok") for r in feeds.values()):
+            self.retry_at = self.now() + 3600                                       # nothing could be read: try again in an hour, not tomorrow
+        else:
+            self.db.set_meta("last_check", self.now())
+        run = {"id": secrets.token_hex(3), "at": t0, "kind": kind, "scope": scope, "seconds": round(self.now() - t0, 1), "feeds": {k: {"ok": bool(v.get("ok")), "n": v.get("n", 0), "error": v.get("error", ""), "warn": v.get("warn", ""), "skipped": bool(v.get("skipped"))} for k, v in feeds.items()},
+               "machines": counts, "new": sum(len(v) for v in fresh.values()), "total": len(self.groups()), "notified": bool(note)}
+        self._put("runs", ([run] + self._get("runs", []))[:MAX_RUNS])
+        self._audit("vuln.check", scope=scope, kind=kind, new=run["new"], total=run["total"], read=counts["read"], failed=counts["failed"])
+        return run
+
+    # ------------------------------------------------------------------------------------------------ telling the administrator
+    def _announce(self, fresh: dict, first_run: bool, prev_docs: set, job) -> dict | None:
+        """Notify about weaknesses not told before. fresh: {vid: [findings not yet noted]}."""
+        rules, s = self._ignores(), self.settings()
+        mark = {vid: {(f["cve"], f["item"]["n"]) for f in fl} for vid, fl in fresh.items() if fl}
+        if not mark:
+            return None
+        gs = [g for g in self.groups() if any((m["vid"] in mark and (g["cve"], m["base"]) in mark[m["vid"]] and m["state"] != "ignored") for m in g["machines"])]
+        for g in gs:
+            g["machines"] = [m for m in g["machines"] if m["vid"] in mark and (g["cve"], m["base"]) in mark[m["vid"]] and m["state"] != "ignored"]
+        baseline = first_run or all(v not in prev_docs for v in mark)
+        loud = [g for g in gs if g["kev"] or SEV_RANK.get(g["sev"], 0) >= SEV_RANK[s["min_notify"]]]
+        note = N.compose(loud, baseline, len(self.machines()))
+        step = self._step(job, "Telling the administrator") if note else None
+        out = None
+        if note:
+            out = {"id": secrets.token_hex(4), "at": self.now(), "kind": "found", **note, "read": False}
+            sent = self.notifier.deliver(s, out)
+            out["sent"] = sent
+            self._put("notes", ([out] + self._get("notes", []))[:MAX_NOTES])
+            self._audit("vuln.notify", title=note["title"][:120], channels=sorted(sent))
+            self._end(step, True, ", ".join(f"{k}: {'sent' if v['ok'] else 'failed'}" for k, v in sent.items()) or "In the app")
+        for vid, keys in mark.items():                                              # whatever was seen is now "told", loud or not
+            d = self._mdoc(vid)
+            for f in d.get("findings", []):
+                if (f["cve"], f["item"]["n"]) in keys:
+                    f["noted"] = True
+            self._save_m(vid, d)
+        return out
+
+    def notes_read(self, ids=None):
+        ns = [dict(n, read=True) if (ids is None or n["id"] in ids) else n for n in self._get("notes", [])]
+        self._put("notes", ns)
+        return {"unread": 0 if ids is None else sum(1 for n in ns if not n.get("read"))}
+
+    def test_notify(self, admin_pw, channel) -> dict:
+        self.c.admin(admin_pw, "vuln.notify.test", channel=channel)
+        s = self.settings()
+        note = {"title": "Test notification", "body": "This is a test from VMOS. If you can read this, vulnerability alerts will reach you here.", "sev": "info", "cves": [], "machines": []}
+        if channel == "email":
+            ok, msg = self.notifier.email(s["email"], "VMOS: test notification", note["body"])
+        elif channel == "hook":
+            ok, msg = self.notifier.hook(s["hook"], {"text": note["body"], "title": note["title"], "severity": "info", "cves": [], "machines": []})
+        else:
+            raise VulnError("Choose e-mail or the web hook.")
+        self._audit("vuln.notify.test", channel=channel, ok=ok)
+        return {"ok": ok, "message": msg}
+
+    # ------------------------------------------------------------------------------------------------ ignore
+    def ignore(self, admin_pw, cve, vid="", days=0, reason=""):
+        if not re.fullmatch(r"CVE-\d{4}-\d{4,7}", cve or ""):
+            raise VulnError("That is not a CVE number.")
+        if vid and vid != HOST and vid not in {t["vid"] for t in self.targets()}:
+            raise KeyError(vid)
+        if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= 3650:
+            raise VulnError("Choose how many days to ignore it for (0 means until you change your mind).")
+        self.c.admin(admin_pw, "vuln.ignore", cve=cve, vm=vid or "all")
+        reason = re.sub(r"[\x00-\x1f]", " ", str(reason or "")).strip()[:200]
+        rules = [r for r in self._get("ignores", []) if not (r["cve"] == cve and r["vid"] == vid)]
+        rules.append({"cve": cve, "vid": vid, "until": self.now() + days * DAY if days else 0, "reason": reason, "at": self.now()})
+        self._put("ignores", rules)
+        self._audit("vuln.ignore", cve=cve, vm=vid or "all", days=days, reason=reason[:80])
+        return {"ok": True}
+
+    def unignore(self, admin_pw, cve, vid=""):
+        self.c.admin(admin_pw, "vuln.unignore", cve=cve, vm=vid or "all")
+        self._put("ignores", [r for r in self._get("ignores", []) if not (r["cve"] == cve and r["vid"] == vid)])
+        self._audit("vuln.unignore", cve=cve, vm=vid or "all")
+        return {"ok": True}

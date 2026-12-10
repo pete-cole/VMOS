@@ -2,9 +2,12 @@
 
 Trust model: the HOST is trusted by the guest; the GUEST is NOT trusted by the host. Anything a guest process sends is
 treated as hostile input: strict JSON schema, frame/size caps, names reduced to a safe basename, writes only into this VM's
-RAM outbox. The channel has no command-execution message in either direction.
+RAM outbox. The channel has no command-execution message in either direction. (Version 2 of the guest helper adds three FIXED requests - scan, patch,
+restart - with strictly checked arguments; request() below is the only way they are sent, and a guest's answer to one is bounded in size
+(compressed and when unpacked), checksummed, and accepted only for a request that is actually waiting.)
 """
 import base64
+import collections
 import hashlib
 import json
 import os
@@ -14,12 +17,46 @@ import socket
 import struct
 import threading
 import time
+import zlib
 
 MAX_FRAME = 512 * 1024
 CHUNK = 96 * 1024
 MAX_FILE = 256 << 20
 MAX_VIOLATIONS = 10
 STATUSES = {"applied", "conflict", "unmapped", "error"}
+HELPER_VERSION = 2                       # the version of agent/vmos_agent.py that ships with this release
+KNOWN_CAPS = ("scan", "patch", "restart")
+MAX_RPC = 4 << 20                        # an answer to a request: compressed size ...
+MAX_RPC_RAW = 16 << 20                   # ... and size once unpacked
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+class AgentError(Exception):
+    """Something went wrong asking the machine's helper to do something. The message is fit to show to the person."""
+
+
+class _Call:
+    def __init__(self, kind, on_progress):
+        self.kind, self.on_progress, self.ev = kind, on_progress, threading.Event()
+        self.buf, self.size, self.sha, self.raw, self.error = None, 0, "", None, ""
+        self.last, self.log = time.time(), collections.deque(maxlen=40)
+
+    def result(self):
+        if self.error:
+            raise AgentError(self.error)
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            out = d.decompress(self.raw or b"", MAX_RPC_RAW + 1)
+            if len(out) > MAX_RPC_RAW or d.unconsumed_tail:
+                raise AgentError("The machine's answer was far larger than allowed, so it was refused.")
+            if not d.eof:
+                raise AgentError("The machine's answer was cut short.")
+            res = json.loads(out)
+        except (zlib.error, ValueError):
+            raise AgentError("The machine's answer could not be read.")
+        if not isinstance(res, dict):
+            raise AgentError("The machine's answer was not in the expected form.")
+        return res
 
 
 def safe_name(name):
@@ -36,6 +73,7 @@ class AgentLink:
         self.s, self.p, self.vm = sock, provider, vm_id
         self.info, self.inflight, self.xfers, self.session = None, set(), {}, None
         self.wlock, self.closed, self.violations = threading.Lock(), False, 0
+        self.calls, self.clock, self._rid, self.done = {}, threading.Lock(), 0, collections.deque(maxlen=32)
         self.thread = threading.Thread(target=self._loop, daemon=True)
 
     @property
@@ -107,6 +145,7 @@ class AgentLink:
         finally:
             self.closed = True
             self.xfers.clear()
+            self._fail_calls("The connection to the machine's helper closed.")
 
     def _violation(self):
         self.violations += 1
@@ -117,10 +156,14 @@ class AgentLink:
     def _dispatch(self, m):
         t = m["t"]
         if t == "hello":
-            self.info = {"os": str(m.get("os", "?"))[:20], "host": str(m.get("host", "?"))[:80], "v": m.get("v")}
+            v = m.get("v")
+            caps = [c for c in (m.get("caps") if isinstance(m.get("caps"), list) else []) if c in KNOWN_CAPS]
+            self.info = {"os": str(m.get("os", "?"))[:20], "host": str(m.get("host", "?"))[:80], "v": v if isinstance(v, int) and not isinstance(v, bool) else 0, "caps": caps}
             sess = str(m.get("session", ""))[:32]
             if sess != self.session:                         # only a restarted agent has forgotten what we sent; a repeat hello must not cause a re-send
                 self.inflight.clear()
+                if self.session is not None:
+                    self._fail_calls("The machine restarted while it was working.")
                 self.session = sess
             self._send({"t": "hello_ack"})
             if hasattr(self.p, "hello"):
@@ -134,6 +177,8 @@ class AgentLink:
             self._send_chunk(m)
         elif t == "send_end":
             self._send_end(m)
+        elif t in ("rpc_begin", "rpc_chunk", "rpc_end", "rpc_err", "progress"):
+            self._rpc(t, m)
         else:
             self._violation()
 
@@ -196,3 +241,99 @@ class AgentLink:
             return self._send({"t": "send_ack", "xid": m["xid"], "ok": False, "detail": "checksum mismatch"})
         err = self.p.accept_file(x["name"], data)
         self._send({"t": "send_ack", "xid": m["xid"], "ok": err is None, "detail": err or "accepted"})
+
+    # ---- requests the host makes of the guest (the guest's answers are hostile input too) ------------------------------
+    def _fail_calls(self, why):
+        with self.clock:
+            calls = list(self.calls.values())
+        for c in calls:
+            if not c.ev.is_set():
+                c.error = c.error or why
+                c.ev.set()
+
+    def request(self, kind, params=None, timeout=900, idle=150, on_progress=None):
+        """Ask the helper for a scan, a patch or a restart, and wait for its answer (a dict). Raises AgentError with a message for the person."""
+        req = {"scan": "scan_req", "patch": "patch_req", "restart": "restart_req"}.get(kind)
+        if req is None:
+            raise AgentError("That is not something the helper can be asked.")
+        if not self.connected:
+            raise AgentError("The machine's helper is not connected.")
+        if kind not in (self.info.get("caps") or []):
+            raise AgentError("The helper in this machine is too old for that. Update it (Help explains how) and try again.")
+        for attempt in range(6):
+            try:
+                return self._request_once(kind, req, params, timeout, idle, on_progress)
+            except AgentError as e:
+                if not str(e).startswith("busy:") or attempt == 5:           # the helper was a moment slower to finish its last job than we were to ask: ask again, briefly
+                    raise
+                time.sleep(0.4)
+
+    def _request_once(self, kind, req, params, timeout, idle, on_progress):
+        with self.clock:
+            if self.calls:
+                raise AgentError("The helper is busy with another job.")
+            self._rid += 1
+            rid = self._rid
+            call = self.calls[rid] = _Call(kind, on_progress)
+        try:
+            try:
+                self._send(dict(params or {}, t=req, id=rid))
+            except OSError:
+                raise AgentError("The connection to the machine's helper closed.")
+            end = time.time() + timeout
+            while not call.ev.wait(1):
+                if self.closed:
+                    raise AgentError("The connection to the machine's helper closed.")
+                if time.time() > end:
+                    raise AgentError("The helper did not finish in time.")
+                if time.time() - call.last > idle:
+                    raise AgentError("The helper went quiet and was given up on.")
+        finally:
+            with self.clock:
+                self.calls.pop(rid, None)
+                self.done.append(rid)
+        return call.result()
+
+    def _rpc(self, t, m):
+        with self.clock:
+            c = self.calls.get(m.get("id"))
+            late = c is None and m.get("id") in self.done
+        if late or (c is not None and c.ev.is_set() and t == "progress"):
+            return                                           # a straggler from a request that has already ended (a heartbeat, or an answer after a time-out)
+        if c is None or c.ev.is_set():
+            return self._violation()                         # an answer nobody asked for
+        c.last = time.time()
+        if t == "progress":
+            text = _CTRL.sub(" ", str(m.get("text", "")))[:200].strip()
+            pct = m.get("pct")
+            if text:
+                c.log.append(text)
+                if c.on_progress:
+                    try:
+                        c.on_progress(text, pct if isinstance(pct, int) and not isinstance(pct, bool) and 0 <= pct <= 100 else None)
+                    except Exception:
+                        pass
+        elif t == "rpc_err":
+            c.error = _CTRL.sub(" ", str(m.get("error", "The helper reported a problem.")))[:300].strip() or "The helper reported a problem."
+            c.ev.set()
+        elif t == "rpc_begin":
+            size = m.get("size")
+            if c.buf is not None or isinstance(size, bool) or not isinstance(size, int) or not 0 < size <= MAX_RPC or not re.fullmatch(r"[0-9a-f]{64}", str(m.get("sha256", ""))) or m.get("kind") != c.kind:
+                c.error = "The machine's answer was refused (wrong size, checksum or kind)."
+                return c.ev.set()
+            c.buf, c.size, c.sha = bytearray(), size, m["sha256"]
+        elif t == "rpc_chunk":
+            try:
+                data = base64.b64decode(m["b64"], validate=True)
+            except Exception:
+                data = None
+            if c.buf is None or data is None or m.get("off") != len(c.buf) or len(c.buf) + len(data) > c.size:
+                c.error = "The machine's answer arrived damaged."
+                return c.ev.set()
+            c.buf += data
+        else:                                                 # rpc_end
+            if c.buf is None or len(c.buf) != c.size or hashlib.sha256(bytes(c.buf)).hexdigest() != c.sha:
+                c.error = "The machine's answer arrived damaged (checksum)."
+            else:
+                c.raw = bytes(c.buf)
+            c.ev.set()

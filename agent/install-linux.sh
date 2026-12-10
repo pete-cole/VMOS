@@ -18,6 +18,6 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 U
-systemctl daemon-reload && systemctl enable --now vmos-agent
+systemctl daemon-reload && systemctl enable vmos-agent && systemctl restart vmos-agent      # restart, so re-running this installer also switches to a newer helper
 echo "Installed. Drop files in /var/spool/vmos/outbox to offer them to the host."
 echo "Files from other VMs arrive in /var/lib/vmos-agent/inbox. Optional config: /etc/vmos-agent.json"
