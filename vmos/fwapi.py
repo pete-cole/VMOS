@@ -1,6 +1,7 @@
 """Web API of the firewall (Share & network). Every change needs the administrator's password and is checked, applied and remembered by fw/store.py."""
 from __future__ import annotations
 
+from fastapi import Response
 from pydantic import BaseModel, Field
 
 from .fw import compile as C, model as M
@@ -20,6 +21,10 @@ class CheckIn(BaseModel):
 
 class AddrIn(BaseModel):
     address: str = Field(min_length=1, max_length=60)
+
+
+class HostIn(BaseModel):
+    host: str = Field("", max_length=253)
 
 
 class TestIn(BaseModel):
@@ -42,8 +47,8 @@ def register(app, core, S):
         f.sync_machines()                                   # a machine made a moment ago is listed at once
         pol = f.policy()
         st = f.state(pol)
-        rules = C.role_rules(pol, st["roles"]) + C.nat_rules(pol, st["machines"], st["fqdn"])
-        return {"overview": f.overview(), "policy": pol, "generated": rules, "names": st["fqdn"], "roles": [r["name"] for r in core.accounts.roles()]}
+        rules = C.role_rules(st["policy"], st["roles"], st["machines"]) + C.nat_rules(st["policy"], st["machines"], st["fqdn"])        # as the firewall will apply them
+        return {"overview": f.overview(), "policy": pol, "generated": rules, "names": st["fqdn"], "roles": [r["name"] for r in core.accounts.roles()], "people": f.people_names()}
 
     @app.get("/api/fw/stats", dependencies=S)
     def fw_stats():
@@ -183,6 +188,55 @@ def register(app, core, S):
     @app.post("/api/fw/threat/release", dependencies=S)
     def fw_threat_release(b: FwBody):
         return fw().release_ban(str(b.data().get("ip", "")), b.admin_password)
+
+    @app.get("/api/fw/vpn", dependencies=S)
+    def fw_vpn():
+        return fw().vpn_overview()
+
+    @app.post("/api/fw/vpn", dependencies=S)
+    def fw_vpn_save(b: FwBody):
+        return fw().save_vpn(b.data(), b.admin_password)
+
+    @app.post("/api/fw/vpn/devices", dependencies=S)
+    def fw_vpn_device_add(b: FwBody, response: Response):
+        response.headers["Cache-Control"] = "no-store"                      # the answer holds a private key: nothing may keep a copy
+        d = b.data()
+        return fw().vpn_add_device(str(d.get("name") or ""), d.get("person"), b.admin_password, str(d.get("host") or ""))
+
+    @app.patch("/api/fw/vpn/devices/{did}", dependencies=S)
+    def fw_vpn_device_edit(did: str, b: FwBody):
+        return fw().vpn_edit_device(did, b.data(), b.admin_password)
+
+    @app.post("/api/fw/vpn/devices/{did}/reissue", dependencies=S)
+    def fw_vpn_device_reissue(did: str, b: FwBody, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return fw().vpn_reissue_device(did, b.admin_password, str(b.data().get("host") or ""))
+
+    @app.post("/api/fw/vpn/devices/{did}/delete", dependencies=S)
+    def fw_vpn_device_del(did: str, b: FwBody):
+        return fw().vpn_remove_device(did, b.admin_password)
+
+    @app.post("/api/fw/vpn/sites", dependencies=S)
+    def fw_vpn_site_add(b: FwBody):
+        r, sid = fw().vpn_save_site(b.data(), b.admin_password, True)
+        return {**r, "id": sid}
+
+    @app.patch("/api/fw/vpn/sites/{sid}", dependencies=S)
+    def fw_vpn_site_edit(sid: str, b: FwBody):
+        r, _ = fw().vpn_save_site({**b.data(), "id": sid}, b.admin_password, False)
+        return r
+
+    @app.post("/api/fw/vpn/sites/{sid}/delete", dependencies=S)
+    def fw_vpn_site_del(sid: str, b: FwBody):
+        return fw().vpn_remove_site(sid, b.admin_password)
+
+    @app.post("/api/fw/vpn/sites/{sid}/snippet", dependencies=S)
+    def fw_vpn_site_snippet(sid: str, b: HostIn):
+        return fw().vpn_site_snippet(sid, b.host)
+
+    @app.post("/api/fw/vpn/key", dependencies=S)
+    def fw_vpn_key(b: FwBody):
+        return fw().vpn_new_key(str(b.data().get("which") or ""), b.admin_password)
 
     @app.post("/api/fw/apply", dependencies=S)
     def fw_apply(b: FwBody):

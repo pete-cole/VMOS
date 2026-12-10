@@ -40,14 +40,16 @@ export const send = (url, pw, body = {}, method) => api(url, { ...body, admin_pa
 
 /* ---------- names ---------- */
 export const FIXED = { wan: "Internet", lan: "Local network", host: "VMOS server" };
-export const zoneLabel = (pol, id) => FIXED[id] || (pol.zones.find((z) => z.id === id) || {}).name || id;
+/** The VPN is a zone for the rules ("VPN users"), and so is each tunnel to another site. */
+export const vpnZones = (pol) => (pol.vpn ? [["vpn", "VPN users"], ...(pol.vpn.sites || []).map((s) => [s.id, s.name])] : []);
+export const zoneLabel = (pol, id) => FIXED[id] || (pol.zones.find((z) => z.id === id) || {}).name || (vpnZones(pol).find(([v]) => v === id) || [])[1] || id;
 export const bridgeZones = (pol) => pol.zones;
 
 /** Everything the screens need to turn ids into words: built from /api/fw. */
 export function context(d) {
   const machines = {}, byIp = {};
   for (const z of d.overview.zones) for (const m of z.machines) { machines[m.vid] = { ...m, zone: z.id }; byIp[m.ip] = machines[m.vid]; }
-  return { d, pol: d.policy, machines, byIp, roles: d.roles };
+  return { d, pol: d.policy, machines, byIp, roles: d.roles, people: d.people || [] };
 }
 export const svcLabel = (pol, id) => (!id || id === "any" || id === "all" ? "all traffic" : (pol.services.find((s) => s.id === id) || {}).name || id);
 export function addrLabel(cx, id) {
@@ -56,6 +58,7 @@ export function addrLabel(cx, id) {
   if (id.startsWith("machine-ip:")) return (cx.byIp[id.slice(11)] || {}).name || id.slice(11);
   if (id.startsWith("machine:")) return (cx.machines[id.slice(8)] || {}).name || "a machine";
   if (id.startsWith("zone:")) return `everything in ${zoneLabel(cx.pol, id.slice(5))}`;
+  if (id.startsWith("vpn:")) return `${id.slice(4)}'s VPN devices`;
   return (cx.pol.addresses.find((a) => a.id === id) || {}).name || id;
 }
 export function sentence(cx, r) {
@@ -116,7 +119,7 @@ export function sel(items, value, attrs = {}) {
   return s;
 }
 export function zoneItems(pol, { source = false } = {}) {
-  const own = pol.zones.map((z) => [z.id, z.name]);
+  const own = [...pol.zones.map((z) => [z.id, z.name]), ...vpnZones(pol)];
   return [...own, ["wan", "Internet"], ["lan", "Local network"], ...(source ? [] : [["host", "VMOS server"]])];
 }
 /** Address choices: any, saved addresses, a role's people, one machine, a whole zone. */
@@ -126,7 +129,8 @@ export function addressItems(cx, { any = true, only = null } = {}) {
   out.push({ group: "Saved addresses", items: pol.addresses.map((a) => [a.id, a.name]) });
   out.push({ group: "People in a role", items: cx.roles.map((r) => [`role:${r}`, `Role: ${r}`]) });
   out.push({ group: "One machine", items: Object.values(cx.machines).map((m) => [`machine:${m.vid}`, `${m.name} (${m.ip})`]) });
-  out.push({ group: "A whole zone", items: pol.zones.map((z) => [`zone:${z.id}`, `Everything in ${z.name}`]) });
+  out.push({ group: "A whole zone", items: [...pol.zones.map((z) => [z.id, z.name]), ...vpnZones(pol)].map(([id, name]) => [`zone:${id}`, `Everything in ${name}`]) });
+  out.push({ group: "A person's VPN devices", items: (cx.people || []).map((n) => [`vpn:${n}`, `${n}'s VPN devices`]) });
   return only ? out.filter((g) => (g.group ? only.includes(g.group) : only.includes("any"))) : out;
 }
 export function serviceItems(pol, { any = true } = {}) {

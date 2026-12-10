@@ -1,19 +1,22 @@
 // Access rules: who may talk to whom. A zone-to-zone grid on top, the ordered rules below, and a tester.
 import { h, icon, toast, clear, modal, confirmDialog } from "../dom.js";
 import { api } from "../api.js";
-import { change, send, field, input, check, seg, sel, zoneItems, addressItems, serviceItems, toggle, sentence, actionChip, zoneLabel, note, scheduleText, FIXED } from "./netkit.js";
+import { change, send, field, input, check, seg, sel, zoneItems, addressItems, serviceItems, toggle, sentence, actionChip, zoneLabel, vpnZones, note, scheduleText, FIXED } from "./netkit.js";
 
 const BLOCKED_PAIRS = (s, d) => ["wan", "lan"].includes(s) && ["wan", "lan", "host"].includes(d);
 
 /* ---------------------------------------------------------------------------------------------------------------- the grid */
 function grid(app, filter, pick) {
   const { cx } = app, pol = cx.pol, all = [...pol.rules, ...cx.d.generated].filter((r) => r.enabled);
-  const rowZ = [...pol.zones.map((z) => [z.id, z.name]), ["lan", "Local network"], ["wan", "Internet"]], colZ = [...pol.zones.map((z) => [z.id, z.name]), ["wan", "Internet"], ["lan", "Local network"], ["host", "VMOS server"]];
+  const own = [...pol.zones.map((z) => [z.id, z.name]), ...vpnZones(pol)];
+  const rowZ = [...own, ["lan", "Local network"], ["wan", "Internet"]], colZ = [...own, ["wan", "Internet"], ["lan", "Local network"], ["host", "VMOS server"]];
   const cell = (s, d) => {
     if (BLOCKED_PAIRS(s, d)) return h("td", { class: "na", title: "This traffic doesn't pass through VMOS" });
     const rs = all.filter((r) => r.src_zone === s && r.dst_zone === d), a = rs.filter((r) => r.action === "allow").length, b = rs.length - a, z = pol.zones.find((x) => x.id === s);
     let cls = "none", text = "—", tip = "Blocked: no rule allows it.";
     if (s === d && z) { const open = z.intra === "allow"; cls = open ? "ok" : "bad"; text = open ? "✓ open" : "✕ apart"; tip = open ? "Machines here may talk to each other." : "Machines here are kept apart."; if (rs.length) text += ` · ${rs.length}`; }
+    else if (s === d && s === "vpn") { const open = pol.vpn.intra === "allow"; cls = open ? "ok" : "bad"; text = open ? "✓ open" : "✕ apart"; tip = open ? "VPN devices may talk to each other." : "VPN devices are kept apart."; if (rs.length) text += ` · ${rs.length}`; }
+    else if (d === "host" && s === "vpn" && (pol.vpn.ping || pol.vpn.portal)) { cls = "ok"; text = `✓ basics${rs.length ? ` · ${rs.length}` : ""}`; tip = "Ping and the VMOS sign-in page are allowed by the VPN's own settings."; }
     else if (d === "host" && z && (z.host.dhcp || z.host.dns || z.host.ping)) { cls = "ok"; text = `✓ basics${rs.length ? ` · ${rs.length}` : ""}`; tip = "Addresses, name lookup and ping are allowed by the zone's own settings."; }
     else if (a && b) { cls = "mix"; text = `✓ ${a} · ✕ ${b}`; tip = "Some traffic is allowed, some blocked."; }
     else if (a) { cls = "ok"; text = `✓ ${a}`; tip = "Allowed by at least one rule."; }

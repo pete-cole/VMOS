@@ -6,8 +6,10 @@ again here (compile.check_state) and turned into nft and dnsmasq text by this co
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +20,7 @@ from ..crypto import PolicyError
 from . import compile as C
 from . import model as M
 from . import threat as T
+from . import vpn as V
 from . import weblists as W
 
 IN_DIR = Path(os.environ.get("VMOS_FW_DIR", "/run/vmos-fw/in"))
@@ -104,6 +107,7 @@ class Applier:
         self.indir, self.rundir, self.run, self.dnsmasq = Path(indir or IN_DIR), Path(rundir or RUN_DIR), run, dnsmasq
         self.filterdir = Path(filterdir or FILTER_DIR)
         self.systemd = os.path.isdir("/run/systemd/system") if systemd is None else systemd
+        self.which = shutil.which                                        # looked up here so that tests can say which programs "exist"
 
     # ---- links and addresses
     def _links(self):
@@ -209,6 +213,78 @@ class Applier:
         self.run(["nft", "-c", "-f", "-"], inp=text)
         self.run(["nft", "-f", "-"], inp=text)
         _atomic(dig, stamp)
+        return info
+
+    # ---- VPN: WireGuard interfaces (remote access and site tunnels)
+    @staticmethod
+    def _scrub(msg: str) -> str:
+        """Messages are shown to the administrator: a key that a tool echoed back must not be among them."""
+        return re.sub(r"[A-Za-z0-9+/]{43}=", "<key>", str(msg))[:300]
+
+    def _wg_links(self) -> set:
+        r = self.run(["ip", "-j", "link", "show", "type", "wireguard"], check=False)
+        try:
+            return {x["ifname"] for x in json.loads(r.stdout or "[]")}
+        except (ValueError, KeyError, TypeError):
+            return set()
+
+    def _addrs(self, name) -> set:
+        r = self.run(["ip", "-j", "-4", "addr", "show", "dev", name], check=False)
+        try:
+            return {f"{a['local']}/{a['prefixlen']}" for x in json.loads(r.stdout or "[]") for a in x.get("addr_info", [])}
+        except (ValueError, KeyError, TypeError):
+            return set()
+
+    def _routes(self, name) -> set:
+        r = self.run(["ip", "-j", "-4", "route", "show", "dev", name], check=False)
+        try:
+            return {str(ipaddress.ip_network(x["dst"])) for x in json.loads(r.stdout or "[]") if x.get("dst") not in (None, "default")}
+        except (ValueError, KeyError, TypeError):
+            return set()
+
+    def _wg_up(self, ifc: dict, keys: dict, have: set):
+        key = keys["access"] if ifc["id"] == "access" else keys["sites"].get(ifc["id"], "")
+        if not key:
+            raise RuntimeError("The tunnel has no key yet.")
+        if not self.which("wg"):
+            raise RuntimeError("WireGuard's tools are not installed on this server. Install them with: sudo apt install wireguard-tools")
+        name = ifc["ifname"]
+        if name not in have:
+            r = self.run(["ip", "link", "add", "dev", name, "type", "wireguard"], check=False)
+            if r.returncode:
+                why = (r.stderr or r.stdout).strip()
+                raise RuntimeError("This server's kernel cannot create a WireGuard interface" + (" (WireGuard is built into Linux 5.6 and newer, and Ubuntu 22.04 has it)" if "Unknown device type" in why else f": {why[:160]}") + ".")
+        self.run(["wg", "syncconf", name, "/dev/stdin"], inp=V.server_conf(key, ifc["port"], ifc["peers"]))        # the key travels on stdin, never in a command line or a file
+        want = {ifc["address"]} if ifc["address"] else set()
+        have_addr = self._addrs(name)
+        if have_addr - want:
+            self.run(["ip", "addr", "flush", "dev", name])
+            have_addr = set()
+        for a in sorted(want - have_addr):
+            self.run(["ip", "addr", "add", a, "dev", name])
+        self.run(["ip", "link", "set", "dev", name, "mtu", str(V.MTU), "up"])
+        have_routes = self._routes(name) - {str(ipaddress.ip_network(a, strict=False)) for a in want}
+        for r in sorted(have_routes - set(ifc["routes"])):
+            self.run(["ip", "route", "del", r, "dev", name], check=False)
+        for r in sorted(set(ifc["routes"]) - have_routes):
+            self.run(["ip", "route", "replace", r, "dev", name])
+
+    def vpn(self, built, keys) -> dict:
+        """Bring the WireGuard interfaces in line with the plan. A tunnel that cannot be brought up is reported, not raised: it must not hold up unrelated firewall changes."""
+        plan = built["vpn"]
+        want = ([plan["access"]] if plan["access"] else []) + plan["sites"]
+        info = {"active": bool(want), "up": [], "errors": {}}
+        have = self._wg_links()
+        for ifc in want:
+            try:
+                self._wg_up(ifc, keys, have)
+                info["up"].append(ifc["id"])
+            except Exception as e:
+                info["errors"][ifc["id"]] = self._scrub(e)
+        keep = {i["ifname"] for i in want}
+        for name in sorted(have - keep):
+            if name == M.VPN_IF or name.startswith("vs-"):                    # only our own: an administrator's wg0 is none of our business
+                self.run(["ip", "link", "del", name], check=False)
         return info
 
     # ---- addresses for machines
@@ -334,6 +410,7 @@ class Applier:
             self.dns(built, built["dns"])
             self.filters(built, built["dns"])
             res["threat"] = self.threat(built)
+            res["vpn"] = self.vpn(built, C.check_keys(d["state"].get("vpn_keys")))
             res["ok"] = True
         except Exception as e:                                           # reported to the administrator in plain words; nothing half-applied stays hidden
             res["error"] = str(e)[:600]

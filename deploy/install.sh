@@ -38,7 +38,7 @@ PY
   fi
   die "apt could not refresh its package lists (the message above says why). Check this computer's internet connection and run this again."
 fi
-apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base conntrack iproute2 e2fsprogs openssl curl >/dev/null
+apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base conntrack iproute2 wireguard-tools e2fsprogs openssl curl >/dev/null
 ok "QEMU, Python, firewall tools"
 
 step "2/6  Creating the VMOS user and folders"
@@ -99,6 +99,9 @@ if [ -d /run/systemd/system ]; then
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active" && grep -qs '^DEFAULT_FORWARD_POLICY="DROP"' /etc/default/ufw; then
     warn "Ubuntu's firewall (ufw) is on and drops forwarded traffic, which also drops your machines' network. VMOS does its own filtering, so allow forwarding with:"
     echo "      sudo sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY=\"ACCEPT\"/' /etc/default/ufw && sudo ufw reload"
+  fi
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    warn "VPN: if you switch on remote access (Share & network, VPN), its UDP port must be open here too (the usual one is 51820): sudo ufw allow 51820/udp. VMOS never opens it for you."
   fi
   systemctl restart vmos; ok "Services enabled: VMOS starts automatically at boot"
   for i in $(seq 1 30); do curl -ks --max-time 2 "${SCHEME}://127.0.0.1:${PORT}/api/system/info" >/dev/null 2>&1 && break; sleep 1; done

@@ -110,12 +110,35 @@ What it cannot do, so you are not surprised:
 * The feeds from abuse.ch and the Tor Project were wired up from their published addresses and formats but could not be download-tested in the build environment (the ipsum and country lists were, live). If one of them ever fails you will see the reason next to it on the screen, and the others keep working.
 * Not copied: SonicWall's licensed Botnet and Geo-IP service (a paid feed) and its Capture Threat Network; these are replaced by the open lists above.
 
+## VPN: what it does and does not do
+
+*Share & network → VPN.* WireGuard, in two forms. Both are ordinary **zones** to the access rules, so the same grid, sentences, test page and history apply.
+
+* **Remote access.** The zone *VPN users*. Switch it on, say which name or address people connect to (for example `vpn.example.com`) and press *Add a device*: VMOS makes a key pair for that device, gives it an address, and shows a **QR code** (phone) and a downloadable file (laptop) **once**. Nothing else keeps the device's private key: it is not in the policy, the history, the audit log or the stored index, and the answer that carries it is marked `no-store`. *New key* replaces a lost phone's key; the old file stops working at once.
+* **What a person may reach follows their role.** *Roles → Network → Remote access (VPN)* says, per role: nothing, their own machine only, or every machine in the role's zone; which service (for example only remote desktop); and how much of the Internet they get through the VPN (none, web only, everything). The firewall makes the rules for each person who has a device: *Role staff: alice reaches their own machine by VPN*. A device is switched off automatically the moment its person is disabled or removed, without the device being forgotten. A device that belongs to nobody gets nothing from roles; add an access rule if it should reach something. A rule can also name one person's devices (*A person's VPN devices* in the address list).
+* **Nothing else is open.** VPN users cannot reach each other (switch *Devices may talk to each other* on to change that), cannot reach the server (except ping and the VMOS sign-in page, each with its own switch), and cannot reach machines or the Internet beyond what their role or a rule gives them. Anything not allowed is dropped like everywhere else.
+* **Site tunnels.** *Add a site tunnel* joins this server to another office: give it a name, the other site's private networks and its public key; you are shown our public key and the text to give the other end (it holds no secrets). Each tunnel is a zone of its own named after the site: nothing passes until you add an access rule between that zone and another. Up to 8 tunnels, each on its own UDP port.
+* **Keys.** The server's private keys (one for remote access, one per tunnel) are made on first use and stored in the encrypted index, never in the policy. They reach the root helper in the memory-only hand-over folder and go to `wg syncconf` through standard input, never on a command line or in a file. Error messages are scrubbed of anything that looks like a key. *Make a new key* rotates one; devices (or the other site) need the new public key.
+* **How it is enforced.** The helper creates the interface `vmos-wg` (and `vs-<site>` per tunnel), loads the peers, sets the address and MTU (1420) and routes the other site's networks. An interface that is no longer wanted is removed, but only ours: an interface you made yourself (for example `wg0`) is never touched. The interfaces are counted as *inside* (like machine zones) by the default-deny rule and by threat blocking. People who browse through the VPN leave from the server's own address.
+
+What it cannot do, so you are not surprised:
+
+* **The encryption itself was not run in the build environment.** The sandbox these rounds were built in has a kernel without WireGuard, so the real tunnel could not be created there. What was tested: the compiled rules with real packets (a veth interface named like ours, in place of WireGuard, with the helper running its real `ip` commands), the helper's logic against a recorded `ip`/`wg`, key generation against the RFC 7748 test vector, and the screens in a browser. `tests/test_fw_vpn_wg.py` is written to run on a machine that has WireGuard (`sudo python3 -m pytest tests/test_fw_vpn_wg.py`); it skips itself elsewhere. Until that has been run on your server, treat the first connection as the real test.
+* **WireGuard only.** It does not speak IPsec, so it cannot connect to a SonicWall's own site-to-site VPN, and there is no L2TP or SSL VPN client. Another WireGuard (a router, another VMOS, a Linux box) is what a site tunnel connects to.
+* **No address translation between sites.** The networks at the two ends must be different; overlapping ranges are refused. Traffic from a site arrives with its own addresses.
+* **No pre-shared keys.** Each device uses its own key pair; the optional extra layer is not offered.
+* **You open the port.** VMOS never opens its UDP port in `ufw` or on your router. If the server is behind a router, forward the port (usually 51820) to it.
+* **Names are looked up when the tunnel loads.** A site's address given as a name is resolved when its settings are loaded, not again if its address changes; save the tunnel again (or reapply) after such a change.
+* **The device file bakes in the route choice.** *Only my networks* or *Everything* is written into the file when it is made. Change it, then use *New key* on a device to get a file with the new choice. *Everything* sends the Internet through the server and needs a role that gives Internet over the VPN, otherwise the phone has no Internet.
+* **The tunnels start after the vault is unlocked**, because the keys live in the encrypted index. After a restart the server's VPN is down until you unlock.
+* **A lost private key cannot be recovered**; make a new key for the device.
+
 ## How it is enforced (so you can trust it)
 
 * A Linux bridge per zone (`vmz-<name>`) and one tap port per machine (`vt<id>`), with a fixed hardware address and a reserved IP address handed out by DHCP.
 * nftables, two tables: `bridge vmosfw` (anti-spoofing and zone-internal rules, judged before anything is routed) and `inet vmosfw` (zone-to-zone rules, the server's own
   protection, port forwards and address sharing). Applied as one atomic transaction; a bad ruleset is rejected by `nft -c` first.
-* Web filtering adds one more root-side service per active profile (`vmos-dns-filter@<n>.service`), started and stopped by the helper. Threat blocking adds a third table, `inet vmosthreat`, loaded and replaced by the helper on its own.
+* Web filtering adds one more root-side service per active profile (`vmos-dns-filter@<n>.service`), started and stopped by the helper. Threat blocking adds a third table, `inet vmosthreat`, loaded and replaced by the helper on its own. The VPN adds WireGuard interfaces (`vmos-wg`, `vs-<site>`) that the helper creates, configures and removes.
 * The web service has **no root**. It writes the wanted policy into a memory-only folder; a small root helper (`vmos-fw.service`) re-checks it from scratch,
   builds the ruleset and the DHCP/DNS configuration from structured data only (never from text you typed), and reports back. If the helper refuses, the change is
   reverted and you are told why. Nothing is written to disk in the clear.
@@ -140,7 +163,7 @@ What it cannot do, so you are not surprised:
 | Configuration history and rollback | **Done** |
 | Packet logging per rule | Switch is **done**; the logs go to the server's kernel log. A viewer on this screen is **not built yet** |
 | Country blocking, auto-updating block lists, flood (DoS) protection | **Done** (*Threat blocking*): see "Threat blocking: what it does and does not do" |
-| VPN: remote access with WireGuard (QR codes) and site-to-site | **Round 4** |
+| VPN: remote access with WireGuard (QR codes) and site-to-site | **Done** (*VPN*), WireGuard only: see "VPN: what it does and does not do" (the encryption was not run in the build environment) |
 | Intrusion prevention and application control (open-source engines) | **Round 5** |
 | Several machines awake at once (needed for machine-to-machine traffic between *running* machines) | **Planned after the rounds**; today one machine is awake at a time, so same-zone and cross-zone rules are written and tested but only one machine runs |
 | TLS/SSL inspection (DPI-SSL) | Not copied: it breaks encryption by design, against what VMOS is for |

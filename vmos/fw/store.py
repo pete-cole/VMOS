@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -25,6 +26,7 @@ from . import compile as C
 from . import model as M
 from . import simulate as S
 from . import threat as TH
+from . import vpn as V
 from . import weblists as W
 
 HIST_MAX = 30
@@ -79,22 +81,36 @@ class Firewall:
                 pass
         return out
 
-    def _role_of(self, vid: str) -> str:
+    def _holder(self, vid: str) -> tuple[str, str]:
+        """(sign-in name, role) of the person the machine belongs to; ("", "") for a machine nobody holds."""
         acc = self.c.accounts
         for uid in acc.holders(vid):
             try:
-                return acc.get(uid)["role"]
+                u = acc.get(uid)
+                return u["name"], u["role"]
             except Exception:
                 continue
-        return ""
+        return "", ""
+
+    def _role_of(self, vid: str) -> str:
+        return self._holder(vid)[1]
+
+    def _people(self) -> dict:
+        """{sign-in name: role} of the people who may sign in now (not disabled, not still waiting for their first sign-in)."""
+        return {r["name"]: r["role"] for r in self.ix.q("SELECT name, role FROM users WHERE state='active' AND disabled=0")}
+
+    def people_names(self) -> list[str]:
+        """Sign-in names of the people who may sign in now: what a rule can name as "this person's VPN devices"."""
+        return sorted(self._people(), key=str.lower)
 
     def role_profiles(self, pol: dict) -> list[dict]:
+        people = self._people()
         out = []
         for r in self.c.accounts.roles():
             if not r.get("net"):
                 continue
             try:
-                out.append({"name": r["name"], "net": M.clean_role_net(r["net"], pol)})
+                out.append({"name": r["name"], "net": M.clean_role_net(r["net"], pol), "people": [n for n, role in people.items() if role == r["name"]]})
             except PolicyError:
                 continue                                    # its zone was removed: the role simply follows the defaults until it is edited
         return out
@@ -141,7 +157,8 @@ class Firewall:
                 a = self.ensure(vid, pol) if heal else None
                 if not a:
                     continue
-            out.append({"vid": vid, "name": vms[vid]["name"], "zone": a["zone"], "ip": a["ip"], "mac": a["mac"], "role": self._role_of(vid), "pin": bool(a.get("pin")), "fixed": bool(a.get("fixed"))})
+            owner, role = self._holder(vid)
+            out.append({"vid": vid, "name": vms[vid]["name"], "zone": a["zone"], "ip": a["ip"], "mac": a["mac"], "role": role, "owner": owner, "pin": bool(a.get("pin")), "fixed": bool(a.get("fixed"))})
         return out
 
     def sync_machines(self, pol=None):
@@ -191,10 +208,14 @@ class Firewall:
 
     # ---- state, compile, apply ---------------------------------------------------------------------------------------
     def state(self, pol=None, refresh_names=False) -> dict:
-        pol = pol or self.policy()
+        pol = copy.deepcopy(pol or self.policy())                  # a copy: what follows changes it for the helper only, never for what is stored
         cfg = self.c.cfg
+        people = self._people()
+        for d in pol["vpn"]["devices"]:
+            if d["person"] and d["person"] not in people:           # someone who was removed or switched off loses their devices' access at once
+                d["enabled"] = False
         return {"policy": pol, "machines": self.machines(pol), "roles": self.role_profiles(pol), "fqdn": self.resolve_names(pol, refresh_names), "safe": self.resolve_safe(pol, refresh_names),
-                "uplink": {"egress_if": cfg.egress_if, "vpn_if": cfg.vpn_if}, "now": dt.datetime.now().isoformat(timespec="seconds")}
+                "uplink": {"egress_if": cfg.egress_if, "vpn_if": cfg.vpn_if, "web_port": cfg.port}, "now": dt.datetime.now().isoformat(timespec="seconds")}
 
     def _push(self, state: dict) -> dict:
         cfg = self.c.cfg
@@ -204,7 +225,7 @@ class Firewall:
         fd, tmp = tempfile.mkstemp(dir=d, prefix="desired.")
         try:
             with os.fdopen(fd, "w") as f:
-                json.dump({"version": ver, "state": state}, f)
+                json.dump({"version": ver, "state": {**state, "vpn_keys": self._wanted_keys(state["policy"])}}, f)
             os.replace(tmp, d / "desired.json")
         except BaseException:
             try:
@@ -218,7 +239,7 @@ class Firewall:
             try:
                 r = json.loads(rp.read_text())
                 if r.get("version") == ver:
-                    self.last = {"ok": r["ok"], "error": r.get("error", ""), "at": r.get("at", time.time()), "threat": r.get("threat") or {}}
+                    self.last = {"ok": r["ok"], "error": r.get("error", ""), "at": r.get("at", time.time()), "threat": r.get("threat") or {}, "vpn": r.get("vpn") or {}}
                     return r
             except (OSError, ValueError):
                 pass
@@ -273,7 +294,7 @@ class Firewall:
     @staticmethod
     def _digest(built) -> str:
         return hashlib.sha256((built["nft"] + json.dumps(built["zones"], sort_keys=True) + json.dumps(built["dns"]) + json.dumps(built.get("names"), sort_keys=True)
-                               + json.dumps(built.get("limits"), sort_keys=True) + json.dumps(built.get("filter"), sort_keys=True) + json.dumps(built.get("threat"), sort_keys=True)).encode()).hexdigest()
+                               + json.dumps(built.get("limits"), sort_keys=True) + json.dumps(built.get("filter"), sort_keys=True) + json.dumps(built.get("threat"), sort_keys=True) + json.dumps(built.get("vpn"), sort_keys=True)).encode()).hexdigest()
 
     def _dg(self, built) -> str:
         """What the helper was last given: the compiled result plus which version of each web-filter list it was built from."""
@@ -345,8 +366,8 @@ class Firewall:
         except Exception as e:
             self.c.audit.log("fw.apply_failed", err=str(e)[:200])
 
-    def change(self, fn, admin_pw, action: str, **detail) -> dict:
-        """The one way a policy changes."""
+    def change(self, fn, admin_pw, action: str, vpn=False, **detail) -> dict:
+        """The one way a policy changes. With vpn=True the change also has to bring its tunnels up: a tunnel that cannot start (no WireGuard, no kernel support) is a failed change."""
         with self.mu:
             self.c.admin(admin_pw, "fw." + action, **detail)
             old = self.policy()
@@ -359,6 +380,9 @@ class Firewall:
             self._nft_check(built)
             if self.live:
                 res = self._put(state, built)
+                bad = (res.get("vpn") or {}).get("errors") if vpn else None
+                if res["ok"] and bad:
+                    res = {**res, "ok": False, "error": "; ".join(f"{('remote access' if k == 'access' else 'the tunnel ' + k)}: {v}" for k, v in bad.items())}
                 if not res["ok"]:
                     ostate = self.state(old)
                     self._put(ostate, C.build(ostate))                   # put things back as they were
@@ -426,7 +450,8 @@ class Firewall:
             out += [f"the service group “{s['name']}”" for s in pol["services"] if s["type"] == "group" and oid in s["members"]]
         for r in self.c.accounts.roles():
             n = r.get("net") or {}
-            if (kind == "zone" and n.get("zone") == oid) or (kind in ("address", "service") and any(g.get("dst" if kind == "address" else "service") == oid for g in n.get("local", []))):
+            if (kind == "zone" and (n.get("zone") == oid or any(g.get("zone") == oid for g in n.get("local", [])))) or (kind in ("address", "service") and any(g.get("dst" if kind == "address" else "service") == oid for g in n.get("local", []))) \
+                    or (kind == "service" and (n.get("vpn") or {}).get("service") == oid):
                 out.append(f"the role “{r['label']}”")
         if kind == "zone":
             out += [f"the machine “{m['name']}”" for m in self.machines(pol, heal=False) if m["zone"] == oid]
@@ -788,6 +813,231 @@ class Firewall:
         if self.live:
             self.run(["nft", "delete", "element", "inet", "vmosthreat", "ban", "{", ip, "}"])
         return {"ok": True}
+
+    # ---- VPN: WireGuard remote access and site-to-site tunnels --------------------------------------------------------
+    def _vpn_keys(self, pol) -> dict:
+        """The server's private WireGuard keys: one for remote access and one per site tunnel. Made when first needed and kept only in the encrypted index."""
+        try:
+            k = json.loads(self.ix.kv_get("fw:vpn:keys") or "{}")
+        except ValueError:
+            k = {}
+        k = {"access": str(k.get("access") or ""), "sites": dict(k.get("sites") or {})}
+        changed = False
+        if not k["access"]:
+            k["access"], changed = V.new_keypair()[0], True
+        for st in pol["vpn"]["sites"]:
+            if st["id"] not in k["sites"]:
+                k["sites"][st["id"]], changed = V.new_keypair()[0], True
+        if changed:
+            self.ix.kv_set("fw:vpn:keys", json.dumps(k))
+            self.ix.save()                                                  # a key that was given out must never be lost to a restart
+        return k
+
+    def _wanted_keys(self, pol) -> dict:
+        v = pol["vpn"]
+        if not v["enabled"] and not any(st["enabled"] for st in v["sites"]):
+            return {}
+        k = self._vpn_keys(pol)
+        return {"access": k["access"] if v["enabled"] else "", "sites": {st["id"]: k["sites"][st["id"]] for st in v["sites"] if st["enabled"]}}
+
+    def _wg_status(self, ifname: str) -> dict:
+        """What `wg show` says about each peer of an interface: last handshake, data moved, where it connects from. Empty when the interface is not up."""
+        if not self.live or not shutil.which("wg"):
+            return {}
+        out = []
+        for what in ("latest-handshakes", "transfer", "endpoints"):
+            try:
+                r = self.run(["wg", "show", ifname, what])
+            except (OSError, subprocess.SubprocessError):
+                return {}
+            if r.returncode:
+                return {}
+            out.append(r.stdout)
+        return V.peer_status(*out)
+
+    def vpn_overview(self) -> dict:
+        pol = self.policy()
+        v = pol["vpn"]
+        keys = self._vpn_keys(pol)
+        people = self.ix.q("SELECT name, display, role FROM users WHERE state='active' AND disabled=0 ORDER BY name COLLATE NOCASE")
+        roles = {r["name"]: r for r in self.c.accounts.roles()}
+        acc = self._wg_status(M.VPN_IF) if v["enabled"] else {}
+        devices = []
+        for d in v["devices"]:
+            who = next((p for p in people if p["name"] == d["person"]), None)
+            role = roles.get(who["role"]) if who else None
+            mode = ((role or {}).get("net") or {}).get("vpn", {}).get("mode", "none")
+            devices.append({**d, "role": who["role"] if who else "", "role_label": role["label"] if role else "", "role_vpn": mode, "person_ok": bool(who) or not d["person"], "status": acc.get(d["pub"])})
+        sites = []
+        for st in v["sites"]:
+            sites.append({**st, "our_pub": V.pub_of(keys["sites"][st["id"]]), "status": next(iter(self._wg_status(M.site_if(st["id"])).values()), None) if st["enabled"] else None})
+        errs = ((self.last or {}).get("vpn") or {}).get("errors") or {}
+        return {"settings": {k: v[k] for k in ("enabled", "port", "subnet", "endpoint", "dns", "route", "intra", "ping", "portal")}, "server_pub": V.pub_of(keys["access"]), "devices": devices, "sites": sites,
+                "people": [{"name": p["name"], "display": p["display"], "role": p["role"]} for p in people], "live": self.live, "wg": bool(shutil.which("wg")), "errors": errs,
+                "web_port": self.c.cfg.port, "limits": {"devices": M.LIMITS["vpn_devices"], "sites": M.LIMITS["vpn_sites"]}, "zones": [{"id": z["id"], "name": z["name"], "subnet": z["subnet"]} for z in pol["zones"]]}
+
+    def save_vpn(self, data: dict, admin_pw) -> dict:
+        """The settings of remote access: on or off, port, network, the name devices connect to, DNS, what they send through the tunnel, whether they may talk to each other."""
+        def fn(p):
+            v = p["vpn"]
+            if "subnet" in data and M.network_ok(data["subnet"]) != v["subnet"] and v["devices"]:
+                raise PolicyError("Devices already have addresses in the VPN's network. Remove them first, or keep the network.")
+            for k in ("enabled", "port", "subnet", "endpoint", "dns", "route", "intra", "ping", "portal"):
+                if k in data:
+                    v[k] = data[k]
+        return self.change(fn, admin_pw, "vpn", vpn=True)
+
+    def _person(self, name) -> str:
+        """The exact sign-in name of someone who may sign in now, or "" when the device belongs to nobody in particular."""
+        name = str(name or "").strip()
+        if not name:
+            return ""
+        r = self.ix.q("SELECT name FROM users WHERE name=? COLLATE NOCASE AND state='active' AND disabled=0", name)
+        if not r:
+            raise PolicyError(f"“{name[:40]}” is not a person who can sign in. Choose someone from the list.")
+        return r[0]["name"]
+
+    @staticmethod
+    def _free_vpn_ip(v) -> str:
+        net = ipaddress.ip_network(v["subnet"])
+        used = {d["ip"] for d in v["devices"]}
+        for h in list(net.hosts())[1:]:                                       # the first address is the server's own
+            if str(h) not in used:
+                return str(h)
+        raise PolicyError("The VPN's network has no free addresses left. Choose a bigger network, or remove a device.")
+
+    def _device_package(self, pol, dev, priv, host) -> dict:
+        """The one-time result of making a device: its file, QR code and the words to go with them. The private key is in here and nowhere else."""
+        keys = self._vpn_keys(pol)
+        conf = V.client_conf(pol, dev, priv, V.pub_of(keys["access"]), host)
+        return {"device": dev, "config": conf, "qr": V.qr_data_uri(conf), "filename": V.file_name(dev["name"])}
+
+    def vpn_add_device(self, name, person, admin_pw, host="") -> dict:
+        with self.mu:
+            pol = self.policy()
+            V.endpoint_of(pol, host)                                           # say so before anything is made if people would not know where to connect
+            person = self._person(person)
+            priv, pub = V.new_keypair()
+            made = {}
+
+            def fn(p):
+                v = p["vpn"]
+                dev = {"id": M.new_id("dev"), "name": name, "person": person, "pub": pub, "ip": self._free_vpn_ip(v), "enabled": True, "created": int(time.time())}
+                v["devices"].append(dev)
+                made["id"] = dev["id"]
+            self.change(fn, admin_pw, "vpn.device", vpn=True, added=str(name)[:40])
+            pol = self.policy()
+            return self._device_package(pol, M.by_id(pol["vpn"]["devices"], made["id"]), priv, host)
+
+    def vpn_reissue_device(self, did, admin_pw, host="") -> dict:
+        """A new key for an existing device (lost phone, new phone): the old one stops working the moment this is applied."""
+        with self.mu:
+            pol = self.policy()
+            V.endpoint_of(pol, host)
+            if not M.by_id(pol["vpn"]["devices"], did):
+                raise PolicyError("That device does not exist.")
+            priv, pub = V.new_keypair()
+
+            def fn(p):
+                M.by_id(p["vpn"]["devices"], did)["pub"] = pub
+            self.change(fn, admin_pw, "vpn.device", vpn=True, reissued=did)
+            pol = self.policy()
+            return self._device_package(pol, M.by_id(pol["vpn"]["devices"], did), priv, host)
+
+    def vpn_edit_device(self, did, data: dict, admin_pw) -> dict:
+        person = self._person(data["person"]) if "person" in data else None
+
+        def fn(p):
+            d = M.by_id(p["vpn"]["devices"], did)
+            if not d:
+                raise PolicyError("That device does not exist.")
+            if "name" in data:
+                d["name"] = data["name"]
+            if person is not None:
+                d["person"] = person
+            if "enabled" in data:
+                d["enabled"] = bool(data["enabled"])
+        return self.change(fn, admin_pw, "vpn.device", vpn=True, edited=did)
+
+    def vpn_remove_device(self, did, admin_pw) -> dict:
+        def fn(p):
+            if not M.by_id(p["vpn"]["devices"], did):
+                raise PolicyError("That device does not exist.")
+            p["vpn"]["devices"] = [d for d in p["vpn"]["devices"] if d["id"] != did]
+        return self.change(fn, admin_pw, "vpn.device", vpn=True, removed=did)
+
+    @staticmethod
+    def _nets(raw) -> list[str]:
+        if isinstance(raw, str):
+            raw = re.split(r"[,\s]+", raw.strip())
+        return [x for x in (raw or []) if x]
+
+    def vpn_save_site(self, data: dict, admin_pw, create: bool) -> tuple[dict, str]:
+        sid = "s" + secrets.token_hex(3) if create else str(data.get("id") or "")
+
+        def fn(p):
+            sites = p["vpn"]["sites"]
+            cur = M.by_id(sites, sid)
+            if create == bool(cur):
+                raise PolicyError("That site already exists." if create else "That site does not exist.")
+            used = {x["port"] for x in sites} | {p["vpn"]["port"]}
+            new = dict(cur or {"id": sid, "port": next(n for n in range(51821, 65536) if n not in used), "keepalive": 25, "enabled": True})        # each tunnel listens on a port of its own
+            for k in ("name", "enabled", "port", "endpoint", "pub", "keepalive", "note"):
+                if k in data:
+                    new[k] = data[k]
+            if "nets" in data:
+                new["nets"] = self._nets(data["nets"])
+            if cur:
+                sites[sites.index(cur)] = new
+            else:
+                sites.append(new)
+        return self.change(fn, admin_pw, "vpn.site", vpn=True, site=sid), sid
+
+    def vpn_remove_site(self, sid, admin_pw) -> dict:
+        pol = self.policy()
+        if not M.by_id(pol["vpn"]["sites"], sid):
+            raise PolicyError("That site does not exist.")
+        use = self.used_by(pol, "zone", sid)
+        if use:
+            raise PolicyError("This tunnel is still used by " + ", ".join(use[:4]) + ". Remove those first.")
+
+        def fn(p):
+            p["vpn"]["sites"] = [x for x in p["vpn"]["sites"] if x["id"] != sid]
+        r = self.change(fn, admin_pw, "vpn.site", vpn=True, removed=sid)
+        with self.mu:
+            k = json.loads(self.ix.kv_get("fw:vpn:keys") or "{}")
+            if sid in (k.get("sites") or {}):
+                del k["sites"][sid]
+                self.ix.kv_set("fw:vpn:keys", json.dumps(k))
+                self.ix.save()
+        return r
+
+    def vpn_site_snippet(self, sid, host="") -> dict:
+        pol = self.policy()
+        st = M.by_id(pol["vpn"]["sites"], sid)
+        if not st:
+            raise PolicyError("That site does not exist.")
+        keys = self._vpn_keys(pol)
+        return {"text": V.site_snippet(pol, st, V.pub_of(keys["sites"][sid]), host), "our_pub": V.pub_of(keys["sites"][sid])}
+
+    def vpn_new_key(self, which, admin_pw) -> dict:
+        """A new server key for remote access or for one site (after a suspected leak). Devices of remote access, or the other end of a tunnel, need the new public key."""
+        self.c.admin(admin_pw, "fw.vpn.key", which=str(which)[:20])
+        with self.mu:
+            pol = self.policy()
+            keys = self._vpn_keys(pol)
+            if which == "access":
+                keys["access"] = V.new_keypair()[0]
+            elif which in keys["sites"]:
+                keys["sites"][which] = V.new_keypair()[0]
+            else:
+                raise PolicyError("That tunnel does not exist.")
+            self.ix.kv_set("fw:vpn:keys", json.dumps(keys))
+            self.ix.save()
+            res = self.reconcile(force=True)
+            if not res.get("ok"):
+                raise PolicyError("The new key could not be put into use: " + str(res.get("error", ""))[:200])
+            return {"ok": True}
 
     def threat_overview(self) -> dict:
         pol = self.policy()

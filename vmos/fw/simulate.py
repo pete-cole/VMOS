@@ -19,6 +19,15 @@ def classify(pol: dict, machines, ip: str):
     for z in M.bridge_zones(pol):
         if a in M.zone_net(z):
             return z["id"], ""
+    vp = C.vpn_plan(pol)
+    if vp["access"]:
+        if str(a) == vp["access"]["address"].split("/")[0]:
+            return "host", M.VPN_ZONE
+        if a in M.vpn_nets(pol, M.VPN_ZONE)[0]:
+            return M.VPN_ZONE, ""
+    for st in vp["sites"]:
+        if any(a in n for n in M.vpn_nets(pol, st["id"])):
+            return st["id"], ""
     if any(a in ipaddress.ip_network(n) for n in C.LAN_NETS):
         return "lan", ""
     return "wan", ""
@@ -111,19 +120,25 @@ def evaluate(state: dict, src: str, dst: str, proto: str = "tcp", port: int | No
         return finish(None, "allow", "Traffic from the server itself is not filtered.")
     if sz == dz and sz not in ("wan", "lan", "host"):
         out["path"] = "zone"
-        z = M.by_id(pol["zones"], sz)
+        z = M.by_id(pol["zones"], sz) or {"name": M.zone_name(pol, sz), "intra": pol["vpn"]["intra"] if sz == M.VPN_ZONE else "deny"}
         for r in rules:
             if r["src_zone"] == sz and r["dst_zone"] == sz and _rule_hit(pol, r, machines, fqdn, src, dst, proto, port, icmp):
                 how = "allow" if r["action"] == "allow" else "discard"
                 return finish(r, how, f"Rule “{r['name']}” {'lets it through' if how == 'allow' else 'stops it'}.")
         how = "allow" if z["intra"] == "allow" else "discard"
-        return finish(None, how, f"Machines in {z['name']} {'may' if how == 'allow' else 'may not'} talk to each other (the zone's setting).")
+        return finish(None, how, f"{'Machines' if M.by_id(pol['zones'], sz) else 'Devices'} in {z['name']} {'may' if how == 'allow' else 'may not'} talk to each other (the zone's setting).")
     if sz in ("wan", "lan") and dz in ("wan", "lan"):
         return finish(None, "discard", "Not for the machines.")
     if dz == "host":
         out["path"] = "host"
         z = M.by_id(pol["zones"], dn)
-        if sz == dn:
+        if sz == dn and z is None:                                       # the server's address on the VPN
+            v = pol["vpn"]
+            if v["ping"] and proto == "icmp" and icmp == "echo-request":
+                return finish(None, "allow", "Devices on the VPN may ping the server.")
+            if v["portal"] and proto == "tcp" and port == int((state.get("uplink") or {}).get("web_port") or 8443):
+                return finish(None, "allow", "People on the VPN may open the VMOS sign-in page.")
+        elif sz == dn:
             h = z["host"]
             if h["dhcp"] and proto == "udp" and port == 67:
                 return finish(None, "allow", "Machines in this zone may ask the server for an address.")

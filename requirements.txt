@@ -8,3 +8,4 @@ pytsk3>=20240101
 pypdf>=4
 # tests only: pytest httpx playwright
 pycdlib>=1.14          # builds the tiny Windows 11 helper disc
+segno>=1.6          # draws the QR codes for VPN devices (without it the console still gives the file)

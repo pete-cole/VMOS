@@ -20,15 +20,17 @@ from ..crypto import PolicyError
 
 PRIVATE_NETS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"]
 FIXED_ZONES = {"wan": "Internet", "lan": "Local network", "host": "VMOS server"}
-RESERVED = set(FIXED_ZONES) | {"any", "none"}
+VPN_ZONE = "vpn"                                                 # the zone of people connecting from outside with WireGuard
+VPN_IF = "vmos-wg"
+RESERVED = set(FIXED_ZONES) | {"any", "none", VPN_ZONE}
 ACTIONS = ("allow", "deny", "discard")
 NAT_KINDS = ("masquerade", "snat", "dnat")
-LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50, "names": 200, "forwarders": 50, "bandwidth": 30, "assignments": 200, "profiles": 4, "filter_domains": 500, "exempt": 100}
+LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50, "names": 200, "forwarders": 50, "bandwidth": 30, "assignments": 200, "profiles": 4, "filter_domains": 500, "exempt": 100, "vpn_devices": 250, "vpn_sites": 8, "vpn_nets": 20}
 MAX_KBIT = 100_000_000                                          # 100 Gbit/s: a sanity bound, not a promise
 ZONE_RE = re.compile(r"^[a-z][a-z0-9]{0,9}$")                  # the bridge is called vmz-<id>: 15 characters at most
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 FQDN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
-DYNAMIC_RE = re.compile(r"^(role|machine|zone):[A-Za-z0-9_.-]{1,40}$")
+DYNAMIC_RE = re.compile(r"^((role|machine|zone):[A-Za-z0-9_.-]{1,40}|vpn:[A-Za-z0-9][A-Za-z0-9._@-]{2,39})\Z")      # vpn:<sign-in name> is that person's VPN devices
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 ICMP_TYPES = ("echo-request", "echo-reply", "destination-unreachable", "time-exceeded", "any")
 
@@ -182,15 +184,20 @@ def bridge_zones(pol):
 
 
 def zone_ids(pol):
-    return {z["id"] for z in pol["zones"]} | set(FIXED_ZONES)
+    return {z["id"] for z in pol["zones"]} | set(FIXED_ZONES) | set(vpn_zone_ids(pol))
 
 
 def zone_name(pol, zid):
     if zid in FIXED_ZONES:
         return FIXED_ZONES[zid]
+    if zid == VPN_ZONE:
+        return "VPN users"
     for z in pol["zones"]:
         if z["id"] == zid:
             return z["name"]
+    for st in (pol.get("vpn") or {}).get("sites", []):
+        if st["id"] == zid:
+            return st["name"]
     return zid
 
 
@@ -254,7 +261,8 @@ def clean(pol: dict) -> dict:
     if len(zones) > LIMITS["zones"]:
         raise PolicyError(f"Up to {LIMITS['zones']} zones are supported.")
     out["zones"] = zones
-    zids = seen | set(FIXED_ZONES)
+    out["vpn"] = _clean_vpn(pol.get("vpn"), nets, seen)
+    zids = seen | set(FIXED_ZONES) | set(vpn_zone_ids(out))
     # addresses
     addrs, ids, names = [], set(), set()
     presets = {a["id"]: a for a in PRESET_ADDRESSES}
@@ -566,6 +574,7 @@ def clean_nat(n: dict, zids, aids, sids) -> dict:
 
 
 INTERNET = ("inherit", "all", "web", "none")
+VPN_MODES = ("none", "own", "zone")
 PEERS = ("inherit", "role", "all", "none")
 
 
@@ -594,10 +603,18 @@ def clean_role_net(net, pol: dict) -> dict:
             raise PolicyError("A local-network grant points at an address that does not exist.")
         if svc not in sids:
             raise PolicyError("A local-network grant points at a service that does not exist.")
-        if gz not in ("lan", *bridges):
-            raise PolicyError("A local-network grant reaches the local network or another zone.")
+        if gz not in ("lan", *bridges, *[st["id"] for st in pol["vpn"]["sites"]]):
+            raise PolicyError("A local-network grant reaches the local network, another zone or a site tunnel.")
         local.append({"dst": dst, "service": svc, "zone": gz})
-    return {"zone": zone, "internet": internet, "peers": peers, "local": local}
+    vpn = net.get("vpn") if isinstance(net.get("vpn"), dict) else {}
+    vmode, vsvc, vnet = vpn.get("mode", "none"), str(vpn.get("service") or "all"), vpn.get("internet", "none")
+    if vmode not in VPN_MODES:
+        raise PolicyError("Remote access (VPN) for a role is: none, their own machine, or their whole zone.")
+    if vsvc not in sids and vsvc != "all":
+        raise PolicyError("Remote access points at a service that does not exist.")
+    if vnet not in ("none", "web", "all"):
+        raise PolicyError("Internet through the VPN is everything, web only, or none.")
+    return {"zone": zone, "internet": internet, "peers": peers, "local": local, "vpn": {"mode": vmode, "service": vsvc, "internet": vnet}}
 
 
 def _check_dnat(pol: dict):
@@ -660,6 +677,8 @@ def describe_address(pol, aid) -> str:
         return f"people in the role {aid[5:]}"
     if aid.startswith("machine:"):
         return "one machine"
+    if aid.startswith("vpn:"):
+        return f"the VPN devices of {aid[4:]}"
     if aid.startswith("zone:"):
         return f"everything in {zone_name(pol, aid[5:])}"
     a = by_id(pol["addresses"], aid)
@@ -885,3 +904,176 @@ def _clean_threat(t, ids: set) -> dict:
                 raise PolicyError(f"“{FLOOD_LABELS[key]}” must be between {lo:,} and {hi:,}.")
             nums[key] = n
     return {"known": known, "geo": geo, "exempt": _clean_exempt(t.get("exempt", base["exempt"]), ids), "flood": {"level": level, **nums}}
+
+
+# ---- VPN (WireGuard) ----------------------------------------------------------------------------------------------------
+# Two kinds of tunnel, both of them ordinary zones to the rules: "VPN users" (people's own devices connecting from outside, one interface, one address each) and one zone per
+# site-to-site tunnel (another office's network). Only public keys are kept in the policy. The server's own private keys are kept apart (fw/store.py), and a device's private key
+# is shown once, when the device is made, and never stored.
+VPN_ROUTES = ("split", "full")
+PERSON_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{2,39}\Z")       # a person's sign-in name (accounts.NAME_RE)
+KEY_RE = re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=\Z")      # 32 bytes in base64: the last letter only carries two bits
+SITE_RE = re.compile(r"^[a-z][a-z0-9]{0,9}\Z")                      # the tunnel interface is vs-<id>: 13 characters at most
+VPN_PORT_MIN = 1024                                                  # below that the name and address services of the zones may be listening
+
+
+def site_if(sid: str) -> str:
+    return "vs-" + sid
+
+
+def default_vpn() -> dict:
+    return {"enabled": False, "port": 51820, "subnet": "10.99.0.0/24", "endpoint": "", "dns": [], "route": "split", "intra": "deny", "ping": True, "portal": True, "devices": [], "sites": []}
+
+
+def vpn_zone_ids(pol) -> list[str]:
+    v = pol.get("vpn") or {}
+    return [VPN_ZONE] + [s["id"] for s in v.get("sites", [])]
+
+
+def vpn_nets(pol, zid) -> list:
+    """The networks that are on the far side of a VPN zone: the VPN's own address range, or a site's networks."""
+    v = pol.get("vpn") or default_vpn()
+    if zid == VPN_ZONE:
+        return [ipaddress.ip_network(v["subnet"])]
+    for s in v["sites"]:
+        if s["id"] == zid:
+            return [ipaddress.ip_network(n) for n in s["nets"]]
+    return []
+
+
+def key_ok(v, what="key") -> str:
+    """A WireGuard key as `wg genkey` and `wg pubkey` print it: 32 bytes in base64 (44 characters ending in =)."""
+    import base64
+    k = str(v or "").strip()
+    if not KEY_RE.match(k):
+        raise PolicyError(f"The {what} is not a WireGuard key (44 characters ending in =).")
+    raw = base64.b64decode(k, validate=True)
+    if len(raw) != 32 or raw == bytes(32):
+        raise PolicyError(f"The {what} is not a usable WireGuard key.")
+    return k
+
+
+def _vpn_port(v, what) -> int:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        raise PolicyError(f"{what} must be a number.") from None
+    if not VPN_PORT_MIN <= n <= 65535:
+        raise PolicyError(f"{what} must be between {VPN_PORT_MIN} and 65535 (the usual one is 51820).")
+    return n
+
+
+def _free_vpn_subnet(taken) -> ipaddress.IPv4Network:
+    for c in ("10.99.0.0/24", "10.98.0.0/24", "10.97.0.0/24", "172.29.99.0/24", "172.28.99.0/24", "192.168.199.0/24", "192.168.198.0/24"):
+        n = ipaddress.ip_network(c)
+        if not any(n.overlaps(t) for t in taken):
+            return n
+    raise PolicyError("No free private network is left for the VPN. Choose one by hand.")
+
+
+def _vpn_endpoint(v, with_port: bool) -> str:
+    """Where to reach the server (a name or address; the port is added when needed) or, for a site, where to reach the other end (name or address, then a port)."""
+    s = str(v or "").strip().lower()
+    if not s:
+        return ""
+    host, port = s, ""
+    if with_port:
+        host, _, port = s.rpartition(":")
+        if not host or not port.isdigit() or not 1 <= int(port) <= 65535:
+            raise PolicyError(f"“{str(v)[:60]}” should look like vpn.example.com:51820 or 203.0.113.5:51820.")
+        port = f":{int(port)}"
+    if re.fullmatch(r"[\d.]+", host):
+        host = host_ok(host)
+    else:
+        host = fqdn_ok(host)
+    return host + port
+
+
+def _clean_vpn(v, bridge_nets, bridge_ids) -> dict:
+    v = v if isinstance(v, dict) else {}
+    base = default_vpn()
+    enabled = bool(v.get("enabled", False))
+    port = _vpn_port(v.get("port", base["port"]), "The VPN port")
+    net = ipaddress.ip_network(network_ok(v["subnet"])) if v.get("subnet") else _free_vpn_subnet(bridge_nets)       # an upgraded policy has none yet: pick one that is free
+    if not (net.is_private or net in ipaddress.ip_network("100.64.0.0/10")) or not 16 <= net.prefixlen <= 28:
+        raise PolicyError("The VPN's network is a private range between /16 and /28 in size, such as 10.99.0.0/24.")
+    for other in bridge_nets:
+        if net.overlaps(other):
+            raise PolicyError(f"The VPN's network {net} overlaps the zone network {other}.")
+    route, intra = v.get("route", "split"), v.get("intra", "deny")
+    if route not in VPN_ROUTES:
+        raise PolicyError("A device sends either only the networks it needs through the VPN, or everything.")
+    if intra not in ("allow", "deny"):
+        raise PolicyError("Devices either may or may not talk to each other.")
+    dns = []
+    for d in v.get("dns") or []:
+        d = host_ok(d)
+        if d not in dns:
+            dns.append(d)
+    if len(dns) > 3:
+        raise PolicyError("Give at most three DNS servers for VPN devices.")
+    server = next(net.hosts())
+    devices, ids, keys, ips = [], set(), set(), set()
+    for d in v.get("devices") or []:
+        did = str(d.get("id") or "")
+        if not ID_RE.match(did) or did in ids:
+            raise PolicyError("A VPN device has an invalid id.")
+        person = str(d.get("person") or "")
+        if person and not PERSON_RE.match(person):
+            raise PolicyError("A VPN device belongs to a person's sign-in name, or to nobody.")
+        pub = key_ok(d.get("pub"), "device key")
+        ip = ipaddress.ip_address(host_ok(d.get("ip")))
+        if ip not in net or ip == server or ip == net.network_address or ip == net.broadcast_address:
+            raise PolicyError("A VPN device's address is outside the VPN's network.")
+        if pub in keys or str(ip) in ips:
+            raise PolicyError("Two VPN devices share a key or an address.")
+        try:
+            made = int(d.get("created") or 0)
+        except (TypeError, ValueError):
+            made = 0
+        ids.add(did); keys.add(pub); ips.add(str(ip))
+        devices.append({"id": did, "name": _text(d.get("name"), "A device's name", 1, 40), "person": person, "pub": pub, "ip": str(ip), "enabled": bool(d.get("enabled", True)), "created": made})
+    if len(devices) > LIMITS["vpn_devices"]:
+        raise PolicyError(f"Up to {LIMITS['vpn_devices']} VPN devices are supported.")
+    sites, sids, taken = [], set(), list(bridge_nets) + [net]
+    for st in v.get("sites") or []:
+        sid = str(st.get("id") or "")
+        if not SITE_RE.match(sid) or sid in RESERVED or sid in bridge_ids or sid in sids:
+            raise PolicyError("A site has an invalid short name (lowercase letters and digits, starting with a letter, up to 10 characters, not used by a zone).")
+        pub = key_ok(st.get("pub"), "other site's public key")
+        if pub in keys:
+            raise PolicyError("Two VPN devices or sites share a key.")
+        nets = []
+        for n in st.get("nets") or []:
+            n = ipaddress.ip_network(network_ok(n))
+            if n in nets:
+                continue                                                   # the same network said twice
+            if not any(n.subnet_of(ipaddress.ip_network(p)) for p in PRIVATE_NETS):
+                raise PolicyError(f"The site's network {n} is not a private network (10.x.x.x, 172.16-31.x.x, 192.168.x.x or 100.64-127.x.x).")
+            for other in taken:
+                if n.overlaps(other):
+                    raise PolicyError(f"The site's network {n} overlaps {other}, which is already in use here. Two networks that share addresses cannot be joined without translating them.")
+            nets.append(n)
+            taken.append(n)                                                # later networks, here and at other sites, may not overlap this one
+        if not nets:
+            raise PolicyError("A site needs at least one network on its side.")
+        if len(nets) > LIMITS["vpn_nets"]:
+            raise PolicyError(f"A site can have up to {LIMITS['vpn_nets']} networks.")
+        try:
+            keep = int(st.get("keepalive", 25))
+        except (TypeError, ValueError):
+            raise PolicyError("The keep-alive is a number of seconds (0 = off).") from None
+        if not 0 <= keep <= 120:
+            raise PolicyError("The keep-alive is between 0 (off) and 120 seconds.")
+        keys.add(pub); sids.add(sid)
+        sites.append({"id": sid, "name": _text(st.get("name"), "A site's name", 1, 40), "enabled": bool(st.get("enabled", True)), "port": _vpn_port(st.get("port", base["port"] + 1), "The site's port"),
+                      "endpoint": _vpn_endpoint(st.get("endpoint"), True), "pub": pub, "nets": [str(n) for n in nets], "keepalive": keep,
+                      "note": _text(st.get("note"), "The note", 0, 200, allow_empty=True)})
+    if len(sites) > LIMITS["vpn_sites"]:
+        raise PolicyError(f"Up to {LIMITS['vpn_sites']} site-to-site tunnels are supported.")
+    ports = [port] if enabled else []
+    ports += [s["port"] for s in sites if s["enabled"]]
+    if len(ports) != len(set(ports)):
+        raise PolicyError("Each tunnel listens on its own UDP port: two of them share one.")
+    return {"enabled": enabled, "port": port, "subnet": str(net), "endpoint": _vpn_endpoint(v.get("endpoint"), False), "dns": dns, "route": route, "intra": intra,
+            "ping": bool(v.get("ping", True)), "portal": bool(v.get("portal", True)), "devices": devices, "sites": sites}
