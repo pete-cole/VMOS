@@ -63,7 +63,7 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
   zones, zone-to-zone access rules (allow / block / drop, schedules, hit counters), address / service / schedule objects, port forwards, a connection tester, live connections and a
   30-step history. **Roles create their own rules** (which zone, Internet all / web only / none, who they may talk to, extra places they may reach). Admin-approved windows that expire
   on their own in the kernel remain. **Network services:** chosen machine addresses, local names and per-domain DNS forwarding, download/upload speed limits per machine, role, zone or everyone, and
-  **web filtering** by category (open-source Block List Project lists, your own allow/block lists, safe search, schedules; DNS-level, so it filters names, not page contents; see its limits in `docs/FIREWALL.md`).
+  **web filtering** by category (open-source Block List Project lists, your own allow/block lists, safe search, schedules; DNS-level, so it filters names, not page contents; see its limits in `docs/FIREWALL.md`). **Threat blocking:** public lists of known attackers, country blocking (or "only these countries"), flood (DoS) protection with automatic quarantine, and a never-block list (limits in `docs/FIREWALL.md`).
   If the network is down, machines still start (offline, with a notice). See `docs/FIREWALL.md`.
 - **Browser screen.** noVNC in the page, relayed over an authenticated, origin-checked WebSocket to QEMU's VNC server.
 
@@ -105,7 +105,7 @@ administrator / auditor landings were driven through a real browser against a re
 - Fast mode with KVM (the test machine had none).
 - A real guest receiving an address from the DHCP service and reaching the internet through the private network (the firewall was tested with real packets between network namespaces, and with a real DHCP client, but not with a real guest).
 - The firewall under real systemd on Ubuntu 22.04 (the helper service, bridges per zone, `ufw` forwarding), and its screens against a live ruleset (they were driven in a browser against the saved-but-not-enforced mode).
-- Several machines running at once (needed for machine-to-machine traffic between running machines), VPN, country blocking, intrusion prevention: planned (see `docs/FIREWALL.md`).
+- Several machines running at once (needed for machine-to-machine traffic between running machines), VPN and intrusion prevention: planned (see `docs/FIREWALL.md`).
 - The helper running inside a real Linux guest over a real virtio-serial port; and any Windows guest (Windows support is written, untested).
 - NTFS/FAT path mapping on a real guest (ext4 mapping by UUID is tested).
 - Starting under real systemd on a fresh server, and the PXE image builder.

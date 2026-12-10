@@ -24,6 +24,7 @@ from ..crypto import PolicyError
 from . import compile as C
 from . import model as M
 from . import simulate as S
+from . import threat as TH
 from . import weblists as W
 
 HIST_MAX = 30
@@ -42,6 +43,8 @@ class Firewall:
         self.safe: dict[str, list[str]] = {}            # safe-search addresses of the search engines (looked up now and then)
         self.safe_at = 0.0
         self.lists = W.Lists(core.cfg.filter_dir)
+        self.threat = TH.ThreatLists(core.cfg.threat_dir)
+        self.threat_try = 0.0
         self.lists_try = 0.0                            # when a download of missing or old lists was last started
         self.applied = None                            # fingerprint of what the helper last applied for us
         self.last = {"ok": None, "error": "", "at": 0}
@@ -215,7 +218,7 @@ class Firewall:
             try:
                 r = json.loads(rp.read_text())
                 if r.get("version") == ver:
-                    self.last = {"ok": r["ok"], "error": r.get("error", ""), "at": r.get("at", time.time())}
+                    self.last = {"ok": r["ok"], "error": r.get("error", ""), "at": r.get("at", time.time()), "threat": r.get("threat") or {}}
                     return r
             except (OSError, ValueError):
                 pass
@@ -270,11 +273,13 @@ class Firewall:
     @staticmethod
     def _digest(built) -> str:
         return hashlib.sha256((built["nft"] + json.dumps(built["zones"], sort_keys=True) + json.dumps(built["dns"]) + json.dumps(built.get("names"), sort_keys=True)
-                               + json.dumps(built.get("limits"), sort_keys=True) + json.dumps(built.get("filter"), sort_keys=True)).encode()).hexdigest()
+                               + json.dumps(built.get("limits"), sort_keys=True) + json.dumps(built.get("filter"), sort_keys=True) + json.dumps(built.get("threat"), sort_keys=True)).encode()).hexdigest()
 
     def _dg(self, built) -> str:
         """What the helper was last given: the compiled result plus which version of each web-filter list it was built from."""
-        return self._digest(built) + self.lists.stamp({f for p in built.get("filter", []) for f in p["files"]})
+        t = built.get("threat") or {}
+        files = [f for k in ("known", "geo") for f in (t.get(k) or {}).get("files", [])]
+        return self._digest(built) + self.lists.stamp({f for p in built.get("filter", []) for f in p["files"]}) + self.threat.stamp(files)
 
     def reconcile(self, force=False, refresh_names=False) -> dict:
         """Make the running firewall match what VMOS knows now (new machines, role changes, schedules, changed web names). Cheap when nothing changed."""
@@ -317,12 +322,21 @@ class Firewall:
             self.lists_try = time.time()
             self.lists.start_update(files)
 
+    def keep_threat_fresh(self, pol=None):
+        """The lists of known-bad addresses and of the chosen countries: downloaded when missing, then as often as each kind needs (every few hours for attackers, weekly for countries)."""
+        files = M.threat_files(pol or self.policy())
+        meta = self.threat.meta()
+        if files and time.time() - self.threat_try > 3600 and (any(f not in meta for f in files) or self.threat.stale(files)):
+            self.threat_try = time.time()
+            self.threat.start_update(files)
+
     def tick(self):
         """Called by the control service's timer: schedules switching on or off, web names changing, a helper restarted."""
         try:
             with self.mu:
                 self.sync_machines()
             self.keep_lists_fresh()
+            self.keep_threat_fresh()
             res = self.reconcile(refresh_names=time.time() - self.names_at > 300)
             err = "" if res.get("ok") else str(res.get("error"))[:200]
             if err and err != getattr(self, "_tick_err", ""):
@@ -406,6 +420,8 @@ class Firewall:
                 out.append(f"the NAT policy “{n['name']}”")
         if kind == "address":
             out += [f"the group “{a['name']}”" for a in pol["addresses"] if a["type"] == "group" and oid in a["members"]]
+            if oid in pol["threat"]["exempt"]:
+                out.append("the “never block” list of threat blocking")
         if kind == "service":
             out += [f"the service group “{s['name']}”" for s in pol["services"] if s["type"] == "group" and oid in s["members"]]
         for r in self.c.accounts.roles():
@@ -740,6 +756,97 @@ class Firewall:
         have = self.lists.meta()
         return {"domain": d, "found": list(found.values()), "profiles": out, "lists_ready": len(have), "lists_total": len(M.WEB_FILES)}
 
+    # ---- threat blocking ---------------------------------------------------------------------------------------------
+    def save_threat(self, data: dict, admin_pw):
+        def fn(p):
+            p["threat"] = data
+        r = self.change(fn, admin_pw, "threat")
+        self.threat_try = 0.0                                                    # start fetching whatever the new settings need, now rather than within the hour
+        self.keep_threat_fresh()
+        return r
+
+    def bans(self) -> list[dict]:
+        """Machines and outside addresses the flood protection has put in quarantine right now."""
+        if not self.live or not shutil.which("nft"):
+            return []
+        r = self.run(["nft", "-j", "list", "set", "inet", "vmosthreat", "ban"])
+        out = []
+        try:
+            by_ip = {m["ip"]: m["name"] for m in self.machines(heal=False)}
+            for item in json.loads(r.stdout or "{}").get("nftables", []):
+                for el in (item.get("set") or {}).get("elem", []):
+                    e = el.get("elem", el)
+                    if isinstance(e.get("val"), str):
+                        out.append({"ip": e["val"], "seconds_left": int(e.get("expires", 0)), "machine": by_ip.get(e["val"], "")})
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return []
+        return sorted(out, key=lambda b: b["ip"])
+
+    def release_ban(self, ip, admin_pw) -> dict:
+        ip = M.host_ok(ip)
+        self.c.admin(admin_pw, "fw.threat.release", ip=ip)
+        if self.live:
+            self.run(["nft", "delete", "element", "inet", "vmosthreat", "ban", "{", ip, "}"])
+        return {"ok": True}
+
+    def threat_overview(self) -> dict:
+        pol = self.policy()
+        t = pol["threat"]
+        meta = self.threat.meta()
+        shown = sorted(set(M.THREAT_LISTS) | set(M.threat_files(pol)) | {f for f in meta if f.startswith("cc-")})
+        st = self.threat.status(shown)
+        lists = [{"id": i, "group": c["group"], "label": c["label"], "about": c["about"], "licence": c["licence"], **st["files"][i]} for i, c in M.THREAT_LISTS.items()]
+        countries = [{"code": c, "name": n, **st["files"].get(M.geo_file(c), {"entries": 0, "at": 0, "ready": False})} for c, n in sorted(M.COUNTRIES.items(), key=lambda x: x[1])]
+        return {"settings": t, "lists": lists, "countries": countries, "job": st["job"], "errors": st["errors"], "last": (self.last or {}).get("threat") or {},
+                "bans": self.bans(), "levels": M.FLOOD_LEVELS, "bounds": M.FLOOD_BOUNDS, "live": self.live, "max_entries": M.MAX_THREAT_ENTRIES,
+                "addresses": [{"id": a["id"], "name": a["name"]} for a in pol["addresses"]]}
+
+    def update_threat(self, which: str, admin_pw) -> dict:
+        self.c.admin(admin_pw, "fw.threat.update", which=which)
+        pol = self.policy()
+        files = sorted(M.THREAT_LISTS) if which == "known" else M.threat_files(pol)
+        if not files:
+            raise PolicyError("Nothing is switched on yet, so there is nothing to download.")
+        if not self.threat.start_update(files):
+            raise PolicyError("The lists are already being downloaded.")
+        return {"ok": True, "files": len(files)}
+
+    def threat_check(self, addr) -> dict:
+        """Would an address be blocked, and why? Looks it up in the downloaded lists and applies the settings."""
+        a = M.host_ok(addr)
+        pol = self.policy()
+        t = pol["threat"]
+        plan = C.threat_plan(pol, self.machines(pol, heal=False), self.resolve_names(pol))
+        ip = ipaddress.ip_address(a)
+        if any(ip in n for n in TH.RESERVED):
+            return {"address": a, "kind": "local", "verdict": "This is a local or reserved address. Threat blocking never judges those.", "in_lists": [], "countries": [], "out": False, "in": False}
+        meta = self.threat.meta()
+        in_known = self.threat.check([f for f in M.THREAT_LISTS if f in meta], a)
+        in_geo = self.threat.check([f for f in meta if f.startswith("cc-")], a)
+        exempt = any(ip in ipaddress.ip_network(n) for n in plan["exempt"])
+        codes = [f[3:].upper() for f in in_geo]
+        k, g = t["known"], t["geo"]
+        why_out, why_in = [], []
+        for f in in_known:
+            if f in k["lists"]:
+                if k["out"]:
+                    why_out.append(M.THREAT_LISTS[f]["label"])
+                if k["in"]:
+                    why_in.append(M.THREAT_LISTS[f]["label"])
+        if g["codes"]:
+            hit = [c for c in codes if c in g["codes"]]
+            blocked_geo = bool(hit) if g["mode"] == "block" else not hit
+            if blocked_geo and not (g["mode"] == "only" and any(M.geo_file(c) not in meta for c in g["codes"])):
+                label = ", ".join(M.COUNTRIES[c] for c in (hit if g["mode"] == "block" else codes)) or "outside the chosen countries"
+                if g["out"]:
+                    why_out.append(label)
+                if g["in"]:
+                    why_in.append(label)
+        out_b, in_b = bool(why_out) and not exempt, bool(why_in) and not exempt
+        return {"address": a, "kind": "public", "exempt": exempt, "in_lists": [{"id": f, "label": M.THREAT_LISTS[f]["label"], "on": f in k["lists"]} for f in in_known],
+                "countries": [{"code": c, "name": M.COUNTRIES[c], "on": c in g["codes"]} for c in codes], "out": out_b, "in": in_b, "why_out": why_out, "why_in": why_in,
+                "lists_ready": len(meta), "countries_known": len([f for f in meta if f.startswith("cc-")])}
+
     # ---- looking at it -----------------------------------------------------------------------------------------------
     def simulate(self, src, dst, proto, port, icmp="echo-request") -> dict:
         st = self.state()
@@ -753,8 +860,8 @@ class Firewall:
         out: dict[str, int] = {}
         if not self.live or not shutil.which("nft"):
             return out
-        for fam in ("inet", "bridge"):
-            r = self.run(["nft", "-j", "list", "table", fam, "vmosfw"])
+        for fam, tbl in (("inet", "vmosfw"), ("bridge", "vmosfw"), ("inet", "vmosthreat")):
+            r = self.run(["nft", "-j", "list", "table", fam, tbl])
             if r.returncode:
                 continue
             try:

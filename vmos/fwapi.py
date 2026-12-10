@@ -18,6 +18,10 @@ class CheckIn(BaseModel):
     domain: str = Field(min_length=1, max_length=300)
 
 
+class AddrIn(BaseModel):
+    address: str = Field(min_length=1, max_length=60)
+
+
 class TestIn(BaseModel):
     src: str = Field(min_length=1, max_length=60)
     dst: str = Field(min_length=1, max_length=60)
@@ -159,6 +163,26 @@ def register(app, core, S):
     @app.post("/api/fw/filter/check", dependencies=S)
     def fw_filter_check(b: CheckIn):
         return fw().filter_check(b.domain)
+
+    @app.get("/api/fw/threat", dependencies=S)
+    def fw_threat():
+        return fw().threat_overview()
+
+    @app.post("/api/fw/threat", dependencies=S)
+    def fw_threat_save(b: FwBody):
+        return fw().save_threat(b.data(), b.admin_password)
+
+    @app.post("/api/fw/threat/update", dependencies=S)
+    def fw_threat_update(b: FwBody):
+        return fw().update_threat("known" if b.data().get("which") == "known" else "used", b.admin_password)
+
+    @app.post("/api/fw/threat/check", dependencies=S)
+    def fw_threat_check(b: AddrIn):
+        return fw().threat_check(b.address)
+
+    @app.post("/api/fw/threat/release", dependencies=S)
+    def fw_threat_release(b: FwBody):
+        return fw().release_ban(str(b.data().get("ip", "")), b.admin_password)
 
     @app.post("/api/fw/apply", dependencies=S)
     def fw_apply(b: FwBody):

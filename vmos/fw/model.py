@@ -23,7 +23,7 @@ FIXED_ZONES = {"wan": "Internet", "lan": "Local network", "host": "VMOS server"}
 RESERVED = set(FIXED_ZONES) | {"any", "none"}
 ACTIONS = ("allow", "deny", "discard")
 NAT_KINDS = ("masquerade", "snat", "dnat")
-LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50, "names": 200, "forwarders": 50, "bandwidth": 30, "assignments": 200, "profiles": 4, "filter_domains": 500}
+LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50, "names": 200, "forwarders": 50, "bandwidth": 30, "assignments": 200, "profiles": 4, "filter_domains": 500, "exempt": 100}
 MAX_KBIT = 100_000_000                                          # 100 Gbit/s: a sanity bound, not a promise
 ZONE_RE = re.compile(r"^[a-z][a-z0-9]{0,9}$")                  # the bridge is called vmz-<id>: 15 characters at most
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
@@ -97,7 +97,7 @@ def default_policy(subnet: str = "10.77.0.0/24") -> dict:
              "comment": "", "origin": "system"},
         ],
         "dns": ["9.9.9.9", "149.112.112.112"],
-        "names_local": [], "names_forward": [], "bw_classes": [], "bw_assign": [], "web_profiles": [],
+        "names_local": [], "names_forward": [], "bw_classes": [], "bw_assign": [], "web_profiles": [], "threat": default_threat(),
     }
 
 
@@ -372,6 +372,7 @@ def clean(pol: dict) -> dict:
     out["names_forward"] = _clean_forwarders(pol.get("names_forward"))
     out["bw_classes"], out["bw_assign"] = _clean_bandwidth(pol, set(seen))
     out["web_profiles"] = _clean_profiles(pol.get("web_profiles"), set(seen), schids)
+    out["threat"] = _clean_threat(pol.get("threat"), set(ids))
     _check_dnat(out)
     return out
 
@@ -760,3 +761,127 @@ def _clean_profiles(items, zone_ids: set, sched_ids: set) -> list[dict]:
     if len(out) > LIMITS["profiles"]:
         raise PolicyError(f"Up to {LIMITS['profiles']} web-filter profiles are supported.")
     return out
+
+
+
+# ---- threat blocking: known-bad addresses, countries, floods -----------------------------------------------------------
+THREAT_LISTS = {
+    "ipsum5": {"group": "attackers", "label": "Most-reported attackers", "url": "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/5.txt", "licence": "Unlicense (public domain)",
+               "about": "Addresses that five or more public blocklists report: scanners, brute-forcers and botnets (a few thousand). Rarely wrong."},
+    "ipsum3": {"group": "attackers", "label": "Reported attackers", "url": "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt", "licence": "Unlicense (public domain)",
+               "about": "Addresses that three or more public blocklists report (about 20,000). Wider than the one above; a few innocent addresses can be caught."},
+    "feodo": {"group": "botnet", "label": "Banking-trojan control servers", "url": "https://feodotracker.abuse.ch/downloads/ipblocklist.txt", "licence": "CC0 (public domain)",
+              "about": "Servers that run the Feodo/Emotet/QakBot family of banking trojans (abuse.ch Feodo Tracker). A machine that talks to one is infected."},
+    "tor": {"group": "anonymizers", "label": "Tor exit nodes", "url": "https://check.torproject.org/torbulkexitlist", "licence": "published by the Tor Project for this use",
+            "about": "Addresses that Tor traffic leaves from. Blocking them stops anonymous visitors reaching your published services, and Tor use from inside."},
+}
+THREAT_REFRESH_S = {"attackers": 6 * 3600, "botnet": 6 * 3600, "anonymizers": 12 * 3600, "country": 7 * 86400}
+THREAT_GEO_URL = "https://raw.githubusercontent.com/ipverse/country-ip-blocks/master/country/{cc}/ipv4-aggregated.txt"
+MAX_THREAT_ENTRIES = 600_000                                    # networks loaded into the firewall in all (about 100 bytes of kernel memory each)
+RESERVED_NETS = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
+                 "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4"]     # never blockable by a downloaded list: the local network and the server
+_COUNTRIES = (
+    "AD:Andorra;AE:United Arab Emirates;AF:Afghanistan;AG:Antigua and Barbuda;AI:Anguilla;AL:Albania;AM:Armenia;AO:Angola;AQ:Antarctica;AR:Argentina;AS:American Samoa;AT:Austria;AU:Australia;"
+    "AW:Aruba;AX:Åland Islands;AZ:Azerbaijan;BA:Bosnia and Herzegovina;BB:Barbados;BD:Bangladesh;BE:Belgium;BF:Burkina Faso;BG:Bulgaria;BH:Bahrain;BI:Burundi;BJ:Benin;"
+    "BL:Saint Barthélemy;BM:Bermuda;BN:Brunei;BO:Bolivia;BQ:Caribbean Netherlands;BR:Brazil;BS:Bahamas;BT:Bhutan;BV:Bouvet Island;BW:Botswana;BY:Belarus;BZ:Belize;CA:Canada;"
+    "CC:Cocos (Keeling) Islands;CD:Congo (Democratic Republic);CF:Central African Republic;CG:Congo (Republic);CH:Switzerland;CI:Côte d’Ivoire;CK:Cook Islands;CL:Chile;"
+    "CM:Cameroon;CN:China;CO:Colombia;CR:Costa Rica;CU:Cuba;CV:Cabo Verde;CW:Curaçao;CX:Christmas Island;CY:Cyprus;CZ:Czechia;DE:Germany;DJ:Djibouti;DK:Denmark;DM:Dominica;"
+    "DO:Dominican Republic;DZ:Algeria;EC:Ecuador;EE:Estonia;EG:Egypt;EH:Western Sahara;ER:Eritrea;ES:Spain;ET:Ethiopia;FI:Finland;FJ:Fiji;FK:Falkland Islands;FM:Micronesia;"
+    "FO:Faroe Islands;FR:France;GA:Gabon;GB:United Kingdom;GD:Grenada;GE:Georgia;GF:French Guiana;GG:Guernsey;GH:Ghana;GI:Gibraltar;GL:Greenland;GM:Gambia;GN:Guinea;"
+    "GP:Guadeloupe;GQ:Equatorial Guinea;GR:Greece;GS:South Georgia and the South Sandwich Islands;GT:Guatemala;GU:Guam;GW:Guinea-Bissau;GY:Guyana;HK:Hong Kong;HM:Heard Island and McDonald Islands;HN:Honduras;HR:Croatia;HT:Haiti;HU:Hungary;ID:Indonesia;"
+    "IE:Ireland;IL:Israel;IM:Isle of Man;IN:India;IO:British Indian Ocean Territory;IQ:Iraq;IR:Iran;IS:Iceland;IT:Italy;JE:Jersey;JM:Jamaica;JO:Jordan;JP:Japan;KE:Kenya;"
+    "KG:Kyrgyzstan;KH:Cambodia;KI:Kiribati;KM:Comoros;KN:Saint Kitts and Nevis;KP:North Korea;KR:South Korea;KW:Kuwait;KY:Cayman Islands;KZ:Kazakhstan;LA:Laos;LB:Lebanon;"
+    "LC:Saint Lucia;LI:Liechtenstein;LK:Sri Lanka;LR:Liberia;LS:Lesotho;LT:Lithuania;LU:Luxembourg;LV:Latvia;LY:Libya;MA:Morocco;MC:Monaco;MD:Moldova;ME:Montenegro;"
+    "MF:Saint Martin;MG:Madagascar;MH:Marshall Islands;MK:North Macedonia;ML:Mali;MM:Myanmar;MN:Mongolia;MO:Macao;MP:Northern Mariana Islands;MQ:Martinique;MR:Mauritania;"
+    "MS:Montserrat;MT:Malta;MU:Mauritius;MV:Maldives;MW:Malawi;MX:Mexico;MY:Malaysia;MZ:Mozambique;NA:Namibia;NC:New Caledonia;NE:Niger;NF:Norfolk Island;NG:Nigeria;"
+    "NI:Nicaragua;NL:Netherlands;NO:Norway;NP:Nepal;NR:Nauru;NU:Niue;NZ:New Zealand;OM:Oman;PA:Panama;PE:Peru;PF:French Polynesia;PG:Papua New Guinea;PH:Philippines;"
+    "PK:Pakistan;PL:Poland;PM:Saint Pierre and Miquelon;PR:Puerto Rico;PS:Palestine;PT:Portugal;PW:Palau;PY:Paraguay;QA:Qatar;RE:Réunion;RO:Romania;RS:Serbia;RU:Russia;"
+    "RW:Rwanda;SA:Saudi Arabia;SB:Solomon Islands;SC:Seychelles;SD:Sudan;SE:Sweden;SG:Singapore;SH:Saint Helena;SI:Slovenia;SJ:Svalbard and Jan Mayen;SK:Slovakia;"
+    "SL:Sierra Leone;SM:San Marino;SN:Senegal;SO:Somalia;SR:Suriname;SS:South Sudan;ST:São Tomé and Príncipe;SV:El Salvador;SX:Sint Maarten;SY:Syria;SZ:Eswatini;"
+    "TC:Turks and Caicos Islands;TD:Chad;TF:French Southern Territories;TG:Togo;TH:Thailand;TJ:Tajikistan;TK:Tokelau;TL:Timor-Leste;TM:Turkmenistan;TN:Tunisia;TO:Tonga;TR:Türkiye;TT:Trinidad and Tobago;"
+    "TV:Tuvalu;TW:Taiwan;TZ:Tanzania;UA:Ukraine;UG:Uganda;UM:U.S. Minor Outlying Islands;US:United States;UY:Uruguay;UZ:Uzbekistan;VA:Vatican City;VC:Saint Vincent and the Grenadines;VE:Venezuela;"
+    "VG:British Virgin Islands;VI:U.S. Virgin Islands;VN:Vietnam;VU:Vanuatu;WF:Wallis and Futuna;WS:Samoa;XK:Kosovo;YE:Yemen;YT:Mayotte;ZA:South Africa;ZM:Zambia;ZW:Zimbabwe")
+COUNTRIES = dict(x.split(":", 1) for x in _COUNTRIES.split(";"))
+FLOOD_LEVELS = {"standard": {"machine_new": 200, "machine_conns": 20000, "source_new": 100, "icmp": 50, "ban_min": 5},
+                "strict": {"machine_new": 60, "machine_conns": 5000, "source_new": 30, "icmp": 10, "ban_min": 15}}
+FLOOD_LABELS = {"machine_new": "New connections per machine", "machine_conns": "Open connections per machine", "source_new": "New connections per outside address", "icmp": "Pings per address", "ban_min": "Quarantine minutes"}
+FLOOD_BOUNDS = {"machine_new": (10, 100_000), "machine_conns": (100, 500_000), "source_new": (5, 100_000), "icmp": (1, 10_000), "ban_min": (0, 1440)}
+
+
+def default_threat() -> dict:
+    return {"known": {"lists": [], "out": True, "in": True}, "geo": {"mode": "block", "codes": [], "out": True, "in": True}, "exempt": [],
+            "flood": {"level": "off", **FLOOD_LEVELS["standard"]}}
+
+
+def geo_file(code: str) -> str:
+    return "cc-" + code.lower()
+
+
+def threat_files(pol: dict) -> list[str]:
+    """The downloaded files this policy needs (the lists of known-bad addresses, one per chosen country)."""
+    t = pol["threat"]
+    return sorted(set(t["known"]["lists"]) | {geo_file(c) for c in t["geo"]["codes"]})
+
+
+def _clean_exempt(items, ids) -> list[str]:
+    out = []
+    for v in items or []:
+        v = str(v or "").strip()
+        if not v:
+            continue
+        if v in ids:
+            c = v
+        elif re.fullmatch(r"[\d.]+", v):
+            c = host_ok(v)
+        elif "-" in v:
+            c = range_ok(v)
+        elif "/" in v:
+            c = network_ok(v)
+        else:
+            raise PolicyError(f"“{v[:40]}” is neither a saved address nor an address such as 203.0.113.7, 203.0.113.0/24 or 203.0.113.5-203.0.113.20.")
+        if c not in out:
+            out.append(c)
+    if len(out) > LIMITS["exempt"]:
+        raise PolicyError(f"Up to {LIMITS['exempt']} “never block” addresses are supported.")
+    return out
+
+
+def _clean_threat(t, ids: set) -> dict:
+    t = t if isinstance(t, dict) else {}
+    base = default_threat()
+    k, g, f = (t.get(x) if isinstance(t.get(x), dict) else {} for x in ("known", "geo", "flood"))
+    lists = []
+    for x in k.get("lists") or []:
+        if x not in THREAT_LISTS:
+            raise PolicyError(f"“{str(x)[:30]}” is not a list of known-bad addresses.")
+        if x not in lists:
+            lists.append(x)
+    known = {"lists": lists, "out": bool(k.get("out", True)), "in": bool(k.get("in", True))}
+    codes = []
+    for c in g.get("codes") or []:
+        c = str(c).upper()
+        if c not in COUNTRIES:
+            raise PolicyError(f"“{c[:10]}” is not a country code.")
+        if c not in codes:
+            codes.append(c)
+    mode = g.get("mode", "block")
+    if mode not in ("block", "only"):
+        raise PolicyError("Countries are either blocked, or the only ones allowed.")
+    geo = {"mode": mode, "codes": sorted(codes), "out": bool(g.get("out", True)), "in": bool(g.get("in", True))}
+    level = f.get("level", "off")
+    if level not in ("off", "standard", "strict", "custom"):
+        raise PolicyError("Flood protection is off, standard, strict or custom.")
+    nums = dict(FLOOD_LEVELS["standard"])
+    if level in FLOOD_LEVELS:
+        nums = dict(FLOOD_LEVELS[level])
+    else:
+        for key, (lo, hi) in FLOOD_BOUNDS.items():
+            raw = f.get(key, nums[key])
+            try:
+                n = int(raw)
+            except (TypeError, ValueError):
+                raise PolicyError("Flood limits are whole numbers.") from None
+            if not lo <= n <= hi:
+                raise PolicyError(f"“{FLOOD_LABELS[key]}” must be between {lo:,} and {hi:,}.")
+            nums[key] = n
+    return {"known": known, "geo": geo, "exempt": _clean_exempt(t.get("exempt", base["exempt"]), ids), "flood": {"level": level, **nums}}

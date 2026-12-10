@@ -49,3 +49,7 @@ class Config:
     @property
     def filter_dir(self) -> Path:
         return Path(self.filter_dir_env) if self.filter_dir_env else Path(self.cache_dir).parent / "filter"
+
+    @property
+    def threat_dir(self) -> Path:
+        return self.filter_dir / "threat"                                # the lists of known-bad addresses and of countries live beside the web-filter lists

@@ -17,6 +17,7 @@ from pathlib import Path
 from ..crypto import PolicyError
 from . import compile as C
 from . import model as M
+from . import threat as T
 from . import weblists as W
 
 IN_DIR = Path(os.environ.get("VMOS_FW_DIR", "/run/vmos-fw/in"))
@@ -159,6 +160,57 @@ class Applier:
         self.run(["nft", "-c", "-f", "-"], inp=text)
         self.run(["nft", "-f", "-"], inp=text)
 
+    # ---- threat blocking: its own table, so a new list or a flood setting never touches the access rules
+    def _bans(self) -> list:
+        """Quarantined addresses with the time they have left, so that applying again does not release them."""
+        r = self.run(["nft", "-j", "list", "set", "inet", "vmosthreat", "ban"], check=False)
+        out = []
+        try:
+            for item in json.loads(r.stdout or "{}").get("nftables", []):
+                for el in (item.get("set") or {}).get("elem", []):
+                    e = el.get("elem", el)
+                    left = int(e.get("expires", 0))
+                    if left > 0 and isinstance(e["val"], str):
+                        out.append((e["val"], left))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return []
+        return out
+
+    def threat(self, built) -> dict:
+        plan = built["threat"]
+        info = {"active": False, "known": 0, "geo": 0, "waiting": []}
+        dig = self.rundir / "threat.digest"
+        if not plan["active"]:
+            self.run(["nft", "delete", "table", "inet", "vmosthreat"], check=False)
+            dig.unlink(missing_ok=True)
+            return info
+        tdir = self.filterdir / "threat"
+
+        def load(spec):
+            nets = []
+            for f in (spec["files"] if spec else []):
+                if T.file_stamp(tdir, f) == (0, 0):
+                    info["waiting"].append(f)
+                    continue
+                nets += T.read_nets(tdir, f)
+            return T.collapse(nets)
+        known, geo = load(plan["known"]), load(plan["geo"])
+        if plan["geo"] and plan["geo"]["mode"] == "only" and any(f in info["waiting"] for f in plan["geo"]["files"]):
+            geo = []                                                          # "only these countries" needs every one of those lists: with one missing it would shut out the world
+        if len(known) + len(geo) > M.MAX_THREAT_ENTRIES:
+            raise RuntimeError(f"The chosen lists hold {len(known) + len(geo):,} address blocks; VMOS loads at most {M.MAX_THREAT_ENTRIES:,}. Choose fewer countries or lists.")
+        bare = C.threat_script(plan, known, geo)
+        stamp = hashlib.sha256(bare.encode()).hexdigest()
+        have = self.run(["nft", "list", "table", "inet", "vmosthreat"], check=False).returncode == 0
+        info.update(active=True, known=len(known), geo=len(geo))
+        if have and dig.exists() and dig.read_text() == stamp:
+            return info
+        text = C.threat_script(plan, known, geo, self._bans() if plan["flood"] else ())
+        self.run(["nft", "-c", "-f", "-"], inp=text)
+        self.run(["nft", "-f", "-"], inp=text)
+        _atomic(dig, stamp)
+        return info
+
     # ---- addresses for machines
     def _dns_cmd(self, conf):
         return [self.dnsmasq, f"--conf-file={conf}", "--keep-in-foreground"]
@@ -281,6 +333,7 @@ class Applier:
             self.firewall(built)
             self.dns(built, built["dns"])
             self.filters(built, built["dns"])
+            res["threat"] = self.threat(built)
             res["ok"] = True
         except Exception as e:                                           # reported to the administrator in plain words; nothing half-applied stays hidden
             res["error"] = str(e)[:600]

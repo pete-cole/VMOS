@@ -172,6 +172,10 @@ Machines live in **zones**, separate networks with their own address range. Out 
    Each active profile runs as `vmos-dns-filter@<n>.service` on one of the last four addresses of every zone (those four addresses cannot be given to machines). DHCP leases are now one hour, so a change reaches machines within the hour.
    It works on website *names* only; read the limits in [`docs/FIREWALL.md`](FIREWALL.md) before relying on it.
 
+10. **Threat blocking** (*Threat blocking*): block known attackers (public lists, refreshed every few hours), whole countries (or everything except chosen countries), and floods; keep a *Never block* list for partners and branch offices.
+   The lists are downloaded by the VMOS service over HTTPS: GitHub (`raw.githubusercontent.com`) for the attacker and country lists, `feodotracker.abuse.ch` and `check.torproject.org` for the banking-trojan and Tor lists. The server needs to reach those addresses. They are kept in `/var/lib/vmos/filter/threat` (under `VMOS_FILTER_DIR`) and loaded into the nftables table `inet vmosthreat`, up to 600,000 address blocks in all. Attackers refresh every 6 hours, Tor every 12, countries every 7 days, at most one attempt an hour.
+   Quarantined addresses (flood protection) are shown on the screen with a *Release* button. `VMOS_THREAT_SOURCE` points the downloads at one folder of your own (only for testing). Read the limits in [`docs/FIREWALL.md`](FIREWALL.md) first: it judges traffic VMOS forwards, not the server's own ports, and a country is where an address block is registered.
+
 Moving a machine to another zone by hand (*Overview → Move*) needs the machine to be asleep. A machine that was frozen before the firewall update keeps its old network card until it is restarted normally.
 
 The full explanation, how it maps to a SonicWall, and what is not built yet is in [`docs/FIREWALL.md`](FIREWALL.md).

@@ -78,12 +78,44 @@ What it cannot do, so you are not surprised:
 * **No query log or counters yet.** *Check a website* tells you what a profile would do with a name.
 * Not copied: SonicWall's rated, licensed content database (it is a paid service).
 
+## Threat blocking: what it does and does not do
+
+*Share & network → Threat blocking.* Three protections, each with its own switch, and one list of addresses that are never blocked.
+
+* **Known attackers.** Public lists of addresses that scan, attack or run botnets, downloaded by the VMOS service and refreshed on their own (attackers every 6 hours, anonymizers every 12). *Stop machines reaching them* protects against an infected machine calling home; *Stop them reaching your published services* keeps them away from whatever you publish.
+* **Countries.** Block chosen countries, or allow *only* chosen countries, in either direction. Each country's address blocks are downloaded once and refreshed weekly.
+* **Flood protection.** Off, Standard, Strict or Custom limits on how many new connections a machine may start per second, how many connections it may hold open, how fast pings may arrive, and how many new connections one outside address may open towards your published services. A machine or outside address that goes over the limit is put in **quarantine** for a number of minutes (all of its traffic is dropped); *Release* in the list of quarantined addresses lets it out again straight away. Quarantine survives other firewall changes.
+* **Never block.** Addresses (a saved address, a single address, a range or a network) that no list, country or flood limit may ever touch. The name servers machines are told to use are always on it, because nothing can look up an address without them.
+
+How it is enforced: its own nftables table, `inet vmosthreat`, evaluated **before** your access rules. It is separate on purpose: changing an access rule never touches it, and a change to it never touches your rules. Replies to connections that were allowed are never judged; only the first packet of a connection is. Private, local, shared (carrier-grade NAT), link-local and multicast addresses are never judged at all.
+
+The lists, with their licences:
+
+| List | Source | Licence |
+|---|---|---|
+| Most-reported / Reported attackers | `stamparm/ipsum` (levels 5 and 3) on GitHub | Unlicense (public domain) |
+| Banking-trojan servers | abuse.ch Feodo Tracker | CC0 |
+| Tor exit nodes | The Tor Project's bulk exit list | published for this use |
+| Countries | `ipverse/country-ip-blocks` on GitHub (address blocks registered to each country) | published for this use |
+
+The service downloads over HTTPS only. Every line is checked as it arrives (IPv4 only, strict network notation, nothing that overlaps a private or reserved range, nothing bigger than 1/32 of the Internet) and the root helper re-checks every line again when it reads the file, so a damaged or hostile list can at worst be short or wrong; text from a list is never used as configuration. A list that fails to download keeps its previous copy. A list that downloads but has no usable addresses is treated as a failure, so a broken download never empties your protection. The whole table is limited to 600,000 address blocks; choosing too many countries is refused with a message that says so.
+
+What it cannot do, so you are not surprised:
+
+* **Traffic between machines and the outside world only.** It judges what VMOS forwards between machines and the Internet (and what reaches your published services). The VMOS server's own ports are not covered here (the server's own firewall, for example `ufw`, is separate), except that machines flooding the server's own addresses are rate-limited and quarantined too.
+* **A country is where an address block is registered, not where a person is.** Content networks, VPN services and companies with offices in several countries can all sit behind a different country's address blocks. Use *Check an address* to see what would happen to one address and why.
+* **Spoofed floods.** An attacker who forges the source address of a flood can get an innocent outside address quarantined, and can only be stopped further upstream. Use *Never block* for partners and branch offices.
+* **No port-scan detection, no SYN proxy.** Flood protection limits rates and counts; it does not recognize a slow scan, and it cannot absorb a flood that fills your Internet line before it reaches the server.
+* **Lists are a moving target.** An address that is new, or not yet reported, is not on any list. These lists are a good extra layer, not an intrusion prevention system (Round 5).
+* The feeds from abuse.ch and the Tor Project were wired up from their published addresses and formats but could not be download-tested in the build environment (the ipsum and country lists were, live). If one of them ever fails you will see the reason next to it on the screen, and the others keep working.
+* Not copied: SonicWall's licensed Botnet and Geo-IP service (a paid feed) and its Capture Threat Network; these are replaced by the open lists above.
+
 ## How it is enforced (so you can trust it)
 
 * A Linux bridge per zone (`vmz-<name>`) and one tap port per machine (`vt<id>`), with a fixed hardware address and a reserved IP address handed out by DHCP.
 * nftables, two tables: `bridge vmosfw` (anti-spoofing and zone-internal rules, judged before anything is routed) and `inet vmosfw` (zone-to-zone rules, the server's own
   protection, port forwards and address sharing). Applied as one atomic transaction; a bad ruleset is rejected by `nft -c` first.
-* Web filtering adds one more root-side service per active profile (`vmos-dns-filter@<n>.service`), started and stopped by the helper.
+* Web filtering adds one more root-side service per active profile (`vmos-dns-filter@<n>.service`), started and stopped by the helper. Threat blocking adds a third table, `inet vmosthreat`, loaded and replaced by the helper on its own.
 * The web service has **no root**. It writes the wanted policy into a memory-only folder; a small root helper (`vmos-fw.service`) re-checks it from scratch,
   builds the ruleset and the DHCP/DNS configuration from structured data only (never from text you typed), and reports back. If the helper refuses, the change is
   reverted and you are told why. Nothing is written to disk in the clear.
@@ -107,7 +139,7 @@ What it cannot do, so you are not surprised:
 | Connection list | **Done** (*Connections*, from the kernel's table) |
 | Configuration history and rollback | **Done** |
 | Packet logging per rule | Switch is **done**; the logs go to the server's kernel log. A viewer on this screen is **not built yet** |
-| Country blocking, auto-updating block lists, flood (DoS) protection | **Round 3** |
+| Country blocking, auto-updating block lists, flood (DoS) protection | **Done** (*Threat blocking*): see "Threat blocking: what it does and does not do" |
 | VPN: remote access with WireGuard (QR codes) and site-to-site | **Round 4** |
 | Intrusion prevention and application control (open-source engines) | **Round 5** |
 | Several machines awake at once (needed for machine-to-machine traffic between *running* machines) | **Planned after the rounds**; today one machine is awake at a time, so same-zone and cross-zone rules are written and tested but only one machine runs |

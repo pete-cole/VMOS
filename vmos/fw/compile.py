@@ -459,6 +459,103 @@ def check_state(state: dict) -> dict:
     return {"policy": pol, "machines": machines, "roles": roles, "fqdn": fqdn, "safe": safe, "uplink": {"egress_if": str(up.get("egress_if") or ""), "vpn_if": str(up.get("vpn_if") or "")}, "now": now}
 
 
+# ---- threat blocking --------------------------------------------------------------------------------------------------
+def threat_plan(pol: dict, machines, fqdn: dict) -> dict:
+    """What threat blocking should do, without the (large) lists themselves: which downloaded lists, which directions, who is never blocked, how strict the flood limits are."""
+    t = pol["threat"]
+    ex = []
+    for ref in t["exempt"] + list(pol["dns"]):                                  # the name servers machines are told to use are never blocked: nothing could look up an address without them
+        if M.by_id(pol["addresses"], ref):
+            ex += resolve(pol, ref, machines, None, fqdn)
+        elif "-" in ref:
+            lo, hi = ref.split("-")
+            ex += list(ipaddress.summarize_address_range(ipaddress.ip_address(lo), ipaddress.ip_address(hi)))
+        else:
+            ex.append(ipaddress.ip_network(ref if "/" in ref else ref + "/32", strict=False))
+    k, g, f = t["known"], t["geo"], t["flood"]
+    known = {"files": list(k["lists"]), "out": k["out"], "in": k["in"]} if k["lists"] and (k["out"] or k["in"]) else None
+    geo = {"mode": g["mode"], "files": [M.geo_file(c) for c in g["codes"]], "out": g["out"], "in": g["in"]} if g["codes"] and (g["out"] or g["in"]) else None
+    flood = None if f["level"] == "off" else {key: f[key] for key in M.FLOOD_BOUNDS}
+    return {"active": bool(known or geo or flood), "zone_ifs": [M.bridge_name(z["id"]) for z in M.bridge_zones(pol)], "exempt": [str(n) for n in collapse(ex)],
+            "known": known, "geo": geo, "flood": flood}
+
+
+def _chunks(items, n=4000):
+    items = list(items)
+    for i in range(0, len(items), n):
+        yield items[i:i + n]
+
+
+def threat_script(plan: dict, known: list, geo: list, bans=()) -> str:
+    """The nftables text of table `inet vmosthreat`. `known` and `geo` are the networks read from the downloaded lists (already checked and merged); `bans` are
+    (address, seconds left) pairs carried over from the table being replaced, so a change of settings does not release a quarantined machine."""
+    ifs = ", ".join(f'"{i}"' for i in plan["zone_ifs"])
+    out = ["table inet vmosthreat", "delete table inet vmosthreat", "table inet vmosthreat {",
+           f"  set zone_ifs {{ type ifname; {('elements = { ' + ifs + ' };') if ifs else ''} }}",
+           f"  set reserved {{ type ipv4_addr; flags interval; elements = {{ {', '.join(M.RESERVED_NETS)} }}; }}",
+           "  set exempt { type ipv4_addr; flags interval; }"]
+    adds = []
+    if plan["exempt"]:
+        adds += [f"add element inet vmosthreat exempt {{ {', '.join(c)} }}" for c in _chunks(plan["exempt"])]
+    kn, gn = plan["known"], plan["geo"]
+    use_known = bool(kn and known)
+    only = bool(gn and gn["mode"] == "only")
+    use_geo = bool(gn and geo)                                                  # in "only" mode a country list that has not arrived yet must not mean "everything is foreign"
+    if use_known:
+        out.append("  set bad { type ipv4_addr; flags interval; }")
+        adds += [f"add element inet vmosthreat bad {{ {', '.join(c)} }}" for c in _chunks(known)]
+    if use_geo:
+        out.append("  set geo { type ipv4_addr; flags interval; }")
+        adds += [f"add element inet vmosthreat geo {{ {', '.join(c)} }}" for c in _chunks(geo)]
+    fl = plan["flood"]
+    if fl:
+        out.append("  set ban { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 5m; }")
+        for nm in ("m_new", "m_icmp", "s_new", "s_icmp"):
+            out.append(f"  set {nm} {{ type ipv4_addr; size 131072; flags dynamic,timeout; timeout 1m; }}")
+        out.append("  set m_conns { type ipv4_addr; size 65535; flags dynamic; }")
+        for ip, left in bans:
+            try:
+                ipaddress.IPv4Address(ip)
+                adds.append(f"add element inet vmosthreat ban {{ {ip} timeout {max(1, int(left))}s }}")
+            except (ValueError, TypeError):
+                continue
+    for d, src, tag in (("out", "daddr", "out"), ("in", "saddr", "in")):
+        rules = [f"ip {src} @exempt return", f"ip {src} @reserved return"]
+        if use_known and kn[d]:
+            rules.append(f'ip {src} @bad counter drop comment "known-bad-{tag}"')
+        if use_geo and gn[d]:
+            rules.append(f'ip {src} {"!=" if only else ""} @geo counter drop comment "country-{tag}"'.replace("  ", " "))
+        if len(rules) > 2:
+            out.append(f"  chain block_{d} {{\n" + "\n".join("    " + r for r in rules) + "\n  }")
+    fwd, inp = [], []
+    if fl:
+        bn = f"add @ban {{ ip saddr timeout {fl['ban_min']}m }} " if fl["ban_min"] else ""
+        n = fl["machine_new"]; ic = fl["icmp"]; sn = fl["source_new"]
+        fwd.append('ip saddr @ban counter drop comment "flood-quarantine"')
+        inp.append('iifname @zone_ifs ip saddr != 0.0.0.0 ip saddr @ban counter drop comment "flood-quarantine"')
+        out.append("  chain flood_out {\n"
+                   f'    ct state new update @m_new {{ ip saddr limit rate over {n}/second burst {2 * n} packets }} {bn}counter drop comment "flood-machine-new"\n'
+                   f'    ct state new add @m_conns {{ ip saddr ct count over {fl["machine_conns"]} }} counter drop comment "flood-machine-conns"\n'
+                   f'    icmp type echo-request update @m_icmp {{ ip saddr limit rate over {ic}/second burst {2 * ic} packets }} counter drop comment "flood-machine-icmp"\n  }}')
+        out.append("  chain flood_in {\n"
+                   "    ip saddr @exempt return\n"
+                   f'    ct state new update @s_new {{ ip saddr limit rate over {sn}/second burst {2 * sn} packets }} {bn}counter drop comment "flood-source-new"\n'
+                   f'    icmp type echo-request update @s_icmp {{ ip saddr limit rate over {ic}/second burst {2 * ic} packets }} counter drop comment "flood-source-icmp"\n  }}')
+        inp.append(f'iifname @zone_ifs ip saddr != 0.0.0.0 ct state new update @m_new {{ ip saddr limit rate over {n}/second burst {2 * n} packets }} {bn}counter drop comment "flood-machine-new"')
+        inp.append(f'iifname @zone_ifs ip saddr != 0.0.0.0 icmp type echo-request update @m_icmp {{ ip saddr limit rate over {ic}/second burst {2 * ic} packets }} counter drop comment "flood-machine-icmp"')
+    if any(k.startswith("  chain block_out") for k in out):
+        fwd.append("iifname @zone_ifs oifname != @zone_ifs ct direction original jump block_out")
+    if any(k.startswith("  chain block_in") for k in out):
+        fwd.append("iifname != @zone_ifs oifname @zone_ifs ct direction original jump block_in")
+    if fl:
+        fwd.append("iifname @zone_ifs jump flood_out")
+        fwd.append("iifname != @zone_ifs oifname @zone_ifs ct direction original jump flood_in")
+    out.append("  chain t_forward {\n    type filter hook forward priority -30; policy accept;\n" + "\n".join("    " + r for r in fwd) + "\n  }")
+    out.append("  chain t_input {\n    type filter hook input priority -30; policy accept;\n" + "\n".join("    " + r for r in inp) + "\n  }")
+    out.append("}")
+    return "\n".join(out) + "\n" + "\n".join(adds) + ("\n" if adds else "")
+
+
 def build(state: dict) -> dict:
     """The whole thing. Returns {"nft": text, "zones": [...], "rules": [...], "dns": [...]}"""
     state = check_state(state)
@@ -629,4 +726,4 @@ table bridge vmosfw {{
                       "host": z["host"], "resolvers": {str(k): v for k, v in fplan["zone_res"].get(zid, {}).items()},
                       "reservations": [{"mac": m["mac"], "ip": m["ip"], "slot": fplan["slot_of"].get(m["vid"], 0), "name": re.sub(r"[^a-z0-9-]", "-", m["name"].lower())[:30].strip("-") or m["vid"]}
                                        for m in machines if m["zone"] == zid]})
-    return {"nft": legacy + inet_txt + brd_txt, "zones": zones, "dns": pol["dns"], "names": {"local": pol["names_local"], "forward": pol["names_forward"]}, "limits": limits, "filter": fplan["profiles"], "rules": rules, "policy": pol}
+    return {"nft": legacy + inet_txt + brd_txt, "zones": zones, "dns": pol["dns"], "names": {"local": pol["names_local"], "forward": pol["names_forward"]}, "limits": limits, "filter": fplan["profiles"], "threat": threat_plan(pol, machines, fqdn), "rules": rules, "policy": pol}
