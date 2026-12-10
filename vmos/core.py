@@ -392,7 +392,7 @@ class VMOS:
         """What this person's browser machine should show: their name, their own list of sites, and whether anything else is refused."""
         u = self.accounts.get(uid)
         role = self.accounts.role(u["role"])
-        return _kiosk.config(u["display"] or u["name"], role["label"], u["sites"], role["restrict"])
+        return _kiosk.config(u["display"] or u["name"], role["label"], u["sites"], role["restrict"], role["allow"])
 
     def _write_disc(self, vid, disc, data):
         """(Re)make one of a machine's small helper discs from bytes. The machine's key must be loaded."""

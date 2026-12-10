@@ -61,6 +61,10 @@ def test_the_whole_story_from_template_to_a_running_machine(site):
     got = op.get("/api/roles").json()
     assert {x["name"] for x in got["roles"]} >= {"admin", "auditor", "user", "linux-user"} and got["templates"][0]["roles"] == ["linux-user"]
     assert next(x for x in got["roles"] if x["name"] == "linux-user")["template_label"] == "Linux Mint"
+    r = op.patch("/api/roles/user", json={"allow": ["Login.Example.com", "https://sso.example.com/x"], "admin_password": ADM}, headers=H)
+    assert r.status_code == 200 and r.json()["allow"] == ["login.example.com", "sso.example.com"]
+    assert op.patch("/api/roles/user", json={"allow": ["not a host"], "admin_password": ADM}, headers=H).status_code == 400
+    assert next(x for x in op.get("/api/roles").json()["roles"] if x["name"] == "user")["allow"] == ["login.example.com", "sso.example.com"]
     assert next(v for v in op.get("/api/vms").json()["vms"] if v["id"] == g)["template"] is True
     # 2. add a person: the first password and recovery code are shown once
     r = post(op, "/api/people", name="alice", display="Alice A", role="linux-user", recovery=True, admin_password=ADM)

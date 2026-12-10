@@ -69,8 +69,46 @@ def clean_sites(items) -> list[dict]:
     return out
 
 
-def config(person: str, title: str, sites: list[dict], restrict: bool) -> dict:
-    return {"version": 1, "person": (person or "")[:80], "title": (title or "")[:80], "restrict": bool(restrict), "bookmarks": sites}
+MAX_ALLOW = 100
+_HOST = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+
+
+def clean_hosts(items) -> list[str]:
+    """Extra web addresses a browser-only role may open without listing them as bookmarks (sign-in and redirect hosts, the other
+    parts of one application). A host also covers its sub-domains. Accepts "login.example.com", "https://login.example.com/path", "*.example.com"."""
+    if items is None:
+        return []
+    if isinstance(items, str):
+        items = items.splitlines()
+    if not isinstance(items, list):
+        raise PolicyError("The list of allowed web sites is not valid.")
+    out = []
+    for it in items:
+        s = str(it or "").strip().lower()
+        if not s:
+            continue
+        if "://" in s:
+            s = urlsplit(s).hostname or ""
+        s = s.split("/")[0].split("?")[0]
+        if s.startswith("*."):
+            s = s[2:]
+        s = s.rstrip(".")
+        if ":" in s:                                              # a port makes no difference to which site it is
+            s = s.rsplit(":", 1)[0]
+        if not s or len(s) > 253 or not _HOST.match(s):
+            raise PolicyError(f"“{str(it).strip()[:60]}” is not a web address. Use something like login.example.com.")
+        if s not in out:
+            out.append(s)
+    if len(out) > MAX_ALLOW:
+        raise PolicyError(f"Up to {MAX_ALLOW} extra web sites can be allowed.")
+    return out
+
+
+def config(person: str, title: str, sites: list[dict], restrict: bool, allow=()) -> dict:
+    cfg = {"version": 1, "person": (person or "")[:80], "title": (title or "")[:80], "restrict": bool(restrict), "bookmarks": sites}
+    if allow:                                                     # left out when empty, so machines built before this existed keep the same digest
+        cfg["allow"] = list(allow)
+    return cfg
 
 
 def digest(cfg: dict) -> str:

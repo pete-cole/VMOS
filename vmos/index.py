@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS favorites(id INTEGER PRIMARY KEY, kind TEXT, vm_id TE
 CREATE TABLE IF NOT EXISTS overlay(vm_id TEXT, path TEXT, version INT, blob TEXT, size INT, created REAL, status TEXT DEFAULT 'pending', detail TEXT DEFAULT '', sha TEXT DEFAULT '', base_sha TEXT DEFAULT '', fsid TEXT DEFAULT '', rel TEXT DEFAULT '', kind TEXT DEFAULT 'edit');
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, role TEXT, salt TEXT, kt INT, km INT, kp INT, pub TEXT, wrapped_priv TEXT, disabled INT DEFAULT 0, created REAL, display TEXT DEFAULT '', state TEXT DEFAULT 'active', expires REAL DEFAULT 0, recpub TEXT DEFAULT '', sites TEXT DEFAULT '');
-CREATE TABLE IF NOT EXISTS roles(name TEXT PRIMARY KEY COLLATE NOCASE, kind TEXT, label TEXT, template TEXT DEFAULT '', mem INT DEFAULT 0, cpus INT DEFAULT 0, software TEXT DEFAULT '[]', folders TEXT DEFAULT '[]', idle_s INT DEFAULT 0, max_s INT DEFAULT 0, builtin INT DEFAULT 0, created REAL, machine TEXT DEFAULT '', sites TEXT DEFAULT '[]', restrict INT DEFAULT 0);
+CREATE TABLE IF NOT EXISTS roles(name TEXT PRIMARY KEY COLLATE NOCASE, kind TEXT, label TEXT, template TEXT DEFAULT '', mem INT DEFAULT 0, cpus INT DEFAULT 0, software TEXT DEFAULT '[]', folders TEXT DEFAULT '[]', idle_s INT DEFAULT 0, max_s INT DEFAULT 0, builtin INT DEFAULT 0, created REAL, machine TEXT DEFAULT '', sites TEXT DEFAULT '[]', restrict INT DEFAULT 0, allow TEXT DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS templates(vm_id TEXT PRIMARY KEY, label TEXT, note TEXT DEFAULT '', created REAL);
 CREATE TABLE IF NOT EXISTS keywraps(vm_id TEXT, subject TEXT, blob TEXT, created REAL, PRIMARY KEY(vm_id, subject));
 """
@@ -74,7 +74,7 @@ class Index:
 
     MIGRATIONS = {"vms": [("profile", "TEXT DEFAULT 'virtio'")],
                   "users": [("display", "TEXT DEFAULT ''"), ("state", "TEXT DEFAULT 'active'"), ("expires", "REAL DEFAULT 0"), ("recpub", "TEXT DEFAULT ''"), ("sites", "TEXT DEFAULT ''")],
-                  "roles": [("machine", "TEXT DEFAULT ''"), ("sites", "TEXT DEFAULT '[]'"), ("restrict", "INT DEFAULT 0")],
+                  "roles": [("machine", "TEXT DEFAULT ''"), ("sites", "TEXT DEFAULT '[]'"), ("restrict", "INT DEFAULT 0"), ("allow", "TEXT DEFAULT '[]'")],
                   "files": [("fsid", "TEXT DEFAULT ''"), ("rel", "TEXT DEFAULT ''")],
                   "overlay": [("status", "TEXT DEFAULT 'pending'"), ("detail", "TEXT DEFAULT ''"), ("sha", "TEXT DEFAULT ''"),
                               ("base_sha", "TEXT DEFAULT ''"), ("fsid", "TEXT DEFAULT ''"), ("rel", "TEXT DEFAULT ''"), ("kind", "TEXT DEFAULT 'edit'")]}

@@ -22,7 +22,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from .crypto import PolicyError, check_policy, derive, hkdf, unwrap, wrap
-from .kiosk import clean_sites
+from .kiosk import clean_hosts, clean_sites
 
 KINDS = ("user", "admin", "auditor")                       # what a role lets a person do: use their machines / run the system / read the audit log
 BUILTIN = {"admin": ("admin", "Administrator"), "auditor": ("auditor", "Auditor"), "user": ("user", "Person"), "kiosk": ("user", "Web apps only")}
@@ -91,7 +91,7 @@ class Accounts:
     def _role_out(r: dict) -> dict:
         r = dict(r)
         r["software"], r["folders"], r["builtin"] = json.loads(r["software"] or "[]"), json.loads(r["folders"] or "[]"), bool(r["builtin"])
-        r["sites"], r["restrict"] = json.loads(r.get("sites") or "[]"), bool(r.get("restrict"))
+        r["sites"], r["restrict"], r["allow"] = json.loads(r.get("sites") or "[]"), bool(r.get("restrict")), json.loads(r.get("allow") or "[]")
         r["machine"] = r.get("machine") or ("template" if r["template"] else "none")
         return r
 
@@ -152,6 +152,7 @@ class Accounts:
             raise PolicyError("A browser machine needs at least 768 MB of memory (1024 is comfortable).")
         sites = clean_sites(f.get("sites", old["sites"] if old else []))
         restrict = int(bool(f.get("restrict", old["restrict"] if old else False)))
+        allow = clean_hosts(f.get("allow", old["allow"] if old else []))
         idle, mx = int(f.get("idle_s", old["idle_s"] if old else 0) or 0), int(f.get("max_s", old["max_s"] if old else 0) or 0)
         if idle and not 60 <= idle <= 86400 or mx and not 600 <= mx <= 604800 or (idle and mx and mx < idle):
             raise PolicyError("Idle lock is 1 minute to 24 hours, longest session 10 minutes to 7 days (0 = use the system's setting).")
@@ -167,12 +168,12 @@ class Accounts:
                 folders.append({"name": fn, "access": ac})
         if len(sw) > 50 or len(folders) > 50:
             raise PolicyError("A role can list up to 50 programs and 50 folders.")
-        row = (kind, label, tpl, mem, cpus, json.dumps(sw), json.dumps(folders), idle, mx, machine, json.dumps(sites), restrict)
+        row = (kind, label, tpl, mem, cpus, json.dumps(sw), json.dumps(folders), idle, mx, machine, json.dumps(sites), restrict, json.dumps(allow))
         if create:
-            self.ix.x("INSERT INTO roles(kind,label,template,mem,cpus,software,folders,idle_s,max_s,machine,sites,restrict,name,builtin,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
+            self.ix.x("INSERT INTO roles(kind,label,template,mem,cpus,software,folders,idle_s,max_s,machine,sites,restrict,allow,name,builtin,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
                       *row, name, time.time())
         else:
-            self.ix.x("UPDATE roles SET kind=?,label=?,template=?,mem=?,cpus=?,software=?,folders=?,idle_s=?,max_s=?,machine=?,sites=?,restrict=? WHERE name=?", *row, name)
+            self.ix.x("UPDATE roles SET kind=?,label=?,template=?,mem=?,cpus=?,software=?,folders=?,idle_s=?,max_s=?,machine=?,sites=?,restrict=?,allow=? WHERE name=?", *row, name)
         return self.role(name)
 
     def delete_role(self, name: str):

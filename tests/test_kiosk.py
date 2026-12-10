@@ -241,6 +241,42 @@ def test_an_unchanged_list_lets_a_frozen_machine_resume(world):
     portal.enter(s, vid)
     assert len(started) == 1 and started[0] is not None and started[0].name == "ram.state.enc"       # nothing changed: it picks up where it left off
 
+
+# ---- extra allowed hosts (sign-in and redirect addresses) -------------------------------------------------------------------
+
+def test_allowed_hosts_are_cleaned_and_bad_ones_refused():
+    assert kiosk.clean_hosts(["Login.MicrosoftOnline.com", "https://m365.cloud.microsoft/x?y=1", "*.office.com", "intranet", "10.1.2.3:8443", "login.microsoftonline.com", " "]) == \
+        ["login.microsoftonline.com", "m365.cloud.microsoft", "office.com", "intranet", "10.1.2.3"]
+    assert kiosk.clean_hosts("a.example.com\nb.example.com") == ["a.example.com", "b.example.com"]
+    assert kiosk.clean_hosts(None) == []
+    for bad in (["a b"], ["bad_host.com"], ["http://"], ["-x.com"], ["x" * 300], [{"a": 1}]):
+        with pytest.raises(PolicyError):
+            kiosk.clean_hosts(bad)
+    with pytest.raises(PolicyError):
+        kiosk.clean_hosts([f"h{i}.example.com" for i in range(kiosk.MAX_ALLOW + 1)])
+    assert "allow" not in kiosk.config("A", "T", [], True)                       # empty list: same configuration (and digest) as before this existed
+    assert kiosk.config("A", "T", [], True, ["x.example.com"])["allow"] == ["x.example.com"]
+
+
+def test_a_role_carries_allowed_hosts_and_a_change_reaches_every_machine_in_it(world):
+    core, portal, clock = world
+    make_iso(core.cfg.images_dir / kiosk.IMAGE, mb=2)
+    s, uid, vid = sign_up(core, portal)
+    assert core.kiosk_config(uid).get("allow") is None
+    role = core.save_role("kiosk", {"allow": ["login.example.com", "https://sso.example.com/start"]}, ADM, False)
+    assert role["allow"] == ["login.example.com", "sso.example.com"] and role["restrict"] is True
+    assert core.accounts.role("kiosk")["allow"] == ["login.example.com", "sso.example.com"]
+    with pytest.raises(PolicyError):
+        core.save_role("kiosk", {"allow": ["not a host"]}, ADM, False)
+    assert core.accounts.role("kiosk")["allow"] == ["login.example.com", "sso.example.com"]      # a refused change changes nothing
+    assert core.kiosk_config(uid)["allow"] == ["login.example.com", "sso.example.com"]
+    portal.lock(s)
+    s = portal.unlock(s.token, OWN)
+    portal.enter(s, vid)                                                        # the next wake picks the new rule up (a fresh start)
+    pv = core.accounts.authenticate("alice", OWN)
+    core.unlock_vm(vid, uid, pv[1])
+    assert kiosk.read_config(core._store(vid, "unattend").read(0, 1 << 20))["allow"] == ["login.example.com", "sso.example.com"]
+
 # ---- shut down ---------------------------------------------------------------------------------------------------------------
 
 def test_shut_down_switches_the_machine_off_and_lets_go_of_its_key(world):

@@ -133,6 +133,10 @@ Then:
 
 1. *Roles → Web apps only → Edit* (or a new role with **Machine to build: Browser only**). List the **pool** of sites, one per line as `Name | address`.
    Tick **Only these sites** to refuse every other address. Set memory (1 GB is comfortable) and the idle lock.
+   Web apps often send people through other addresses (for example `office.com` goes on to `m365.cloud.microsoft`, and company sign-in pages live elsewhere).
+   With "Only these sites" on, such a hop is refused and the screen says *That site isn't available here* and names the address. Add that address
+   under **Also allow these addresses**; it takes effect the next time each person opens their machine. An address also covers its sub-domains.
+   Note: browser machines (like every VMOS machine) can reach the internet but **not private network addresses** (10.x, 172.16-31.x, 192.168.x): the gateway drops them, and only short admin-approved windows (60 seconds at most) exist. Internal sites on private addresses are therefore not reachable yet.
 2. *People → Add a person*, choose that role. The pool appears as tick-boxes: tick the ones this person needs and add more just for them.
    Each person ends up with **their own list**; later changes to the pool don't move anyone already added.
 3. Change a person's sites any time with **Sites** on their card (needs your admin password). It takes effect the next time they open their machine;

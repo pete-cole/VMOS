@@ -180,6 +180,7 @@ class RoleIn(Pw):
     machine: str | None = Field(None, max_length=12)       # none | template | kiosk
     sites: list[dict] | None = Field(None, max_length=80)  # browser-only roles: the pool of bookmarks people are given from
     restrict: bool | None = None                           # browser-only roles: refuse every site that is not on the list
+    allow: list[str] | None = Field(None, max_length=120)   # browser-only roles: extra hosts that may be opened (sign-in and redirect addresses)
 
 
 class TemplateIn(Pw):

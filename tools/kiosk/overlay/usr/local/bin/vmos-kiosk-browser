@@ -15,6 +15,7 @@ Configuration (written by VMOS when the person was set up) is /run/vmos-kiosk/ki
 import json
 import os
 import sys
+import time
 from html import escape
 from urllib.parse import urlsplit
 
@@ -243,6 +244,7 @@ class Kiosk(Gtk.Application):
                 else:
                     decision.use()
             else:
+                self.refused = (urlsplit(uri).hostname or "", time.monotonic())
                 decision.ignore()
                 GLib.idle_add(self.blocked, uri)
             return True
@@ -255,12 +257,14 @@ class Kiosk(Gtk.Application):
         return False
 
     internal = False
+    refused = None          # (host, when) of the last address turned away: WebKit then reports that load as "cancelled", which must not replace the real explanation
 
     def blocked(self, uri):
         host = urlsplit(uri).hostname or uri[:80]
         self.internal = True
         self.view.load_html(page("That site isn’t available here",
-                                 f"<p>You can only open the sites in the bar at the top.</p><p><code>{escape(host)}</code> isn’t one of them.</p>"), None)
+                                 f"<p>You can only open the sites in the bar at the top.</p><p><code>{escape(host)}</code> isn’t one of them.</p>"
+                                 "<p>If you need it, ask the person who runs your system to allow it.</p>"), None)
         GLib.timeout_add(300, self._clear_internal)
 
     def _clear_internal(self):
@@ -268,10 +272,15 @@ class Kiosk(Gtk.Application):
         return False
 
     def on_failed(self, view, event, uri, error):
+        host = urlsplit(uri).hostname or ""
+        if self.refused and self.refused[0] == host and time.monotonic() - self.refused[1] < 10:
+            return True                                                  # we turned this address away ourselves; the explanation is already on screen
         self.internal = True
+        detail = escape((getattr(error, "message", "") or "")[:200])
         view.load_alternate_html(page("This page can’t be reached",
-                                      f"<p>The site <code>{escape(urlsplit(uri).hostname or uri[:80])}</code> didn’t answer. "
-                                      "Check your connection and press Reload (↻), or ask the person who runs your system.</p>"), uri, None)
+                                      f"<p>The site <code>{escape(host or uri[:80])}</code> didn’t answer. "
+                                      "Check your connection and press Reload (↻), or ask the person who runs your system.</p>"
+                                      + (f"<p style='font-size:14px;opacity:.7'>{detail}</p>" if detail else "")), uri, None)
         GLib.timeout_add(300, self._clear_internal)
         return True
 
