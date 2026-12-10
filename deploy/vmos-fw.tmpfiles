@@ -1,0 +1,2 @@
+d /run/vmos-fw 0755 root root -
+d /run/vmos-fw/in 0750 vmos vmos -

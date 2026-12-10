@@ -77,7 +77,7 @@ def find_ovmf(cfg=None):
     return None
 
 
-def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=False, net=None):
+def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=False, net=None, netdev=None):
     """profile 'virtio' (default): fast paravirtual devices - Linux, BSD, most modern systems.
        profile 'compat': SATA disk + Intel NIC + standard VGA - what Windows installers and older systems can use without extra drivers."""
     compat = vm.get("profile") == "compat"
@@ -112,8 +112,11 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
     nic = "e1000e" if compat else "virtio-net-pci"
     # The NIC is ALWAYS present so a frozen machine resumes whether or not the host network is up. Only its backend differs:
     # the real private tap, or an isolated dead-end (restrict=on: the guest sees a link but can reach nothing).
-    backend = f"tap,id=n0,ifname={cfg.tap_if},script=no,downscript=no" if (net or cfg.net_mode) == "tap" else "user,id=n0,restrict=on"
-    c += ["-netdev", backend, "-device", f"{nic},netdev=n0"]
+    # netdev = this machine's own port on its zone's network ({"ifname", "mac"}, made by the firewall); without one, the older shared tap is used.
+    ifname = (netdev or {}).get("ifname") or cfg.tap_if
+    backend = f"tap,id=n0,ifname={ifname},script=no,downscript=no" if (net or cfg.net_mode) == "tap" else "user,id=n0,restrict=on"
+    mac = f",mac={netdev['mac']}" if netdev and netdev.get("mac") and (net or cfg.net_mode) == "tap" else ""
+    c += ["-netdev", backend, "-device", f"{nic},netdev=n0{mac}"]
     if cfg.qemu_sandbox:
         c += ["-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
     if incoming:
@@ -167,7 +170,7 @@ class Runtime:
                     continue
         raise RuntimeError_("no free VNC port in 5900-5999")
 
-    def start(self, vm, nbd_sock, ram_state=None, key=None, vnc_display=None):
+    def start(self, vm, nbd_sock, ram_state=None, key=None, vnc_display=None, netdev=None, net_note=""):
         c = self.cfg
         vnc_display = self._free_display() if vnc_display is None else vnc_display
         rvm = c.ram_dir / vm["id"]
@@ -175,25 +178,26 @@ class Runtime:
             (rvm / d).mkdir(parents=True, exist_ok=True)
         c.run_dir.mkdir(parents=True, exist_ok=True)
         net, note = c.net_mode, ""
-        if net == "tap" and not Path(f"/sys/class/net/{c.tap_if}").exists():      # private network not running: start offline rather than not at all
-            net, note = "none", "The private machine network isn't running, so this machine started without network access. See the System page."
+        port = (netdev or {}).get("ifname") or c.tap_if
+        if net == "tap" and not Path(f"/sys/class/net/{port}").exists():           # private network not running: start offline rather than not at all
+            net, note = "none", net_note or "The private machine network isn't running, so this machine started without network access. See the System page."
         try:
-            info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, net)
+            info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, net, netdev)
         except RuntimeError_ as e:
             if net == "tap" and re.search(r"/dev/net/tun|ifname|tap", str(e), re.I):   # tap exists but cannot be attached (permissions): still start
-                info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, "none")
+                info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, "none", netdev)
                 note = "VMOS couldn't attach this machine to its private network (permission problem on /dev/net/tun), so it started without network access. See the System page."
             else:
                 raise
         info["network_note"] = note
         return info
 
-    def _launch(self, vm, nbd_sock, ram_state, key, vnc_display, rvm, net):
+    def _launch(self, vm, nbd_sock, ram_state, key, vnc_display, rvm, net, netdev=None):
         c = self.cfg
         qmp_path = c.run_dir / f"{vm['id']}.qmp"
         qmp_path.unlink(missing_ok=True)
         (c.run_dir / f"{vm['id']}.agent").unlink(missing_ok=True)
-        cmd = build_cmd(c, vm, nbd_sock, qmp_path, vnc_display, rvm, incoming=bool(ram_state), net=net)
+        cmd = build_cmd(c, vm, nbd_sock, qmp_path, vnc_display, rvm, incoming=bool(ram_state), net=net, netdev=netdev)
         self.log = open(rvm / "qemu.log", "wb")
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=self.log)
         self.vm_id = vm["id"]

@@ -4,18 +4,19 @@ from vmos import gateway
 from vmos.cli import _on_tmpfs
 
 
-def test_ruleset_blocks_core_os_and_lan(cfg):
-    cfg.vpn_if = "wg0"; r = gateway.render(cfg)
-    assert 'iifname "vmtap0" counter drop' in r and "udp dport { 53, 67 }" in r      # host reachable for DHCP/DNS only
-    assert "meta nfproto ipv6" in r and "192.168.0.0/16" in r and 'oifname != "wg0"' in r   # no v6, no LAN, VPN kill-switch
-    assert "flags timeout" in r
+def test_default_ruleset_is_valid_and_keeps_the_old_promises(cfg):
+    from vmos.fw import compile as C, model as M
+    r = C.build({"policy": M.default_policy(cfg.vm_subnet), "machines": [], "roles": [], "fqdn": {}, "uplink": {"vpn_if": "wg0"}})["nft"]
+    assert 'iifname "vmz-machines" jump hin_machines' in r and "udp dport 53" in r and "default-deny-host" in r        # the server answers machines on DHCP/DNS (and ping), nothing else
+    assert "meta nfproto ipv6" in r and "192.168.0.0/16" in r                                                          # no IPv6; private ranges are their own zone, closed by default
+    assert 'oifname != @zone_ifs oifname != "wg0"' in r and "flags timeout" in r                                       # VPN kill-switch; port windows
 
 
 def test_window_is_time_limited_and_validated(cfg):
     calls = []
     run = lambda a, s=None: calls.append(a) or R(returncode=0, stderr="")
     out = gateway.open_window(cfg, "192.168.1.20", 445, "tcp", run=run)
-    assert out["expires_in_s"] == 10 and "timeout 10s" in calls[0][-1]
+    assert out["expires_in_s"] == 10 and "timeout 10s" in calls[0][-1] and "vmosfw" in calls[0]
     assert gateway.open_window(cfg, "192.168.1.20", 22, ttl=9999, run=run)["expires_in_s"] == 60   # hard cap
     for bad in (("::1", 80, "tcp"), ("10.0.0.1", 0, "tcp"), ("10.0.0.1", 80, "icmp"), ("1.2.3.4; reboot", 80, "tcp")):
         with pytest.raises(ValueError): gateway.open_window(cfg, *bad, run=run)

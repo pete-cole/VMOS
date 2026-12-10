@@ -1,0 +1,7 @@
+[Unit]
+Description=Apply VMOS firewall changes as they are made
+[Path]
+PathChanged=/run/vmos-fw/in/desired.json
+Unit=vmos-fw.service
+[Install]
+WantedBy=multi-user.target

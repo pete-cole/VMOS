@@ -92,6 +92,7 @@ class Accounts:
         r = dict(r)
         r["software"], r["folders"], r["builtin"] = json.loads(r["software"] or "[]"), json.loads(r["folders"] or "[]"), bool(r["builtin"])
         r["sites"], r["restrict"], r["allow"] = json.loads(r.get("sites") or "[]"), bool(r.get("restrict")), json.loads(r.get("allow") or "[]")
+        r["net"] = json.loads(r.get("net") or "{}")
         r["machine"] = r.get("machine") or ("template" if r["template"] else "none")
         return r
 
@@ -168,12 +169,13 @@ class Accounts:
                 folders.append({"name": fn, "access": ac})
         if len(sw) > 50 or len(folders) > 50:
             raise PolicyError("A role can list up to 50 programs and 50 folders.")
-        row = (kind, label, tpl, mem, cpus, json.dumps(sw), json.dumps(folders), idle, mx, machine, json.dumps(sites), restrict, json.dumps(allow))
+        net = f.get("net", old["net"] if old else {}) or {}                      # already checked against the firewall's zones by the caller (core), which knows them
+        row = (kind, label, tpl, mem, cpus, json.dumps(sw), json.dumps(folders), idle, mx, machine, json.dumps(sites), restrict, json.dumps(allow), json.dumps(net))
         if create:
-            self.ix.x("INSERT INTO roles(kind,label,template,mem,cpus,software,folders,idle_s,max_s,machine,sites,restrict,allow,name,builtin,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
+            self.ix.x("INSERT INTO roles(kind,label,template,mem,cpus,software,folders,idle_s,max_s,machine,sites,restrict,allow,net,name,builtin,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
                       *row, name, time.time())
         else:
-            self.ix.x("UPDATE roles SET kind=?,label=?,template=?,mem=?,cpus=?,software=?,folders=?,idle_s=?,max_s=?,machine=?,sites=?,restrict=?,allow=? WHERE name=?", *row, name)
+            self.ix.x("UPDATE roles SET kind=?,label=?,template=?,mem=?,cpus=?,software=?,folders=?,idle_s=?,max_s=?,machine=?,sites=?,restrict=?,allow=?,net=? WHERE name=?", *row, name)
         return self.role(name)
 
     def delete_role(self, name: str):

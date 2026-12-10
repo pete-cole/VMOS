@@ -36,7 +36,7 @@ class VMOS:
         self.vault = Vault(self.cfg)
         self.mu = threading.RLock()
         self.runtime = runtime or Runtime(self.cfg)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = None
         self.vmkeys: dict[str, bytearray] = {}        # per-machine keys, only while an owner is signed in and the machine is awake
         self.provisions: dict[str, dict] = {}         # person id -> progress of building their machine from a template
         self._cloning: set[str] = set()               # templates being copied right now: they must not start meanwhile
@@ -73,6 +73,8 @@ class VMOS:
         self.index = Index(c.vault_dir / "index.enc", v.subkey("index"))
         self.audit = Audit(c.vault_dir / "audit.log", v.subkey("audit"))
         self.accounts = Accounts(self.index, c)
+        from .fw.store import Firewall
+        self.fw = Firewall(self)
         self.vmkeys = {}
         self.stores = {}
         self.nbd = NbdServer(c.run_dir / "nbd.sock")
@@ -190,15 +192,22 @@ class VMOS:
     def save_role(self, name, fields, admin_pw, create):
         with self.mu:
             self.admin(admin_pw, "role.create" if create else "role.change", role=name)
+            if "net" in fields:
+                from .fw import model as fwm
+                fields = {**fields, "net": fwm.clean_role_net(fields["net"], self.fw.policy())}
             r = self.accounts.save_role(name, fields, create)
             self.index.save()
-            return r
+        if "net" in fields and self.fw:
+            self.fw.refresh()
+        return r
 
     def delete_role(self, name, admin_pw):
         with self.mu:
             self.admin(admin_pw, "role.delete", role=name)
             self.accounts.delete_role(name)
             self.index.save()
+        if self.fw:
+            self.fw.refresh()
 
     def templates(self):
         rows = self.index.q("SELECT t.vm_id, t.label, t.note, t.created, v.name AS vm_name, v.size, v.mem, v.cpus, v.profile FROM templates t JOIN vms v ON v.id=t.vm_id ORDER BY t.created")
@@ -482,7 +491,10 @@ class VMOS:
             if role is not None:
                 self.accounts.set_role(uid, role)
             self.index.save()
-            return self.accounts.get(uid)
+            u = self.accounts.get(uid)
+        if role is not None and self.fw:
+            self.fw.refresh()
+        return u
 
     def delete_user(self, uid, admin_pw):
         with self.mu:
@@ -713,6 +725,8 @@ class VMOS:
             shutil.rmtree(self._vmdir(vid), ignore_errors=True)
             self.index.delete_vm(vid)
             self.index.save()
+        if self.fw:
+            self.fw.forget(vid)
 
     # ---- install disc (the installer ISO that a machine boots from the first time) ---------------------------------------
     def mark_install_disc(self, vid, title):
@@ -784,13 +798,17 @@ class VMOS:
             self.nbd.exports.update(exports)
             ram = self._vmdir(vid) / "ram.state.enc"
             key = self._vsub(vid, f"ram:{vid}")
+            kw = {}
+            if self.cfg.net_mode == "tap" and self.fw:                   # the machine's own port on its zone's network (see fw/store.py)
+                netdev, net_note = self.fw.attach(vid)
+                kw = {"netdev": netdev, "net_note": net_note}
             try:
-                info = self.runtime.start(vm, self.nbd.path, ram if ram.exists() else None, key)
+                info = self.runtime.start(vm, self.nbd.path, ram if ram.exists() else None, key, **kw)
             except Exception as e:
                 if ram.exists():                           # a RAM image that will not resume must not brick the VM: set it aside (kept, not deleted) and cold boot
                     ram.replace(ram.with_name("ram.state.failed"))
                     try:
-                        info = self.runtime.start(vm, self.nbd.path)
+                        info = self.runtime.start(vm, self.nbd.path, **kw)
                         info["resume_note"] = "Its frozen memory couldn't be restored, so it started fresh from its disk. (The unreadable saved state was kept aside.)"
                     except Exception as e2:
                         self.nbd.exports.clear()
@@ -1259,8 +1277,12 @@ class VMOS:
 
     def _scheduler(self):
         last_save = time.time()
+        last_fw = 0.0
         while not self._stop.wait(5):
             try:
+                if self.fw and time.time() - last_fw >= 30:               # schedules, changed web names, a restarted firewall service
+                    last_fw = time.time()
+                    self.fw.tick()
                 self.reap()
                 with self.mu:
                     if not self.index:

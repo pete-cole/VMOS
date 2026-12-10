@@ -26,7 +26,7 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
 | `vmos/` | The engine: vault, encrypted disks, QEMU control, search, snapshots, firewall, web API |
 | `vmos/static/` | The web interface (bundled fonts and noVNC; no internet needed) |
 | `agent/` | The "helper" you install inside a machine so edits can be written into it |
-| `deploy/` | Installer, uninstaller, preflight, systemd units, private-network script, PXE image builder |
+| `deploy/` | Installer, uninstaller, preflight, systemd units (including the firewall helper), PXE image builder |
 | `selftest/` | Source of the 512-byte test guest used by the built-in self-test |
 | `tests/` | 190+ automated tests, including ones that boot real QEMU guests |
 
@@ -58,8 +58,11 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
   needs the admin password and is logged. Machines made before this feature are unchanged and stay on the operator console.
 - **Search without waking.** The Sleuth Kit reads ext2/3/4, NTFS and FAT filesystems straight from the encrypted blocks; text, PDF and Office files are indexed.
 - **Edits reach the guest through the helper**, which uses the guest's own filesystem driver: atomic writes, conflict copies instead of overwrites.
-- **Network.** Machines get a private tap network: internet yes, VMOS and your LAN no, IPv6 off, optional VPN kill-switch, and admin-approved
-  windows that expire on their own in the kernel. If the network is down, machines still start (offline, with a notice).
+- **Network and firewall.** Each machine gets its own tap port in a **zone** (a separate bridged network with its own DHCP and address range). Out of the box machines reach the
+  internet and nothing else; IPv6 is off, a machine cannot use an address that isn't its own, and `VMOS_VPN_IF` still gives an optional VPN kill-switch. *Share & network* is a firewall console in the style of a SonicWall:
+  zones, zone-to-zone access rules (allow / block / drop, schedules, hit counters), address / service / schedule objects, port forwards, a connection tester, live connections and a
+  30-step history. **Roles create their own rules** (which zone, Internet all / web only / none, who they may talk to, extra places they may reach). Admin-approved windows that expire
+  on their own in the kernel remain. If the network is down, machines still start (offline, with a notice). See `docs/FIREWALL.md`.
 - **Browser screen.** noVNC in the page, relayed over an authenticated, origin-checked WebSocket to QEMU's VNC server.
 
 ## Settings
@@ -84,7 +87,7 @@ python -m pytest tests -q          # real-QEMU tests are skipped automatically i
 Verified with real QEMU 8.2 on Ubuntu 24.04 (software emulation): guests boot from the encrypted vault; RAM freeze and resume (with continuity
 proven from the guest's own video memory); Windows-compatible hardware profile; qcow2/vmdk import; ISO attach; the in-browser console over WebSocket
 (HTTP and HTTPS); crash and orphan cleanup; restore points with Non-Deletion; search and offline edits (against ext4); the real firewall ruleset and
-its self-expiring windows; the private-network script (tap, DHCP daemon, nftables); the installer, run as the unprivileged service user; the
+its self-expiring windows; the firewall in network namespaces with real packets (zone rules, roles, port forwards, schedules, anti-spoofing, DHCP with reserved addresses); the installer, run as the unprivileged service user; the
 setup code; and three scripted browser journeys covering the wizard, every screen, the tour, light theme and a phone-sized layout.
 
 **Several people, checked here (software emulation, no KVM):** invitation, first sign-in, the per-person machine build, the wake-and-wait line, idle and longest-session limits, and the
@@ -98,7 +101,9 @@ administrator / auditor landings were driven through a real browser against a re
 
 **Not verified** (please confirm on your hardware; the System page and self-test check most of it):
 - Fast mode with KVM (the test machine had none).
-- A real guest receiving an address from the DHCP service and reaching the internet through the private network.
+- A real guest receiving an address from the DHCP service and reaching the internet through the private network (the firewall was tested with real packets between network namespaces, and with a real DHCP client, but not with a real guest).
+- The firewall under real systemd on Ubuntu 22.04 (the helper service, bridges per zone, `ufw` forwarding), and its screens against a live ruleset (they were driven in a browser against the saved-but-not-enforced mode).
+- Several machines running at once (needed for machine-to-machine traffic between running machines), VPN, DNS filtering, country blocking, intrusion prevention: planned (see `docs/FIREWALL.md`).
 - The helper running inside a real Linux guest over a real virtio-serial port; and any Windows guest (Windows support is written, untested).
 - NTFS/FAT path mapping on a real guest (ext4 mapping by UUID is tested).
 - Starting under real systemd on a fresh server, and the PXE image builder.

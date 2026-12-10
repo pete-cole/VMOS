@@ -5,20 +5,20 @@
 set -euo pipefail
 OUT=${1:-./pxe-out}; SUITE=${SUITE:-bookworm}; ROOT=$(mktemp -d); SRC=$(cd "$(dirname "$0")/../.." && pwd)
 apt-get install -y -qq debootstrap squashfs-tools
-debootstrap --variant=minbase --include=linux-image-amd64,live-boot,systemd-sysv,qemu-system-x86,qemu-utils,python3,python3-venv,python3-dev,build-essential,nftables,dnsmasq,iproute2,e2fsprogs,ca-certificates,openssl,dhcpcd-base \
+debootstrap --variant=minbase --include=linux-image-amd64,live-boot,systemd-sysv,qemu-system-x86,qemu-utils,python3,python3-venv,python3-dev,build-essential,nftables,dnsmasq-base,conntrack,iproute2,e2fsprogs,ca-certificates,openssl,dhcpcd-base \
   "$SUITE" "$ROOT" http://deb.debian.org/debian
 mkdir -p "$ROOT/opt/vmos" "$ROOT/etc/vmos" "$ROOT/mnt/vmos-vault"
 cp -r "$SRC/vmos" "$SRC/deploy" "$SRC/agent" "$SRC/requirements.txt" "$ROOT/opt/vmos/"
 sed 's#^VMOS_VAULT=.*#VMOS_VAULT=/mnt/vmos-vault/vault#; s#^VMOS_BACKUP=.*#VMOS_BACKUP=/mnt/vmos-vault/backups#' "$SRC/deploy/vmos.env" > "$ROOT/etc/vmos/vmos.env"
-cp "$SRC/deploy/vmos.service" "$SRC/deploy/vmos-net.service" "$ROOT/etc/systemd/system/"
+cp "$SRC/deploy/vmos.service" "$SRC/deploy/vmos-fw.service" "$SRC/deploy/vmos-fw.path" "$SRC/deploy/vmos-dns.service" "$ROOT/etc/systemd/system/"
+mkdir -p "$ROOT/etc/tmpfiles.d"; cp "$SRC/deploy/vmos-fw.tmpfiles" "$ROOT/etc/tmpfiles.d/vmos-fw.conf"
 # the encrypted vault lives on a local disk or USB stick labelled VMOS_VAULT; the OS image itself holds no secrets
 echo 'LABEL=VMOS_VAULT /mnt/vmos-vault ext4 defaults,nofail,x-systemd.device-timeout=30 0 2' >> "$ROOT/etc/fstab"
 chroot "$ROOT" bash -euxc '
   useradd --system --home /mnt/vmos-vault --shell /usr/sbin/nologin vmos; usermod -aG kvm vmos || true
   python3 -m venv /opt/vmos/venv && /opt/vmos/venv/bin/pip install -q -r /opt/vmos/requirements.txt
-  chmod +x /opt/vmos/deploy/vmos-net.sh
   echo /opt/vmos > $(/opt/vmos/venv/bin/python -c "import site; print(site.getsitepackages()[0])")/vmos-app.pth
-  systemctl enable vmos-net vmos systemd-networkd
+  systemctl enable vmos-fw.path vmos-fw vmos systemd-networkd
   printf "[Match]\nName=en*\n[Network]\nDHCP=yes\n" > /etc/systemd/network/20-wan.network
   apt-get clean'
 mkdir -p "$OUT"

@@ -109,6 +109,7 @@ opens the machine (it needs your admin password and is logged). If not, a lost p
 | Kind of person (person / administrator / auditor) | **Applied** |
 | Which machine is built (template copy, or the browser kiosk), memory, CPUs | **Applied** |
 | Idle lock and longest session | **Applied** |
+| Network: zone, Internet (all / web only / none), who they may talk to, extra places they may reach | **Applied**: becomes firewall rules (see section 9) |
 | Software list, folder access | **Recorded only.** Shown on the Roles screen, not yet installed or mounted into machines. |
 
 Not built yet: sign-in with passkeys / AD / LDAP / OIDC, RDP/SPICE, "request access" for one person to reach another's machine, several machines awake at once.
@@ -136,7 +137,8 @@ Then:
    Web apps often send people through other addresses (for example `office.com` goes on to `m365.cloud.microsoft`, and company sign-in pages live elsewhere).
    With "Only these sites" on, such a hop is refused and the screen says *That site isn't available here* and names the address. Add that address
    under **Also allow these addresses**; it takes effect the next time each person opens their machine. An address also covers its sub-domains.
-   Note: browser machines (like every VMOS machine) can reach the internet but **not private network addresses** (10.x, 172.16-31.x, 192.168.x): the gateway drops them, and only short admin-approved windows (60 seconds at most) exist. Internal sites on private addresses are therefore not reachable yet.
+   To reach an **internal site** (an intranet on a private address such as 192.168.1.20), give the role a network grant: *Roles → Edit → Network → Also allow reaching*,
+   pick the saved address of that server (make it first on *Share & network → Objects*) and the service (for example HTTPS). Without a grant, machines reach the Internet but not your own network.
 2. *People → Add a person*, choose that role. The pool appears as tick-boxes: tick the ones this person needs and add more just for them.
    Each person ends up with **their own list**; later changes to the pool don't move anyone already added.
 3. Change a person's sites any time with **Sites** on their card (needs your admin password). It takes effect the next time they open their machine;
@@ -147,7 +149,29 @@ Nothing is kept between sessions inside the browser (no cookies, history or down
 
 Rebuilding the disc (for example for newer security updates) is the same command; machines already created keep the copy they were built with.
 
-## 9. Updating, stopping, uninstalling
+## 9. The firewall: who may talk to whom (*Share & network*)
+
+Machines live in **zones**, separate networks with their own address range. Out of the box there is one zone, *Machines*: its machines can talk to each other and reach the Internet, and nothing else
+(not VMOS, not your own network). Everything below is optional, and nothing changes until you change it.
+
+1. **Open *Share & network*.** *Overview* shows each zone, its machines (a lit dot is the awake one) and what the zone may reach. The first time you change something it asks for your **admin password**;
+   tick *Keep firewall editing unlocked for 10 minutes* if you are making several changes (the chip at the top counts down and *Lock now* ends it).
+2. **Make a zone** (*Zones → New zone*) for a team that should be kept apart, such as *Finance*. Pick a name; VMOS suggests a free address range. Leave *Machines in this zone may talk to each other* on, or turn it off for strict separation.
+3. **Choose a zone per role** (*Roles → Edit → Network*): the zone its machines live in, whether they get the Internet (everything, **web only**, none), and whether they talk to their own role only, everyone, or nobody.
+   VMOS writes the matching rules for you; they appear, locked, under *Access rules → From roles*.
+4. **Add your own rules** (*Access rules → Add rule*). The grid at the top shows what each zone may reach; click a square to see just those rules. A rule reads like a sentence
+   ("Allow SSH from Machines to Finance"); the first matching rule wins and everything else is blocked. Switch a rule off without deleting it, or limit it to office hours with a schedule.
+5. **Check before you trust** (*Test*): pick two machines (or type an address) and a port. It tells you, with the rule responsible, what would happen.
+6. **Publish a service** (*Publish*) to let someone from outside reach one service on one machine. The rule that lets it through is made for you.
+7. **Undo** (*History*): the last 30 versions are kept. Going back is itself a change.
+
+Moving a machine to another zone by hand (*Overview → Move*) needs the machine to be asleep. A machine that was frozen before the firewall update keeps its old network card until it is restarted normally.
+
+The full explanation, how it maps to a SonicWall, and what is not built yet is in [`docs/FIREWALL.md`](FIREWALL.md).
+**Upgrading** from an earlier version needs nothing: the installer replaces the old `vmos-net` service with `vmos-fw` (rules and addresses) and `vmos-dns` (DHCP and name lookup), and until you change something machines behave as before.
+If Ubuntu's firewall (`ufw`) is on, the installer tells you if it needs one line changed so machines keep their network.
+
+## 10. Updating, stopping, uninstalling
 
 ```bash
 cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan      # update; keeps the vault
@@ -156,7 +180,7 @@ journalctl -u vmos -f                                        # watch the log
 sudo ./deploy/uninstall.sh                                   # remove the program, keep the vault   (--purge deletes everything)
 ```
 
-## 10. Planning memory on a 16 GB laptop
+## 11. Planning memory on a 16 GB laptop
 
 VMOS keeps **one machine awake at a time**; the others are frozen to disk (encrypted). So memory use is roughly *Ubuntu + VMOS + the largest machine you will wake*.
 With 16 GB: give the Ubuntu VM 12 GB, leave 4 GB for Windows, and keep person machines at 4 GB or less (the browser machine needs 1 GB). When the 24 GB arrives, raise the Hyper-V VM's memory and

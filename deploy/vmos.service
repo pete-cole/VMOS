@@ -1,7 +1,7 @@
 [Unit]
 Description=VMOS control plane
-After=vmos-net.service
-Wants=vmos-net.service          # machines start offline (with a notice) if the private network is down
+After=vmos-fw.service
+Wants=vmos-fw.service           # machines start offline (with a notice) if the private network is down
 [Service]
 User=vmos
 Group=vmos
@@ -10,14 +10,15 @@ EnvironmentFile=/etc/vmos/vmos.env
 WorkingDirectory=/opt/vmos
 ExecStart=/opt/vmos/venv/bin/python -m vmos serve
 Restart=on-failure
-# nft needs CAP_NET_ADMIN to open/expire port windows; nothing else is granted.
+# CAP_NET_ADMIN lets it give each machine its own network port (a tap on its zone's bridge), read the firewall's counters and open timed port windows; nothing else is granted.
+# The firewall itself (bridges, addresses, rules) is applied by the separate root service vmos-fw, from data this service leaves in /run/vmos-fw/in.
 AmbientCapabilities=CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_ADMIN
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=/var/lib/vmos /dev/shm
+ReadWritePaths=/var/lib/vmos /dev/shm -/run/vmos-fw/in
 RuntimeDirectory=vmos
 RuntimeDirectoryMode=0700
 LimitMEMLOCK=infinity

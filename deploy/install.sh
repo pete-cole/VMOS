@@ -38,7 +38,7 @@ PY
   fi
   die "apt could not refresh its package lists (the message above says why). Check this computer's internet connection and run this again."
 fi
-apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base iproute2 e2fsprogs openssl curl >/dev/null
+apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base conntrack iproute2 e2fsprogs openssl curl >/dev/null
 ok "QEMU, Python, firewall tools"
 
 step "2/6  Creating the VMOS user and folders"
@@ -59,7 +59,6 @@ find /opt/vmos -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 SP=$(/opt/vmos/venv/bin/python -c 'import site; print(site.getsitepackages()[0])')
 echo /opt/vmos > "$SP/vmos-app.pth"                       # makes "python -m vmos" work from ANY folder (systemd starts it from /)
 (cd / && /opt/vmos/venv/bin/python -c "import vmos, pytsk3, argon2, cryptography, websockets, uvicorn, fastapi") || die "Python components failed to install"
-chmod +x /opt/vmos/deploy/vmos-net.sh
 ok "Application and its components"
 
 step "4/6  Configuring"
@@ -86,13 +85,21 @@ if [ ! -f /var/lib/vmos/vault/header.json ]; then
   CODE=$(grep -E '^VMOS_SETUP_CODE=' "$ENVF" | cut -d= -f2)
 fi
 set -a; . "$ENVF"; set +a
-(cd / && /opt/vmos/venv/bin/python -m vmos gateway-rules) | nft -c -f - && ok "Network isolation rules are valid" || warn "Could not validate firewall rules"
-install -m 0644 /opt/vmos/deploy/vmos.service /opt/vmos/deploy/vmos-net.service /etc/systemd/system/ 2>/dev/null || true
+(cd / && /opt/vmos/venv/bin/python -m vmos fw-rules) | nft -c -f - && ok "Firewall rules are valid" || warn "Could not validate firewall rules"
+install -m 0644 /opt/vmos/deploy/vmos.service /opt/vmos/deploy/vmos-fw.service /opt/vmos/deploy/vmos-fw.path /opt/vmos/deploy/vmos-dns.service /etc/systemd/system/ 2>/dev/null || true
+install -m 0644 /opt/vmos/deploy/vmos-fw.tmpfiles /etc/tmpfiles.d/vmos-fw.conf 2>/dev/null && systemd-tmpfiles --create /etc/tmpfiles.d/vmos-fw.conf 2>/dev/null || true
 
 step "5/6  Starting VMOS"
 if [ -d /run/systemd/system ]; then
-  systemctl daemon-reload; systemctl enable vmos-net vmos >/dev/null 2>&1
-  systemctl restart vmos-net || warn "Private machine network did not start (machines will run without network). See: systemctl status vmos-net"
+  if systemctl list-unit-files vmos-net.service >/dev/null 2>&1 && systemctl list-unit-files | grep -q '^vmos-net.service'; then      # replaced by the firewall service (older versions)
+    systemctl disable --now vmos-net >/dev/null 2>&1 || true; rm -f /etc/systemd/system/vmos-net.service; nft delete table inet vmos 2>/dev/null || true
+  fi
+  systemctl daemon-reload; systemctl enable vmos-fw.path vmos-fw vmos >/dev/null 2>&1; systemctl start vmos-fw.path >/dev/null 2>&1 || true
+  systemctl restart vmos-fw || warn "The machine network did not start (machines will run without network). See: systemctl status vmos-fw"
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active" && grep -qs '^DEFAULT_FORWARD_POLICY="DROP"' /etc/default/ufw; then
+    warn "Ubuntu's firewall (ufw) is on and drops forwarded traffic, which also drops your machines' network. VMOS does its own filtering, so allow forwarding with:"
+    echo "      sudo sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY=\"ACCEPT\"/' /etc/default/ufw && sudo ufw reload"
+  fi
   systemctl restart vmos; ok "Services enabled: VMOS starts automatically at boot"
   for i in $(seq 1 30); do curl -ks --max-time 2 "${SCHEME}://127.0.0.1:${PORT}/api/system/info" >/dev/null 2>&1 && break; sleep 1; done
   curl -ks --max-time 3 "${SCHEME}://127.0.0.1:${PORT}/api/system/info" | grep -q version && ok "VMOS is answering" || warn "VMOS did not answer yet. Check: journalctl -u vmos -n 30"

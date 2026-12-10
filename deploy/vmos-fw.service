@@ -1,0 +1,21 @@
+[Unit]
+Description=VMOS firewall and machine networks (zones, addresses, rules)
+Documentation=file:///opt/vmos/docs/DEPLOY.md
+After=network-pre.target systemd-tmpfiles-setup.service
+Before=vmos.service
+[Service]
+Type=oneshot
+# The control service leaves its wishes in /run/vmos-fw/in/desired.json (memory only); this applies them. Runs again at boot and whenever that file changes (vmos-fw.path).
+ExecStartPre=/usr/bin/install -d -m 0755 /run/vmos-fw
+ExecStartPre=/usr/bin/install -d -o vmos -g vmos -m 0750 /run/vmos-fw/in
+EnvironmentFile=-/etc/vmos/vmos.env
+WorkingDirectory=/opt/vmos
+ExecStart=/opt/vmos/venv/bin/python -m vmos.fwapply
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ReadWritePaths=/run/vmos-fw
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+[Install]
+WantedBy=multi-user.target

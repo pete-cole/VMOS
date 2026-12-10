@@ -23,7 +23,8 @@ def main():
     sub.add_parser("init", help="create the vault (asks for both passwords)")
     sub.add_parser("serve", help="run the control plane")
     sub.add_parser("bench", help="measure unlock + block-store throughput on this machine")
-    sub.add_parser("gateway-rules", help="print the nftables ruleset")
+    sub.add_parser("fw-rules", help="print the nftables ruleset the firewall builds from its default settings")
+    sub.add_parser("gateway-rules", help=argparse.SUPPRESS)
     sub.add_parser("verify-audit", help="check the audit hash chain")
     r = sub.add_parser("restore-backup", help="rebuild a vault from backup sets (oldest first)")
     r.add_argument("sets", nargs="+")
@@ -32,9 +33,9 @@ def main():
 
     from .config import Config
     cfg = Config()
-    if a.cmd == "gateway-rules":
-        from . import gateway
-        print(gateway.render(cfg))
+    if a.cmd in ("fw-rules", "gateway-rules"):
+        from .fw import compile as fwc, model as fwm
+        print(fwc.build({"policy": fwm.default_policy(cfg.vm_subnet), "machines": [], "roles": [], "fqdn": {}, "uplink": {"egress_if": cfg.egress_if, "vpn_if": cfg.vpn_if}})["nft"])
     elif a.cmd == "init":
         from .crypto import PolicyError
         from .vault import Vault
@@ -52,12 +53,6 @@ def main():
         if not _on_tmpfs(cfg.ram_dir):
             print(f"WARNING: {cfg.ram_dir} is not on tmpfs/ramfs - decrypted staging files could reach disk. "
                   "Set VMOS_RAM to a tmpfs path (default /dev/shm/vmos).", file=sys.stderr)
-        if cfg.gateway_apply:
-            from . import gateway
-            try:
-                gateway.apply(cfg)
-            except Exception as e:                 # the vmos-net service normally applies this as root; never refuse to start over it
-                print(f"WARNING: could not apply firewall rules ({e}). Machines keep the rules vmos-net installed, if any.", file=sys.stderr)
         kw = {}
         if os.environ.get("VMOS_TLS_CERT"):
             kw = dict(ssl_certfile=os.environ["VMOS_TLS_CERT"], ssl_keyfile=os.environ["VMOS_TLS_KEY"])

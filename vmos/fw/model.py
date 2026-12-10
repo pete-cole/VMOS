@@ -1,0 +1,557 @@
+"""The firewall's policy: zones, objects, schedules, rules and NAT. Plain data (JSON-able dicts) with strict validation, so that
+what the administrator types, what is stored and what is compiled to nftables are the same thing and nothing odd can slip through.
+
+Vocabulary (borrowed from the firewalls administrators already know):
+  zone      an isolated segment ("VLAN") machines are placed in: a bridge with its own subnet and address service. Machines in one
+            zone can talk to each other (if the zone allows it); everything else crosses the firewall.  Fixed zones: wan (the
+            Internet), lan (private networks the server can reach), host (the VMOS server itself).
+  object    a named address (host, range, network, web name, group) or service (protocol + ports, group), reused by rules.
+  rule      allow / deny / discard for traffic from one zone to another, matched on address, service and (optionally) a schedule.
+  NAT       masquerade / source NAT out of a zone, and port forwards (publish a service) in.
+Rules made from people's roles are generated at compile time and are never stored here."""
+from __future__ import annotations
+
+import copy
+import ipaddress
+import re
+import secrets
+
+from ..crypto import PolicyError
+
+PRIVATE_NETS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"]
+FIXED_ZONES = {"wan": "Internet", "lan": "Local network", "host": "VMOS server"}
+RESERVED = set(FIXED_ZONES) | {"any", "none"}
+ACTIONS = ("allow", "deny", "discard")
+NAT_KINDS = ("masquerade", "snat", "dnat")
+LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50}
+ZONE_RE = re.compile(r"^[a-z][a-z0-9]{0,9}$")                  # the bridge is called vmz-<id>: 15 characters at most
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+FQDN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+DYNAMIC_RE = re.compile(r"^(role|machine|zone):[A-Za-z0-9_.-]{1,40}$")
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+ICMP_TYPES = ("echo-request", "echo-reply", "destination-unreachable", "time-exceeded", "any")
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(3)}"
+
+
+def bridge_name(zone_id: str) -> str:
+    return f"vmz-{zone_id}"
+
+
+# ---- built-in objects ---------------------------------------------------------------------------------------------------
+
+def _svc(sid, name, *entries, note=""):
+    return {"id": sid, "name": name, "type": "single", "entries": list(entries), "members": [], "system": True, "note": note}
+
+
+def _tcp(ports): return {"proto": "tcp", "ports": ports}
+def _udp(ports): return {"proto": "udp", "ports": ports}
+
+
+PRESET_SERVICES = [
+    _svc("ping", "Ping", {"proto": "icmp", "icmp": "echo-request"}),
+    _svc("http", "HTTP", _tcp("80")), _svc("https", "HTTPS", _tcp("443")),
+    _svc("web", "Web (HTTP and HTTPS)", _tcp("80,443"), note="Ordinary web browsing."),
+    _svc("dns", "DNS", _tcp("53"), _udp("53")), _svc("ntp", "Time (NTP)", _udp("123")),
+    _svc("ssh", "SSH", _tcp("22")), _svc("rdp", "Remote Desktop (RDP)", _tcp("3389"), _udp("3389")),
+    _svc("vnc", "VNC", _tcp("5900-5999")), _svc("smb", "Windows file sharing (SMB)", _tcp("445,139"), _udp("137,138")),
+    _svc("smtp", "Mail sending (SMTP)", _tcp("25,465,587")), _svc("imap", "Mail (IMAP)", _tcp("143,993")), _svc("pop3", "Mail (POP3)", _tcp("110,995")),
+    _svc("ftp", "FTP", _tcp("21")), _svc("ldap", "Directory (LDAP)", _tcp("389,636"), _udp("389")), _svc("kerberos", "Kerberos", _tcp("88"), _udp("88")),
+    _svc("winrm", "Windows remote management", _tcp("5985-5986")), _svc("mssql", "SQL Server", _tcp("1433")),
+    _svc("mysql", "MySQL", _tcp("3306")), _svc("postgres", "PostgreSQL", _tcp("5432")), _svc("quic", "QUIC (HTTP/3)", _udp("443")),
+    _svc("all", "Everything", {"proto": "ip"}, note="Any protocol and port."),
+]
+
+
+def _addr(aid, name, typ, value="", members=None, system=True, note=""):
+    return {"id": aid, "name": name, "type": typ, "value": value, "members": members or [], "system": system, "note": note}
+
+
+PRESET_ADDRESSES = [
+    _addr("private", "Private networks", "group", members=["pn10", "pn172", "pn192", "pn169", "pn100"], note="Home and office address ranges (RFC 1918 and friends)."),
+    _addr("pn10", "10.0.0.0/8", "network", "10.0.0.0/8"), _addr("pn172", "172.16.0.0/12", "network", "172.16.0.0/12"),
+    _addr("pn192", "192.168.0.0/16", "network", "192.168.0.0/16"), _addr("pn169", "169.254.0.0/16", "network", "169.254.0.0/16"),
+    _addr("pn100", "100.64.0.0/10", "network", "100.64.0.0/10"),
+]
+
+
+def default_policy(subnet: str = "10.77.0.0/24") -> dict:
+    """What a fresh VMOS does: machines live in one zone, reach the Internet, and nothing else. Same as before the firewall had a screen."""
+    zone = {"id": "machines", "name": "Machines", "kind": "bridge", "subnet": subnet, "dhcp": True, "intra": "allow", "lock": True,
+            "host": {"dhcp": True, "dns": True, "ping": True}, "note": "Where machines live."}
+    return {
+        "version": 1,
+        "zones": [zone],
+        "addresses": copy.deepcopy(PRESET_ADDRESSES),
+        "services": copy.deepcopy(PRESET_SERVICES),
+        "schedules": [],
+        "rules": [
+            {"id": "sys-machines-wan", "name": "Machines may use the Internet", "enabled": True, "src_zone": "machines", "dst_zone": "wan", "src": "any", "dst": "any",
+             "service": "all", "action": "allow", "log": False, "schedule": "", "comment": "The way VMOS has always worked.", "origin": "system", "pin": False},
+        ],
+        "nat": [
+            {"id": "sys-masq-machines", "name": "Share the server's Internet connection with Machines", "enabled": True, "kind": "masquerade", "src_zone": "machines", "src": "any",
+             "comment": "", "origin": "system"},
+        ],
+        "dns": ["9.9.9.9", "149.112.112.112"],
+    }
+
+
+# ---- validation ---------------------------------------------------------------------------------------------------------
+
+def _text(v, what, lo=1, hi=60, allow_empty=False):
+    s = re.sub(r"[\x00-\x1f\x7f]", "", str(v if v is not None else "")).strip()
+    if not s and allow_empty:
+        return ""
+    if not lo <= len(s) <= hi:
+        raise PolicyError(f"{what} must be {lo} to {hi} characters.")
+    return s
+
+
+def ports_ok(txt: str) -> str:
+    """'80, 443,8000-8100' -> '80,443,8000-8100'. Raises PolicyError."""
+    parts = []
+    for p in re.split(r"[,\s]+", str(txt or "").strip()):
+        if not p:
+            continue
+        m = re.fullmatch(r"(\d{1,5})(?:-(\d{1,5}))?", p)
+        if not m:
+            raise PolicyError(f"“{p}” is not a port or port range. Use something like 80, 443 or 8000-8100.")
+        a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        if not (1 <= a <= 65535 and 1 <= b <= 65535 and a <= b):
+            raise PolicyError(f"“{p}” is outside 1 to 65535 (or backwards).")
+        parts.append(str(a) if a == b else f"{a}-{b}")
+    if not parts:
+        raise PolicyError("Give at least one port.")
+    if len(parts) > 40:
+        raise PolicyError("A service entry can list up to 40 ports or ranges.")
+    return ",".join(parts)
+
+
+def host_ok(v) -> str:
+    try:
+        ip = ipaddress.ip_address(str(v).strip())
+    except ValueError:
+        raise PolicyError(f"“{str(v)[:40]}” is not an IP address.") from None
+    if ip.version != 4:
+        raise PolicyError("Only IPv4 addresses are supported (machines have no IPv6).")
+    return str(ip)
+
+
+def network_ok(v) -> str:
+    try:
+        n = ipaddress.ip_network(str(v).strip(), strict=False)
+    except ValueError:
+        raise PolicyError(f"“{str(v)[:40]}” is not a network. Use something like 10.1.0.0/16.") from None
+    if n.version != 4:
+        raise PolicyError("Only IPv4 networks are supported.")
+    return str(n)
+
+
+def range_ok(v) -> str:
+    m = re.fullmatch(r"\s*([\d.]+)\s*-\s*([\d.]+)\s*", str(v or ""))
+    if not m:
+        raise PolicyError("A range looks like 10.1.0.20-10.1.0.60.")
+    a, b = ipaddress.ip_address(host_ok(m.group(1))), ipaddress.ip_address(host_ok(m.group(2)))
+    if a > b:
+        raise PolicyError("The range runs backwards.")
+    return f"{a}-{b}"
+
+
+def fqdn_ok(v) -> str:
+    s = str(v or "").strip().lower().rstrip(".")
+    if not FQDN_RE.match(s) or "." not in s:
+        raise PolicyError(f"“{str(v)[:60]}” is not a web name. Use something like intranet.example.com.")
+    return s
+
+
+def zone_net(z) -> ipaddress.IPv4Network:
+    return ipaddress.ip_network(z["subnet"])
+
+
+def zone_gateway(z) -> str:
+    return str(next(zone_net(z).hosts()))
+
+
+def bridge_zones(pol):
+    return [z for z in pol["zones"] if z["kind"] == "bridge"]
+
+
+def zone_ids(pol):
+    return {z["id"] for z in pol["zones"]} | set(FIXED_ZONES)
+
+
+def zone_name(pol, zid):
+    if zid in FIXED_ZONES:
+        return FIXED_ZONES[zid]
+    for z in pol["zones"]:
+        if z["id"] == zid:
+            return z["name"]
+    return zid
+
+
+def _clean_zone(z, taken):
+    zid = str(z.get("id") or "").strip().lower()
+    if not ZONE_RE.match(zid) or zid in RESERVED:
+        raise PolicyError("A zone's short name is lowercase letters and digits, starting with a letter, up to 10 characters (and not wan, lan, host, any or none).")
+    net = ipaddress.ip_network(network_ok(z.get("subnet")))
+    if not (net.is_private or net in ipaddress.ip_network("100.64.0.0/10")):
+        raise PolicyError("A zone uses a private address range such as 10.20.0.0/24 or 192.168.50.0/24.")
+    if not 20 <= net.prefixlen <= 28:
+        raise PolicyError("A zone's network must be between /20 and /28 in size (a /24 holds 250 machines).")
+    for other in taken:
+        if net.overlaps(other):
+            raise PolicyError(f"The network {net} overlaps another zone's ({other}).")
+    host = z.get("host") or {}
+    intra = z.get("intra", "allow")
+    if intra not in ("allow", "deny"):
+        raise PolicyError("Machines in a zone either may or may not talk to each other.")
+    return {"id": zid, "name": _text(z.get("name") or zid, "A zone's name", 1, 40), "kind": "bridge", "subnet": str(net), "dhcp": bool(z.get("dhcp", True)), "intra": intra, "lock": bool(z.get("lock", True)),
+            "host": {"dhcp": bool(host.get("dhcp", True)), "dns": bool(host.get("dns", True)), "ping": bool(host.get("ping", True))},
+            "note": _text(z.get("note"), "The note", 0, 200, allow_empty=True)}, net
+
+
+def _clean_entries(entries):
+    out = []
+    for e in entries or []:
+        proto = str((e or {}).get("proto") or "").lower()
+        if proto in ("tcp", "udp"):
+            out.append({"proto": proto, "ports": ports_ok(e.get("ports"))})
+        elif proto == "icmp":
+            t = str(e.get("icmp") or "any").lower()
+            if t not in ICMP_TYPES:
+                raise PolicyError("That kind of ping/ICMP message is not supported.")
+            out.append({"proto": "icmp", "icmp": t})
+        elif proto == "ip":
+            out.append({"proto": "ip"})
+        else:
+            raise PolicyError("A service entry is TCP, UDP, ICMP or any protocol.")
+    if not out:
+        raise PolicyError("A service needs at least one protocol entry.")
+    if len(out) > 20:
+        raise PolicyError("A service lists up to 20 entries.")
+    return out
+
+
+def clean(pol: dict) -> dict:
+    """The whole policy, validated and normalised. Raises PolicyError with a sentence an administrator can act on."""
+    if not isinstance(pol, dict):
+        raise PolicyError("The policy is not valid.")
+    out = {"version": 1, "dns": [], "schedules": []}
+    # zones
+    zones, nets, seen = [], [], set()
+    for z in pol.get("zones") or []:
+        if z.get("kind") not in (None, "bridge"):
+            continue
+        cz, n = _clean_zone(z, nets)
+        if cz["id"] in seen:
+            raise PolicyError(f"Two zones are called “{cz['id']}”.")
+        seen.add(cz["id"]); nets.append(n); zones.append(cz)
+    if len(zones) > LIMITS["zones"]:
+        raise PolicyError(f"Up to {LIMITS['zones']} zones are supported.")
+    out["zones"] = zones
+    zids = seen | set(FIXED_ZONES)
+    # addresses
+    addrs, ids, names = [], set(), set()
+    presets = {a["id"]: a for a in PRESET_ADDRESSES}
+    for a in pol.get("addresses") or []:
+        aid = str(a.get("id") or "")
+        if aid in presets:
+            addrs.append(copy.deepcopy(presets[aid])); ids.add(aid); continue
+        if not ID_RE.match(aid) or aid in RESERVED or DYNAMIC_RE.match(aid):
+            raise PolicyError("An address object has an invalid id.")
+        typ = a.get("type")
+        if typ not in ("host", "range", "network", "fqdn", "group"):
+            raise PolicyError("An address is a host, range, network, web name or group.")
+        name = _text(a.get("name"), "An address object's name", 1, 40)
+        if name.lower() in names:
+            raise PolicyError(f"Two address objects are called “{name}”.")
+        names.add(name.lower())
+        co = {"id": aid, "name": name, "type": typ, "value": "", "members": [], "system": False, "note": _text(a.get("note"), "The note", 0, 200, allow_empty=True)}
+        if typ == "host": co["value"] = host_ok(a.get("value"))
+        elif typ == "range": co["value"] = range_ok(a.get("value"))
+        elif typ == "network": co["value"] = network_ok(a.get("value"))
+        elif typ == "fqdn": co["value"] = fqdn_ok(a.get("value"))
+        else: co["members"] = [str(m) for m in (a.get("members") or [])][:100]
+        addrs.append(co); ids.add(aid)
+    for p in PRESET_ADDRESSES:
+        if p["id"] not in ids:
+            addrs.append(copy.deepcopy(p)); ids.add(p["id"])
+    for a in addrs:                                                 # group members must exist, and groups must not contain themselves
+        if a["type"] == "group":
+            for m in a["members"]:
+                if m not in ids and not DYNAMIC_RE.match(m):
+                    raise PolicyError(f"The group “{a['name']}” lists an address that no longer exists.")
+    for a in addrs:
+        _no_loop(addrs, a["id"], "address")
+    if len(addrs) > LIMITS["addresses"]:
+        raise PolicyError(f"Up to {LIMITS['addresses']} address objects are supported.")
+    out["addresses"] = addrs
+    # services
+    svcs, sids, snames = [], set(), set()
+    spresets = {s["id"]: s for s in PRESET_SERVICES}
+    for s in pol.get("services") or []:
+        sid = str(s.get("id") or "")
+        if sid in spresets:
+            svcs.append(copy.deepcopy(spresets[sid])); sids.add(sid); continue
+        if not ID_RE.match(sid) or sid in RESERVED:
+            raise PolicyError("A service has an invalid id.")
+        name = _text(s.get("name"), "A service's name", 1, 40)
+        if name.lower() in snames:
+            raise PolicyError(f"Two services are called “{name}”.")
+        snames.add(name.lower())
+        typ = s.get("type", "single")
+        if typ not in ("single", "group"):
+            raise PolicyError("A service is a single entry list or a group.")
+        co = {"id": sid, "name": name, "type": typ, "entries": [], "members": [], "system": False, "note": _text(s.get("note"), "The note", 0, 200, allow_empty=True)}
+        if typ == "single": co["entries"] = _clean_entries(s.get("entries"))
+        else: co["members"] = [str(m) for m in (s.get("members") or [])][:50]
+        svcs.append(co); sids.add(sid)
+    for p in PRESET_SERVICES:
+        if p["id"] not in sids:
+            svcs.append(copy.deepcopy(p)); sids.add(p["id"])
+    for s in svcs:
+        if s["type"] == "group":
+            for m in s["members"]:
+                if m not in sids:
+                    raise PolicyError(f"The service group “{s['name']}” lists a service that no longer exists.")
+    for s in svcs:
+        _no_loop(svcs, s["id"], "service")
+    if len(svcs) > LIMITS["services"]:
+        raise PolicyError(f"Up to {LIMITS['services']} services are supported.")
+    out["services"] = svcs
+    # schedules
+    sch, schids = [], set()
+    for s in pol.get("schedules") or []:
+        sid = str(s.get("id") or "")
+        if not ID_RE.match(sid) or sid in schids:
+            raise PolicyError("A schedule has an invalid id.")
+        wins = []
+        for w in s.get("windows") or []:
+            days = sorted({int(d) for d in (w.get("days") or []) if str(d).isdigit() and 0 <= int(d) <= 6})
+            a, b = str(w.get("start") or ""), str(w.get("end") or "")
+            if not days or not TIME_RE.match(a) or not TIME_RE.match(b) or a == b:
+                raise PolicyError("Each schedule window needs days and a start and end time (HH:MM) that differ.")
+            wins.append({"days": days, "start": a, "end": b})
+        if not wins:
+            raise PolicyError("A schedule needs at least one window.")
+        sch.append({"id": sid, "name": _text(s.get("name"), "A schedule's name", 1, 40), "windows": wins}); schids.add(sid)
+    if len(sch) > LIMITS["schedules"]:
+        raise PolicyError(f"Up to {LIMITS['schedules']} schedules are supported.")
+    out["schedules"] = sch
+    # rules
+    rules, rids = [], set()
+    for r in pol.get("rules") or []:
+        cr = clean_rule(r, zids, ids, sids, schids)
+        if cr["id"] in rids:
+            raise PolicyError("Two rules share an id.")
+        rids.add(cr["id"]); rules.append(cr)
+    if len(rules) > LIMITS["rules"]:
+        raise PolicyError(f"Up to {LIMITS['rules']} rules are supported.")
+    out["rules"] = rules
+    # nat
+    nat, nids = [], set()
+    for n in pol.get("nat") or []:
+        cn = clean_nat(n, zids, ids, sids)
+        if cn["id"] in nids:
+            raise PolicyError("Two NAT policies share an id.")
+        nids.add(cn["id"]); nat.append(cn)
+    if len(nat) > LIMITS["nat"]:
+        raise PolicyError(f"Up to {LIMITS['nat']} NAT policies are supported.")
+    out["nat"] = nat
+    # DNS handed to machines
+    dns = []
+    for d in pol.get("dns") or []:
+        dns.append(host_ok(d))
+    out["dns"] = dns[:4] or ["9.9.9.9"]
+    _check_dnat(out)
+    return out
+
+
+def _no_loop(items, start, what):
+    by = {i["id"]: i for i in items}
+    stack, seen = [(start, ())], 0
+    while stack:
+        cur, path = stack.pop()
+        seen += 1
+        if seen > 5000:
+            break
+        for m in by.get(cur, {}).get("members", []):
+            if m == start or m in path:
+                raise PolicyError(f"A {what} group contains itself (directly or through other groups).")
+            if m in by:
+                stack.append((m, path + (cur,)))
+
+
+def _ref(v, ids, what, allow_any=True):
+    v = str(v or "")
+    if v in ("", "any"):
+        if not allow_any:
+            raise PolicyError(f"Pick {what}.")
+        return "any"
+    if v in ids or DYNAMIC_RE.match(v):
+        return v
+    raise PolicyError(f"The {what} “{v[:40]}” does not exist.")
+
+
+def clean_rule(r: dict, zids, aids, sids, schids) -> dict:
+    sz, dz = str(r.get("src_zone") or ""), str(r.get("dst_zone") or "")
+    if sz not in zids or sz == "host":
+        raise PolicyError("A rule's source is a zone (the VMOS server itself can't be a source).")
+    if dz not in zids:
+        raise PolicyError("A rule's destination is a zone.")
+    if sz in ("wan", "lan") and dz in ("wan", "lan"):
+        raise PolicyError("Traffic between the Internet and the local network doesn't pass through VMOS.")
+    if sz in ("wan", "lan") and dz == "host":
+        raise PolicyError("Access to the VMOS server from outside is controlled by the server's own firewall, not here.")
+    action = r.get("action", "allow")
+    if action not in ACTIONS:
+        raise PolicyError("A rule allows, denies or discards.")
+    sched = str(r.get("schedule") or "")
+    if sched and sched not in schids:
+        raise PolicyError("The rule's schedule does not exist.")
+    rid = str(r.get("id") or "")
+    if not ID_RE.match(rid):
+        raise PolicyError("A rule has an invalid id.")
+    origin = str(r.get("origin") or "manual")
+    if origin not in ("manual", "system"):
+        origin = "manual"
+    return {"id": rid, "name": _text(r.get("name"), "A rule's name", 1, 80), "enabled": bool(r.get("enabled", True)), "src_zone": sz, "dst_zone": dz,
+            "src": _ref(r.get("src"), aids, "source address"), "dst": _ref(r.get("dst"), aids, "destination address"),
+            "service": _ref(r.get("service"), sids | {"any"}, "service"), "action": action, "log": bool(r.get("log", False)), "schedule": sched,
+            "comment": _text(r.get("comment"), "The comment", 0, 200, allow_empty=True), "origin": origin, "pin": bool(r.get("pin", False))}
+
+
+def clean_nat(n: dict, zids, aids, sids) -> dict:
+    kind = n.get("kind")
+    if kind not in NAT_KINDS:
+        raise PolicyError("A NAT policy is masquerade, source NAT or a port forward.")
+    nid = str(n.get("id") or "")
+    if not ID_RE.match(nid):
+        raise PolicyError("A NAT policy has an invalid id.")
+    out = {"id": nid, "name": _text(n.get("name"), "A NAT policy's name", 1, 80), "enabled": bool(n.get("enabled", True)), "kind": kind,
+           "comment": _text(n.get("comment"), "The comment", 0, 200, allow_empty=True), "origin": "system" if n.get("origin") == "system" else "manual"}
+    if kind in ("masquerade", "snat"):
+        sz = str(n.get("src_zone") or "")
+        if sz not in zids or sz in FIXED_ZONES:
+            raise PolicyError("Pick the zone whose traffic is translated.")
+        out.update({"src_zone": sz, "src": _ref(n.get("src"), aids, "source address")})
+        if kind == "snat":
+            out["to_ip"] = host_ok(n.get("to_ip"))
+    else:
+        iz = str(n.get("in_zone") or "wan")
+        if iz not in ("wan", "lan", "any"):
+            raise PolicyError("A port forward comes in from the Internet, the local network or either.")
+        sid = str(n.get("service") or "")
+        if sid not in sids:
+            raise PolicyError("Pick the service to publish.")
+        to = _ref(n.get("to"), aids, "machine to forward to", allow_any=False)
+        tp = n.get("to_port")
+        if tp not in (None, "", 0):
+            tp = int(tp)
+            if not 1 <= tp <= 65535:
+                raise PolicyError("The forwarded port is 1 to 65535.")
+        else:
+            tp = None
+        out.update({"in_zone": iz, "service": sid, "to": to, "to_port": tp, "src": _ref(n.get("src"), aids, "source address"), "auto_rule": bool(n.get("auto_rule", True))})
+    return out
+
+
+
+INTERNET = ("inherit", "all", "web", "none")
+PEERS = ("inherit", "role", "all", "none")
+
+
+def clean_role_net(net, pol: dict) -> dict:
+    """A role's network profile: which zone its machines live in, what they may reach, and who they may talk to. {} means 'follow the defaults'."""
+    if not net:
+        return {}
+    if not isinstance(net, dict):
+        raise PolicyError("The network profile is not valid.")
+    bridges = [z["id"] for z in bridge_zones(pol)]
+    zone = str(net.get("zone") or (bridges[0] if bridges else ""))
+    if zone not in bridges:
+        raise PolicyError("Pick a zone that exists for this role's machines.")
+    internet = net.get("internet", "inherit")
+    peers = net.get("peers", "inherit")
+    if internet not in INTERNET:
+        raise PolicyError("Internet access is everything, web only, or none.")
+    if peers not in PEERS:
+        raise PolicyError("Talking to other machines is: follow the zone, own role only, everyone, or nobody.")
+    aids = {a["id"] for a in pol["addresses"]}
+    sids = {s["id"] for s in pol["services"]}
+    local = []
+    for g in (net.get("local") or [])[:50]:
+        dst, svc, gz = str(g.get("dst") or ""), str(g.get("service") or "all"), str(g.get("zone") or "lan")
+        if dst not in aids:
+            raise PolicyError("A local-network grant points at an address that does not exist.")
+        if svc not in sids:
+            raise PolicyError("A local-network grant points at a service that does not exist.")
+        if gz not in ("lan", *bridges):
+            raise PolicyError("A local-network grant reaches the local network or another zone.")
+        local.append({"dst": dst, "service": svc, "zone": gz})
+    return {"zone": zone, "internet": internet, "peers": peers, "local": local}
+
+
+def _check_dnat(pol: dict):
+    for n in pol["nat"]:
+        if n["kind"] != "dnat":
+            continue
+        ents = service_entries(pol, n["service"])
+        if not ents or any(e["proto"] not in ("tcp", "udp") for e in ents):
+            raise PolicyError(f"“{n['name']}”: a port forward publishes TCP or UDP services only.")
+        if n.get("to_port"):
+            ports = {p for e in ents for p in e["ports"].split(",")}
+            if len(ports) != 1 or "-" in next(iter(ports)):
+                raise PolicyError(f"“{n['name']}”: to send traffic to a different port, publish a single port.")
+
+
+# ---- reading the policy -------------------------------------------------------------------------------------------------
+
+def by_id(items, key):
+    return next((i for i in items if i["id"] == key), None)
+
+
+def service_entries(pol, sid, _depth=0):
+    """Every protocol entry a service (or group of services) stands for."""
+    if sid in ("any", "", None):
+        return [{"proto": "ip"}]
+    s = by_id(pol["services"], sid)
+    if not s or _depth > 8:
+        return []
+    if s["type"] == "single":
+        return list(s["entries"])
+    out = []
+    for m in s["members"]:
+        out += service_entries(pol, m, _depth + 1)
+    return out
+
+
+def describe_service(pol, sid) -> str:
+    if sid in ("any", "", None):
+        return "any service"
+    s = by_id(pol["services"], sid)
+    return s["name"] if s else sid
+
+
+def describe_address(pol, aid) -> str:
+    if aid in ("any", "", None):
+        return "any address"
+    if aid.startswith("role:"):
+        return f"people in the role {aid[5:]}"
+    if aid.startswith("machine:"):
+        return "one machine"
+    if aid.startswith("zone:"):
+        return f"everything in {zone_name(pol, aid[5:])}"
+    a = by_id(pol["addresses"], aid)
+    return a["name"] if a else aid
+
+
+def sentence(pol, r) -> str:
+    verb = {"allow": "Allow", "deny": "Block (tell the sender)", "discard": "Silently drop"}[r["action"]]
+    svc = describe_service(pol, r["service"])
+    bits = [f"{verb} {svc}", f"from {zone_name(pol, r['src_zone'])}" + ("" if r["src"] == "any" else f" ({describe_address(pol, r['src'])})"),
+            f"to {zone_name(pol, r['dst_zone'])}" + ("" if r["dst"] == "any" else f" ({describe_address(pol, r['dst'])})")]
+    return " ".join(bits)

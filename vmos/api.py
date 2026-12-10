@@ -181,6 +181,7 @@ class RoleIn(Pw):
     sites: list[dict] | None = Field(None, max_length=80)  # browser-only roles: the pool of bookmarks people are given from
     restrict: bool | None = None                           # browser-only roles: refuse every site that is not on the list
     allow: list[str] | None = Field(None, max_length=120)   # browser-only roles: extra hosts that may be opened (sign-in and redirect addresses)
+    net: dict | None = None                                # the role's network profile: zone, Internet access, local grants, who it may talk to (see fw/model.py)
 
 
 class TemplateIn(Pw):
@@ -941,4 +942,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.cfg.setup_code = f"{code[:4]}-{code[4:]}"
         print(f"\n  VMOS setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
     app.state.core = core
+    from . import fwapi
+    fwapi.register(app, core, S)
+
     return app

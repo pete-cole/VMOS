@@ -31,7 +31,10 @@ class Config:
     vm_subnet: str = os.environ.get("VMOS_SUBNET", "10.77.0.0/24")
     egress_if: str = os.environ.get("VMOS_EGRESS_IF", "")    # blank = auto (default route)
     vpn_if: str = os.environ.get("VMOS_VPN_IF", "")          # e.g. wg0 -> kill-switch: VM traffic may only leave via it
-    gateway_apply: bool = os.environ.get("VMOS_GATEWAY_APPLY", "0") == "1"
+    fw_in: Path = _p("VMOS_FW_DIR", "/run/vmos-fw/in")       # where the control service leaves the firewall's wishes for the root helper (memory only: never on disk)
+    fw_run: Path = _p("VMOS_FW_RUN", "/run/vmos-fw")         # where the helper reports back
+    dns: str = os.environ.get("VMOS_DNS", "9.9.9.9")         # name servers handed to a fresh install (the firewall's Zones page changes them afterwards)
+    fw_wait_s: int = int(os.environ.get("VMOS_FW_WAIT_S", 20))
     autosave_s: int = int(os.environ.get("VMOS_AUTOSAVE_S", 300))
     max_snapshots: int = 4
     port_window_s: int = 10

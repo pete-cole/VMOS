@@ -136,29 +136,35 @@ def run(cfg, secure=None):
     except ImportError:
         out.append(item("tsk", "Search inside powered-off machines", "warn", "File search inside closed machines is disabled.", "Install the Python package:", "/opt/vmos/venv/bin/pip install pytsk3"))
 
-    # 6 network isolation: judged by what the (unprivileged) service can actually observe. `nft list` needs root, so it is only a bonus.
+    # 6 machine network + firewall: judged by what the (unprivileged) service can actually observe.
     if cfg.net_mode == "tap":
-        tap = os.path.exists(f"/sys/class/net/{cfg.tap_if}")
+        zones = [n for n in os.listdir("/sys/class/net") if n.startswith("vmz-")] if os.path.isdir("/sys/class/net") else []
         dhcp = False
         try:
-            os.kill(int(open("/run/vmos-dnsmasq.pid").read().strip()), 0)
+            os.kill(int(open(cfg.fw_run / "dnsmasq.pid").read().strip()), 0)
             dhcp = True
         except PermissionError:
             dhcp = True                                      # the process exists (dnsmasq drops to another user); we just may not signal it
         except (OSError, ValueError):
             pass
+        try:
+            import json as _json
+            res = _json.loads((cfg.fw_run / "result.json").read_text())
+        except (OSError, ValueError):
+            res = {}
         tun = os.access("/dev/net/tun", os.R_OK | os.W_OK)
-        if not tap:
-            out.append(item("net", "Network isolation", "warn", "The private machine network is not running, so machines start without network access.", "Start it:", "sudo systemctl start vmos-net"))
+        if not zones:
+            out.append(item("net", "Machine network and firewall", "warn", "The machine network is not running, so machines start without network access.", "Start it:", "sudo systemctl start vmos-fw"))
         elif not tun:
-            out.append(item("net", "Network isolation", "warn", "The private network exists but VMOS is not allowed to attach machines to it (/dev/net/tun).", "Allow it, then restart VMOS:", "sudo chmod 0666 /dev/net/tun && sudo systemctl restart vmos"))
+            out.append(item("net", "Machine network and firewall", "warn", "The network exists but VMOS is not allowed to attach machines to it (/dev/net/tun).", "Allow it, then restart VMOS:", "sudo chmod 0666 /dev/net/tun && sudo systemctl restart vmos"))
+        elif res and not res.get("ok", True):
+            out.append(item("net", "Machine network and firewall", "warn", "The latest firewall settings could not be applied: " + str(res.get("error", ""))[:160], "See what it says:", "journalctl -u vmos-fw -n 20"))
         elif not dhcp:
-            out.append(item("net", "Network isolation", "warn", "The private network is up but its address service (DHCP) is not running, so machines won't get an address automatically.", "Restart it:", "sudo systemctl restart vmos-net"))
+            out.append(item("net", "Machine network and firewall", "warn", "The network is up but its address service (DHCP) is not running, so machines won't get an address automatically.", "Restart it:", "sudo systemctl restart vmos-fw"))
         else:
-            rc, _ = _run("nft", "list", "table", "inet", "vmos")
-            out.append(item("net", "Network isolation", "ok", "Machines get internet through a locked-down private network; they cannot reach VMOS or your LAN." + (" Firewall rules verified." if rc == 0 else "")))
+            out.append(item("net", "Machine network and firewall", "ok", f"{len(zones)} zone{'s' if len(zones) != 1 else ''} running. Machines are kept apart by the rules under Share & network; by default they reach the internet, not VMOS or your LAN."))
     else:
-        out.append(item("net", "Network isolation", "ok", "Machines are started with no network (VMOS_NET=none)."))
+        out.append(item("net", "Machine network and firewall", "ok", "Machines are started with no network (VMOS_NET=none)."))
 
     # 7 secure connection
     if secure is not None:

@@ -1,0 +1,140 @@
+"""Web API of the firewall (Share & network). Every change needs the administrator's password and is checked, applied and remembered by fw/store.py."""
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+from .fw import compile as C, model as M
+
+
+class FwBody(BaseModel):
+    model_config = {"extra": "allow"}
+    admin_password: str = Field(min_length=1)
+
+    def data(self) -> dict:
+        return {k: v for k, v in self.model_dump().items() if k != "admin_password"}
+
+
+class TestIn(BaseModel):
+    src: str = Field(min_length=1, max_length=60)
+    dst: str = Field(min_length=1, max_length=60)
+    proto: str = Field("tcp", pattern="^(tcp|udp|icmp)$")
+    port: int | None = Field(None, ge=1, le=65535)
+
+
+def register(app, core, S):
+    def fw():
+        if not core.fw:
+            from .crypto import PolicyError
+            raise PolicyError("Unlock the vault first.")
+        return core.fw
+
+    @app.get("/api/fw", dependencies=S)
+    def fw_overview():
+        f = fw()
+        pol = f.policy()
+        st = f.state(pol)
+        rules = C.role_rules(pol, st["roles"]) + C.nat_rules(pol, st["machines"], st["fqdn"])
+        return {"overview": f.overview(), "policy": pol, "generated": rules, "names": st["fqdn"], "roles": [r["name"] for r in core.accounts.roles()]}
+
+    @app.get("/api/fw/stats", dependencies=S)
+    def fw_stats():
+        return {"hits": fw().stats()}
+
+    @app.get("/api/fw/connections", dependencies=S)
+    def fw_connections():
+        return {"connections": fw().connections()}
+
+    @app.get("/api/fw/history", dependencies=S)
+    def fw_history():
+        return {"history": fw().history()}
+
+    @app.post("/api/fw/test", dependencies=S)
+    def fw_test(b: TestIn):
+        return fw().simulate(b.src, b.dst, b.proto, b.port)
+
+    @app.post("/api/fw/zones", dependencies=S)
+    def fw_zone_add(b: FwBody):
+        d = b.data()
+        return fw().save_zone(d, b.admin_password, True, internet=bool(d.pop("internet", True)))
+
+    @app.patch("/api/fw/zones/{zid}", dependencies=S)
+    def fw_zone_edit(zid: str, b: FwBody):
+        return fw().save_zone({**b.data(), "id": zid}, b.admin_password, False)
+
+    @app.post("/api/fw/zones/{zid}/delete", dependencies=S)
+    def fw_zone_del(zid: str, b: FwBody):
+        return fw().delete_zone(zid, b.admin_password)
+
+    @app.post("/api/fw/objects/{kind}", dependencies=S)
+    def fw_obj_add(kind: str, b: FwBody):
+        r, oid = fw().save_object(_kind(kind), b.data(), b.admin_password, True)
+        return {**r, "id": oid}
+
+    @app.patch("/api/fw/objects/{kind}/{oid}", dependencies=S)
+    def fw_obj_edit(kind: str, oid: str, b: FwBody):
+        r, _ = fw().save_object(_kind(kind), {**b.data(), "id": oid}, b.admin_password, False)
+        return r
+
+    @app.post("/api/fw/objects/{kind}/{oid}/delete", dependencies=S)
+    def fw_obj_del(kind: str, oid: str, b: FwBody):
+        return fw().delete_object(_kind(kind), oid, b.admin_password)
+
+    @app.post("/api/fw/rules", dependencies=S)
+    def fw_rule_add(b: FwBody):
+        d = b.data()
+        pos = d.pop("position", "bottom")
+        r, rid = fw().save_rule(d, b.admin_password, True, "top" if pos == "top" else "bottom")
+        return {**r, "id": rid}
+
+    @app.patch("/api/fw/rules/{rid}", dependencies=S)
+    def fw_rule_edit(rid: str, b: FwBody):
+        r, _ = fw().save_rule({**b.data(), "id": rid}, b.admin_password, False)
+        return r
+
+    @app.post("/api/fw/rules/{rid}/delete", dependencies=S)
+    def fw_rule_del(rid: str, b: FwBody):
+        return fw().delete_rule(rid, b.admin_password)
+
+    @app.post("/api/fw/rules/{rid}/move", dependencies=S)
+    def fw_rule_move(rid: str, b: FwBody):
+        return fw().move_rule(rid, int(b.data().get("to", 0)), b.admin_password)
+
+    @app.post("/api/fw/nat", dependencies=S)
+    def fw_nat_add(b: FwBody):
+        r, nid = fw().save_nat(b.data(), b.admin_password, True)
+        return {**r, "id": nid}
+
+    @app.patch("/api/fw/nat/{nid}", dependencies=S)
+    def fw_nat_edit(nid: str, b: FwBody):
+        r, _ = fw().save_nat({**b.data(), "id": nid}, b.admin_password, False)
+        return r
+
+    @app.post("/api/fw/nat/{nid}/delete", dependencies=S)
+    def fw_nat_del(nid: str, b: FwBody):
+        return fw().delete_nat(nid, b.admin_password)
+
+    @app.post("/api/fw/dns", dependencies=S)
+    def fw_dns(b: FwBody):
+        return fw().set_dns(list(b.data().get("servers") or []), b.admin_password)
+
+    @app.post("/api/fw/rollback", dependencies=S)
+    def fw_rollback(b: FwBody):
+        return fw().rollback(int(b.data().get("n", 0)), b.admin_password)
+
+    @app.post("/api/fw/machines/{vid}/zone", dependencies=S)
+    def fw_machine_zone(vid: str, b: FwBody):
+        return fw().move_machine(vid, str(b.data().get("zone", "")), b.admin_password)
+
+    @app.post("/api/fw/apply", dependencies=S)
+    def fw_apply(b: FwBody):
+        f = fw()
+        core.admin(b.admin_password, "fw.apply")
+        r = f.reconcile(force=True, refresh_names=True)
+        return {"ok": bool(r.get("ok")), "error": r.get("error", ""), "live": f.live}
+
+
+def _kind(k: str) -> str:
+    from .crypto import PolicyError
+    if k not in ("address", "service", "schedule"):
+        raise PolicyError("Unknown kind of object.")
+    return k
