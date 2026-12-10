@@ -1,9 +1,9 @@
 """The WireGuard part, with real WireGuard: our keys are the ones `wg` makes, the file the helper loads is one `wg syncconf` accepts, and a device made the way the
 screen makes it really connects to the server's interface and gets through the firewall rules to its own machine.
 
-Skipped unless this computer has the `wg` tool and its kernel can make a WireGuard interface (any Linux 5.6 or newer, which includes Ubuntu 22.04, normally can). The
+Skipped unless this computer has the `wg` and `wg-quick` tools and its kernel can make a WireGuard interface (any Linux 5.6 or newer, which includes Ubuntu 22.04, normally can). The
 sandbox these tests were written in has neither, so they are the one part of the VPN that was not run before it was handed over: run `sudo python3 -m pytest tests/test_fw_vpn_wg.py`
-on the server and report anything that fails."""
+on the server and report anything that fails (the pytest of VMOS's own Python: `sudo /opt/vmos/venv/bin/pip install pytest httpx`, then `sudo /opt/vmos/venv/bin/python -m pytest tests/test_fw_vpn_wg.py -v -rs`)."""
 import pathlib
 import shutil
 import subprocess
@@ -20,8 +20,8 @@ def available() -> str:
     why = netlab.available()
     if why:
         return why
-    if not shutil.which("wg"):
-        return "needs the wg tool (apt install wireguard-tools)"
+    if not (shutil.which("wg") and shutil.which("wg-quick")):
+        return "needs the wg and wg-quick tools (apt install wireguard-tools)"
     subprocess.run(["ip", "netns", "add", "vlwgprobe"], capture_output=True)
     try:
         r = subprocess.run(["ip", "netns", "exec", "vlwgprobe", "ip", "link", "add", "vlwg0", "type", "wireguard"], capture_output=True, text=True)
@@ -82,12 +82,21 @@ def test_a_device_made_like_the_screen_makes_it_connects_and_reaches_only_its_ow
     shown = wg_in(lab, "fw", "show", "vmos-wg")
     assert f"public key: {server_pub}" in shown and f"peer: {dev_pub}" in shown and f"allowed ips: {ALICE}/32" in shown and "listening port: 51820" in shown
     assert server_priv not in shown                                                                              # `wg show` never prints a private key
-    # the device: the file the screen would give it, loaded the way the WireGuard app does
+    # the device: the file the screen would give it, loaded the way the WireGuard app does (wg-quick removes its own lines, then wg reads the rest)
     pol = st["policy"]
-    conf = V.client_conf(pol, pol["vpn"]["devices"][0], dev_priv, server_pub, "192.0.2.1")
+    dev = pol["vpn"]["devices"][0]
+    assert "Endpoint = vpn.example.com:51820" in V.client_conf(pol, dev, dev_priv, server_pub, "192.0.2.1")      # a name the administrator chose wins over the address the page was opened at
+    lab_pol = dict(pol, vpn=dict(pol["vpn"], endpoint=""))                                                       # this lab has no public name: the address it is reached at stands in
+    conf = V.client_conf(lab_pol, dev, dev_priv, server_pub, "192.0.2.1")
     assert "Endpoint = 192.0.2.1:51820" in conf and f"Address = {ALICE}/32" in conf
+    conf_file = d / "wgc.conf"
+    conf_file.write_text(conf)
+    conf_file.chmod(0o600)
+    stripped = subprocess.run(["wg-quick", "strip", str(conf_file)], capture_output=True, text=True, timeout=20)
+    assert stripped.returncode == 0, stripped.stderr
+    assert "Address" not in stripped.stdout and f"PrivateKey = {dev_priv}" in stripped.stdout and f"PublicKey = {server_pub}" in stripped.stdout
     lab.sh("ip", "link", "add", "wgc", "type", "wireguard", ns="phone")
-    lab.sh("wg", "set", "wgc", "private-key", "/dev/stdin", "peer", server_pub, "endpoint", "192.0.2.1:51820", "allowed-ips", ", ".join(V.local_nets(pol)).replace(", ", ","), "persistent-keepalive", "1", ns="phone", inp=dev_priv + "\n")
+    lab.sh("wg", "setconf", "wgc", "/dev/stdin", ns="phone", inp=stripped.stdout)                                # wg itself accepts every line of the file the screen makes
     lab.sh("ip", "addr", "add", f"{ALICE}/32", "dev", "wgc", ns="phone"); lab.sh("ip", "link", "set", "wgc", "up", ns="phone")
     lab.sh("ip", "route", "add", "10.77.0.0/24", "dev", "wgc", ns="phone"); lab.sh("ip", "route", "add", "10.99.0.0/24", "dev", "wgc", ns="phone")
     lab.serve("m1", tcp=(22, 80)); lab.serve("m2", tcp=(22, 80))
