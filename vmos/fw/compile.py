@@ -376,6 +376,34 @@ def bandwidth_for(pol: dict, m: dict) -> dict | None:
     return None
 
 
+def filter_plan(pol: dict, machines: list, safe: dict, now: dt.datetime) -> dict:
+    """Web filtering: which profile each machine uses (its own, else its role's, its zone's, or the general one), where each profile's name server listens in each
+    zone (the zone's reserved top addresses, one per profile), and what each profile needs. Profile number n uses the n-th reserved address."""
+    bridges = {z["id"]: z for z in M.bridge_zones(pol)}
+    plans = {zid: zone_plan(z) for zid, z in bridges.items()}
+    by_who = {w: (i, p) for i, p in enumerate(pol["web_profiles"]) for w in p["who"]}
+    slot_of, zone_res, used = {}, {}, {}
+    for m in machines:
+        hit = next((by_who[w] for w in (f"machine:{m['vid']}", f"role:{m['role']}" if m["role"] else "", f"zone:{m['zone']}", "any") if w and w in by_who), None)
+        if not hit:
+            continue
+        i, p = hit
+        if not bridges[m["zone"]]["host"]["dns"] or i >= len(plans[m["zone"]]["resolvers"]):
+            continue                                                       # a zone without the server's name service cannot be filtered
+        slot_of[m["vid"]] = i + 1
+        zone_res.setdefault(m["zone"], {})[i + 1] = plans[m["zone"]]["resolvers"][i]
+        used.setdefault(i + 1, []).append(m)
+    profiles = []
+    for slot in sorted(used):
+        p = pol["web_profiles"][slot - 1]
+        sch = M.by_id(pol["schedules"], p["schedule"]) if p["schedule"] else None
+        recs = [{"target": t, "ip": safe[t][0], "names": names} for t, names in M.WEB_SAFE.items() if p["safe"] and safe.get(t)]
+        profiles.append({"id": p["id"], "slot": slot, "name": p["name"], "files": sorted({f for c in p["cats"] for f in M.WEB_CATS[c]["files"]}), "allow": p["allow"], "block": p["block"],
+                          "safe": recs, "force": p["force"], "active": schedule_active(sch, now) if sch else True,
+                          "resolvers": {zid: res[slot] for zid, res in zone_res.items() if slot in res}, "machines": [m["vid"] for m in used[slot]]})
+    return {"profiles": profiles, "slot_of": slot_of, "zone_res": zone_res}
+
+
 def check_state(state: dict) -> dict:
     """Everything the compiler takes, checked strictly: the root helper rebuilds the ruleset from this, so nothing unexpected may get through."""
     if not isinstance(state, dict):
@@ -409,12 +437,26 @@ def check_state(state: dict) -> dict:
     for k in ("egress_if", "vpn_if"):
         if not IF_RE.match(str(up.get(k) or "")):
             raise PolicyError("An interface name is not valid.")
+    safe = {}
+    for k, v in (state.get("safe") or {}).items():
+        if k not in M.WEB_SAFE:
+            raise PolicyError("An unknown safe-search address was given.")
+        ips = []
+        for i in list(v)[:4]:
+            try:
+                a = ipaddress.IPv4Address(str(i))
+            except ValueError:
+                raise PolicyError("A safe-search address is not valid.") from None
+            if not a.is_global:
+                raise PolicyError("A safe-search address must be a public address.")
+            ips.append(str(a))
+        safe[k] = ips
     now = state.get("now") or dt.datetime.now().isoformat(timespec="seconds")
     try:
         dt.datetime.fromisoformat(now)
     except ValueError:
         raise PolicyError("The time is not valid.") from None
-    return {"policy": pol, "machines": machines, "roles": roles, "fqdn": fqdn, "uplink": {"egress_if": str(up.get("egress_if") or ""), "vpn_if": str(up.get("vpn_if") or "")}, "now": now}
+    return {"policy": pol, "machines": machines, "roles": roles, "fqdn": fqdn, "safe": safe, "uplink": {"egress_if": str(up.get("egress_if") or ""), "vpn_if": str(up.get("vpn_if") or "")}, "now": now}
 
 
 def build(state: dict) -> dict:
@@ -425,6 +467,7 @@ def build(state: dict) -> dict:
     now = dt.datetime.fromisoformat(state["now"])
     rules = effective_rules(pol, roles, machines, fqdn, now)
     bridges = {z["id"]: z for z in M.bridge_zones(pol)}
+    fplan = filter_plan(pol, machines, state["safe"], now)
     inet, brd = Tbl(), Tbl()
     lines_fwd, chains = [], {}
     # per-pair chains of the inet table
@@ -445,6 +488,9 @@ def build(state: dict) -> dict:
           "    iifname @zone_ifs meta nfproto ipv6 counter drop", "    oifname @zone_ifs meta nfproto ipv6 counter drop"]
     if up.get("vpn_if"):
         fw.append(f'    iifname @zone_ifs oifname != @zone_ifs oifname != "{up["vpn_if"]}" counter drop comment "vpn-killswitch"')
+    forced = [m for m in machines if m["vid"] in fplan["slot_of"] and pol["web_profiles"][fplan["slot_of"][m["vid"]] - 1]["force"]]
+    for m in forced:                                                        # a machine under a forcing profile may not use encrypted DNS (DoT/DoQ) to get round its filter
+        fw.append(f'    iifname "{M.bridge_name(m["zone"])}" ip saddr {m["ip"]} meta l4proto {{ tcp, udp }} th dport 853 counter drop comment "filter-dot"')
     fw.append("    iifname @zone_ifs ip daddr . meta l4proto . th dport @windows counter accept comment \"window\"")
     ext = ["wan", "lan"]
     for s in list(bridges) + ext:
@@ -464,9 +510,10 @@ def build(state: dict) -> dict:
         pl = plans[zid] = zone_plan(z)
         b = M.bridge_name(zid)
         inp.append(f'    iifname "{b}" jump hin_{zid}')
+        dnsto = ", ".join([pl["gateway"], *fplan["zone_res"].get(zid, {}).values()])
         hc = [f'    ip daddr {{ {pl["gateway"]}, 255.255.255.255 }} udp sport 68 udp dport 67 counter accept comment "host-dhcp"' if z["host"]["dhcp"] else None,
-              f'    ip daddr {pl["gateway"]} udp dport 53 counter accept comment "host-dns"' if z["host"]["dns"] else None,
-              f'    ip daddr {pl["gateway"]} tcp dport 53 counter accept comment "host-dns"' if z["host"]["dns"] else None,
+              f'    ip daddr {{ {dnsto} }} udp dport 53 counter accept comment "host-dns"' if z["host"]["dns"] else None,
+              f'    ip daddr {{ {dnsto} }} tcp dport 53 counter accept comment "host-dns"' if z["host"]["dns"] else None,
               f'    ip daddr {pl["gateway"]} icmp type echo-request counter accept comment "host-ping"' if z["host"]["ping"] else None]
         hc = [x for x in hc if x] + ["    " + ln for ln in chains.pop(f"hin_{zid}", [])] + ['    counter drop comment "default-deny-host"']
         host_chains.append(f"  chain hin_{zid} {{\n" + "\n".join(hc) + "\n  }")
@@ -491,6 +538,9 @@ def build(state: dict) -> dict:
                 src = "" if n.get("src", "any") == "any" else f" ip saddr {inet.ref(resolve(pol, n['src'], machines, None, fqdn))}"
                 for m, proto in svc_matches(M.service_entries(pol, n["service"])):
                     pre.append(f'    {cls}{src} fib daddr type local {m} counter dnat ip to {tgt} comment "{cid}"')
+    for m in forced:                                                        # whatever name server such a machine asks, its own profile's server answers
+        res = fplan["zone_res"][m["zone"]][fplan["slot_of"][m["vid"]]]
+        pre.append(f'    iifname "{M.bridge_name(m["zone"])}" ip saddr {m["ip"]} ip daddr != {res} meta l4proto {{ tcp, udp }} th dport 53 counter dnat ip to {res} comment "filter-dns"')
     zone_ifs = ", ".join(f'"{M.bridge_name(z)}"' for z in bridges)
     lan = ", ".join(LAN_NETS)
     pair_chains = "\n".join(f"  chain {k} {{\n" + "\n".join("    " + ln for ln in v) + "\n  }" for k, v in chains.items())
@@ -576,6 +626,7 @@ table bridge vmosfw {{
     for zid, z in bridges.items():
         pl = plans[zid]
         zones.append({"id": zid, "name": z["name"], "bridge": M.bridge_name(zid), "gateway": pl["gateway"], "prefix": pl["prefix"], "netmask": pl["netmask"], "dhcp": z["dhcp"],
-                      "host": z["host"], "reservations": [{"mac": m["mac"], "ip": m["ip"], "name": re.sub(r"[^a-z0-9-]", "-", m["name"].lower())[:30].strip("-") or m["vid"]}
-                                                           for m in machines if m["zone"] == zid]})
-    return {"nft": legacy + inet_txt + brd_txt, "zones": zones, "dns": pol["dns"], "names": {"local": pol["names_local"], "forward": pol["names_forward"]}, "limits": limits, "rules": rules, "policy": pol}
+                      "host": z["host"], "resolvers": {str(k): v for k, v in fplan["zone_res"].get(zid, {}).items()},
+                      "reservations": [{"mac": m["mac"], "ip": m["ip"], "slot": fplan["slot_of"].get(m["vid"], 0), "name": re.sub(r"[^a-z0-9-]", "-", m["name"].lower())[:30].strip("-") or m["vid"]}
+                                       for m in machines if m["zone"] == zid]})
+    return {"nft": legacy + inet_txt + brd_txt, "zones": zones, "dns": pol["dns"], "names": {"local": pol["names_local"], "forward": pol["names_forward"]}, "limits": limits, "filter": fplan["profiles"], "rules": rules, "policy": pol}

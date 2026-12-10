@@ -1,0 +1,14 @@
+[Unit]
+Description=VMOS web-filter name service %i (dnsmasq)
+[Service]
+# One per web-filter profile (1 to 4). Settings and the list of blocked names are written by vmos-fw.service; it starts and stops these.
+# Deliberately no After=vmos-fw.service: that service starts this one while it is still running, and an ordering would make it wait for itself.
+ExecStart=/usr/sbin/dnsmasq --conf-file=/run/vmos-fw/filter-%i.conf --keep-in-foreground
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ReadWritePaths=/run/vmos-fw
+ProtectHome=yes
+PrivateTmp=yes

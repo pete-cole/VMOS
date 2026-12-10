@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -23,6 +24,7 @@ from ..crypto import PolicyError
 from . import compile as C
 from . import model as M
 from . import simulate as S
+from . import weblists as W
 
 HIST_MAX = 30
 
@@ -37,6 +39,10 @@ class Firewall:
         self.mu = threading.RLock()
         self.names: dict[str, list[str]] = {}          # what web names resolved to last time
         self.names_at = 0.0
+        self.safe: dict[str, list[str]] = {}            # safe-search addresses of the search engines (looked up now and then)
+        self.safe_at = 0.0
+        self.lists = W.Lists(core.cfg.filter_dir)
+        self.lists_try = 0.0                            # when a download of missing or old lists was last started
         self.applied = None                            # fingerprint of what the helper last applied for us
         self.last = {"ok": None, "error": "", "at": 0}
 
@@ -164,11 +170,27 @@ class Firewall:
             self.names_at = time.time()
         return {n: self.names.get(n, []) for n in want}
 
+    def resolve_safe(self, pol, refresh=False) -> dict:
+        """The 'family safe' addresses of search engines, for profiles that turn safe search on. A name that cannot be looked up now keeps its last address."""
+        want = [t for t in M.WEB_SAFE if any(p["safe"] for p in pol["web_profiles"])]
+        if want and (refresh or time.time() - self.safe_at > 3600 or any(t not in self.safe for t in want)):
+            def one(t):
+                try:
+                    ips = sorted({i[4][0] for i in socket.getaddrinfo(t, None, socket.AF_INET)})
+                    return t, [i for i in ips if ipaddress.IPv4Address(i).is_global]
+                except (OSError, ValueError):
+                    return t, self.safe.get(t, [])
+            with ThreadPoolExecutor(4) as ex:
+                for t, ips in ex.map(one, want):
+                    self.safe[t] = ips
+            self.safe_at = time.time()
+        return {t: self.safe.get(t, []) for t in want}
+
     # ---- state, compile, apply ---------------------------------------------------------------------------------------
     def state(self, pol=None, refresh_names=False) -> dict:
         pol = pol or self.policy()
         cfg = self.c.cfg
-        return {"policy": pol, "machines": self.machines(pol), "roles": self.role_profiles(pol), "fqdn": self.resolve_names(pol, refresh_names),
+        return {"policy": pol, "machines": self.machines(pol), "roles": self.role_profiles(pol), "fqdn": self.resolve_names(pol, refresh_names), "safe": self.resolve_safe(pol, refresh_names),
                 "uplink": {"egress_if": cfg.egress_if, "vpn_if": cfg.vpn_if}, "now": dt.datetime.now().isoformat(timespec="seconds")}
 
     def _push(self, state: dict) -> dict:
@@ -248,14 +270,18 @@ class Firewall:
     @staticmethod
     def _digest(built) -> str:
         return hashlib.sha256((built["nft"] + json.dumps(built["zones"], sort_keys=True) + json.dumps(built["dns"]) + json.dumps(built.get("names"), sort_keys=True)
-                               + json.dumps(built.get("limits"), sort_keys=True)).encode()).hexdigest()
+                               + json.dumps(built.get("limits"), sort_keys=True) + json.dumps(built.get("filter"), sort_keys=True)).encode()).hexdigest()
+
+    def _dg(self, built) -> str:
+        """What the helper was last given: the compiled result plus which version of each web-filter list it was built from."""
+        return self._digest(built) + self.lists.stamp({f for p in built.get("filter", []) for f in p["files"]})
 
     def reconcile(self, force=False, refresh_names=False) -> dict:
         """Make the running firewall match what VMOS knows now (new machines, role changes, schedules, changed web names). Cheap when nothing changed."""
         with self.mu:
             state = self.state(refresh_names=refresh_names)
             built = C.build(state)
-            dg = self._digest(built)
+            dg = self._dg(built)
             if not self.live:
                 return {"ok": True, "applied": False}
             if not force and dg == self.applied:
@@ -277,11 +303,26 @@ class Firewall:
             except Exception:
                 pass
 
+    LISTS_MAX_AGE_S = 7 * 86400
+
+    def need_lists(self, pol=None) -> list[str]:
+        pol = pol or self.policy()
+        return sorted({f for p in pol["web_profiles"] for c in p["cats"] for f in M.WEB_CATS[c]["files"]})
+
+    def keep_lists_fresh(self, pol=None):
+        """Download the lists profiles use when they are missing, and again weekly. Tries at most once an hour, so an unreachable source does not loop."""
+        files = self.need_lists(pol)
+        meta = self.lists.meta()
+        if files and time.time() - self.lists_try > 3600 and (any(f not in meta for f in files) or self.lists.stale(files, self.LISTS_MAX_AGE_S)):
+            self.lists_try = time.time()
+            self.lists.start_update(files)
+
     def tick(self):
         """Called by the control service's timer: schedules switching on or off, web names changing, a helper restarted."""
         try:
             with self.mu:
                 self.sync_machines()
+            self.keep_lists_fresh()
             res = self.reconcile(refresh_names=time.time() - self.names_at > 300)
             err = "" if res.get("ok") else str(res.get("error"))[:200]
             if err and err != getattr(self, "_tick_err", ""):
@@ -308,7 +349,7 @@ class Firewall:
                     ostate = self.state(old)
                     self._put(ostate, C.build(ostate))                   # put things back as they were
                     raise PolicyError("The firewall could not apply this change, so nothing was changed. " + str(res.get("error", ""))[:300])
-                self.applied = self._digest(built)
+                self.applied = self._dg(built)
             self.ix.kv_set("fw:policy", json.dumps(new))
             self._record(action, new)
             self.c.audit.log("fw.changed", action=action, **{k: v for k, v in detail.items() if isinstance(v, (str, int, bool))})
@@ -374,6 +415,10 @@ class Firewall:
         if kind == "zone":
             out += [f"the machine “{m['name']}”" for m in self.machines(pol, heal=False) if m["zone"] == oid]
             out += [f"the speed limit given to the zone “{M.zone_name(pol, oid)}”" for a in pol["bw_assign"] if a["who"] == f"zone:{oid}"]
+        if kind == "schedule":
+            out += [f"the web-filter profile “{p['name']}”" for p in pol["web_profiles"] if p["schedule"] == oid]
+        if kind == "zone":
+            out += [f"the web-filter profile “{p['name']}”" for p in pol["web_profiles"] if f"zone:{oid}" in p["who"]]
         if kind == "bwclass":
             out += [f"the assignment for {M.who_label(pol, a['who'])}" for a in pol["bw_assign"] if a["class"] == oid]
         return out
@@ -570,7 +615,7 @@ class Firewall:
         self.refresh()
         return {"ok": True, "ip": new}
 
-    ITEMS = {"name": ("names_local", "n"), "forwarder": ("names_forward", "f"), "bwclass": ("bw_classes", "b"), "bwassign": ("bw_assign", "w")}
+    ITEMS = {"name": ("names_local", "n"), "forwarder": ("names_forward", "f"), "bwclass": ("bw_classes", "b"), "bwassign": ("bw_assign", "w"), "webprofile": ("web_profiles", "p")}
 
     def save_item(self, kind, obj, admin_pw, create: bool):
         """Names for equipment, domain name servers and speed limits: lists in the policy that are edited one entry at a time."""
@@ -588,7 +633,11 @@ class Firewall:
                 p[key][p[key].index(ex)] = new
             else:
                 p[key].append(new)
-        return self.change(fn, admin_pw, f"{kind}.{'create' if create else 'edit'}", id=oid), oid
+        r = self.change(fn, admin_pw, f"{kind}.{'create' if create else 'edit'}", id=oid)
+        if kind == "webprofile":
+            self.lists_try = 0.0
+            self.keep_lists_fresh()                                          # lists this profile needs are fetched now if they are not here yet
+        return r, oid
 
     def delete_item(self, kind, oid, admin_pw):
         key, _ = self.ITEMS[kind]
@@ -636,6 +685,60 @@ class Firewall:
             if self.live:
                 self.run(["ip", "link", "del", C.tap_name(vid)])
         self.refresh()
+
+    # ---- web filtering -----------------------------------------------------------------------------------------------
+    def filter_overview(self) -> dict:
+        pol = self.policy()
+        st = self.lists.status()
+        used = {p["id"]: p for p in C.build(self.state(pol))["filter"]} if pol["web_profiles"] else {}
+        cats = [{"id": cid, "group": c["group"], "label": c["label"], "about": c["about"], "files": c["files"], **st["categories"][cid]} for cid, c in M.WEB_CATS.items()]
+        by = {c["id"]: c for c in cats}
+        profiles = []
+        for p in pol["web_profiles"]:
+            sel = [by[c] for c in p["cats"]]
+            n = sum(c["entries"] for c in sel)
+            u = used.get(p["id"])
+            profiles.append({"id": p["id"], "machines": len(u["machines"]) if u else 0, "waiting": [c["label"] for c in sel if not c["ready"]], "entries": n, "mb": round(n * 105 / 1e6),
+                             "active": bool(u and u["active"]), "too_big": n > M.MAX_FILTER_ENTRIES, "safe_ready": {t: bool(self.safe.get(t)) for t in M.WEB_SAFE} if p["safe"] else {}})
+        return {"groups": M.WEB_GROUPS, "categories": cats, "profiles": profiles, "job": st["job"], "max_entries": M.MAX_FILTER_ENTRIES, "source": st["source"],
+                "safe_names": {t: len(n) for t, n in M.WEB_SAFE.items()}}
+
+    def update_lists(self, which: str, admin_pw) -> dict:
+        self.c.admin(admin_pw, "fw.filter.update", which=which)
+        files = M.WEB_FILES if which == "all" else self.need_lists()
+        if not files:
+            raise PolicyError("No web-filter profile uses a category yet, so there is nothing to download.")
+        if not self.lists.start_update(files):
+            raise PolicyError("The lists are already being downloaded.")
+        return {"ok": True, "files": len(files)}
+
+    def filter_check(self, domain) -> dict:
+        """Would this website be blocked, and why? Looks the name up in the downloaded lists and applies each profile's own allow and block lists."""
+        d, hits = self.lists.check(domain)
+        pol = self.policy()
+        cat_of = {f: cid for cid, c in M.WEB_CATS.items() for f in c["files"]}
+        found = {}
+        for h in hits:
+            cid = cat_of[h["file"]]
+            f = found.setdefault(cid, {"category": cid, "label": M.WEB_CATS[cid]["label"], "exact": False, "names": []})
+            f["exact"] = f["exact"] or d in h["names"]
+            f["names"] = sorted(set(f["names"]) | set(h["names"]))
+        under = lambda x, y: x == y or x.endswith("." + y)
+        out = []
+        for p in pol["web_profiles"]:
+            allow = next((a for a in p["allow"] if under(d, a)), None)
+            block = next((b for b in p["block"] if under(d, b)), None)
+            cats = [found[c] for c in p["cats"] if c in found and found[c]["exact"]]
+            if block and not (allow and under(allow, block)):
+                out.append({"id": p["id"], "name": p["name"], "blocked": True, "why": f"Your own block list contains {block}."})
+            elif cats and not allow:
+                out.append({"id": p["id"], "name": p["name"], "blocked": True, "why": "It is in the category " + ", ".join(c["label"] for c in cats) + "."})
+            elif cats and allow:
+                out.append({"id": p["id"], "name": p["name"], "blocked": False, "why": f"It is in the category {cats[0]['label']}, but {allow} is on this profile's allowed list."})
+            else:
+                out.append({"id": p["id"], "name": p["name"], "blocked": False, "why": "No category or list of this profile blocks it."})
+        have = self.lists.meta()
+        return {"domain": d, "found": list(found.values()), "profiles": out, "lists_ready": len(have), "lists_total": len(M.WEB_FILES)}
 
     # ---- looking at it -----------------------------------------------------------------------------------------------
     def simulate(self, src, dst, proto, port, icmp="echo-request") -> dict:

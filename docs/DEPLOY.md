@@ -165,10 +165,17 @@ Machines live in **zones**, separate networks with their own address range. Out 
 6. **Publish a service** (*Publish*) to let someone from outside reach one service on one machine. The rule that lets it through is made for you.
 7. **Undo** (*History*): the last 30 versions are kept. Going back is itself a change.
 
+8. **Addresses, names and speed** (*Addresses & names*, *Speed limits*): choose a machine's address (it must be asleep), add local names or send one domain to a chosen DNS server, and limit download and upload speed for a machine, a role, a zone or everyone.
+9. **Web filtering** (*Web filtering*): block categories of sites (malware, adult, gambling, ads, social media and more) for chosen people, roles or zones, with your own allow and block lists, safe search and an optional schedule.
+   The lists are downloaded by the VMOS service from GitHub (The Block List Project, public domain) the first time a profile uses them and refreshed weekly; the server needs to reach `raw.githubusercontent.com` for that.
+   They are stored in `/var/lib/vmos/filter` (`VMOS_FILTER_DIR` changes it) and use about 105 bytes of memory per blocked name while a profile is active (the gambling list is about 340,000 names, about 35 MB; malware is much bigger, 72 MB of text).
+   Each active profile runs as `vmos-dns-filter@<n>.service` on one of the last four addresses of every zone (those four addresses cannot be given to machines). DHCP leases are now one hour, so a change reaches machines within the hour.
+   It works on website *names* only; read the limits in [`docs/FIREWALL.md`](FIREWALL.md) before relying on it.
+
 Moving a machine to another zone by hand (*Overview → Move*) needs the machine to be asleep. A machine that was frozen before the firewall update keeps its old network card until it is restarted normally.
 
 The full explanation, how it maps to a SonicWall, and what is not built yet is in [`docs/FIREWALL.md`](FIREWALL.md).
-**Upgrading** from an earlier version needs nothing: the installer replaces the old `vmos-net` service with `vmos-fw` (rules and addresses) and `vmos-dns` (DHCP and name lookup), and until you change something machines behave as before.
+**Upgrading** from an earlier version needs nothing: the installer replaces the old `vmos-net` service with `vmos-fw` (rules and addresses), `vmos-dns` (DHCP and name lookup) and the `vmos-dns-filter@` template (web filtering, only started when a profile exists), and until you change something machines behave as before.
 If Ubuntu's firewall (`ufw`) is on, the installer tells you if it needs one line changed so machines keep their network.
 
 ## 10. Updating, stopping, uninstalling

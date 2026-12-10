@@ -1,8 +1,8 @@
 [Unit]
 Description=VMOS name and address service for machines (dnsmasq)
-After=vmos-fw.service
 [Service]
 # Settings are written by vmos-fw.service: one address per machine, handed out by the machine's hardware address; nothing else gets one.
+# No After=vmos-fw.service: that service restarts this one while it is still running, and an ordering would make it wait for itself.
 ExecStart=/usr/sbin/dnsmasq --conf-file=/run/vmos-fw/dnsmasq.conf --keep-in-foreground
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure

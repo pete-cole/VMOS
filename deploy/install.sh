@@ -86,7 +86,7 @@ if [ ! -f /var/lib/vmos/vault/header.json ]; then
 fi
 set -a; . "$ENVF"; set +a
 (cd / && /opt/vmos/venv/bin/python -m vmos fw-rules) | nft -c -f - && ok "Firewall rules are valid" || warn "Could not validate firewall rules"
-install -m 0644 /opt/vmos/deploy/vmos.service /opt/vmos/deploy/vmos-fw.service /opt/vmos/deploy/vmos-fw.path /opt/vmos/deploy/vmos-dns.service /etc/systemd/system/ 2>/dev/null || true
+install -m 0644 /opt/vmos/deploy/vmos.service /opt/vmos/deploy/vmos-fw.service /opt/vmos/deploy/vmos-fw.path /opt/vmos/deploy/vmos-dns.service /opt/vmos/deploy/vmos-dns-filter@.service /etc/systemd/system/ 2>/dev/null || true
 install -m 0644 /opt/vmos/deploy/vmos-fw.tmpfiles /etc/tmpfiles.d/vmos-fw.conf 2>/dev/null && systemd-tmpfiles --create /etc/tmpfiles.d/vmos-fw.conf 2>/dev/null || true
 
 step "5/6  Starting VMOS"

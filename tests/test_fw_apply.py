@@ -128,11 +128,11 @@ def test_helper_does_not_trust_text_from_the_service(lab, tmp_path):
     write_desired(tmp_path, st, version=2)
     assert run_helper(lab, tmp_path)["ok"]
     allowed = ("# ", "no-resolv", "no-hosts", "bind-interfaces", "except-interface=", "dhcp-authoritative", "pid-file=", "dhcp-hostsfile=", "dhcp-leasefile=", "cache-size=",
-               "domain-needed", "bogus-priv", "server=", "host-record=", "interface=", "dhcp-range=", "dhcp-option=")
+               "domain-needed", "bogus-priv", "server=", "host-record=", "listen-address=", "dhcp-range=", "dhcp-option=")
     for ln in (tmp_path / "run" / "dnsmasq.conf").read_text().splitlines():
         assert ln.startswith(allowed), ln
     for ln in (tmp_path / "run" / "hosts").read_text().splitlines():
-        assert re.fullmatch(r"52:54:00:[0-9a-f:]{8},[\d.]+,[a-z0-9-]+", ln), ln
+        assert re.fullmatch(r"52:54:00:[0-9a-f:]{8},set:f\d,[\d.]+,[a-z0-9-]+", ln), ln
 
 
 def test_no_policy_yet_means_the_old_single_network(lab, tmp_path):

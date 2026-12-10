@@ -2,11 +2,11 @@
 import { h, icon, toast, confirmDialog, modal } from "../dom.js";
 import { change, send, field, input, sel, check, note, zoneLabel } from "./netkit.js";
 
-const section = (title, intro, onAdd, addLabel, head, rows) => h("div", { class: "card", style: { padding: 0 } },
+export const section = (title, intro, onAdd, addLabel, head, rows) => h("div", { class: "card", style: { padding: 0 } },
   h("div", { class: "row", style: { padding: "18px 20px 6px" } }, h("div", { style: { flex: 1, minWidth: "240px" } }, h("h3", {}, title), h("p", { class: "hint", style: { marginTop: "4px" } }, intro)),
     onAdd ? h("button", { class: "btn primary", onclick: onAdd }, icon("plus", 16), addLabel) : null),
   h("div", { style: { overflowX: "auto" } }, h("table", { class: "tbl" }, h("thead", {}, h("tr", {}, head.map((t) => h("th", {}, t)))), h("tbody", {}, rows))));
-const empty = (cols, text) => [h("tr", {}, h("td", { colspan: cols, class: "hint" }, text))];
+export const empty = (cols, text) => [h("tr", {}, h("td", { colspan: cols, class: "hint" }, text))];
 
 export function speedText(k) { return !k ? "no limit" : k < 1000 ? `${k} kbit/s` : `${+(k / 1000).toFixed(3)} Mbit/s`; }
 export function whoText(cx, who) {
@@ -102,10 +102,11 @@ function classEditor(app, c) {
   dialog(app, "bwclass", c, "New limit", [field("Name", name), down.el, up.el, h("p", { class: "hint" }, "1 Mbit/s is about 125 kilobytes per second. A fast home connection is around 100 Mbit/s.")], () => {
     const d = down.kbit, u = up.kbit; if (!d && !u) throw new Error("Limit at least one direction."); return { name: name.value.trim(), down: d, up: u }; });
 }
+export const whoItems = (cx) => [["any", "Everyone"], { group: "A role", items: cx.roles.map((r) => [`role:${r}`, `People in the role ${r}`]) }, { group: "A zone", items: cx.pol.zones.map((z) => [`zone:${z.id}`, `Everything in ${z.name}`]) },
+  { group: "One machine", items: Object.values(cx.machines).map((m) => [`machine:${m.vid}`, `${m.name} (${m.ip})`]) }];
 function assignEditor(app, a) {
   const { cx } = app, pol = cx.pol;
-  const who = sel([["any", "Everyone"], { group: "A role", items: cx.roles.map((r) => [`role:${r}`, `People in the role ${r}`]) }, { group: "A zone", items: pol.zones.map((z) => [`zone:${z.id}`, `Everything in ${z.name}`]) },
-    { group: "One machine", items: Object.values(cx.machines).map((m) => [`machine:${m.vid}`, `${m.name} (${m.ip})`]) }], a ? a.who : "any", { "aria-label": "Who" });
+  const who = sel(whoItems(cx), a ? a.who : "any", { "aria-label": "Who" });
   const cls = sel(pol.bw_classes.map((c) => [c.id, `${c.name} (${limitText(c).replace(/^[^:]*: /, "")})`]), a ? a.class : pol.bw_classes[0].id, { "aria-label": "Limit" });
   const taken = new Set(pol.bw_assign.filter((x) => !a || x.id !== a.id).map((x) => x.who));
   const warn = h("p", { class: "hint", style: { color: "var(--warn, #b45309)" } }); const chk = () => { warn.textContent = taken.has(who.value) ? "This one already has a limit. Edit that one instead." : ""; }; who.onchange = chk; chk();

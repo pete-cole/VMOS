@@ -45,11 +45,45 @@ and IPv6 is blocked.
 These become ordinary rules named "Role *name*: …", shown under *Access rules → From roles*, locked (change the role instead).
 A machine belongs to its person's role; *Overview → Move* pins one machine to another zone by hand. A saved address that is a web name (for example `intranet.example.com`) is looked up again every few minutes, so rules keep working when its address changes.
 
+## Network services (Round 2)
+
+*Share & network → Addresses & names*
+
+* **Choose a machine's address.** The machine must be asleep; the address must be inside the machine's zone, free, and outside the last four addresses of the zone (those belong to the web filter, below).
+* **Local names.** A name you choose can point at an address (`nas.home` → 192.168.1.20). Machines ask the server for it; the names of VMOS machines themselves are **not** published, so one zone cannot learn what is in another.
+* **Forward a domain.** Questions about one domain (`corp.example`) go to the DNS server you name instead of the usual one.
+
+*Share & network → Speed limits*
+
+* A **speed class** has a download speed, an upload speed, or both. Assign it to one machine, a role, a zone or everyone; the most specific assignment wins (machine, then role, then zone, then everyone).
+* Download is shaped on the machine's port (a token-bucket filter); upload is **policed**: traffic above the limit is dropped, and the sender's own slowdown does the rest. Policing allows about a second of burst, so measure after the first couple of seconds.
+* If a limit cannot be applied, the change is undone, and a limited machine does not start rather than run unlimited.
+
+## Web filtering: what it does and does not do
+
+*Share & network → Web filtering.* A **profile** says who is filtered (machines, roles, zones or everyone; each machine is in at most one profile, at most 4 profiles), which categories are blocked, plus your own allow and block lists, optional safe search, and an optional schedule.
+
+How it works: each profile has its own small DNS server (dnsmasq) listening on a reserved address in every zone (the last four addresses of the zone). Machines in a profile are told to use it through DHCP.
+*Force* makes it mandatory: other DNS (port 53) from those machines is redirected to the profile's server and DNS-over-TLS (port 853) is dropped. A blocked name is answered with `0.0.0.0`.
+
+The category lists are **The Block List Project** (public domain, Unlicense), downloaded by the VMOS service from GitHub on first use and refreshed after 7 days, or on *Update*. The root helper re-reads and re-checks every line of every list itself; a list can only ever add blocked names.
+The lists are big (malware 72 MB, porn 26 MB, abuse 13 MB; the server holds about 105 bytes of memory per name, and a profile may hold up to 4 million names).
+
+What it cannot do, so you are not surprised:
+
+* **Names only.** It blocks the *name* a machine looks up. It cannot see the page address (`/path`), the content, or what an encrypted connection says.
+* **Exact names.** The lists name exact sites (`ads.example.com` is blocked, `example.com` is not). Your own block list does cover subdomains; your allow list wins over a category.
+* **It can be bypassed** by a program that has an address built in, an encrypted DNS service reached over HTTPS (DoH), or a VPN inside the machine. *Force* closes ordinary DNS and DoT only. Closing the rest needs deep inspection (Round 5).
+* **Safe search is partial**: Google (32 country sites), Bing, DuckDuckGo, YouTube restricted mode. Other search engines are not changed.
+* **No query log or counters yet.** *Check a website* tells you what a profile would do with a name.
+* Not copied: SonicWall's rated, licensed content database (it is a paid service).
+
 ## How it is enforced (so you can trust it)
 
 * A Linux bridge per zone (`vmz-<name>`) and one tap port per machine (`vt<id>`), with a fixed hardware address and a reserved IP address handed out by DHCP.
 * nftables, two tables: `bridge vmosfw` (anti-spoofing and zone-internal rules, judged before anything is routed) and `inet vmosfw` (zone-to-zone rules, the server's own
   protection, port forwards and address sharing). Applied as one atomic transaction; a bad ruleset is rejected by `nft -c` first.
+* Web filtering adds one more root-side service per active profile (`vmos-dns-filter@<n>.service`), started and stopped by the helper.
 * The web service has **no root**. It writes the wanted policy into a memory-only folder; a small root helper (`vmos-fw.service`) re-checks it from scratch,
   builds the ruleset and the DHCP/DNS configuration from structured data only (never from text you typed), and reports back. If the helper refuses, the change is
   reverted and you are told why. Nothing is written to disk in the clear.
@@ -65,12 +99,14 @@ A machine belongs to its person's role; *Overview → Move* pins one machine to 
 | Access rules (zone to zone, order, enable, schedule, comment, logging) | **Done**, with a zone grid, hit counters and plain-language sentences |
 | Address, service and schedule objects, groups | **Done** |
 | NAT policies (masquerade, source NAT, port forward) | **Done** (Publish tab); hairpin NAT is not built |
-| DHCP server | **Done** per zone, with a reserved address per machine; a reservations screen is **Round 2** |
+| DHCP server | **Done** per zone, with a reserved address per machine and the *Addresses & names* screen to choose a machine's address (the machine must be asleep) |
+| DNS: local names, forwarding of chosen domains to chosen servers | **Done** (*Addresses & names*) |
+| Bandwidth management | **Done** (*Speed limits*): download and upload limits for a machine, a role, a zone or everyone; see the limits below |
+| Content filter (web-address filtering by category, allow and block lists, safe search, schedules) | **Done at the name level** (*Web filtering*): see "Web filtering: what it does and does not do" |
 | Anti-spoofing, IPv6 off | **Done** |
 | Connection list | **Done** (*Connections*, from the kernel's table) |
 | Configuration history and rollback | **Done** |
 | Packet logging per rule | Switch is **done**; the logs go to the server's kernel log. A viewer on this screen is **not built yet** |
-| DNS, web-address filtering by category, schedules in filtering, bandwidth limits | **Round 2** |
 | Country blocking, auto-updating block lists, flood (DoS) protection | **Round 3** |
 | VPN: remote access with WireGuard (QR codes) and site-to-site | **Round 4** |
 | Intrusion prevention and application control (open-source engines) | **Round 5** |

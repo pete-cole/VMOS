@@ -14,6 +14,10 @@ class FwBody(BaseModel):
         return {k: v for k, v in self.model_dump().items() if k != "admin_password"}
 
 
+class CheckIn(BaseModel):
+    domain: str = Field(min_length=1, max_length=300)
+
+
 class TestIn(BaseModel):
     src: str = Field(min_length=1, max_length=60)
     dst: str = Field(min_length=1, max_length=60)
@@ -144,6 +148,18 @@ def register(app, core, S):
     def fw_item_del(kind: str, oid: str, b: FwBody):
         return fw().delete_item(_item(kind), oid, b.admin_password)
 
+    @app.get("/api/fw/filter", dependencies=S)
+    def fw_filter():
+        return fw().filter_overview()
+
+    @app.post("/api/fw/filter/update", dependencies=S)
+    def fw_filter_update(b: FwBody):
+        return fw().update_lists("all" if b.data().get("which") == "all" else "used", b.admin_password)
+
+    @app.post("/api/fw/filter/check", dependencies=S)
+    def fw_filter_check(b: CheckIn):
+        return fw().filter_check(b.domain)
+
     @app.post("/api/fw/apply", dependencies=S)
     def fw_apply(b: FwBody):
         f = fw()
@@ -161,6 +177,6 @@ def _kind(k: str) -> str:
 
 def _item(k: str) -> str:
     from .crypto import PolicyError
-    if k not in ("name", "forwarder", "bwclass", "bwassign"):
+    if k not in ("name", "forwarder", "bwclass", "bwassign", "webprofile"):
         raise PolicyError("Unknown kind of entry.")
     return k

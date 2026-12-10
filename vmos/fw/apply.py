@@ -17,9 +17,11 @@ from pathlib import Path
 from ..crypto import PolicyError
 from . import compile as C
 from . import model as M
+from . import weblists as W
 
 IN_DIR = Path(os.environ.get("VMOS_FW_DIR", "/run/vmos-fw/in"))
 RUN_DIR = Path(os.environ.get("VMOS_FW_RUN", "/run/vmos-fw"))
+FILTER_DIR = Path(os.environ.get("VMOS_FILTER_DIR", "/var/lib/vmos/filter"))
 LEGACY_TAP = "vmtap0"
 
 
@@ -54,29 +56,52 @@ def read_desired(indir: Path) -> dict | None:
         return json.load(f)
 
 
+def _names_lines(built: dict) -> list[str]:
+    names = built.get("names") or {}
+    return [f"server=/{f['domain']}/{f['server']}" for f in names.get("forward", [])] + [f"host-record={n['name']},{n['ip']}" for n in names.get("local", [])]
+
+
 def dnsmasq_conf(built: dict, hosts_path: str, pid_path: str, lease_path: str, upstream: list[str]) -> str:
-    """The name and address service for every zone. Machines get the address reserved for them; anything else is ignored (a static range hands out no others)."""
+    """The name and address service for every zone. Machines get the address reserved for them; anything else is ignored (a static range hands out no others).
+    It listens on each zone's own server address only: the extra addresses of the web-filter name servers belong to separate instances."""
     lines = ["# written by VMOS - do not edit", "no-resolv", "no-hosts", "bind-interfaces", "except-interface=lo", "dhcp-authoritative", f"pid-file={pid_path}", f"dhcp-hostsfile={hosts_path}",
              f"dhcp-leasefile={lease_path}", "cache-size=1000", "domain-needed", "bogus-priv"]
-    names = built.get("names") or {}
-    lines += [f"server=/{f['domain']}/{f['server']}" for f in names.get("forward", [])]        # a company's own domain is asked at its own name server
-    lines += [f"host-record={n['name']},{n['ip']}" for n in names.get("local", [])]            # names for equipment on the network
+    lines += _names_lines(built)                                         # a company's own domain is asked at its own name server; names for equipment on the network
     lines += [f"server={s}" for s in upstream]
     for z in built["zones"]:
-        lines.append(f"interface={z['bridge']}")
+        lines.append(f"listen-address={z['gateway']}")
         if z["host"]["dhcp"] and z["dhcp"]:
             tag = "z" + z["id"]
-            lines += [f"dhcp-range=set:{tag},{z['gateway']},static,{z['netmask']},12h", f"dhcp-option=tag:{tag},option:router,{z['gateway']}", f"dhcp-option=tag:{tag},option:dns-server,{z['gateway']}"]
+            lines += [f"dhcp-range=set:{tag},{z['gateway']},static,{z['netmask']},1h", f"dhcp-option=tag:{tag},option:router,{z['gateway']}", f"dhcp-option=tag:{tag},tag:f0,option:dns-server,{z['gateway']}"]
+            lines += [f"dhcp-option=tag:{tag},tag:f{slot},option:dns-server,{ip}" for slot, ip in sorted(z.get("resolvers", {}).items())]   # a machine under a web-filter profile is told that profile's server
     return "\n".join(lines) + "\n"
 
 
 def dnsmasq_hosts(built: dict) -> str:
-    return "".join(f"{r['mac']},{r['ip']},{r['name']}\n" for z in built["zones"] if z["dhcp"] for r in z["reservations"])
+    return "".join(f"{r['mac']},set:f{r.get('slot', 0)},{r['ip']},{r['name']}\n" for z in built["zones"] if z["dhcp"] for r in z["reservations"])
+
+
+def filter_conf(prof: dict, built: dict, hosts_path: str, pid_path: str, upstream: list[str]) -> str:
+    """The name service of one web-filter profile: answers like the main one, but blocked names get 0.0.0.0 and safe-search names go to the safe address."""
+    lines = ["# written by VMOS - do not edit", "no-resolv", "no-hosts", "bind-interfaces", f"pid-file={pid_path}", "cache-size=5000", "domain-needed", "bogus-priv"]
+    lines += [f"listen-address={ip}" for ip in sorted(prof["resolvers"].values())]
+    if prof["active"]:
+        lines.append(f"addn-hosts={hosts_path}")
+        lines += [f"address=/{d}/0.0.0.0" for d in prof["block"]]
+        lines += [f"server=/{a}/#" for a in prof["allow"] if any(a == b or a.endswith("." + b) for b in prof["block"])]       # an allowed name under a blocked one is answered normally
+        for r in prof["safe"]:
+            lines.append(f"host-record={r['target']},{r['ip']}")
+            names = r["names"]
+            lines += [f"cname={','.join(names[i:i + 8])},{r['target']}" for i in range(0, len(names), 8)]
+    lines += _names_lines(built)
+    lines += [f"server={s}" for s in upstream]
+    return "\n".join(lines) + "\n"
 
 
 class Applier:
-    def __init__(self, indir=None, rundir=None, run=_run, systemd=None, dnsmasq="dnsmasq"):
+    def __init__(self, indir=None, rundir=None, run=_run, systemd=None, dnsmasq="dnsmasq", filterdir=None):
         self.indir, self.rundir, self.run, self.dnsmasq = Path(indir or IN_DIR), Path(rundir or RUN_DIR), run, dnsmasq
+        self.filterdir = Path(filterdir or FILTER_DIR)
         self.systemd = os.path.isdir("/run/systemd/system") if systemd is None else systemd
 
     # ---- links and addresses
@@ -90,15 +115,17 @@ class Applier:
 
     def bridges(self, built):
         have = self._links()
-        want = {z["bridge"]: f"{z['gateway']}/{z['prefix']}" for z in built["zones"]}
-        for name, addr in want.items():
+        want = {z["bridge"]: [f"{z['gateway']}/{z['prefix']}"] + [f"{ip}/{z['prefix']}" for ip in sorted(z.get("resolvers", {}).values())] for z in built["zones"]}
+        for name, addrs in want.items():
             if name not in have:
                 self.run(["ip", "link", "add", name, "type", "bridge"])
-            elif addr not in have[name] or len(have[name]) > 1:
+            elif set(have[name]) - set(addrs):
                 self.run(["ip", "addr", "flush", "dev", name])
+                have[name] = []
             self.run(["ip", "link", "set", name, "type", "bridge", "stp_state", "0"], check=False)
-            if name not in have or addr not in have[name]:
-                self.run(["ip", "addr", "replace", addr, "dev", name])
+            for a in addrs:
+                if a not in have.get(name, []):
+                    self.run(["ip", "addr", "replace", a, "dev", name])
             self.run(["ip", "link", "set", name, "up"])
         for name in have:
             if name.startswith("vmz-") and name not in want:
@@ -136,6 +163,35 @@ class Applier:
     def _dns_cmd(self, conf):
         return [self.dnsmasq, f"--conf-file={conf}", "--keep-in-foreground"]
 
+    def _alive(self, pid_file: Path) -> int:
+        try:
+            n = int(pid_file.read_text().strip())
+        except (OSError, ValueError):
+            return 0
+        comm = Path(f"/proc/{n}/comm")
+        return n if comm.exists() and comm.read_text().strip() == "dnsmasq" else 0
+
+    def _service(self, name, unit, conf: Path, pid: Path, text: str, old: str, reload_only: bool):
+        """Start, restart (settings changed) or just re-read (only the lists changed) one dnsmasq."""
+        if self.systemd:
+            if text != old or self.run(["systemctl", "is-active", "--quiet", unit], check=False).returncode:
+                self.run(["systemctl", "restart", unit])
+            elif reload_only:
+                self.run(["systemctl", "kill", "-s", "HUP", "--kill-whom=main", unit], check=False)
+            return
+        pidn = self._alive(pid)
+        if pidn and text == old:
+            if reload_only:
+                os.kill(pidn, 1)
+            return
+        if pidn:
+            os.kill(pidn, 15)
+            for _ in range(50):
+                if not Path(f"/proc/{pidn}").exists():
+                    break
+                time.sleep(0.1)
+        self.run([self.dnsmasq, f"--conf-file={conf}"])
+
     def dns(self, built, upstream):
         self.rundir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.rundir, 0o755)                                      # the address service drops its privileges and must still read its reservations
@@ -148,24 +204,66 @@ class Applier:
         if r.returncode:
             conf.write_text(old)
             raise RuntimeError("The address service refused its settings: " + (r.stderr or r.stdout).strip()[:300])
+        self._service("main", "vmos-dns.service", conf, pid, text, old, True)       # a HUP is cheap: always re-read the reservations
+
+    # ---- web filtering: one name service per profile
+    def _filter_hosts(self, prof, path: Path) -> int:
+        """The names a profile blocks, as a hosts file ("0.0.0.0 name"), made from the lists it uses minus the sites it allows. Returns how many."""
+        allow, n = set(prof["allow"]), 0
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+        try:
+            with os.fdopen(fd, "w") as out:
+                for f in prof["files"]:
+                    for d in W.read_domains(self.filterdir, f):
+                        if allow and any(x in allow for x in W.parents(d)):
+                            continue
+                        out.write("0.0.0.0 " + d + "\n")
+                        n += 1
+                        if n > M.MAX_FILTER_ENTRIES:
+                            raise PolicyError(f"The web-filter profile “{prof['name']}” loads more than {M.MAX_FILTER_ENTRIES:,} names. Choose fewer categories.")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        return n
+
+    def _filter_down(self, slot: int):
+        unit = f"vmos-dns-filter@{slot}.service"
+        pid = self.rundir / f"filter-{slot}.pid"
         if self.systemd:
-            if text != old or self.run(["systemctl", "is-active", "--quiet", "vmos-dns.service"], check=False).returncode:
-                self.run(["systemctl", "restart", "vmos-dns.service"])
-            else:
-                self.run(["systemctl", "kill", "-s", "HUP", "--kill-whom=main", "vmos-dns.service"], check=False)      # same settings: only re-read the reservations
-            return
-        pidn = int(pid.read_text()) if pid.exists() and pid.read_text().strip().isdigit() else 0
-        alive = pidn and Path(f"/proc/{pidn}/comm").exists() and Path(f"/proc/{pidn}/comm").read_text().strip() == "dnsmasq"
-        if alive and text == old:
-            os.kill(pidn, 1)
-            return
-        if alive:
-            os.kill(pidn, 15)
-            for _ in range(50):
-                if not Path(f"/proc/{pidn}").exists():
-                    break
-                time.sleep(0.1)
-        self.run([self.dnsmasq, f"--conf-file={conf}"])
+            self.run(["systemctl", "stop", unit], check=False)
+        else:
+            n = self._alive(pid)
+            if n:
+                os.kill(n, 15)
+        for ext in ("conf", "hosts", "digest", "pid"):
+            (self.rundir / f"filter-{slot}.{ext}").unlink(missing_ok=True)
+
+    def filters(self, built, upstream):
+        want = {p["slot"]: p for p in built.get("filter", [])}
+        for slot in range(1, M.LIMITS["profiles"] + 1):
+            prof = want.get(slot)
+            if not prof:
+                self._filter_down(slot)
+                continue
+            conf, hosts, pid, dig = (self.rundir / f"filter-{slot}.{e}" for e in ("conf", "hosts", "pid", "digest"))
+            text = filter_conf(prof, built, str(hosts), str(pid), upstream)
+            old = conf.read_text() if conf.exists() else ""
+            stamp = hashlib.sha256(json.dumps([prof["active"], prof["allow"], [(f, W.file_stamp(self.filterdir, f)) for f in prof["files"]]], sort_keys=True).encode()).hexdigest()
+            changed = not (dig.exists() and dig.read_text() == stamp and hosts.exists())
+            if changed:
+                if prof["active"]:
+                    self._filter_hosts(prof, hosts)
+                else:
+                    _atomic(hosts, "")
+                _atomic(dig, stamp)
+            _atomic(conf, text)
+            r = self.run([self.dnsmasq, f"--conf-file={conf}", "--test"], check=False)
+            if r.returncode:
+                conf.write_text(old)
+                raise RuntimeError(f"The web-filter service for “{prof['name']}” refused its settings: " + (r.stderr or r.stdout).strip()[:300])
+            self._service(f"filter{slot}", f"vmos-dns-filter@{slot}.service", conf, pid, text, old, changed)
 
     # ---- the whole job
     def apply(self) -> dict:
@@ -182,6 +280,7 @@ class Applier:
             self.bridges(built)
             self.firewall(built)
             self.dns(built, built["dns"])
+            self.filters(built, built["dns"])
             res["ok"] = True
         except Exception as e:                                           # reported to the administrator in plain words; nothing half-applied stays hidden
             res["error"] = str(e)[:600]

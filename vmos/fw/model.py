@@ -23,7 +23,7 @@ FIXED_ZONES = {"wan": "Internet", "lan": "Local network", "host": "VMOS server"}
 RESERVED = set(FIXED_ZONES) | {"any", "none"}
 ACTIONS = ("allow", "deny", "discard")
 NAT_KINDS = ("masquerade", "snat", "dnat")
-LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50, "names": 200, "forwarders": 50, "bandwidth": 30, "assignments": 200}
+LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50, "names": 200, "forwarders": 50, "bandwidth": 30, "assignments": 200, "profiles": 4, "filter_domains": 500}
 MAX_KBIT = 100_000_000                                          # 100 Gbit/s: a sanity bound, not a promise
 ZONE_RE = re.compile(r"^[a-z][a-z0-9]{0,9}$")                  # the bridge is called vmz-<id>: 15 characters at most
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
@@ -97,7 +97,7 @@ def default_policy(subnet: str = "10.77.0.0/24") -> dict:
              "comment": "", "origin": "system"},
         ],
         "dns": ["9.9.9.9", "149.112.112.112"],
-        "names_local": [], "names_forward": [], "bw_classes": [], "bw_assign": [],
+        "names_local": [], "names_forward": [], "bw_classes": [], "bw_assign": [], "web_profiles": [],
     }
 
 
@@ -371,6 +371,7 @@ def clean(pol: dict) -> dict:
     out["names_local"] = _clean_local_names(pol.get("names_local"))
     out["names_forward"] = _clean_forwarders(pol.get("names_forward"))
     out["bw_classes"], out["bw_assign"] = _clean_bandwidth(pol, set(seen))
+    out["web_profiles"] = _clean_profiles(pol.get("web_profiles"), set(seen), schids)
     _check_dnat(out)
     return out
 
@@ -433,6 +434,12 @@ def _kbit(v, what) -> int:
     return n
 
 
+def who_ok(who: str, zone_ids: set) -> bool:
+    """Everyone, a role, a zone or one machine: the ways a speed limit or a web-filter profile is given out."""
+    return who == "any" or bool(who.startswith("role:") and ROLE_NAME_RE.match(who[5:])) or bool(who.startswith("zone:") and who[5:] in zone_ids) \
+        or bool(who.startswith("machine:") and VID_RE.match(who[8:]))
+
+
 def _clean_bandwidth(pol: dict, zone_ids: set):
     classes, ids, names = [], set(), set()
     for c in pol.get("bw_classes") or []:
@@ -457,8 +464,7 @@ def _clean_bandwidth(pol: dict, zone_ids: set):
         cls, who = str(a.get("class") or ""), str(a.get("who") or "")
         if cls not in ids:
             raise PolicyError("A bandwidth assignment points at a limit that does not exist.")
-        ok = who == "any" or (who.startswith("role:") and ROLE_NAME_RE.match(who[5:])) or (who.startswith("zone:") and who[5:] in zone_ids) or (who.startswith("machine:") and VID_RE.match(who[8:]))
-        if not ok:
+        if not who_ok(who, zone_ids):
             raise PolicyError("A bandwidth limit applies to everyone, a role, a zone or one machine.")
         if any(x["who"] == who for x in assign):
             raise PolicyError("Each role, zone or machine can have only one bandwidth limit.")
@@ -665,3 +671,92 @@ def sentence(pol, r) -> str:
     bits = [f"{verb} {svc}", f"from {zone_name(pol, r['src_zone'])}" + ("" if r["src"] == "any" else f" ({describe_address(pol, r['src'])})"),
             f"to {zone_name(pol, r['dst_zone'])}" + ("" if r["dst"] == "any" else f" ({describe_address(pol, r['dst'])})")]
     return " ".join(bits)
+
+
+# ---- web filtering ------------------------------------------------------------------------------------------------------
+# The categories an administrator can block. Each one is made from public lists of domain names (The Block List Project, public domain); "files" are the list
+# names on that project. Blocking works on names: a machine that asks for a blocked name is told 0.0.0.0.
+WEB_SOURCE = "https://raw.githubusercontent.com/blocklistproject/Lists/master/"
+WEB_GROUPS = [("security", "Security"), ("privacy", "Privacy"), ("content", "Content"), ("social", "Social media and video")]
+WEB_CATS = {
+    "malware": {"group": "security", "label": "Malware", "files": ["malware"], "about": "Sites known to spread viruses and other harmful software."},
+    "phishing": {"group": "security", "label": "Phishing", "files": ["phishing"], "about": "Fake sites that steal passwords and card numbers."},
+    "ransomware": {"group": "security", "label": "Ransomware", "files": ["ransomware"], "about": "Servers used by ransomware."},
+    "fraud": {"group": "security", "label": "Fraud and scams", "files": ["fraud", "scam"], "about": "Fake shops, prize scams and tech-support scams."},
+    "abuse": {"group": "security", "label": "Abusive sites", "files": ["abuse"], "about": "Sites reported for abuse, spam and misleading behaviour."},
+    "crypto": {"group": "security", "label": "Crypto mining", "files": ["crypto"], "about": "Scripts that use a visitor's computer to mine coins."},
+    "redirect": {"group": "security", "label": "Redirect trickery", "files": ["redirect"], "about": "Domains that bounce visitors to other sites."},
+    "ads": {"group": "privacy", "label": "Advertising", "files": ["ads"], "about": "Ad networks and banner servers."},
+    "tracking": {"group": "privacy", "label": "Tracking", "files": ["tracking"], "about": "Analytics and tracking services."},
+    "adult": {"group": "content", "label": "Adult content", "files": ["porn"], "about": "Pornography sites."},
+    "gambling": {"group": "content", "label": "Gambling", "files": ["gambling"], "about": "Casinos and betting sites."},
+    "drugs": {"group": "content", "label": "Drugs and vaping", "files": ["drugs", "vaping"], "about": "Sites selling or promoting drugs and vaping products."},
+    "piracy": {"group": "content", "label": "Piracy and torrents", "files": ["piracy", "torrent"], "about": "File-sharing and pirated software and media."},
+    "facebook": {"group": "social", "label": "Facebook and Instagram", "files": ["facebook"], "about": "Facebook, Instagram and Meta's own domains."},
+    "tiktok": {"group": "social", "label": "TikTok", "files": ["tiktok"], "about": "TikTok."},
+    "youtube": {"group": "social", "label": "YouTube", "files": ["youtube"], "about": "YouTube and its video servers."},
+    "twitter": {"group": "social", "label": "X (Twitter)", "files": ["twitter"], "about": "X, formerly Twitter."},
+    "whatsapp": {"group": "social", "label": "WhatsApp", "files": ["whatsapp"], "about": "WhatsApp."},
+}
+WEB_FILES = sorted({f for c in WEB_CATS.values() for f in c["files"]})
+# Safe search: these names are answered with the search engine's own "family safe" address. Only the exact names listed are covered (not every country site).
+GOOGLE_TLDS = ["com", "co.uk", "ca", "com.au", "de", "fr", "es", "it", "nl", "co.in", "com.br", "co.jp", "ru", "pl", "com.mx", "se", "ch", "at", "be", "ie", "co.nz", "co.za", "com.tr", "dk", "no", "fi", "pt", "gr", "cz", "hu", "ro", "com.ua"]
+WEB_SAFE = {
+    "forcesafesearch.google.com": [f"www.google.{t}" for t in GOOGLE_TLDS] + ["google.com"],
+    "restrict.youtube.com": ["www.youtube.com", "m.youtube.com", "youtubei.googleapis.com", "youtube.googleapis.com", "www.youtube-nocookie.com"],
+    "strict.bing.com": ["www.bing.com"],
+    "safe.duckduckgo.com": ["duckduckgo.com", "www.duckduckgo.com"],
+}
+MAX_FILTER_ENTRIES = 4_000_000          # names loaded into one filter (about 100 bytes of memory each)
+
+
+def _domains(items, what) -> list[str]:
+    out, seen = [], set()
+    for v in items or []:
+        d = name_ok(v)
+        if d not in seen:
+            seen.add(d); out.append(d)
+    if len(out) > LIMITS["filter_domains"]:
+        raise PolicyError(f"Up to {LIMITS['filter_domains']} {what} are supported in one profile.")
+    return out
+
+
+def _clean_profiles(items, zone_ids: set, sched_ids: set) -> list[dict]:
+    out, ids, names, used = [], set(), set(), {}
+    for p in items or []:
+        pid = str(p.get("id") or "")
+        if not ID_RE.match(pid) or pid in ids:
+            raise PolicyError("A web-filter profile has an invalid id.")
+        name = _text(p.get("name"), "A web-filter profile's name", 1, 40)
+        if name.lower() in names:
+            raise PolicyError(f"Two web-filter profiles are called “{name}”.")
+        cats = []
+        for c in p.get("cats") or []:
+            if c not in WEB_CATS:
+                raise PolicyError(f"“{str(c)[:30]}” is not a category of websites.")
+            if c not in cats:
+                cats.append(c)
+        who = []
+        for w in p.get("who") or []:
+            w = str(w)
+            if not who_ok(w, zone_ids):
+                raise PolicyError("A web-filter profile applies to everyone, a role, a zone or one machine.")
+            if w in used:
+                raise PolicyError("Each role, zone or machine can use only one web-filter profile.")
+            used[w] = pid
+            who.append(w)
+        if not who:
+            raise PolicyError("Choose who the web-filter profile applies to.")
+        sch = str(p.get("schedule") or "")
+        if sch and sch not in sched_ids:
+            raise PolicyError("The schedule of a web-filter profile does not exist.")
+        allow, block = _domains(p.get("allow"), "allowed websites"), _domains(p.get("block"), "blocked websites")
+        both = sorted(set(allow) & set(block))
+        if both:
+            raise PolicyError(f"“{both[0]}” is on both the allowed and the blocked list of “{name}”.")
+        ids.add(pid); names.add(name.lower())
+        out.append({"id": pid, "name": name, "cats": cats, "allow": allow, "block": block, "safe": bool(p.get("safe")),
+                    "force": bool(p.get("force", True)), "who": who, "schedule": sch, "note": _text(p.get("note"), "The note", 0, 200, allow_empty=True)})
+    if len(out) > LIMITS["profiles"]:
+        raise PolicyError(f"Up to {LIMITS['profiles']} web-filter profiles are supported.")
+    return out

@@ -35,6 +35,7 @@ class Config:
     fw_run: Path = _p("VMOS_FW_RUN", "/run/vmos-fw")         # where the helper reports back
     dns: str = os.environ.get("VMOS_DNS", "9.9.9.9")         # name servers handed to a fresh install (the firewall's Zones page changes them afterwards)
     fw_wait_s: int = int(os.environ.get("VMOS_FW_WAIT_S", 20))
+    filter_dir_env: str = os.environ.get("VMOS_FILTER_DIR", "")            # where the downloaded web-filter lists are kept (blank = next to the cache)
     autosave_s: int = int(os.environ.get("VMOS_AUTOSAVE_S", 300))
     max_snapshots: int = 4
     port_window_s: int = 10
@@ -44,3 +45,7 @@ class Config:
     portal_max_s: int = int(os.environ.get("VMOS_PORTAL_MAX_S", 43200))        # a user's session ends after this long, whatever they are doing
     host: str = os.environ.get("VMOS_HOST", "127.0.0.1")
     port: int = int(os.environ.get("VMOS_PORT", 8443))
+
+    @property
+    def filter_dir(self) -> Path:
+        return Path(self.filter_dir_env) if self.filter_dir_env else Path(self.cache_dir).parent / "filter"
