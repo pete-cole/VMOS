@@ -125,6 +125,7 @@ def test_a_switched_off_windows_machine_is_updated_by_a_job_and_proved_fixed_fro
     assert box.svc._mdoc(a)["report"]["os"]["ubr"] == FIX_UBR and nz(box.svc._mdoc(a)["report"]["os"]) and box.core.runtime.active is None and box.core.bay_hold is None
     lb = left_behind(box, a)
     assert lb["ps1"] == [] and lb["startup"] == [] and lb["ini"] == SCRIPTS                                                      # nothing of the job is left, the machine's own script is as it was
+    assert box.svc._get("winjobs", {}) == {}
     assert any(s["kind"] == "pre-patch" for s in box.core.snapshots(a))
     ev = [e for e in box.core.audit.read(120) if e["event"] == "vuln.patch"]
     assert ev and ev[0]["how"] == "job" and ev[0]["ok"] and ev[0]["dry_run"] is False
@@ -220,3 +221,122 @@ def test_the_way_of_starting_the_job_can_be_chosen_in_the_settings(box):
     from vmos.vuln.service import VulnError
     with pytest.raises(VulnError):
         box.svc.save_settings(ADM, {"winjob_launcher": "magic"})
+
+
+# ---------------------------------------------------------------------------------------------------------------------- a job that was cut off
+def cut_off(box, a, jid="0a1b2c3d", launcher="gpo"):
+    """What a service restart in the middle of a job leaves: the job's files and start-up entry on the disk, and the note that it is there."""
+    t = next(x for x in box.svc.targets() if x["vid"] == a)
+    items, ops = winjob.build(jid, "update", launcher, box.svc._job_existing(t))
+    res = box.core.maint.write_files(a, items, ops=ops)
+    assert all(r["status"] == "applied" for r in res), res
+    put(box, a, f"/ProgramData/VMOS/job-{jid}.log", b"2026-12-10T10:00:00 start, boot 1, stage 1, mode update\r\n")
+    put(box, a, f"/ProgramData/VMOS/job-{jid}.state.json", b"{}")
+    box.svc._journal_add(jid, t)
+    return t
+
+
+def test_a_job_cut_off_by_a_restart_is_taken_off_the_disk_once_the_machine_is_off_and_its_log_is_kept(wbox):
+    box = wbox
+    a = start(box)
+    cut_off(box, a)
+    lb = left_behind(box, a)
+    assert lb["ps1"] and lb["startup"] and b"vmos-job-0a1b2c3d" in lb["ini"], lb
+    box.svc.tick()                                                                                                                # the scheduler's half-minute call
+    j = box.wait(120)
+    assert j["state"] == "done" and j["kind"] == "recover" and j["result"] == {"cleaned": 1}, j
+    lb = left_behind(box, a)
+    assert lb["ps1"] == [] and lb["startup"] == [] and lb["ini"] == SCRIPTS
+    assert box.files(a).read("/ProgramData/VMOS/job-0a1b2c3d.log")                                                                # what it wrote is left for the person to read
+    assert box.svc._get("winjobs", {}) == {} and box.core.bay_hold is None and box.svc.recover_jobs() is False
+    assert any(e["event"] == "vuln.patch.recover" for e in box.core.audit.read(50))
+
+
+def test_a_cut_off_job_is_left_alone_while_its_machine_is_awake_or_frozen_and_a_machine_that_is_gone_is_forgotten(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    cut_off(box, a)
+    monkeypatch.setattr(box.core.maint, "cold", lambda vid: "awake")
+    assert box.svc.recover_jobs() is False and list(box.svc._get("winjobs", {})) == [a]
+    assert left_behind(box, a)["ps1"]
+    monkeypatch.undo()
+    box.svc._put("winjobs", {**box.svc._get("winjobs", {}), "gone": {"jid": "deadbeef", "name": "Old", "at": 0}})
+    box.run(lambda: box.svc.recover_jobs())
+    assert box.svc._get("winjobs", {}) == {}
+
+
+def test_a_clean_up_that_fails_is_tried_again_later_and_not_at_once(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    cut_off(box, a)
+    real = box.svc._job_clean
+    monkeypatch.setattr(box.svc, "_job_clean", lambda t, jid, job: False)
+    j = box.run(lambda: box.svc.recover_jobs())
+    assert j["state"] == "done" and j["result"] == {"cleaned": 0} and j["steps"][0]["state"] == "failed" and "Start menu" in j["steps"][0]["text"], j
+    e = box.svc._get("winjobs", {})[a]
+    assert e["tries"] == 1 and e["next"] > box.svc.now() + 1000
+    assert box.svc.recover_jobs() is False                                                                                       # not again straight away
+    monkeypatch.setattr(box.svc, "_job_clean", real)
+    box.clock.advance(patching.RECOVER_RETRY + 5)
+    j = box.run(lambda: box.svc.recover_jobs())
+    assert j["result"] == {"cleaned": 1} and box.svc._get("winjobs", {}) == {} and left_behind(box, a)["ps1"] == []
+
+
+def test_the_next_update_also_takes_away_what_an_older_cut_off_job_left_and_replaces_its_start_up_entry(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    t = cut_off(box, a, jid="cafebabe")
+    box.svc._journal_drop(a)                                                                                                       # the note was lost, only the files are there
+    g = Guest(box, a, ["ok"])
+    monkeypatch.setattr(box.svc, "_run_guest", g)
+    j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=300)
+    assert j["state"] == "done" and j["result"]["machines"][0]["ok"], j
+    ini = g.calls[0]["ini"].decode().replace("\r\n", "\n")
+    assert "cafebabe" not in ini and f"1CmdLine=vmos-job-{g.calls[0]['jid']}.cmd" in ini and "0CmdLine=backup.cmd" in ini, ini           # only one job entry at a time
+    lb = left_behind(box, a)
+    assert lb["ps1"] == [] and lb["startup"] == [] and lb["ini"] == SCRIPTS
+    assert box.files(a).read("/ProgramData/VMOS/job-cafebabe.log")
+
+
+# ---------------------------------------------------------------------------------------------------------------------- a disk that was not shut down completely
+READ_ONLY = [{"status": "error", "detail": "upload: /ProgramData/VMOS/job-x.ps1: Read-only file system"}]
+
+
+def test_a_windows_disk_that_was_not_shut_down_completely_is_settled_by_a_start_and_a_clean_shut_down_and_then_written(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    g = Guest(box, a, ["ok"])
+    settles = []
+
+    def run(t, jid, job, step, settle=False):
+        if settle:
+            settles.append(jid)
+            return "idle"                                                                                                         # started, quiet, asked to shut down
+        return g(t, jid, job, step)
+    real, left = box.core.maint.write_files, [True]
+
+    def write(vid, items, **kw):
+        if left[0] and any(i["rel"].endswith(".ps1") for i in items):                                                              # the first time the job's script is written
+            left[0] = False
+            return READ_ONLY
+        return real(vid, items, **kw)
+    monkeypatch.setattr(box.svc, "_run_guest", run)
+    monkeypatch.setattr(box.core.maint, "write_files", write)
+    j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=300)
+    r = j["result"]["machines"][0]
+    assert j["state"] == "done" and r["ok"] and nz(r["tally"]) == {"fixed": 1}, r
+    assert settles == ["00000000"] and len(g.calls) == 1 and left == [False]
+    assert any("not shut down completely" in ln for ln in j["log"]) and box.svc._get("winjobs", {}) == {} and left_behind(box, a)["ps1"] == []
+
+
+def test_a_disk_that_is_still_read_only_after_the_settling_start_says_what_to_do_and_installs_nothing(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    settles = []
+    monkeypatch.setattr(box.svc, "_run_guest", lambda t, jid, job, step, settle=False: settles.append(settle) or "idle")
+    monkeypatch.setattr(box.core.maint, "write_files", lambda vid, items, **kw: READ_ONLY)
+    j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=300)
+    r = j["result"]["machines"][0]
+    assert not r["ok"] and "still marked as not shut down completely" in r["error"] and "Start menu" in r["error"] and "Nothing was installed" in r["error"], r
+    assert settles == [True]                                                                                                       # one settling start, not a loop
+    assert a in box.svc._get("winjobs", {})                                                                                        # what may be on the disk is cleaned up as soon as it can be written

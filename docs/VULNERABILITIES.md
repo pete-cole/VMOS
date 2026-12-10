@@ -34,6 +34,7 @@ VMOS reads each machine **straight from its disk**, with the same reader that po
   - **A practice run** does everything except install: Windows reports what it would install and the machine is switched off again. It makes no restore point and changes nothing but the temporary files.
   - Afterwards VMOS removes the script, the start entry and the service entry from outside, whether or not the job removed them itself. The small result file and log stay in `C:\ProgramData\VMOS\`. `gpt.ini` keeps the line that says start-up scripts exist and a higher version number; that is harmless without a `scripts.ini`.
   - A machine that is open is shut down first and started again afterwards; a frozen one is switched off and stays off. It takes 30 to 90 minutes, nobody can use it meanwhile, and it **cannot be cancelled once Windows has started** (stopping an update halfway is like pulling the plug).
+  - **If VMOS itself is cut off in the middle** (the service restarts, the server loses power), the job is noted in VMOS's own store before anything is written. As soon as the machine is completely off, VMOS removes the job's script and start entries from outside (and any job files an older, cut-off run left); the small result file and log stay. The job's start-up entry always replaces a leftover one, so a stale entry cannot run an old script. A clean-up that fails (for example because Windows was not shut down completely) is tried again every half hour; starting the machine once and switching it off from the Start menu makes it work.
 
 ### The optional helper
 

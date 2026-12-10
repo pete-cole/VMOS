@@ -185,8 +185,7 @@ try {
 
 START_CMD = ("@echo off\r\n"
              "rem VMOS update job __ID__: starts the job as a one-time task and goes away.\r\n"
-             "schtasks.exe /query /tn VMOSJob >nul 2>&1\r\n"
-             "if errorlevel 1 schtasks.exe /create /tn VMOSJob /ru SYSTEM /rl HIGHEST /sc onstart /delay 0000:30 "
+             "schtasks.exe /create /tn VMOSJob /ru SYSTEM /rl HIGHEST /sc onstart /delay 0000:30 "
              "/tr \"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\\ProgramData\\VMOS\\job-__ID__.ps1\" /f >nul 2>&1\r\n"
              "schtasks.exe /run /tn VMOSJob >nul 2>&1\r\n"
              "exit /b 0\r\n")
@@ -320,6 +319,24 @@ def build(jid: str, mode: str, launcher: str, existing: dict | None = None) -> t
             {"name": "DisplayName", "type": 1, "value": "VMOS update job"}, {"name": "ObjectName", "type": 1, "value": "LocalSystem"}]})
     items = [{"kind": "inbox", "fsid": "", "rel": rel, "data": data, "sha": "", "base_sha": "", "version": 1} for rel, data in files]
     return items, ops
+
+
+STALE_VMOS = re.compile(r"^job-([0-9a-f]{8})(?:\.ps1|-start\.cmd|\.state\.json)\Z", re.I)
+STALE_STARTUP = re.compile(r"^vmos-job-([0-9a-f]{8})\.cmd\Z", re.I)
+
+
+def stale_ops(vmos_names, startup_names, keep: str | None = None) -> list[dict]:
+    """Removal of the job files an interrupted earlier run left behind (a job number other than keep), found by their exact names. The small result and log files are left for the person to read."""
+    ops = []
+    for n in vmos_names or []:
+        m = STALE_VMOS.match(n)
+        if m and m.group(1).lower() != (keep or ""):
+            ops.append({"op": "remove", "rel": f"{DIR}/{n}"})
+    for n in startup_names or []:
+        m = STALE_STARTUP.match(n)
+        if m and m.group(1).lower() != (keep or ""):
+            ops.append({"op": "remove", "rel": f"{STARTUP_DIR}/{n}"})
+    return ops
 
 
 def cleanup(jid: str, scripts_ini: bytes | None) -> tuple[list[dict], list[dict]]:

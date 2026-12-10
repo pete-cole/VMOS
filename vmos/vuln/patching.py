@@ -10,6 +10,8 @@ WINDOWS_NOTE = ("Windows installs its own updates (Windows Update). The tools VM
                 "VMOS reads the result from the disk afterwards. (Or put the optional helper inside it, Help page.)")
 JOB_MINUTES = "This usually takes 30 to 90 minutes."
 IDLE_BYTES = 4 << 20                                                                                  # a machine that wrote less than this to its disk in 5 minutes is doing nothing
+RECOVER_RETRY = 1800                                                                                  # seconds before a clean-up that failed is tried again
+NOT_WRITABLE = re.compile(r"read-only|did not shut down completely|unclean|hibernat", re.I)                 # a Windows disk that was not shut down completely can only be read from outside
 DOWNLOAD_FAIL = re.compile(r"Could not resolve|Failed to fetch|Temporary failure|Unable to connect|Connection (timed out|failed)|Network is unreachable")
 
 
@@ -314,6 +316,8 @@ class PatchMixin:
             f = self._win_disk(t["vid"])
             ini = f.read(winjob.SCRIPTS_INI) if f else None
             items, ops = winjob.cleanup(jid, ini)
+            if f:
+                ops += winjob.stale_ops(f.listdir(winjob.DIR), f.listdir(winjob.STARTUP_DIR), keep=jid)                  # what an earlier, interrupted run left
             res = self.c.maint.write_files(t["vid"], items, ops=ops, timeout=600)
             bad = [r for r in res if r["status"] not in ("applied", "unmapped")]
             if bad:
@@ -323,6 +327,58 @@ class PatchMixin:
         except Exception as e:
             job["log"].append(f"The update job could not be removed from “{t['name']}”: {str(e)[:120]}")
             return False
+
+    def _journal_add(self, jid, t):
+        """Note, before anything is written onto a machine, that it has an update job on it (so a restart in the middle cannot leave it there unnoticed)."""
+        d = dict(self._get("winjobs", {}))
+        d[t["vid"]] = {"jid": jid, "name": t["name"], "at": self.now()}
+        self._put("winjobs", d)
+
+    def _journal_drop(self, vid):
+        d = dict(self._get("winjobs", {}))
+        if d.pop(vid, None) is not None:
+            self._put("winjobs", d)
+
+    def _journal_later(self, vid):
+        """A clean-up that did not work is not tried again at once: every try opens the disk, and holds the machine bay while it does."""
+        d = dict(self._get("winjobs", {}))
+        if vid in d:
+            d[vid] = dict(d[vid], next=self.now() + RECOVER_RETRY, tries=int(d[vid].get("tries", 0)) + 1)
+            self._put("winjobs", d)
+
+    def recover_jobs(self) -> bool:
+        """An update job that was cut off (the service restarted, the server lost power) leaves its script and start entry on the machine's disk, and Windows would run it
+        at the next ordinary start. Once the machine is completely off, take them away from outside. Returns True when a clean-up was started."""
+        d = self._get("winjobs", {})
+        if not d or not self.c.maint.available():
+            return False
+        have = {t["vid"]: t for t in self.targets()}
+        for vid in [v for v in d if v not in have]:
+            self._journal_drop(vid)                                                          # the machine is gone
+        now = self.now()
+        todo = [(have[v], e) for v, e in self._get("winjobs", {}).items() if v in have and e.get("next", 0) <= now and self.c.maint.cold(v) == ""]
+        if not todo:
+            return False
+
+        def work(job):
+            self._hold_job("cleaning up after an interrupted update")
+            n = 0
+            try:
+                for t, e in todo:
+                    step = self._step(job, f"Cleaning up “{t['name']}”")
+                    ok = self._job_clean(t, e["jid"], job)
+                    if ok:
+                        self._journal_drop(t["vid"])
+                        n += 1
+                    else:
+                        self._journal_later(t["vid"])
+                    self._end(step, ok, "The leftover update job was removed from its disk." if ok else "It could not be cleaned up (if Windows was not shut down completely, start it once and switch it off from the Start menu); it will be tried again later.")
+            finally:
+                self._release()
+            return {"cleaned": n}
+        self._start("recover", "Cleaning up after an interrupted update", work)
+        self._audit("vuln.patch.recover", machines=len(todo))
+        return True
 
     def _job_write(self, t, jid, mode, launcher, job, step):
         from .service import VulnError
@@ -334,13 +390,39 @@ class PatchMixin:
             res = self.c.maint.write_files(t["vid"], items, ops=ops, timeout=900)
         except Exception as e:
             if type(e).__name__ == "MaintError":
-                raise VulnError(str(e))
+                err = VulnError(str(e))
+                err.not_writable = bool(NOT_WRITABLE.search(str(e)))
+                raise err
             raise
         bad = [r for r in res if r["status"] != "applied"]
         if bad:
-            raise VulnError(f"The update job could not be put on the disk of “{name}” ({str(bad[0].get('detail') or bad[0]['status'])[:140]}). Nothing was installed.")
+            why = str(bad[0].get("detail") or bad[0]["status"])
+            err = VulnError(f"The update job could not be put on the disk of “{name}” ({why[:140]}). Nothing was installed.")
+            err.not_writable = bool(NOT_WRITABLE.search(why))
+            raise err
 
-    def _run_guest(self, t, jid, job, step) -> str:
+    def _job_write_settled(self, t, jid, mode, launcher, job, step):
+        """Write the job; when the disk can only be read because Windows was not shut down completely (it was cut off, or switched off the hard way), start it once so Windows
+        finishes what it was doing, let it shut down properly, and write again."""
+        from .service import VulnError
+        try:
+            return self._job_write(t, jid, mode, launcher, job, step)
+        except VulnError as e:
+            if not getattr(e, "not_writable", False):
+                raise
+        name = t["name"]
+        job["log"].append(f"“{name}” was not shut down completely, so its disk cannot be changed from outside. Starting it once so Windows can finish and shut down properly.")
+        self._check_cancel()
+        self._run_guest(t, "00000000", job, step, settle=True)
+        self._check_cancel()
+        try:
+            return self._job_write(t, jid, mode, launcher, job, step)
+        except VulnError as e:
+            if getattr(e, "not_writable", False):
+                raise VulnError(f"The disk of “{name}” is still marked as not shut down completely, even after VMOS started it once and switched it off. Restart it from the Start menu, switch it off, and try again. Nothing was installed.")
+            raise
+
+    def _run_guest(self, t, jid, job, step, settle=False) -> str:
         """Start the machine and wait until it switches itself off. 'off': it did. 'idle': nothing seemed to run (no sign of the job on its disk and the disk was nearly untouched
         for minutes), so it was asked to shut down. 'late': it ran out of time and was asked to shut down. A machine that is busy writing to its disk is never interrupted early."""
         from collections import deque
@@ -349,7 +431,8 @@ class PatchMixin:
         c.open_vm(vid, _hold_ok=True)
         store = c._store(vid)
         t0 = self.now()
-        seen, due, marks = False, self.wait.get("job_start", 900), deque()
+        seen, due, marks = False, self.wait.get("settle_start", 240) if settle else self.wait.get("job_start", 900), deque()
+        window = 120 if settle else 300                                                       # a start only to let Windows finish: quiet disk for two minutes, and it is asked to shut down
         while True:
             c.reap()
             if c.runtime.active != vid:
@@ -357,9 +440,12 @@ class PatchMixin:
             now = self.now()
             waited = now - t0
             marks.append((now, getattr(store, "written", 0)))
-            while len(marks) > 1 and marks[1][0] <= now - 300:
+            while len(marks) > 1 and marks[1][0] <= now - window:
                 marks.popleft()
-            self._say(job, step, f"Windows is starting and installing its updates inside “{name}” ({int(waited // 60)} min). This cannot be cancelled once it has started.", min(85, 25 + int(waited // 90)))
+            if settle:
+                self._say(job, step, f"Starting “{name}” once so that Windows can finish what it was doing and shut down properly ({int(waited // 60)} min)…", min(30, 18 + int(waited // 60)))
+            else:
+                self._say(job, step, f"Windows is starting and installing its updates inside “{name}” ({int(waited // 60)} min). This cannot be cancelled once it has started.", min(85, 25 + int(waited // 90)))
             if not seen and waited >= due:
                 due = waited + 60
                 if self._job_seen(vid, jid):
@@ -397,10 +483,11 @@ class PatchMixin:
             self._switch_off(t, job, step)
             if not dry:
                 self._make_restore_point(t, opts, rec, job, step)
+            self._journal_add(jid, t)
             for launcher in order:
                 self._check_cancel()
-                self._job_write(t, jid, mode, launcher, job, step)
-                written = True
+                written = True                                                                  # even a write that fails halfway has to be taken away again
+                self._job_write_settled(t, jid, mode, launcher, job, step)
                 how = self._run_guest(t, jid, job, step)
                 self._say(job, step, f"Reading what Windows did inside “{name}”…", 88)
                 result, log = self._job_read(vid, jid)
@@ -436,8 +523,11 @@ class PatchMixin:
             err = "" if result["ok"] else (result["error"] or "Windows Update reported a problem.")
             return result["ok"], err, rep1
         finally:
-            if written and c.maint.cold(vid) == "":
-                self._job_clean(t, jid, job)
+            clean = True
+            if written:
+                clean = c.maint.cold(vid) == "" and self._job_clean(t, jid, job)
+            if clean:
+                self._journal_drop(vid)                                                         # otherwise it stays noted, and is cleaned up as soon as the machine is off
             if was_awake:                                                                       # the person had it open: give it back, freshly started
                 try:
                     self._say(job, step, f"Starting “{name}” again…", 96)

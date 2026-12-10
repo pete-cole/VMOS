@@ -35,7 +35,7 @@ def test_the_job_script_is_fixed_text_with_only_a_checked_number_and_mode_filled
 def test_the_start_command_only_creates_and_runs_a_one_time_task_for_that_job():
     c = winjob.start_cmd(JID).decode("ascii")
     assert "job-0a1b2c3d.ps1" in c and "schtasks.exe /create /tn VMOSJob /ru SYSTEM" in c and "/sc onstart" in c and "\r\n" in c and "__" not in c
-    assert c.count("powershell.exe") == 1
+    assert c.count("powershell.exe") == 1 and "/f " in c and "/query" not in c                                    # always replaces a task left by an interrupted earlier job
     with pytest.raises(ValueError):
         winjob.start_cmd("zzzzzzzz")
 
@@ -186,3 +186,10 @@ def test_a_registry_or_file_change_that_is_not_allowed_is_refused_and_the_rest_s
     res = win.m.write_files("winjob", [], ops=ops)
     assert [r["status"] for r in res] == ["error", "error", "error", "applied", "error"], res
     assert res[3]["detail"] == "absent"
+
+
+def test_what_an_interrupted_earlier_job_left_behind_is_found_by_exact_name_and_nothing_else():
+    ops = winjob.stale_ops(["job-11112222.ps1", "JOB-11112222-start.cmd", "job-11112222.state.json", "job-11112222.json", "job-11112222.log", "job-0a1b2c3d.ps1", "job-zzzzzzzz.ps1", "notes.txt", "job-11112222.ps1.bak"],
+                           ["vmos-job-11112222.cmd", "vmos-job-0a1b2c3d.cmd", "backup.cmd", "vmos-job-1.cmd"], keep=JID)
+    assert [o["rel"] for o in ops] == ["/ProgramData/VMOS/job-11112222.ps1", "/ProgramData/VMOS/JOB-11112222-start.cmd", "/ProgramData/VMOS/job-11112222.state.json", f"{winjob.STARTUP_DIR}/vmos-job-11112222.cmd"]
+    assert winjob.stale_ops(None, None) == [] and len(winjob.stale_ops(["job-0a1b2c3d.ps1"], [])) == 1               # with no job to keep, every job number counts

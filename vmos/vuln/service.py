@@ -692,6 +692,8 @@ class VulnService(PatchMixin):
         if sj and not sj["done"]:
             return                                                                # the self-test needs the machine bay to itself
         try:
+            if self.recover_jobs():
+                return
             if self._due():
                 self.check(scope="auto", kind="daily")
                 return
