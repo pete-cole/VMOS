@@ -160,14 +160,16 @@ def test_when_the_package_manager_fails_the_machine_is_reported_not_changed_and_
     assert box.state(a) == "dormant" and box.core.bay_hold is None
 
 
-def test_windows_without_the_helper_is_told_plainly_and_a_machine_without_the_tool_gets_the_command(box, cfg):
+def test_windows_is_updated_by_a_job_when_the_disk_tools_exist_and_is_told_plainly_when_they_do_not(box, cfg):
     a = box.new("Alpha")
+    assert box.svc._how({"vid": a, "state": "dormant"}, "windows")[0] == "job" and "installs its own updates" in box.svc._how({"vid": a, "state": "dormant"}, "windows")[1]
+    assert "frozen" in box.svc._how({"vid": a, "state": "suspended"}, "windows")[1]
+    cfg.maint = False                                                                                                          # the disk tools are not available on this server
     assert box.svc._how({"vid": a, "state": "dormant"}, "windows") == ("", patching.WINDOWS_NOTE)
     assert "Windows Update" in patching.WINDOWS_NOTE
     box.core.index.kv_set(f"agent_seen:{a}", 1)
     assert box.svc._how({"vid": a, "state": "dormant"}, "windows")[0] == "helper"                                              # a machine that has said hello keeps working as before
     b = box.new("Beta")                                                                                                        # never had a helper
-    cfg.maint = False
     how, why = box.svc._how({"vid": b, "state": "dormant"}, "linux")
     assert how == "" and "turned off" in why
     assert box.svc._how({"vid": a, "state": "dormant"}, "linux")[0] == "helper"                                                 # one that did say hello can still be patched through it

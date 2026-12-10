@@ -34,6 +34,7 @@ class DiskStore:
         self.dir, self.vm_id, self.name = Path(vm_dir) / name, vm_id, name
         self.dk, self.mk, self.metak, self.pub, self.max = disk_key, mac_key, meta_key, admin_pub, max_snaps
         self.lock = threading.RLock()
+        self.written = 0                                      # bytes the machine has written since this store was opened (read by VMOS to tell a busy machine from an idle one)
         self.fd = self._logfd = None
         self._seen, self._pending = set(), 0
 
@@ -118,6 +119,7 @@ class DiskStore:
         with self.lock:
             if off < 0 or off + len(data) > self.size:
                 raise ValueError("write out of range")
+            self.written += len(data)
             pos = 0
             while pos < len(data):
                 n, o = divmod(off + pos, SECTOR)

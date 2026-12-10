@@ -6,8 +6,10 @@ import secrets
 
 from . import plan as P
 
-WINDOWS_NOTE = ("Windows installs its own updates (Windows Update). VMOS cannot install them from outside the machine, but it reads the result from the disk afterwards. "
-                "Open the machine and let Windows Update run, or put the optional helper inside it (Help page) so VMOS can do it.")
+WINDOWS_NOTE = ("Windows installs its own updates (Windows Update). The tools VMOS uses to arrange that from outside are not available on this server, so open the machine and let Windows Update run; "
+                "VMOS reads the result from the disk afterwards. (Or put the optional helper inside it, Help page.)")
+JOB_MINUTES = "This usually takes 30 to 90 minutes."
+IDLE_BYTES = 4 << 20                                                                                  # a machine that wrote less than this to its disk in 5 minutes is doing nothing
 DOWNLOAD_FAIL = re.compile(r"Could not resolve|Failed to fetch|Temporary failure|Unable to connect|Connection (timed out|failed)|Network is unreachable")
 
 
@@ -43,7 +45,8 @@ class PatchMixin:
         work = [r for r in rows if r["plan"] and not r["plan"]["empty"] and r.get("how")]
         return {"machines": rows, "work": len(work), "packages": sum(len(r["plan"]["debs"]) + len(r["plan"]["kbs"]) for r in work),
                 "wakes": sum(1 for r in work if r["how"] == "helper" and not r["awake"]),                                             # started so the helper inside can do it, then put back
-                "shutdowns": sum(1 for r in work if r["how"] == "disk" and (r["awake"] or r["state"] == "suspended")),                 # switched off to be updated from outside
+                "shutdowns": sum(1 for r in work if r["how"] in ("disk", "job") and (r["awake"] or r["state"] == "suspended")),        # switched off to be updated from outside
+                "jobs": sum(1 for r in work if r["how"] == "job"),                                                                     # Windows machines: started so Windows installs its own updates
                 "awake": next((r["name"] for r in rows if r["awake"]), ""), "host": self.host_commands() if self._mdoc(HOST).get("report") else None}
 
     def _how(self, t, family) -> tuple[str, str]:
@@ -54,6 +57,12 @@ class PatchMixin:
             return "helper", ""
         seen = bool(self.c.index.kv_get(f"agent_seen:{vid}"))
         if family == "windows":
+            if self.c.maint.available():
+                if vid == self.c.runtime.active:
+                    return "job", f"It will be shut down, then started so Windows installs its own updates, and switched off again, then started again. {JOB_MINUTES}"
+                if t["state"] == "suspended":
+                    return "job", f"It is frozen. It will be switched off, started so Windows installs its own updates, and left switched off. {JOB_MINUTES}"
+                return "job", f"It will be started so Windows installs its own updates, and it switches itself off when done. {JOB_MINUTES}"
             return ("helper", "It will be started so the helper inside it can install the updates.") if seen else ("", WINDOWS_NOTE)
         if self.c.maint.available():
             if vid == self.c.runtime.active:
@@ -78,22 +87,26 @@ class PatchMixin:
         return {"commands": cmds, "packages": len(pk), "other": none}
 
     # ------------------------------------------------------------------------------------------------ patching
-    def patch(self, admin_pw, vids=None, cves=None, restart=None, restore_point=None):
+    def patch(self, admin_pw, vids=None, cves=None, restart=None, restore_point=None, dry_run=False):
         """Patch the listed machines (None = every machine that has something to install). One job, one machine at a time."""
         from .service import VulnError
         prev = self.plan_preview(vids, cves)
         work = [r for r in prev["machines"] if r["plan"] and not r["plan"]["empty"] and r.get("how")]
+        if dry_run:
+            work = [r for r in work if r["how"] == "job"]                                      # a practice run exists only for Windows machines updated from outside
+            if not work:
+                raise VulnError("A practice run needs a Windows machine that VMOS can update from outside, with something waiting to be fixed.")
         if not work:
             blocked = next((r["how_note"] for r in prev["machines"] if r["plan"] and not r["plan"]["empty"] and not r.get("how") and r.get("how_note")), "")
             raise VulnError(blocked or "There is nothing to patch automatically." + (" Some fixes need a manual update; they are listed under each machine." if any(r["plan"] and (r["plan"]["manual_n"]) for r in prev["machines"]) else ""))
         cur = next((t for t in self.targets() if t["vid"] == self.c.runtime.active), None)
-        if cur and cur["private"] and any(not r["awake"] and r["how"] == "helper" for r in work):
+        if cur and cur["private"] and any(not r["awake"] and r["how"] in ("helper", "job") for r in work):
             raise VulnError(f"“{cur['name']}” belongs to a person who is using it now. Patching other machines would freeze their session. Try again when they have signed out.")
         s = self.settings()
-        opts = {"restart": s["restart_after"] if restart is None else bool(restart), "restore_point": s["restore_point"] if restore_point is None else bool(restore_point)}
-        self.c.admin(admin_pw, "vuln.patch", vms=[r["vid"] for r in work][:20], cves=len(cves) if cves else "all")
+        opts = {"restart": s["restart_after"] if restart is None else bool(restart), "restore_point": s["restore_point"] if restore_point is None else bool(restore_point), "dry": bool(dry_run)}
+        self.c.admin(admin_pw, "vuln.patch", vms=[r["vid"] for r in work][:20], cves=len(cves) if cves else "all", dry_run=bool(dry_run))
         names = ", ".join(r["name"] for r in work[:3]) + (f" and {len(work) - 3} more" if len(work) > 3 else "")
-        title = f"Patching {names}" if len(work) <= 3 else f"Patching {len(work)} machines"
+        title = (f"Practice run on {names}" if len(work) <= 3 else f"Practice run on {len(work)} machines") if dry_run else f"Patching {names}" if len(work) <= 3 else f"Patching {len(work)} machines"
         order = [r["vid"] for r in sorted(work, key=lambda r: not r["awake"])]
         return self._start("patch", title, lambda job: self._patch_job(job, order, cves, opts), {"vids": order, "opts": opts})
 
@@ -118,6 +131,8 @@ class PatchMixin:
                     job["log"].append("The machine that was open before has been resumed.")
                 except Exception as e:
                     job["log"].append(f"Could not resume the machine that was open before: {str(e)[:120]}")
+        if opts.get("dry"):
+            return self._practice_done(results)
         fixed = sum(r["tally"].get("fixed", 0) for r in results)
         wait = sum(r["tally"].get("restart", 0) for r in results)
         open_ = sum(r["tally"].get("still", 0) + r["tally"].get("partial", 0) for r in results)
@@ -131,6 +146,15 @@ class PatchMixin:
         self._audit("vuln.patch.done", machines=len(results), fixed=fixed, restart=wait, still=open_, problems=len(bad))
         self.db.set_meta("last_patch", self.now())
         return {"machines": results, "fixed": fixed, "restart": wait, "still": open_, "problems": len(bad)}
+
+    def _practice_done(self, results) -> dict:
+        bad = [r for r in results if not r["ok"]]
+        title = f"Practice run on {len(results)} machine{'s' if len(results) != 1 else ''}: nothing was installed" + (f", {len(bad)} had problems" if bad else "")
+        body = "\n".join(f"{r['name']}: " + (r["error"] or r["note"] or "done") for r in results)
+        note = {"id": secrets.token_hex(4), "at": self.now(), "kind": "patched", "title": title, "body": body, "sev": "high" if bad else "info", "cves": [], "machines": [r["name"] for r in results], "read": False}
+        self._put("notes", ([note] + self._get("notes", []))[:100])
+        self._audit("vuln.patch.done", machines=len(results), practice=True, problems=len(bad))
+        return {"machines": results, "fixed": 0, "restart": 0, "still": 0, "problems": len(bad), "practice": True}
 
     def _first_look(self, t, was_awake, job, step):
         """Choose how this machine is patched and read it first. Returns (how, helper link or None, report).
@@ -151,6 +175,8 @@ class PatchMixin:
             reason = str(e)
         else:
             if rep["os"]["family"] == "windows":
+                if self.c.maint.available():
+                    return "job", None, rep
                 if not seen:
                     raise VulnError(WINDOWS_NOTE)
             elif self.c.maint.available():
@@ -184,6 +210,16 @@ class PatchMixin:
         if c.maint.cold(vid):
             raise VulnError(f"“{name}” is still not completely off, so its disk was not touched.")
 
+    def _make_restore_point(self, t, opts, rec, job, step):
+        from .service import VulnError
+        if not opts["restore_point"]:
+            return
+        self._say(job, step, "Making a restore point…", 12)
+        try:
+            rec["restore_point"] = self.c.snapshot(t["vid"], "pre-patch")["id"]
+        except Exception as e:
+            raise VulnError(f"A restore point could not be made ({str(e)[:140]}). Nothing was changed in “{t['name']}”. Free a snapshot, or switch off “make a restore point first”, and try again.")
+
     def _install_from_outside(self, t, plan, rep0, opts, rec, job, step, was_awake):
         """Update a switched-off Linux from outside: its own package manager runs on its own disk. Returns (patch_ok, patch_error, report read afterwards)."""
         from .service import VulnError
@@ -191,12 +227,7 @@ class PatchMixin:
         vid, name, c = t["vid"], t["name"], self.c
         try:
             self._switch_off(t, job, step)
-            if opts["restore_point"]:
-                self._say(job, step, "Making a restore point…", 12)
-                try:
-                    rec["restore_point"] = c.snapshot(vid, "pre-patch")["id"]
-                except Exception as e:
-                    raise VulnError(f"A restore point could not be made ({str(e)[:140]}). Nothing was changed in “{name}”. Free a snapshot, or switch off “make a restore point first”, and try again.")
+            self._make_restore_point(t, opts, rec, job, step)
             debs = list(plan["debs"])
             try:
                 debs = agent_mod().with_kernel_meta(debs, rep0["items"], (rep0.get("kernel") or {}).get("running", ""))                  # a kernel update arrives as a NEW package
@@ -237,12 +268,190 @@ class PatchMixin:
                 except Exception as e:
                     job["log"].append(f"“{name}” could not be started again: {str(e)[:120]}")
 
+    # ------------------------------------------------------------------------------------------------ Windows: a one-shot job on the switched-off disk
+    def _win_disk(self, vid):
+        from .service import VulnError
+        from . import offline
+        try:
+            fs = offline.filesystems(self.c._store(vid))
+        except offline.Unreadable as e:
+            raise VulnError(str(e))
+        return next((f for f in fs if f.exists(offline.HIVE)), None)
+
+    def _job_existing(self, t) -> dict:
+        from .service import VulnError
+        f = self._win_disk(t["vid"])
+        if f is None:
+            raise VulnError(f"The Windows disk of “{t['name']}” could not be found, so nothing was changed.")
+        from .. import winjob
+        return {"scripts.ini": f.read(winjob.SCRIPTS_INI), "gpt.ini": f.read(winjob.GPT_INI)}
+
+    def _job_seen(self, vid, jid) -> bool:
+        """True when the job ever started inside the machine (it leaves a log and a state file before it does anything)."""
+        from .. import winjob
+        try:
+            f = self._win_disk(vid)
+            return bool(f and (f.exists(f"{winjob.DIR}/job-{jid}.log") or f.exists(f"{winjob.DIR}/job-{jid}.state.json") or f.exists(f"{winjob.DIR}/job-{jid}.json")))
+        except Exception:
+            return False
+
+    def _job_read(self, vid, jid):
+        """(checked result or None, the end of the job's own log) from the machine's disk."""
+        from .. import winjob
+        f = self._win_disk(vid)
+        if f is None:
+            return None, ""
+        res = winjob.parse_result(f.read(f"{winjob.DIR}/job-{jid}.json", cap=1 << 20))
+        if res is not None and res["id"] != jid:
+            res = None
+        raw = f.read(f"{winjob.DIR}/job-{jid}.log", cap=1 << 20) or b""
+        return res, raw[-2500:].decode("utf-8", "replace").replace("\x00", "").strip()
+
+    def _job_clean(self, t, jid, job):
+        """Take the job's script and its way of starting away again from outside (whatever the job did or did not remove itself)."""
+        from .. import winjob
+        try:
+            f = self._win_disk(t["vid"])
+            ini = f.read(winjob.SCRIPTS_INI) if f else None
+            items, ops = winjob.cleanup(jid, ini)
+            res = self.c.maint.write_files(t["vid"], items, ops=ops, timeout=600)
+            bad = [r for r in res if r["status"] not in ("applied", "unmapped")]
+            if bad:
+                job["log"].append(f"Some of the job's files could not be removed from “{t['name']}”: {str(bad[0].get('detail'))[:100]}")
+                return False
+            return True
+        except Exception as e:
+            job["log"].append(f"The update job could not be removed from “{t['name']}”: {str(e)[:120]}")
+            return False
+
+    def _job_write(self, t, jid, mode, launcher, job, step):
+        from .service import VulnError
+        from .. import winjob
+        name = t["name"]
+        self._say(job, step, f"Putting the update job on the disk of “{name}”…", 18)
+        items, ops = winjob.build(jid, mode, launcher, self._job_existing(t))
+        try:
+            res = self.c.maint.write_files(t["vid"], items, ops=ops, timeout=900)
+        except Exception as e:
+            if type(e).__name__ == "MaintError":
+                raise VulnError(str(e))
+            raise
+        bad = [r for r in res if r["status"] != "applied"]
+        if bad:
+            raise VulnError(f"The update job could not be put on the disk of “{name}” ({str(bad[0].get('detail') or bad[0]['status'])[:140]}). Nothing was installed.")
+
+    def _run_guest(self, t, jid, job, step) -> str:
+        """Start the machine and wait until it switches itself off. 'off': it did. 'idle': nothing seemed to run (no sign of the job on its disk and the disk was nearly untouched
+        for minutes), so it was asked to shut down. 'late': it ran out of time and was asked to shut down. A machine that is busy writing to its disk is never interrupted early."""
+        from collections import deque
+        c, vid, name = self.c, t["vid"], t["name"]
+        self._hold(vid, name, "updating")
+        c.open_vm(vid, _hold_ok=True)
+        store = c._store(vid)
+        t0 = self.now()
+        seen, due, marks = False, self.wait.get("job_start", 900), deque()
+        while True:
+            c.reap()
+            if c.runtime.active != vid:
+                return "off"
+            now = self.now()
+            waited = now - t0
+            marks.append((now, getattr(store, "written", 0)))
+            while len(marks) > 1 and marks[1][0] <= now - 300:
+                marks.popleft()
+            self._say(job, step, f"Windows is starting and installing its updates inside “{name}” ({int(waited // 60)} min). This cannot be cancelled once it has started.", min(85, 25 + int(waited // 90)))
+            if not seen and waited >= due:
+                due = waited + 60
+                if self._job_seen(vid, jid):
+                    seen = True
+                elif marks[-1][1] - marks[0][1] < IDLE_BYTES:
+                    self._ask_off(t, job, step)
+                    return "idle"
+            if waited >= self.wait["patch"]:
+                self._ask_off(t, job, step)
+                return "late"
+            self.sleep(1)
+
+    def _ask_off(self, t, job, step):
+        from .service import VulnError
+        self._say(job, step, f"Asking “{t['name']}” to shut down…")
+        try:
+            self.c.shutdown_active(timeout=self.wait["settle"] + 120, _hold_ok=True)
+        except Exception as e:
+            raise VulnError(f"“{t['name']}” did not shut down when asked ({str(e)[:120]}). The update job is still on its disk; look at its screen.")
+
+    def _install_via_job(self, t, plan, rep0, opts, rec, job, step, was_awake):
+        """Update a Windows machine with nothing installed inside it: a one-shot job is written onto its switched-off disk, Windows runs it once at the next start, installs what
+        Windows Update offers, and switches the machine off. VMOS reads the result and the registry from the disk. Returns (patch_ok, patch_error, report read afterwards)."""
+        from .service import VulnError
+        from .. import winjob
+        vid, name, c = t["vid"], t["name"], self.c
+        dry = bool(opts.get("dry"))
+        mode = "dryrun" if dry else "update"
+        rec["dry"] = dry
+        pref = str(self.settings().get("winjob_launcher") or "auto")
+        order = ["gpo", "service"] if pref == "auto" else [pref]
+        jid = secrets.token_hex(4)
+        written, result, log, tried = False, None, "", []
+        try:
+            self._switch_off(t, job, step)
+            if not dry:
+                self._make_restore_point(t, opts, rec, job, step)
+            for launcher in order:
+                self._check_cancel()
+                self._job_write(t, jid, mode, launcher, job, step)
+                written = True
+                how = self._run_guest(t, jid, job, step)
+                self._say(job, step, f"Reading what Windows did inside “{name}”…", 88)
+                result, log = self._job_read(vid, jid)
+                if result is not None:
+                    rec["launcher"] = launcher
+                    break
+                if self._job_seen(vid, jid):
+                    break                                                                      # it started and did not finish: trying another way would only start it twice
+                tried.append(launcher)
+                job["log"].append(f"Windows did not run the job the “{launcher}” way ({how}).")
+                self._job_clean(t, jid, job)
+                written = False
+            if result is None:
+                if not tried or len(tried) < len(order):
+                    why = ("The update job started inside Windows but did not finish" + (": " + log.splitlines()[-1][:160] if log else "") + ". Open the machine and let Windows Update run, or look at C:\\ProgramData\\VMOS\\ in it.")
+                else:
+                    why = "Windows did not run the update job, so nothing was installed. Open the machine and let Windows Update run instead."
+                rec["steps"] = [{"name": "Windows runs the update job", "ok": False, "text": (log or "")[-1500:]}]
+                rep1 = self._read_disk(t, job, step)
+                return False, why, rep1
+            rec["steps"] = [{"name": "Windows Update inside the machine", "ok": result["ok"], "text": (log or "")[-1500:]}]
+            rec["offered"] = result["offered"][:100]
+            rec["installed"] = [{"n": r["title"] or r["kb"], "v": r["kb"]} for r in result["installed"]][:100]
+            rec["failed"] = result["failed"][:100]
+            if dry:
+                n = len(result["offered"])
+                rec["note"] = (f"Practice run: Windows says it would install {n} update{'s' if n != 1 else ''}. Nothing was installed." if n
+                               else "Practice run: Windows says nothing is waiting to be installed. Nothing was installed.")
+            self._say(job, step, "Checking that it worked…", 92)
+            rep1 = self._read_disk(t, job, step)
+            if result["reboot_pending"]:
+                rec["restart_needed"] = True
+            err = "" if result["ok"] else (result["error"] or "Windows Update reported a problem.")
+            return result["ok"], err, rep1
+        finally:
+            if written and c.maint.cold(vid) == "":
+                self._job_clean(t, jid, job)
+            if was_awake:                                                                       # the person had it open: give it back, freshly started
+                try:
+                    self._say(job, step, f"Starting “{name}” again…", 96)
+                    c.open_vm(vid, _hold_ok=True)
+                    rec["restarted"] = True
+                except Exception as e:
+                    job["log"].append(f"“{name}” could not be started again: {str(e)[:120]}")
+
     def _patch_machine(self, t, cves, opts, job) -> dict:
         from .service import Cancelled, VulnError
         vid, name, prior = t["vid"], t["name"], t["state"]
         was_awake = self.c.runtime.active == vid
         rec = {"id": secrets.token_hex(4), "at": self.now(), "vid": vid, "name": name, "ok": False, "error": "", "steps": [], "results": [], "tally": {}, "restore_point": None, "restarted": False,
-               "installed": [], "manual": [], "nofix": [], "note": "", "restart_needed": False, "how": ""}
+               "installed": [], "manual": [], "nofix": [], "note": "", "restart_needed": False, "how": "", "dry": False}
         step = self._step(job, f"Patching “{name}”")
         try:
             if t["private"]:
@@ -258,12 +467,15 @@ class PatchMixin:
                 rec.update(ok=True, note="Nothing was left to install automatically.")
                 self._end(step, True, rec["note"])
                 return rec
-            if how == "disk":
-                patch_ok, patch_err, rep1 = self._install_from_outside(t, plan, rep0, opts, rec, job, step, was_awake)
+            if how in ("disk", "job"):
+                if how == "job":
+                    patch_ok, patch_err, rep1 = self._install_via_job(t, plan, rep0, opts, rec, job, step, was_awake)
+                else:
+                    patch_ok, patch_err, rep1 = self._install_from_outside(t, plan, rep0, opts, rec, job, step, was_awake)
                 self.rematch()
-                rows = P.verify(before, self._mdoc(vid).get("findings", []), rep1, plan, patch_ok, patch_err)
+                rows = [] if rec.get("dry") else P.verify(before, self._mdoc(vid).get("findings", []), rep1, plan, patch_ok, patch_err)
                 if prior == "suspended":
-                    rec["note"] = "It was frozen. It is now switched off; opening it starts it fresh from its disk."
+                    rec["note"] = (rec["note"] + " " if rec["note"] else "") + "It was frozen. It is now switched off; opening it starts it fresh from its disk."
             else:
                 if opts["restore_point"]:
                     self._say(job, step, "Making a restore point…")
@@ -287,11 +499,11 @@ class PatchMixin:
                     rows = P.verify(before, self._mdoc(vid).get("findings", []), rep1, plan, patch_ok, patch_err)
                     rec["restarted"] = True
             rec["results"], rec["tally"] = rows, P.tally(rows)
-            rec["restart_needed"] = bool(rep1["reboot_required"]) or rec["tally"].get("restart", 0) > 0
+            rec["restart_needed"] = bool(rep1["reboot_required"]) or rec["tally"].get("restart", 0) > 0 or rec["restart_needed"]
             bad = rec["tally"].get("still", 0) + rec["tally"].get("partial", 0)
             rec["ok"] = patch_ok and not bad
             rec["error"] = "" if rec["ok"] else (patch_err or f"{bad} weakness{'es are' if bad != 1 else ' is'} still there after patching.")
-            self._end(step, rec["ok"], f"{rec['tally'].get('fixed', 0)} fixed" + (f", {rec['tally'].get('restart', 0)} waiting for a restart" if rec["tally"].get("restart") else "") + (f", {bad} still open" if bad else ""))
+            self._end(step, rec["ok"], rec["note"] if rec["dry"] and rec["ok"] and rec["note"] else f"{rec['tally'].get('fixed', 0)} fixed" + (f", {rec['tally'].get('restart', 0)} waiting for a restart" if rec["tally"].get("restart") else "") + (f", {bad} still open" if bad else ""))
         except Cancelled:
             self._end(step, False, "Cancelled")
             rec["error"] = "Cancelled."
@@ -306,7 +518,7 @@ class PatchMixin:
                 self._settle(t, prior, job)
             self._release()
             self._put("history", ([rec] + self._get("history", []))[:80])
-            self._audit("vuln.patch", vm=vid, ok=rec["ok"], how=rec["how"], fixed=rec["tally"].get("fixed", 0), restart=rec["tally"].get("restart", 0), restore_point=rec["restore_point"] or "", error=rec["error"][:120])
+            self._audit("vuln.patch", vm=vid, ok=rec["ok"], how=rec["how"], dry_run=rec["dry"], fixed=rec["tally"].get("fixed", 0), restart=rec["tally"].get("restart", 0), restore_point=rec["restore_point"] or "", error=rec["error"][:120])
         return rec
 
     def _restart(self, t, link, job, step):

@@ -187,17 +187,20 @@ class Maintenance:
         return cmds
 
     # ------------------------------------------------------------------------------------------------ write files into the machine
-    def write_files(self, vid, items: list[dict], on_event=None, timeout=900) -> list[dict]:
-        """items: [{id, kind, fsid, rel, data (bytes), sha, base_sha, version}]. Returns [{id, status, detail}] (status: applied, conflict, unmapped, error)."""
+    def write_files(self, vid, items: list[dict], on_event=None, timeout=900, ops=None) -> list[dict]:
+        """items: [{id, kind, fsid, rel, data (bytes), sha, base_sha, version}]. Returns [{id, status, detail}] (status: applied, conflict, unmapped, error).
+        ops: changes inside the installed operating system after the files: {"op": "remove", "rel"} or {"op": "reg_set"|"reg_delete", "hive", "path", "values"} (Windows registry)."""
         why = self.problem()
         if why:
             raise MaintError(why)
-        if not items:
+        if not items and not ops:
             return []
+        items = [dict(it, id=it.get("id", f"f{i}")) for i, it in enumerate(items)]
+        ops = [dict(op, id=op.get("id", f"op{i}")) for i, op in enumerate(ops or [])]
         with self.lock, self.exported(vid) as name:
             tmp = self._tmp()
             try:
-                job = {"socket": self.c.nbd.path, "export": name, "memsize": 1024, "items": []}
+                job = {"socket": self.c.nbd.path, "export": name, "memsize": 1024, "items": [], "ops": ops}
                 for i, it in enumerate(items):
                     blob = os.path.join(tmp, f"blob{i}")
                     with open(blob, "wb") as f:

@@ -14,6 +14,7 @@ to mount the machine's file systems. The machine itself is not running, so nothi
 import hashlib
 import json
 import posixpath
+import struct
 import sys
 
 
@@ -114,6 +115,99 @@ def mount_os(g):
     return True
 
 
+def resolve(g, path):
+    """The path with the capitalisation the disk really has for whatever part of it exists (Windows ignores case, a file system tool may not); the rest as given."""
+    try:
+        return g.case_sensitive_path(path)
+    except Exception:
+        pass
+    head, tail = posixpath.split(path)
+    if not head or head == path or head == "/":
+        return path
+    return posixpath.join(resolve(g, head), tail)
+
+
+def reg_data(v):
+    """(type, bytes) of one registry value from the job file: 1 text, 2 text with %variables%, 3 binary (hex), 4 number, 7 list of texts."""
+    t, val = int(v["type"]), v["value"]
+    if t in (1, 2):
+        return t, (str(val) + "\0").encode("utf-16-le")
+    if t == 4:
+        return t, struct.pack("<I", int(val) & 0xFFFFFFFF)
+    if t == 3:
+        return t, bytes.fromhex(str(val))
+    if t == 7:
+        return t, ("\0".join(str(x) for x in val) + "\0\0").encode("utf-16-le")
+    raise ValueError(f"registry value type {t} is not supported")
+
+
+def hive_open(g, name):
+    path = resolve(g, f"/Windows/System32/config/{name}")
+    if not g.is_file(path):
+        raise FileNotFoundError(f"this disk has no {name} registry file")
+    g.hivex_open(path, write=True)
+    return g.hivex_root()
+
+
+def hive_path(g, root, hive, path, create):
+    """The node for a registry path in the hive just opened, or 0. 'CurrentControlSet' means the control set the machine starts from."""
+    node = root
+    for i, name in enumerate(path):
+        if i == 0 and hive == "SYSTEM" and name.lower() == "currentcontrolset":
+            name = "ControlSet001"
+            sel = g.hivex_node_get_child(root, "Select")
+            if sel:
+                try:
+                    name = "ControlSet%03d" % struct.unpack("<I", g.hivex_value_value(g.hivex_node_get_value(sel, "Current")))[0]
+                except Exception:
+                    pass
+        child = g.hivex_node_get_child(node, name)
+        if not child:
+            if not create:
+                return 0
+            child = g.hivex_node_add_child(node, name)
+        node = child
+    return node
+
+
+def run_op(g, op):
+    kind = op.get("op")
+    if kind == "remove":
+        path = resolve(g, clean_rel(op.get("rel", "")) or "/")
+        if path == "/":
+            return "error", "not a usable path"
+        if g.is_file(path):
+            g.rm(path)
+            return "applied", "removed"
+        if op.get("tree") and g.is_dir(path):
+            g.rm_rf(path)
+            return "applied", "removed"
+        return "applied", "absent"
+    if kind in ("reg_set", "reg_delete"):
+        hive, path = str(op.get("hive", "")), [str(p) for p in op.get("path", [])]
+        if hive not in ("SYSTEM", "SOFTWARE") or not path or any(not p or "\\" in p or "\0" in p for p in path):
+            return "error", "not a usable registry path"
+        root = hive_open(g, hive)
+        try:
+            if kind == "reg_delete":
+                node = hive_path(g, root, hive, path, False)
+                if not node:
+                    return "applied", "absent"
+                g.hivex_node_delete_child(node)
+                detail = "removed"
+            else:
+                node = hive_path(g, root, hive, path, True)
+                for v in op.get("values", []):
+                    t, data = reg_data(v)
+                    g.hivex_node_set_value(node, str(v["name"]), t, data)
+                detail = "set"
+            g.hivex_commit(None)
+        finally:
+            g.hivex_close()
+        return "applied", detail
+    return "error", "unknown operation"
+
+
 def explain(e):
     t = str(e)
     if "hibernat" in t.lower() or "unclean" in t.lower() or "fast restart" in t.lower():
@@ -174,6 +268,28 @@ def main(job_path):
                 say(event="file", id=it["id"], status=st)
                 results.append({"id": it["id"], "status": st, "detail": detail})
             g.sync()
+        ops = job.get("ops") or []
+        if ops:                                                              # removals and registry changes in the installed operating system
+            try:
+                g.umount_all()
+                ready = mount_os(g)
+            except Exception as e:
+                ready, why = False, explain(e)
+            else:
+                why = "no installed operating system was found on the disk"
+            for n, op in enumerate(ops):
+                oid = op.get("id", f"op{n}")
+                if not ready:
+                    results.append({"id": oid, "status": "error", "detail": why})
+                    continue
+                try:
+                    st, detail = run_op(g, op)
+                except Exception as e:
+                    st, detail = "error", explain(e)
+                say(event="op", id=oid, status=st)
+                results.append({"id": oid, "status": st, "detail": detail})
+            if ready:
+                g.sync()
     finally:
         try:
             g.umount_all()

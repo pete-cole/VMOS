@@ -40,7 +40,7 @@ class Cancelled(Exception):
 
 
 def default_settings() -> dict:
-    return {"daily": True, "hour": 3, "rolling": True, "restore_point": True, "restart_after": True, "min_notify": "medium", "nvd_key": "",
+    return {"daily": True, "hour": 3, "rolling": True, "restore_point": True, "restart_after": True, "min_notify": "medium", "nvd_key": "", "winjob_launcher": "auto",
             "email": N.clean_email({}), "hook": N.clean_hook({}), "aliases": []}
 
 
@@ -79,7 +79,7 @@ class VulnService(PatchMixin):
         self._active_seen = (None, 0.0)
         self._job_what = ""
         self.host_inventory = host_inventory
-        self.wait = {"boot_first": 120, "boot": 300, "resume": 60, "scan": 600, "patch": 7200, "back": 900, "settle": 90, "stable": 15}
+        self.wait = {"boot_first": 120, "boot": 300, "resume": 60, "scan": 600, "patch": 7200, "back": 900, "settle": 90, "stable": 15, "job_start": 900}
 
     # ------------------------------------------------------------------------------------------------ lifecycle
     def stop(self):
@@ -117,7 +117,7 @@ class VulnService(PatchMixin):
 
     def public_settings(self) -> dict:
         s = self.settings()
-        return {"daily": s["daily"], "hour": s["hour"], "rolling": s["rolling"], "restore_point": s["restore_point"], "restart_after": s["restart_after"], "min_notify": s["min_notify"],
+        return {"daily": s["daily"], "hour": s["hour"], "rolling": s["rolling"], "restore_point": s["restore_point"], "restart_after": s["restart_after"], "min_notify": s["min_notify"], "winjob_launcher": s["winjob_launcher"],
                 "nvd_key_set": bool(s["nvd_key"]), "email": N.public_email(s["email"]), "hook": s["hook"], "aliases": s["aliases"]}
 
     def save_settings(self, admin_pw: str, raw: dict) -> dict:
@@ -137,6 +137,10 @@ class VulnService(PatchMixin):
             if raw["min_notify"] not in ("low", "medium", "high", "critical"):
                 raise VulnError("Choose which severity to be told about: low, medium, high or critical.")
             s["min_notify"] = raw["min_notify"]
+        if "winjob_launcher" in raw:
+            if raw["winjob_launcher"] not in ("auto", "gpo", "service"):
+                raise VulnError("Choose how Windows is told to run its update job: automatic, group policy script or service.")
+            s["winjob_launcher"] = raw["winjob_launcher"]
         if raw.get("clear_nvd_key"):
             s["nvd_key"] = ""
         elif raw.get("nvd_key"):

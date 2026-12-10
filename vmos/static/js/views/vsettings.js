@@ -15,6 +15,7 @@ export function mount(app) {
   const d = app.d, s = d.settings, e = s.email || {}, hk = s.hook || {};
   const daily = sw(s.daily, "Check every day"), hour = sel(hours, String(s.hour), { "aria-label": "Time of the daily check" }), rolling = sw(s.rolling, "Start sleeping machines for the daily check");
   const restore = sw(s.restore_point, "Restore point before patching"), restart = sw(s.restart_after, "Restart after patching when needed");
+  const launcher = sel([["auto", "Automatic (try one, then the other)"], ["gpo", "Start-up script (no registry change)"], ["service", "One-time service entry"]], s.winjob_launcher || "auto", { "aria-label": "How Windows is told to run its update job" });
   const min = sel([["low", "Everything, even low"], ["medium", "Medium and above"], ["high", "High and critical only"], ["critical", "Critical only"]], s.min_notify, { "aria-label": "Smallest severity to be told about" });
   const mailOn = sw(e.on, "Send e-mail"), host = input({ placeholder: "smtp.example.com", "aria-label": "Mail server" }, e.host), port = input({ type: "number", min: 1, max: 65535, "aria-label": "Port" }, e.port || 587);
   const secu = sel([["starttls", "STARTTLS (port 587)"], ["ssl", "SSL (port 465)"], ["none", "None (only on a trusted network)"]], e.security || "starttls", { "aria-label": "Connection security" });
@@ -32,7 +33,7 @@ export function mount(app) {
   const collect = () => {
     const mail = { on: mailOn.on, host: host.value.trim(), port: +port.value || 587, security: secu.value, user: user.value, from: from.value.trim(), to: to.value.split(/[\s,;]+/).filter(Boolean) };
     if (pass.value) mail.password = pass.value;
-    const out = { daily: daily.on, hour: +hour.value, rolling: rolling.on, restore_point: restore.on, restart_after: restart.on, min_notify: min.value, email: mail, hook: { on: hookOn.on, url: hookUrl.value.trim() }, aliases: aliases.filter((a) => a.match || a.vendor || a.product) };
+    const out = { daily: daily.on, hour: +hour.value, rolling: rolling.on, restore_point: restore.on, restart_after: restart.on, winjob_launcher: launcher.value, min_notify: min.value, email: mail, hook: { on: hookOn.on, url: hookUrl.value.trim() }, aliases: aliases.filter((a) => a.match || a.vendor || a.product) };
     if (nvd.value.trim()) out.nvd_key = nvd.value.trim();
     return out;
   };
@@ -56,7 +57,8 @@ export function mount(app) {
       note("info", "Between checks, the stored list of what is installed is compared with every new vulnerability, so a CVE published tonight is flagged tomorrow for machines that were off. The list itself is refreshed whenever a machine is read.")),
     h("div", { class: "card" }, h("h3", {}, "When patching"), h("div", { class: "stack", style: { gap: "4px", marginTop: "8px" } },
       line("Make a restore point first", "You can rewind a machine if an update breaks something. This is the default each time you patch.", restore.el),
-      line("Restart afterwards when an update needs it", "Kernel and Windows updates only protect a machine once it has restarted. Each machine is read again after its restart to confirm.", restart.el))),
+      line("Restart afterwards when an update needs it", "Kernel and Windows updates only protect a machine once it has restarted. Each machine is read again after its restart to confirm.", restart.el),
+      line("How Windows is told to run its update job", "Windows machines are updated by a one-time job VMOS puts on the switched-off disk. Automatic tries the start-up script first and the service entry if Windows did not run it.", h("div", { style: { width: "260px" } }, launcher)))),
     h("div", { class: "card" }, h("h3", {}, "How you are told"), h("p", { class: "lead" }, "Alerts always appear here and as a badge on the menu. You can also be sent a message when a check finds something new."),
       line("Smallest severity to be told about", "Alerts about weaknesses already being exploited always go out.", h("div", { style: { width: "220px" } }, min)),
       h("h4", { style: { margin: "18px 0 10px" } }, "E-mail"), line("Send e-mail", "", mailOn.el),

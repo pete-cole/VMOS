@@ -55,9 +55,20 @@ class Files:
         self.img, self.fs, self.offset = img, fs, offset
         self.nocase = fs.info.ftype in (pytsk3.TSK_FS_TYPE_NTFS, pytsk3.TSK_FS_TYPE_FAT12, pytsk3.TSK_FS_TYPE_FAT16, pytsk3.TSK_FS_TYPE_FAT32, pytsk3.TSK_FS_TYPE_EXFAT)
 
+    @staticmethod
+    def _live(f) -> bool:
+        """False for a name or file the file system has deleted but not yet overwritten: the reader would otherwise find files that are gone (NTFS keeps deleted names in its folder index)."""
+        try:
+            n, m = f.info.name, f.info.meta
+            return not ((n is not None and n.flags & pytsk3.TSK_FS_NAME_FLAG_UNALLOC) or (m is not None and m.flags & pytsk3.TSK_FS_META_FLAG_UNALLOC))
+        except AttributeError:
+            return True
+
     def _open1(self, path):
         try:
-            return self.fs.open(path)
+            f = self.fs.open(path)
+            if self._live(f):
+                return f
         except (IOError, OSError):
             pass
         if not self.nocase or path == "/":
@@ -65,7 +76,7 @@ class Files:
         parent, _, name = path.rpartition("/")
         try:
             for e in self.fs.open_dir(path=parent or "/"):
-                if e.info.name.name.decode("utf-8", "replace").lower() == name.lower():
+                if e.info.name.name.decode("utf-8", "replace").lower() == name.lower() and self._live(e):
                     return self.fs.open(f"{parent}/{e.info.name.name.decode('utf-8', 'replace')}")
         except (IOError, OSError):
             pass
@@ -140,7 +151,7 @@ class Files:
         if f is None or f.info.meta is None or f.info.meta.type != pytsk3.TSK_FS_META_TYPE_DIR:
             return None
         try:
-            names = [e.info.name.name.decode("utf-8", "replace") for e in f.as_directory()]
+            names = [e.info.name.name.decode("utf-8", "replace") for e in f.as_directory() if self._live(e)]
         except (IOError, OSError):
             return None
         return [n for n in names if n not in (".", "..")]

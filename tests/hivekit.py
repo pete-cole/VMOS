@@ -17,6 +17,7 @@ class Builder:
         self.buf = bytearray(0x20)              # the hbin header occupies the first 32 bytes of the bin
         self.minor = minor
         self.depth_kinds = ("lh", "lf", "li")
+        self.sk, self.nkeys, self.kids = 0, 0, []
 
     def alloc(self, data: bytes) -> int:
         size = (len(data) + 4 + 7) & ~7
@@ -79,17 +80,29 @@ class Builder:
         struct.pack_into("<I", nk, 32, 0xFFFFFFFF)
         struct.pack_into("<I", nk, 36, len(voffs))
         struct.pack_into("<I", nk, 40, vl)
-        struct.pack_into("<I", nk, 44, 0xFFFFFFFF)
+        struct.pack_into("<I", nk, 44, self.sk or 0xFFFFFFFF)                  # the security record every key shares (hivex wants a real one before it will add a key)
         struct.pack_into("<I", nk, 48, 0xFFFFFFFF)
         struct.pack_into("<H", nk, 72, len(raw))
         nk += raw
-        return self.alloc(nk)
+        off = self.alloc(nk)
+        self.nkeys += 1
+        self.kids.append((off, koffs))
+        return off
 
     def build(self, tree: dict, dirty=False) -> bytes:
+        here = len(self.buf)
+        self.sk = self.alloc(b"sk\0\0" + struct.pack("<III", here, here, 1) + struct.pack("<I", 20) + b"\x01\x00\x04\x80" + b"\0" * 16)
         root = self.key("ROOT", tree, root=True)
+        struct.pack_into("<I", self.buf, self.sk + 4 + 12, self.nkeys)           # how many keys use it
+        for parent, kids in self.kids:                                         # every key knows its parent (children are built first, so this is filled in afterwards)
+            for k in kids:
+                struct.pack_into("<I", self.buf, k + 4 + 16, parent)
         body = bytes(self.buf)
-        size = (len(body) + 0xFFF) & ~0xFFF
+        used = len(body)
+        size = (used + 0xFFF) & ~0xFFF
         body = body.ljust(size, b"\0")
+        if size > used:                                                        # the rest of the last page is one FREE block (a positive length), as in a real hive
+            body = body[:used] + struct.pack("<i", size - used) + body[used + 4:]
         body = b"hbin" + struct.pack("<II", 0, size) + body[12:]
         head = bytearray(BASE)
         head[0:4] = b"regf"
@@ -97,6 +110,10 @@ class Builder:
         struct.pack_into("<IIII", head, 0x14, 1, self.minor, 0, 1)
         struct.pack_into("<II", head, 0x24, root, size)
         head[0x30:0x30 + 16] = "SOFTWARE".encode("utf-16-le")
+        sum_ = 0
+        for i in range(0, 0x1FC, 4):                                           # the header checksum real tools (hivex, Windows) insist on: XOR of the first 127 words
+            sum_ ^= struct.unpack_from("<I", head, i)[0]
+        struct.pack_into("<I", head, 0x1FC, sum_)
         return bytes(head) + body
 
 

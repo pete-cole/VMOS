@@ -26,6 +26,7 @@ class PatchIn(PlanIn):
     admin_password: str = ""
     restart: bool | None = None
     restore_point: bool | None = None
+    dry_run: bool = False
 
 
 class RestartIn(BaseModel):
@@ -95,7 +96,7 @@ def register(app, core, S):
 
     @app.post("/api/vuln/patch", dependencies=S)
     def vuln_patch(b: PatchIn):
-        return svc().patch(b.admin_password, b.vids, b.cves, b.restart, b.restore_point)
+        return svc().patch(b.admin_password, b.vids, b.cves, b.restart, b.restore_point, b.dry_run)
 
     @app.post("/api/vuln/restart", dependencies=S)
     def vuln_restart(b: RestartIn):
