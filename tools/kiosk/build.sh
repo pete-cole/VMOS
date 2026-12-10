@@ -46,7 +46,9 @@ trap unmount_all EXIT
 if [ ! -f "$WORK/.stage-base" ]; then
   say "Downloading the Ubuntu $SUITE base system"
   rm -rf "$ROOT"
-  debootstrap --variant=minbase --arch=amd64 --components=main,universe "$SUITE" "$ROOT" "$MIRROR"
+  # An older Ubuntu host (22.04) may not know the newer release's name yet; the recipe is the same one, so point at it directly.
+  script=""; [ -e "/usr/share/debootstrap/scripts/$SUITE" ] || script=/usr/share/debootstrap/scripts/gutsy
+  debootstrap --variant=minbase --arch=amd64 --components=main,universe "$SUITE" "$ROOT" "$MIRROR" $script
   touch "$WORK/.stage-base"
 fi
 
