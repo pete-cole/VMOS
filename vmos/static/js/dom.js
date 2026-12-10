@@ -57,10 +57,28 @@ export function icon(name, size = 20, cls = "") {
 }
 
 /** The VMOS mark: a building of dark windows with one lit. */
-export function mark(size = 28, lit = 4) {
-  const s = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true">${
-    [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => `<rect x="${5 + c * 8}" y="${5 + r * 8}" width="6" height="6" rx="1.5" fill="${r * 3 + c === lit ? "var(--lit)" : "var(--line)"}"/>`)).join("")}</svg>`, "image/svg+xml").documentElement;
-  return document.importNode(s, true);
+export function mark(size = 28, lit = 4, dance = true) {
+  const s = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" class="mark" viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true">${
+    [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => `<rect x="${5 + c * 8}" y="${5 + r * 8}" width="6" height="6" rx="1.5" fill="var(--line)"${r * 3 + c === lit ? ' class="on"' : ""}/>`)).join("")}</svg>`, "image/svg+xml").documentElement;
+  const svg = document.importNode(s, true);
+  if (dance && !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) hop(svg, lit);
+  return svg;
+}
+
+/** The lit square moves to another square, one at a time, at random. Stops by itself once the logo has left the page. */
+function hop(svg, at) {
+  const cells = [...svg.querySelectorAll("rect")];
+  let gone = 0;
+  const timer = setInterval(() => {
+    if (!svg.isConnected) { if (++gone > 8) clearInterval(timer); return; }
+    gone = 0;
+    if (document.hidden) return;
+    let n;
+    do { n = Math.floor(Math.random() * cells.length); } while (n === at);
+    cells[at].classList.remove("on");
+    cells[n].classList.add("on");
+    at = n;
+  }, 700);
 }
 
 export const fmtBytes = (b) => (b == null ? "–" : b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(0)} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(b < 1024 ** 2 * 10 ? 1 : 0)} MB` : `${(b / 1024 ** 3).toFixed(b < 1024 ** 3 * 10 ? 1 : 0)} GB`);
