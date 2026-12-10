@@ -336,3 +336,9 @@ def test_the_key_button_the_prompt_and_the_guide_page_are_wired_together():
     assert 'k === "admin_password" && v === WINDOW_PW ? ""' in api_js                                      # the stand-in is sent as an empty password
     kit = (STATIC / "js" / "views" / "netkit.js").read_text()
     assert "askAdmin(why)" in kit and "HOLD_MS" not in kit and "Keep firewall editing unlocked" not in kit   # the firewall uses the same window as everything else
+
+
+def test_the_patch_and_set_aside_boxes_do_not_ask_for_a_password_while_an_admin_window_is_open():
+    js = (STATIC / "js" / "views" / "vpatch.js").read_text()
+    assert 'import { api, WINDOW_PW } from "../api.js"' in js and "adminHook.open()" in js and "i.value = WINDOW_PW" in js
+    assert "The admin window has closed" in js and js.count("windowGone(pw,") == 2                      # both boxes explain a window that closed while they were open

@@ -1,11 +1,19 @@
 // The things that change machines or accept a risk: the patch plan, the proof afterwards, restarting, checking every machine, setting a weakness aside. All of them need the admin password.
-import { h, icon, toast, modal, askAdmin, clear } from "../dom.js";
-import { api } from "../api.js";
+import { h, icon, toast, modal, askAdmin, clear, adminHook } from "../dom.js";
+import { api, WINDOW_PW } from "../api.js";
 import { check, note } from "./netkit.js";
 import { plural, names, whoHas, fixLine } from "./vkit.js";
 
-const pwInput = () => h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", placeholder: "Admin password" });
-const pwBox = (inp) => h("div", { class: "field" }, h("label", {}, "Admin password, to approve this"), inp, h("span", { class: "hint" }, "This is the second password you chose, not the one that unlocks your vault. Every change is written to the activity log."));
+/** The admin password field. While an admin window is open nothing is asked: the page fills the field in itself (api() sends that stand-in as an empty password, which the server accepts only while the window is open). */
+const pwInput = () => {
+  const i = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", placeholder: "Admin password" });
+  if (adminHook.open()) i.value = WINDOW_PW;
+  return i;
+};
+const pwBox = (inp) => inp.value === WINDOW_PW
+  ? h("div", { class: "hint", style: { display: "flex", gap: "6px", alignItems: "center" } }, icon("key", 13), "Your admin window is open, so the password is not asked. This change is still written to the activity log.")
+  : h("div", { class: "field" }, h("label", {}, "Admin password, to approve this"), inp, h("span", { class: "hint" }, "This is the second password you chose, not the one that unlocks your vault. Every change is written to the activity log."));
+const windowGone = (pw, er) => (pw.value === WINDOW_PW && !adminHook.open() ? "The admin window has closed. Close this box and open it again to type the password." : er.message);
 
 /** Shows what patching would do, then does it. vids: limit to these machines (null: every machine that has something to install). cves: limit to these weaknesses. */
 export async function patchDialog(app, { vids = null, cves = null, title = "Patch" } = {}) {
@@ -49,7 +57,7 @@ export async function patchDialog(app, { vids = null, cves = null, title = "Patc
       const b = e.currentTarget; b.disabled = true;
       const practice = !!(dry && dry.i.checked);
       try { await api("/api/vuln/patch", { admin_password: pw.value, vids: (practice ? jobs : work).map((r) => r.vid), cves, restart: rs.i.checked, restore_point: rp.i.checked, dry_run: practice }); pw.value = ""; m.close("ok"); app.watch(); toast(practice ? "The practice run has started. You can follow it here." : "Patching has started. You can follow it here.", "ok"); }
-      catch (er) { b.disabled = false; toast(er.message, "error"); }
+      catch (er) { b.disabled = false; toast(windowGone(pw, er), "error"); }
     } }] });
   setTimeout(() => pw.focus(), 50);
 }
@@ -101,7 +109,7 @@ export function ignoreDialog(app, g, m) {
     h("div", { class: "field" }, h("label", {}, "Where"), where), h("div", { class: "field" }, h("label", {}, "For how long"), days), h("div", { class: "field" }, h("label", {}, "Reason (kept in the record)"), reason), pwBox(pw)],
   actions: [{ label: "Cancel", kind: "ghost" }, { label: "Set aside", kind: "admin", icon: "key", close: false, onclick: async () => {
     if (!pw.value) { toast("Enter your admin password to approve.", "error"); return false; }
-    try { await api("/api/vuln/ignore", { cve: g.cve, vid: where.value, days: +days.value, reason: reason.value, admin_password: pw.value }); pw.value = ""; dlg.close("ok"); toast("Set aside.", "ok"); app.reload(); } catch (e) { toast(e.message, "error"); }
+    try { await api("/api/vuln/ignore", { cve: g.cve, vid: where.value, days: +days.value, reason: reason.value, admin_password: pw.value }); pw.value = ""; dlg.close("ok"); toast("Set aside.", "ok"); app.reload(); } catch (e) { toast(windowGone(pw, e), "error"); }
   } }] });
 }
 export async function unignore(app, g, m) {

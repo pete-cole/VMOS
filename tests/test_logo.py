@@ -15,3 +15,4 @@ def test_a_yellow_glow_flows_slowly_left_to_right_over_the_white_letters():
     css = (STATIC / "css" / "app.css").read_text()
     assert '.brand span::after{content:"VMOS"' in css and "animation:glide 5s linear infinite" in css and "@keyframes glide" in css
     assert ".mark rect.on{fill:var(--lit)" in css and "prefers-reduced-motion:reduce" in css
+
