@@ -19,7 +19,25 @@ fi
 
 step "1/6  Installing required programs"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null
+if ! apt-get update -qq >/dev/null; then
+  # The usual cause on a virtual machine: its clock is hours behind (after a restored checkpoint, a resume or a paused VM), so apt thinks every repository is "not valid yet".
+  skew=$(python3 - 2>/dev/null <<'PY' || true
+import time, urllib.request, urllib.error, email.utils
+try:
+    try: h = urllib.request.urlopen("http://archive.ubuntu.com/ubuntu/", timeout=8).headers
+    except urllib.error.HTTPError as e: h = e.headers
+    print(int(time.time() - email.utils.parsedate_to_datetime(h["Date"]).timestamp()))
+except Exception:
+    pass
+PY
+)
+  if [ -n "${skew:-}" ] && [ "${skew#-}" -gt 600 ]; then
+    die "This computer's clock is $(( ${skew#-} / 60 )) minutes $([ "$skew" -lt 0 ] && echo behind || echo ahead of) the real time, so apt refuses its package lists. Fix the clock, then run this again:
+      sudo timedatectl set-ntp true && sudo systemctl restart systemd-timesyncd && sleep 10 && timedatectl
+    (On Hyper-V also check that Time synchronization is ticked under the VM's Integration Services.)"
+  fi
+  die "apt could not refresh its package lists (the message above says why). Check this computer's internet connection and run this again."
+fi
 apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base iproute2 e2fsprogs openssl curl >/dev/null
 ok "QEMU, Python, firewall tools"
 

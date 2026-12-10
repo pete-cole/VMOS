@@ -38,6 +38,14 @@ The installer prints:
 
 Running the installer again later is safe: it updates the program and keeps your vault, your passwords and your settings.
 
+**If step 1 stops with "Release file … is not valid yet"**: the virtual machine's clock is hours behind the real time (common after Hyper-V restores a checkpoint or the VM has been paused), so `apt` refuses every package list. Fix the clock and run the installer again:
+
+```bash
+sudo timedatectl set-ntp true && sudo systemctl restart systemd-timesyncd && sleep 10 && timedatectl
+```
+
+`System clock synchronized: yes` and a time that matches your phone (in UTC) means it worked. If it stays wrong, tick **Time synchronization** under the VM's **Integration Services** in Hyper-V Manager, or set it once by hand with `sudo date -s "YYYY-MM-DD HH:MM:SS UTC"`.
+
 ## 3. Open it from Windows
 
 Open the printed address in any browser on the laptop, for example `https://192.168.x.y:8443`.
