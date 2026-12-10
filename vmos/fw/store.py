@@ -132,7 +132,7 @@ class Firewall:
                 a = self.ensure(vid, pol) if heal else None
                 if not a:
                     continue
-            out.append({"vid": vid, "name": vms[vid]["name"], "zone": a["zone"], "ip": a["ip"], "mac": a["mac"], "role": self._role_of(vid), "pin": bool(a.get("pin"))})
+            out.append({"vid": vid, "name": vms[vid]["name"], "zone": a["zone"], "ip": a["ip"], "mac": a["mac"], "role": self._role_of(vid), "pin": bool(a.get("pin")), "fixed": bool(a.get("fixed"))})
         return out
 
     def sync_machines(self, pol=None):
@@ -201,6 +201,43 @@ class Firewall:
         self.last = {"ok": False, "error": "timeout", "at": time.time()}
         return {"ok": False, "error": "The firewall service did not answer in time. Is it running?  sudo systemctl status vmos-fw", "version": ver}
 
+    # ---- speed limits on the machines' network ports ------------------------------------------------------------------
+    def _taps(self) -> list[str]:
+        try:
+            return [n for n in os.listdir("/sys/class/net") if re.fullmatch(r"vt[0-9a-f]{10}", n)]
+        except OSError:
+            return []
+
+    def _shape_tap(self, tap: str, down: int) -> str:
+        """Download limit of one machine: what the server sends towards the machine is paced on its port. (The upload limit is a rule in the firewall tables.)"""
+        if not down:
+            self.run(["tc", "qdisc", "del", "dev", tap, "root"])                       # fine if there is none
+            return ""
+        rate = down * 125                                                           # bytes per second
+        burst = max(131072, rate // 20)                                             # at least a few large frames, about 50 ms of traffic
+        r = self.run(["tc", "qdisc", "replace", "dev", tap, "root", "tbf", "rate", f"{down}kbit", "burst", str(burst), "latency", "50ms"])
+        return "" if not r.returncode else (r.stderr.strip().splitlines() or ["tc failed"])[0][:160]
+
+    def _shape(self, built: dict) -> str:
+        """Put the download limits on the ports that exist now. Returns a sentence when one could not be applied (the caller treats that as a failed apply)."""
+        if not self.live:
+            return ""
+        want = {x["ifname"]: x["down"] for x in built.get("limits", [])}
+        errs = []
+        for tap in self._taps():
+            e = self._shape_tap(tap, want.get(tap, 0))
+            if e:
+                errs.append(f"{tap}: {e}")
+        return ("A speed limit could not be applied (" + "; ".join(errs) + ").") if errs else ""
+
+    def _put(self, state: dict, built: dict) -> dict:
+        res = self._push(state)
+        if res["ok"]:
+            err = self._shape(built)
+            if err:
+                res = {**res, "ok": False, "error": err}
+        return res
+
     def _nft_check(self, built):
         if not shutil.which("nft"):
             return
@@ -210,7 +247,8 @@ class Firewall:
 
     @staticmethod
     def _digest(built) -> str:
-        return hashlib.sha256((built["nft"] + json.dumps(built["zones"], sort_keys=True) + json.dumps(built["dns"])).encode()).hexdigest()
+        return hashlib.sha256((built["nft"] + json.dumps(built["zones"], sort_keys=True) + json.dumps(built["dns"]) + json.dumps(built.get("names"), sort_keys=True)
+                               + json.dumps(built.get("limits"), sort_keys=True)).encode()).hexdigest()
 
     def reconcile(self, force=False, refresh_names=False) -> dict:
         """Make the running firewall match what VMOS knows now (new machines, role changes, schedules, changed web names). Cheap when nothing changed."""
@@ -222,7 +260,7 @@ class Firewall:
                 return {"ok": True, "applied": False}
             if not force and dg == self.applied:
                 return {"ok": True, "applied": False}
-            res = self._push(state)
+            res = self._put(state, built)
             if res["ok"]:
                 self.applied = dg
             return res
@@ -265,9 +303,10 @@ class Firewall:
             built = C.build(state)
             self._nft_check(built)
             if self.live:
-                res = self._push(state)
+                res = self._put(state, built)
                 if not res["ok"]:
-                    self._push(self.state(old))                          # put things back as they were
+                    ostate = self.state(old)
+                    self._put(ostate, C.build(ostate))                   # put things back as they were
                     raise PolicyError("The firewall could not apply this change, so nothing was changed. " + str(res.get("error", ""))[:300])
                 self.applied = self._digest(built)
             self.ix.kv_set("fw:policy", json.dumps(new))
@@ -334,6 +373,9 @@ class Firewall:
                 out.append(f"the role “{r['label']}”")
         if kind == "zone":
             out += [f"the machine “{m['name']}”" for m in self.machines(pol, heal=False) if m["zone"] == oid]
+            out += [f"the speed limit given to the zone “{M.zone_name(pol, oid)}”" for a in pol["bw_assign"] if a["who"] == f"zone:{oid}"]
+        if kind == "bwclass":
+            out += [f"the assignment for {M.who_label(pol, a['who'])}" for a in pol["bw_assign"] if a["class"] == oid]
         return out
 
     def _guard_delete(self, pol, kind, oid, what):
@@ -490,6 +532,75 @@ class Firewall:
         self.refresh()
         return {"ok": True}
 
+    def set_machine_ip(self, vid, ip, admin_pw):
+        """Give one machine a particular address in its zone (or, with an empty address, the next free one). The machine must be asleep: it is told its address when it starts."""
+        import ipaddress
+        ip = str(ip or "").strip()
+        with self.mu:
+            self.c.admin(admin_pw, "fw.machine.ip", vm=vid, ip=ip or "automatic")
+            if self.c.runtime.active == vid:
+                raise PolicyError("Freeze or shut the machine down first: it is given its address when it starts.")
+            pol = self.policy()
+            self.ix.vm(vid)
+            a = self.ensure(vid, pol)
+            z = M.by_id(pol["zones"], a["zone"])
+            used = {x["ip"] for k, x in self._assignments().items() if k != vid and x["zone"] == a["zone"]}
+            if not ip:
+                new, fixed = C.free_ip(z, used), False
+                if not new:
+                    raise PolicyError("That zone has no free addresses left.")
+            else:
+                try:
+                    addr = ipaddress.IPv4Address(ip)
+                except ValueError:
+                    raise PolicyError(f"“{ip[:40]}” is not an address such as 10.77.0.50.") from None
+                net, pl = M.zone_net(z), C.zone_plan(z)
+                if addr not in net:
+                    raise PolicyError(f"{ip} is outside the zone “{z['name']}” ({net}).")
+                if addr in (net.network_address, net.broadcast_address) or ip == pl["gateway"]:
+                    raise PolicyError(f"{ip} is the {'server’s own address' if ip == pl['gateway'] else 'network or broadcast address'} of the zone and cannot be used.")
+                if ip in pl["resolvers"]:
+                    raise PolicyError(f"{ip} is kept for web-filtering name servers. Pick a lower address.")
+                if ip in used:
+                    other = next((m["name"] for m in self.machines(pol, heal=False) if m["ip"] == ip and m["vid"] != vid), "another machine")
+                    raise PolicyError(f"{ip} is already used by “{other}”.")
+                new, fixed = ip, True
+            self.ix.kv_set(f"net:{vid}", json.dumps({**a, "ip": new, "fixed": fixed}))
+            self.ix.save()
+        self.refresh()
+        return {"ok": True, "ip": new}
+
+    ITEMS = {"name": ("names_local", "n"), "forwarder": ("names_forward", "f"), "bwclass": ("bw_classes", "b"), "bwassign": ("bw_assign", "w")}
+
+    def save_item(self, kind, obj, admin_pw, create: bool):
+        """Names for equipment, domain name servers and speed limits: lists in the policy that are edited one entry at a time."""
+        key, pre = self.ITEMS[kind]
+        oid = str(obj.get("id") or M.new_id(pre))
+
+        def fn(p):
+            ex = M.by_id(p[key], oid)
+            if create and ex:
+                raise PolicyError("That entry already exists.")
+            if not create and not ex:
+                raise PolicyError("That entry does not exist.")
+            new = {**{k: v for k, v in obj.items() if k != "id"}, "id": oid}
+            if ex:
+                p[key][p[key].index(ex)] = new
+            else:
+                p[key].append(new)
+        return self.change(fn, admin_pw, f"{kind}.{'create' if create else 'edit'}", id=oid), oid
+
+    def delete_item(self, kind, oid, admin_pw):
+        key, _ = self.ITEMS[kind]
+
+        def fn(p):
+            ex = M.by_id(p[key], oid)
+            if not ex:
+                raise PolicyError("That entry does not exist.")
+            self._guard_delete(p, kind, oid, f"“{ex.get('name', oid)}”")
+            p[key] = [x for x in p[key] if x["id"] != oid]
+        return self.change(fn, admin_pw, f"{kind}.delete", id=oid)
+
     # ---- machines coming and going -----------------------------------------------------------------------------------
     def attach(self, vid: str):
         """Give a starting machine its own port on its zone's bridge. Returns ({"ifname", "mac"}, note); (None, note) means it starts without network."""
@@ -509,6 +620,11 @@ class Firewall:
                     if r.returncode:
                         self.run(["ip", "link", "del", tap])
                         raise RuntimeError(r.stderr.strip()[:200])
+                lim = {x["vid"]: x for x in C.build(self.state())["limits"]}.get(vid)
+                err = self._shape_tap(tap, lim["down"] if lim else 0)
+                if err:
+                    self.run(["ip", "link", "del", tap])                       # a machine that was meant to be slowed down never starts unlimited
+                    raise RuntimeError(err)
                 return {"ifname": tap, "mac": a["mac"]}, ""
         except Exception as e:
             return None, f"VMOS couldn't connect this machine to its network, so it started without network access. ({str(e)[:160]}) See Share & network."
@@ -582,6 +698,8 @@ class Firewall:
         zones = []
         for z in pol["zones"]:
             pl = C.zone_plan(z)
-            zones.append({**z, "gateway": pl["gateway"], "machines": [{"vid": m["vid"], "name": m["name"], "ip": m["ip"], "role": m["role"], "pin": m["pin"], "awake": m["vid"] == awake} for m in ms if m["zone"] == z["id"]]})
+            zones.append({**z, "gateway": pl["gateway"], "resolvers": pl["resolvers"], "machines": [
+                {"vid": m["vid"], "name": m["name"], "ip": m["ip"], "role": m["role"], "pin": m["pin"], "fixed": m["fixed"], "awake": m["vid"] == awake, "limit": C.bandwidth_for(pol, m)}
+                for m in ms if m["zone"] == z["id"]]})
         return {"live": self.live, "zones": zones, "fixed": [{"id": k, "name": v} for k, v in M.FIXED_ZONES.items()], "last": self.last, "rules": len(pol["rules"]), "nat": len(pol["nat"]),
                 "dns": pol["dns"], "history": len(self.history())}

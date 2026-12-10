@@ -128,7 +128,7 @@ def test_helper_does_not_trust_text_from_the_service(lab, tmp_path):
     write_desired(tmp_path, st, version=2)
     assert run_helper(lab, tmp_path)["ok"]
     allowed = ("# ", "no-resolv", "no-hosts", "bind-interfaces", "except-interface=", "dhcp-authoritative", "pid-file=", "dhcp-hostsfile=", "dhcp-leasefile=", "cache-size=",
-               "domain-needed", "bogus-priv", "server=", "interface=", "dhcp-range=", "dhcp-option=")
+               "domain-needed", "bogus-priv", "server=", "host-record=", "interface=", "dhcp-range=", "dhcp-option=")
     for ln in (tmp_path / "run" / "dnsmasq.conf").read_text().splitlines():
         assert ln.startswith(allowed), ln
     for ln in (tmp_path / "run" / "hosts").read_text().splitlines():

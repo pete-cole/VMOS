@@ -31,6 +31,7 @@ def register(app, core, S):
     @app.get("/api/fw", dependencies=S)
     def fw_overview():
         f = fw()
+        f.sync_machines()                                   # a machine made a moment ago is listed at once
         pol = f.policy()
         st = f.state(pol)
         rules = C.role_rules(pol, st["roles"]) + C.nat_rules(pol, st["machines"], st["fqdn"])
@@ -125,6 +126,24 @@ def register(app, core, S):
     def fw_machine_zone(vid: str, b: FwBody):
         return fw().move_machine(vid, str(b.data().get("zone", "")), b.admin_password)
 
+    @app.post("/api/fw/machines/{vid}/address", dependencies=S)
+    def fw_machine_ip(vid: str, b: FwBody):
+        return fw().set_machine_ip(vid, b.data().get("ip", ""), b.admin_password)
+
+    @app.post("/api/fw/items/{kind}", dependencies=S)
+    def fw_item_add(kind: str, b: FwBody):
+        r, oid = fw().save_item(_item(kind), b.data(), b.admin_password, True)
+        return {**r, "id": oid}
+
+    @app.patch("/api/fw/items/{kind}/{oid}", dependencies=S)
+    def fw_item_edit(kind: str, oid: str, b: FwBody):
+        r, _ = fw().save_item(_item(kind), {**b.data(), "id": oid}, b.admin_password, False)
+        return r
+
+    @app.post("/api/fw/items/{kind}/{oid}/delete", dependencies=S)
+    def fw_item_del(kind: str, oid: str, b: FwBody):
+        return fw().delete_item(_item(kind), oid, b.admin_password)
+
     @app.post("/api/fw/apply", dependencies=S)
     def fw_apply(b: FwBody):
         f = fw()
@@ -137,4 +156,11 @@ def _kind(k: str) -> str:
     from .crypto import PolicyError
     if k not in ("address", "service", "schedule"):
         raise PolicyError("Unknown kind of object.")
+    return k
+
+
+def _item(k: str) -> str:
+    from .crypto import PolicyError
+    if k not in ("name", "forwarder", "bwclass", "bwassign"):
+        raise PolicyError("Unknown kind of entry.")
     return k

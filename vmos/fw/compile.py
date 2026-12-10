@@ -41,6 +41,9 @@ def slug(s: str) -> str:
 
 # ---- zones the machines live in --------------------------------------------------------------------------------------
 
+RESOLVERS = 4
+
+
 def zone_plan(z: dict) -> dict:
     """Where a zone's addresses go: the first usable address is the gateway (this server); machines get fixed addresses from a reserved band."""
     net = M.zone_net(z)
@@ -49,8 +52,11 @@ def zone_plan(z: dict) -> dict:
         raise PolicyError("A zone's network is too large.")
     gw = hosts[0]
     rest = hosts[1:]
+    top = rest[-RESOLVERS:] if len(rest) > RESOLVERS * 2 else []   # the last addresses belong to name-filter resolvers (web filtering profiles)
+    rest = rest[:len(rest) - len(top)]
     band = rest[9:] if len(rest) > 20 else rest                 # leave the first few addresses for equipment you add by hand
-    return {"gateway": str(gw), "prefix": net.prefixlen, "netmask": str(net.netmask), "reserve": [str(h) for h in band], "broadcast": str(net.broadcast_address)}
+    return {"gateway": str(gw), "prefix": net.prefixlen, "netmask": str(net.netmask), "reserve": [str(h) for h in band], "resolvers": [str(h) for h in top],
+            "broadcast": str(net.broadcast_address)}
 
 
 def free_ip(z: dict, used) -> str | None:
@@ -359,6 +365,17 @@ ROLE_RE = re.compile(r"^[a-z][a-z0-9-]{1,29}$")
 IF_RE = re.compile(r"^[A-Za-z0-9_.-]{0,15}$")
 
 
+def bandwidth_for(pol: dict, m: dict) -> dict | None:
+    """The speed limit that applies to one machine: its own, else its role's, else its zone's, else the general one. None means unlimited."""
+    classes = {c["id"]: c for c in pol["bw_classes"]}
+    by = {a["who"]: classes[a["class"]] for a in pol["bw_assign"] if a["class"] in classes}
+    for who in (f"machine:{m['vid']}", f"role:{m.get('role')}" if m.get("role") else "", f"zone:{m['zone']}", "any"):
+        if who and who in by:
+            c = by[who]
+            return {"class": c["id"], "name": c["name"], "down": c["down"], "up": c["up"], "from": who}
+    return None
+
+
 def check_state(state: dict) -> dict:
     """Everything the compiler takes, checked strictly: the root helper rebuilds the ruleset from this, so nothing unexpected may get through."""
     if not isinstance(state, dict):
@@ -526,6 +543,15 @@ table inet vmosfw {{
                 pr.append(f'    iifname "{t}" ether saddr != {m["mac"]} counter drop comment "spoof-mac"')
                 pr.append(f'    iifname "{t}" ether type arp arp saddr ip != {{ 0.0.0.0, {m["ip"]} }} counter drop comment "spoof-arp"')
                 pr.append(f'    iifname "{t}" ip saddr != {{ 0.0.0.0, {m["ip"]} }} counter drop comment "spoof-ip"')
+    limits = []
+    for m in machines:
+        bw = bandwidth_for(pol, m)
+        if not bw:
+            continue
+        limits.append({"vid": m["vid"], "ifname": tap_name(m["vid"]), "name": bw["name"], "down": bw["down"], "up": bw["up"], "from": bw["from"]})
+        if bw["up"]:
+            bps = bw["up"] * 125                                                    # kbit/s -> bytes/s
+            pr.append(f'    iifname "{tap_name(m["vid"])}" limit rate over {bps} bytes/second burst {max(32768, bps // 4)} bytes counter drop comment "limit-up-{m["vid"]}"')
     taps = {zid: [tap_name(m["vid"]) for m in machines if m["zone"] == zid] for zid in bridges}
     tapsets = "\n".join(f'  set taps_{zid} {{ type ifname; elements = {{ {", ".join(chr(34) + t + chr(34) for t in ts)} }}; }}' for zid, ts in taps.items() if ts)
     fwd = ['    ether type ip6 drop'] + [f'    iifname @taps_{zid} jump intra_{zid}' for zid in bridges if taps[zid]]
@@ -552,4 +578,4 @@ table bridge vmosfw {{
         zones.append({"id": zid, "name": z["name"], "bridge": M.bridge_name(zid), "gateway": pl["gateway"], "prefix": pl["prefix"], "netmask": pl["netmask"], "dhcp": z["dhcp"],
                       "host": z["host"], "reservations": [{"mac": m["mac"], "ip": m["ip"], "name": re.sub(r"[^a-z0-9-]", "-", m["name"].lower())[:30].strip("-") or m["vid"]}
                                                            for m in machines if m["zone"] == zid]})
-    return {"nft": legacy + inet_txt + brd_txt, "zones": zones, "dns": pol["dns"], "rules": rules, "policy": pol}
+    return {"nft": legacy + inet_txt + brd_txt, "zones": zones, "dns": pol["dns"], "names": {"local": pol["names_local"], "forward": pol["names_forward"]}, "limits": limits, "rules": rules, "policy": pol}

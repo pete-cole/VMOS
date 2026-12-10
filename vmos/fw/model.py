@@ -23,7 +23,8 @@ FIXED_ZONES = {"wan": "Internet", "lan": "Local network", "host": "VMOS server"}
 RESERVED = set(FIXED_ZONES) | {"any", "none"}
 ACTIONS = ("allow", "deny", "discard")
 NAT_KINDS = ("masquerade", "snat", "dnat")
-LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50}
+LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50, "names": 200, "forwarders": 50, "bandwidth": 30, "assignments": 200}
+MAX_KBIT = 100_000_000                                          # 100 Gbit/s: a sanity bound, not a promise
 ZONE_RE = re.compile(r"^[a-z][a-z0-9]{0,9}$")                  # the bridge is called vmz-<id>: 15 characters at most
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 FQDN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
@@ -96,6 +97,7 @@ def default_policy(subnet: str = "10.77.0.0/24") -> dict:
              "comment": "", "origin": "system"},
         ],
         "dns": ["9.9.9.9", "149.112.112.112"],
+        "names_local": [], "names_forward": [], "bw_classes": [], "bw_assign": [],
     }
 
 
@@ -366,8 +368,104 @@ def clean(pol: dict) -> dict:
     for d in pol.get("dns") or []:
         dns.append(host_ok(d))
     out["dns"] = dns[:4] or ["9.9.9.9"]
+    out["names_local"] = _clean_local_names(pol.get("names_local"))
+    out["names_forward"] = _clean_forwarders(pol.get("names_forward"))
+    out["bw_classes"], out["bw_assign"] = _clean_bandwidth(pol, set(seen))
     _check_dnat(out)
     return out
+
+
+# ---- DNS names and bandwidth ------------------------------------------------------------------------------------------
+LABEL_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+
+
+def name_ok(v) -> str:
+    """A name machines can look up: a full web name (intranet.example.com) or a single word (fileserver)."""
+    s = str(v or "").strip().lower().rstrip(".")
+    if not LABEL_RE.match(s):
+        raise PolicyError(f"“{str(v)[:60]}” is not a name. Use letters, digits and dashes, such as intranet.example.com or fileserver.")
+    return s
+
+
+def _clean_local_names(items) -> list[dict]:
+    out, ids, names = [], set(), set()
+    for n in items or []:
+        nid = str(n.get("id") or "")
+        if not ID_RE.match(nid) or nid in ids:
+            raise PolicyError("A local name has an invalid id.")
+        name = name_ok(n.get("name"))
+        if name in names:
+            raise PolicyError(f"The name “{name}” is listed twice.")
+        ids.add(nid); names.add(name)
+        out.append({"id": nid, "name": name, "ip": host_ok(n.get("ip")), "note": _text(n.get("note"), "The note", 0, 200, allow_empty=True)})
+    if len(out) > LIMITS["names"]:
+        raise PolicyError(f"Up to {LIMITS['names']} local names are supported.")
+    return out
+
+
+def _clean_forwarders(items) -> list[dict]:
+    out, ids, doms = [], set(), set()
+    for n in items or []:
+        nid = str(n.get("id") or "")
+        if not ID_RE.match(nid) or nid in ids:
+            raise PolicyError("A name-server entry has an invalid id.")
+        dom = name_ok(n.get("domain"))
+        if dom in doms:
+            raise PolicyError(f"The domain “{dom}” already has a name server.")
+        ids.add(nid); doms.add(dom)
+        out.append({"id": nid, "domain": dom, "server": host_ok(n.get("server")), "note": _text(n.get("note"), "The note", 0, 200, allow_empty=True)})
+    if len(out) > LIMITS["forwarders"]:
+        raise PolicyError(f"Up to {LIMITS['forwarders']} domain name servers are supported.")
+    return out
+
+
+VID_RE = re.compile(r"^[0-9a-f]{10}$")
+ROLE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,29}$")
+
+
+def _kbit(v, what) -> int:
+    try:
+        n = int(float(v or 0))
+    except (TypeError, ValueError):
+        raise PolicyError(f"{what} must be a number of kilobits per second.") from None
+    if not 0 <= n <= MAX_KBIT:
+        raise PolicyError(f"{what} must be between 0 (no limit) and {MAX_KBIT:,} kbit/s.")
+    return n
+
+
+def _clean_bandwidth(pol: dict, zone_ids: set):
+    classes, ids, names = [], set(), set()
+    for c in pol.get("bw_classes") or []:
+        cid = str(c.get("id") or "")
+        if not ID_RE.match(cid) or cid in ids:
+            raise PolicyError("A bandwidth limit has an invalid id.")
+        name = _text(c.get("name"), "A bandwidth limit's name", 1, 40)
+        if name.lower() in names:
+            raise PolicyError(f"Two bandwidth limits are called “{name}”.")
+        down, up = _kbit(c.get("down"), "Download speed"), _kbit(c.get("up"), "Upload speed")
+        if not down and not up:
+            raise PolicyError("A bandwidth limit needs a download or an upload speed (0 means no limit for that direction).")
+        ids.add(cid); names.add(name.lower())
+        classes.append({"id": cid, "name": name, "down": down, "up": up})
+    if len(classes) > LIMITS["bandwidth"]:
+        raise PolicyError(f"Up to {LIMITS['bandwidth']} bandwidth limits are supported.")
+    assign, aids = [], set()
+    for a in pol.get("bw_assign") or []:
+        aid = str(a.get("id") or "")
+        if not ID_RE.match(aid) or aid in aids:
+            raise PolicyError("A bandwidth assignment has an invalid id.")
+        cls, who = str(a.get("class") or ""), str(a.get("who") or "")
+        if cls not in ids:
+            raise PolicyError("A bandwidth assignment points at a limit that does not exist.")
+        ok = who == "any" or (who.startswith("role:") and ROLE_NAME_RE.match(who[5:])) or (who.startswith("zone:") and who[5:] in zone_ids) or (who.startswith("machine:") and VID_RE.match(who[8:]))
+        if not ok:
+            raise PolicyError("A bandwidth limit applies to everyone, a role, a zone or one machine.")
+        if any(x["who"] == who for x in assign):
+            raise PolicyError("Each role, zone or machine can have only one bandwidth limit.")
+        aids.add(aid); assign.append({"id": aid, "class": cls, "who": who})
+    if len(assign) > LIMITS["assignments"]:
+        raise PolicyError(f"Up to {LIMITS['assignments']} bandwidth assignments are supported.")
+    return classes, assign
 
 
 def _no_loop(items, start, what):
@@ -509,6 +607,18 @@ def _check_dnat(pol: dict):
 
 
 # ---- reading the policy -------------------------------------------------------------------------------------------------
+
+def who_label(pol, who: str) -> str:
+    """Plain words for a speed-limit target: everyone, a role, a zone or one machine."""
+    kind, _, v = str(who).partition(":")
+    if who == "any":
+        return "everyone"
+    if kind == "role":
+        return f"the role “{v}”"
+    if kind == "zone":
+        return f"the zone “{zone_name(pol, v)}”"
+    return "one machine"
+
 
 def by_id(items, key):
     return next((i for i in items if i["id"] == key), None)

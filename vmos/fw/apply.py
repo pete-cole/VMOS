@@ -58,6 +58,9 @@ def dnsmasq_conf(built: dict, hosts_path: str, pid_path: str, lease_path: str, u
     """The name and address service for every zone. Machines get the address reserved for them; anything else is ignored (a static range hands out no others)."""
     lines = ["# written by VMOS - do not edit", "no-resolv", "no-hosts", "bind-interfaces", "except-interface=lo", "dhcp-authoritative", f"pid-file={pid_path}", f"dhcp-hostsfile={hosts_path}",
              f"dhcp-leasefile={lease_path}", "cache-size=1000", "domain-needed", "bogus-priv"]
+    names = built.get("names") or {}
+    lines += [f"server=/{f['domain']}/{f['server']}" for f in names.get("forward", [])]        # a company's own domain is asked at its own name server
+    lines += [f"host-record={n['name']},{n['ip']}" for n in names.get("local", [])]            # names for equipment on the network
     lines += [f"server={s}" for s in upstream]
     for z in built["zones"]:
         lines.append(f"interface={z['bridge']}")

@@ -5,9 +5,10 @@ import { change, send, context, zoneLabel, field, input, check, sel, zoneItems, 
 import * as rules from "./netrules.js";
 import * as objects from "./netobjects.js";
 import * as publish from "./netnat.js";
+import * as services from "./netservices.js";
 import * as files from "./sharefiles.js";
 
-const TABS = [["overview", "Overview"], ["zones", "Zones"], ["rules", "Access rules"], ["publish", "Publish"], ["objects", "Objects"], ["test", "Test"], ["connections", "Connections"], ["history", "History"], ["files", "Files & windows"]];
+const TABS = [["overview", "Overview"], ["zones", "Zones"], ["rules", "Access rules"], ["publish", "Publish"], ["objects", "Objects"], ["names", "Addresses & names"], ["limits", "Speed limits"], ["test", "Test"], ["connections", "Connections"], ["history", "History"], ["files", "Files & windows"]];
 let lastTab = "overview";
 
 export function mount() {
@@ -48,6 +49,7 @@ export function mount() {
 
   const TABVIEW = {
     overview: (a) => overview(a), zones: (a) => zonesTab(a), rules: (a) => rules.mountRules(a), publish: (a) => publish.mount(a), objects: (a) => objects.mount(a),
+    names: (a) => services.mountNames(a), limits: (a) => services.mountLimits(a),
     test: (a) => rules.mountTest(a), connections: (a) => connections(a), history: (a) => history(a),
   };
   const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Share & network"),
