@@ -13,7 +13,7 @@ const TOURS = {
       { route: "console", target: [".screenbox", ".cwrap"], title: "The screen is right here", body: "The awake machine's screen appears in your browser. Click it to type. Use Suspend to freeze, or Shut down to turn it off properly." },
       { route: "restore", target: ["#take-point"], title: "Rewind anything", body: "Before you try something risky, make a restore point. VMOS keeps the four newest, and you can lock one so it's never discarded." },
       { route: "files", target: [".search"], title: "Find files without starting anything", body: "Search across every machine at once, even sealed ones. Open a file, edit it, and VMOS writes the change into that machine for you." },
-      { route: "home", target: [".path"], title: "Follow your path", body: "This checklist tracks what to do next: create a machine, start it, install the helper, make a restore point, back up. Click any step to jump to it." },
+      { route: "home", target: [".path"], title: "Follow your path", body: "This checklist tracks what to do next: create a machine, start it, check it for weaknesses, make a restore point, back up. Click any step to jump to it." },
       { route: "security", target: ["#lock-btn", ".page-head .btn"], title: "Lock when you step away", body: "Locking seals the vault and freezes anything awake. You'll need your volume password to open it again." },
       { route: "home", title: "You're ready", body: "Start with “Create a machine”. There are two more tours for the firewall and for security and vulnerabilities. Replay any of them from the ✨ button.", final: true },
     ],
@@ -52,7 +52,7 @@ const TOURS = {
       { route: "security", click: "#vtab-history", target: ["#vtab-history", ".card"], title: "Alerts and history", body: "Every alert that was sent, every patch with its proof, and every daily check with which sources answered. If a patch did not work, the reason is written here in plain words." },
       { route: "security", click: "#vtab-sources", target: ["#vtab-sources", ".card"], title: "Sources and alerts", body: "See which public sources are used and whether they answered, choose when the daily check runs, and be told by e-mail or a web hook when something new is found. Use the test buttons to make sure the message arrives." },
       { route: "security", click: "#vtab-account", target: ["#vtab-account", ".card"], title: "Passwords, backups and the log", body: "Your two passwords, your backups, and a tamper-evident record of everything that happened. Every patch, restart and setting you change here is written to it." },
-      { route: "security", click: "#vtab-vulns", title: "You're set", body: "Start with “Check now”, then “Patch everything” when it offers. Install the VMOS helper in each machine so it can be read: Help explains how. Replay this tour any time from the ✨ button.", final: true },
+      { route: "security", click: "#vtab-vulns", title: "You're set", body: "Start with “Check now”, then “Patch everything” when it offers. Nothing has to be installed in your machines: VMOS reads them from their disks. Replay this tour any time from the ✨ button.", final: true },
     ],
   },
 };

@@ -52,7 +52,7 @@ export function mount(app) {
     h("div", { class: "card" }, h("h3", {}, "When it checks"), h("div", { class: "stack", style: { gap: "4px", marginTop: "8px" } },
       line("Check every day", d.summary.next_check ? `Next check: ${when(d.summary.next_check)}` : "Switched off: it only checks when you ask it to.", daily.el),
       line("Time of day", "Pick a time when nobody is working.", h("div", { style: { width: "130px" } }, hour)),
-      line("Also read sleeping machines", "If nothing is awake, VMOS starts each sleeping machine for a minute or two, reads it, and puts it back. If a machine is awake, only that one is read, and nothing is ever frozen without asking.", rolling.el)),
+      line("Also read sleeping machines", "VMOS reads every machine from its disk without starting it. This switch only matters for a machine whose disk cannot be read from outside (an encrypted or unusual disk): if nothing is awake, VMOS starts it for a minute or two, asks the optional helper inside it, and puts it back.", rolling.el)),
       note("info", "Between checks, the stored list of what is installed is compared with every new vulnerability, so a CVE published tonight is flagged tomorrow for machines that were off. The list itself is refreshed whenever a machine is read.")),
     h("div", { class: "card" }, h("h3", {}, "When patching"), h("div", { class: "stack", style: { gap: "4px", marginTop: "8px" } },
       line("Make a restore point first", "You can rewind a machine if an update breaks something. This is the default each time you patch.", restore.el),

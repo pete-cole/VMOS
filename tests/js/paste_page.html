@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>paste test</title>
+<div id="toasts"></div>
+<div id="box" style="position:relative;width:600px;height:300px"><div id="screen"><canvas id="cv" tabindex="0" width="300" height="100"></canvas></div></div>
+<textarea id="other"></textarea>
+<script type="module">
+import { attachPaste } from "/js/clip.js";
+// A stand-in for the screen: like noVNC's canvas it swallows every key it receives and records what it was given.
+const cv = document.getElementById("cv");
+window.seen = [];            // keys the screen itself received (a real screen would forward these to the machine)
+window.sent = [];            // key events sent to the machine: [keysym, code, down]
+for (const t of ["keydown", "keyup"]) cv.addEventListener(t, (e) => { window.seen.push(t + ":" + e.key); e.preventDefault(); e.stopPropagation(); });
+let up = true;
+const rfb = { _remoteCapsLock: null, focus() { cv.focus(); }, sendKey(sym, code, down) { if (down === undefined) { this.sendKey(sym, code, true); this.sendKey(sym, code, false); } else window.sent.push([sym, code, down]); } };
+window.up = (v) => { up = v; };
+window.paste = attachPaste({ host: document.getElementById("box"), getRfb: () => (up ? rfb : null) });
+document.body.append(window.paste.el);
+window.ready = true;
+</script>

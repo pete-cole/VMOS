@@ -17,6 +17,7 @@ from .blockstore import SECTOR, DiskStore, RotationBlocked
 from .config import Config
 from .crypto import hkdf, unwrap, wrap
 from .index import Index
+from .maint import MaintError, Maintenance
 from .nbd import Export, NbdServer
 from .selftest import NAME as SELFTEST_NAME
 from .runtime import Runtime, find_ovmf
@@ -45,6 +46,8 @@ class VMOS:
         self._cloning: set[str] = set()               # templates being copied right now: they must not start meanwhile
         self._prov_mu = threading.Lock()              # one copy at a time: two at once would only make both slower
         self.buffers = prefetch.Buffers()
+        self.maint = Maintenance(self)                 # changes to a machine that is switched off (updates, files), made from the host
+        self._waiting_mu = threading.Lock()            # one write of waiting files at a time
         self.agent = None
         self.console = None
         self.selftest_job = None
@@ -90,6 +93,8 @@ class VMOS:
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     def lock(self):
+        if self.maint.busy:
+            raise VMOSError("Files are being written into a switched-off machine. Locking now could leave one half written. Try again in a minute.")
         v = self.vuln
         if v and v.patching():
             raise VMOSError("Patches are being installed right now. Locking now would freeze a machine halfway through. Wait for it to finish, or cancel it from Security and Vulnerabilities.")
@@ -731,6 +736,7 @@ class VMOS:
             raise VMOSError(f"This machine is the template for the role {', '.join(used)}. Change the role first.")
         if vid in self._cloning:
             raise VMOSError("This template is being copied for someone right now. Try again in a few minutes.")
+        self._not_busy(vid)
         self.admin(admin_pw, "vm.delete", vm=vid)
         self._purge_vm(vid)
 
@@ -793,8 +799,10 @@ class VMOS:
 
     def open_vm(self, vid, actor=None, _hold_ok=False):
         """actor: the id of the signed-in person opening their own machine (from the user portal). The operator console passes none."""
+        self._write_before_start(vid, _hold_ok)
         with self.mu:
             self._bay_check(_hold_ok)
+            self._not_busy(vid)
             vm = self.index.vm(vid)
             if vid in self._cloning:
                 raise VMOSError("This template is being copied for someone right now. Try again in a few minutes.")
@@ -820,7 +828,7 @@ class VMOS:
             if self.index.kv_get(f"uefi:{vid}"):
                 exports["nvram"] = Export(self._store(vid, "nvram"))
                 vm = {**vm, "uefi": True}
-            self.nbd.exports.clear()
+            self._clear_exports()
             self.nbd.exports.update(exports)
             ram = self._vmdir(vid) / "ram.state.enc"
             key = self._vsub(vid, f"ram:{vid}")
@@ -837,10 +845,10 @@ class VMOS:
                         info = self.runtime.start(vm, self.nbd.path, **kw)
                         info["resume_note"] = "Its frozen memory couldn't be restored, so it started fresh from its disk. (The unreadable saved state was kept aside.)"
                     except Exception as e2:
-                        self.nbd.exports.clear()
+                        self._clear_exports()
                         raise self._friendly_start_error(e2, vm) from e2
                 else:
-                    self.nbd.exports.clear()
+                    self._clear_exports()
                     raise self._friendly_start_error(e, vm) from e
             if ram.exists():
                 ram.unlink()                               # single-use: resuming consumes the frozen state
@@ -855,6 +863,15 @@ class VMOS:
             self.audit.log("vm.open", vm=vid, resumed=info["resumed"], actor=actor or "operator")
             self.index.save()
             return {**info, "vm": vid}
+
+    def _clear_exports(self):
+        """Take the running machine's disks off the disk server. A disk lent to a maintenance job (names starting m-) stays: that job is changing a DIFFERENT machine."""
+        for k in [k for k in list(self.nbd.exports) if not k.startswith("m-")]:
+            self.nbd.exports.pop(k, None)
+
+    def _not_busy(self, vid):
+        if self.maint.busy_with(vid):
+            raise VMOSError("Changes are being written into this machine's disk right now. It takes about half a minute. Try again in a moment.")
 
     def _friendly_start_error(self, e, vm):
         """QEMU's own messages are accurate but unreadable to most people. Say what happened and what to do."""
@@ -932,10 +949,12 @@ class VMOS:
         for k, s in self.stores.items():
             if k[0] == vid:
                 s.flush()
-        self.nbd.exports.clear()
+        self._clear_exports()
         self.console = None
         self.index.set_state(vid, state)
         self.audit.log("vm.suspend" if state == "suspended" else "vm.stop", vm=vid)
+        if state != "suspended":
+            self._write_waiting_soon(vid)
         if state != "suspended" and self.index.kv_get(f"autoeject:{vid}"):
             try:
                 self._eject(vid)
@@ -1065,7 +1084,11 @@ class VMOS:
                 manual = manual or any(s["kind"] == "manual" for s in self._store(v["id"]).snaps)
             except Exception:
                 pass
-        return {"machine": bool(vms), "started": bool(self.index.kv_get("ever_opened")), "helper": bool(self.index.kv_get("agent_seen")),
+        try:
+            checked = bool(self.vuln and self.vuln.db.meta("last_check", 0))
+        except Exception:
+            checked = False
+        return {"machine": bool(vms), "started": bool(self.index.kv_get("ever_opened")), "helper": bool(self.index.kv_get("agent_seen")), "checked": checked,
                 "restore_point": manual, "backup": bool(self.index.kv_get("last_backup"))}
 
     def backups_list(self):
@@ -1094,13 +1117,27 @@ class VMOS:
         return {"vm": self.runtime.active, "connected": bool(a and a.connected), **(a.info if a and a.connected else {})}
 
     def agent_sync(self):
-        if not (self.agent and self.agent.connected):
-            raise VMOSError("no guest agent connected. Install it in the guest (see README), then open the VM")
-        vid = self.runtime.active
-        for o in self.index.overlay_latest(vid):                 # a manual sync also retries entries that previously failed
-            if o["status"] in ("error", "unmapped", "conflict"):
-                self.index.overlay_status(o["id"], "pending", "retry requested")
-        return {"sent": self.agent.push()}
+        """'Retry now' on the Files page: send what waits to the awake machine (when it has the helper), and write what waits for machines that are switched off."""
+        sent, vid = 0, self.runtime.active
+        helper = bool(self.agent and self.agent.connected and vid)
+        if helper:
+            for o in self.index.overlay_latest(vid):             # a manual sync also retries entries that previously failed
+                if o["status"] in ("error", "unmapped", "conflict"):
+                    self.index.overlay_status(o["id"], "pending", "retry requested")
+            sent = self.agent.push()
+        if self.maint.available():
+            for v in self.index.vms():
+                if v["id"] == vid and helper:
+                    continue
+                for o in self.index.overlay_latest(v["id"]):
+                    if o["status"] in ("error", "unmapped", "conflict"):
+                        self.index.overlay_status(o["id"], "pending", "retry requested")
+                if self.maint.cold(v["id"]) == "" and any(o["status"] == "pending" for o in self.index.overlay_latest(v["id"])):
+                    sent += self.write_waiting(v["id"])[0]
+            return {"sent": sent}
+        if not helper:
+            raise VMOSError("Nothing can be written into a machine right now. " + (self.maint.problem() or ""))
+        return {"sent": sent}
 
     def pending(self):
         return {"items": self.index.overlay_all_latest()}
@@ -1145,6 +1182,7 @@ class VMOS:
 
     def restore(self, vid, sid):
         self._not_private(vid)
+        self._not_busy(vid)
         if self.runtime.active == vid:
             raise VMOSError("suspend or stop the VM before rolling it back")
         ram = self._vmdir(vid) / "ram.state.enc"
@@ -1206,10 +1244,81 @@ class VMOS:
         live = bool(self.agent and self.agent.connected and self.runtime.active == vid)
         if live:
             self.agent.push()
-        return {"version": ver, "delivery": "sent to the running guest" if live else "queued: applies when this VM next starts with the agent installed"}
+        return {"version": ver, "delivery": self._delivery_note(vid, live)}
 
     def close_buffer(self, bid):
         self.buffers.close(bid)
+
+    # ---- writing waiting files into a machine that is switched off --------------------------------------------------
+    def write_waiting(self, vid) -> tuple[int, str]:
+        """Write what is waiting for a machine (edited files, files sent from another machine) into its disk. Only a machine that is completely off can be
+        changed, so otherwise nothing happens. Returns (how many files were handled, why not or '')."""
+        if not self.index:
+            return 0, ""
+        with self._waiting_mu:
+            rows = [o for o in self.index.overlay_latest(vid) if o["status"] == "pending"]
+            if not rows:
+                return 0, ""
+            why = self.maint.problem()
+            if not why:
+                c = self.maint.cold(vid)
+                why = {"awake": "the machine is running", "frozen": "the machine is frozen"}.get(c, "")
+            if why:
+                return 0, why
+            try:
+                items = [{"id": o["id"], "kind": o["kind"], "fsid": o["fsid"], "rel": o["rel"], "data": self._read_overlay(vid, o), "sha": o["sha"], "base_sha": o["base_sha"], "version": o["version"]} for o in rows]
+                res = self.maint.write_files(vid, items)
+            except (MaintError, VMOSError, OSError) as e:
+                for o in rows:
+                    self.index.overlay_status(o["id"], "pending", f"not written yet: {str(e)[:200]}")
+                self.index.save()
+                return 0, str(e)
+            by = {r["id"]: r for r in res}
+            for o in rows:
+                r = by.get(o["id"])
+                if r:
+                    self.index.overlay_status(o["id"], r["status"], r["detail"])
+                    self.audit.log("maint.apply", vm=vid, entry=o["id"], status=r["status"], detail=str(r["detail"])[:120], path=o["path"])
+            self.index.save()
+            return len(res), ""
+
+    def _write_before_start(self, vid, _hold_ok=False):
+        """A machine that is about to start gets what waits for it first (while it is still off). Never stops the machine from starting."""
+        try:
+            if not self.index or (self.bay_hold and not _hold_ok) or self.runtime.active == vid or not self.cfg.maint:
+                return
+            if any(o["status"] == "pending" for o in self.index.overlay_latest(vid)):
+                self.write_waiting(vid)
+        except Exception as e:
+            if self.audit:
+                self.audit.log("maint.error", vm=vid, err=str(e)[:160])
+
+    def _write_waiting_soon(self, vid):
+        """The machine has just switched off: what waited for it can be written now. In the background: it takes about half a minute."""
+        if not (self.cfg.maint and self.index and any(o["status"] == "pending" for o in self.index.overlay_latest(vid))):
+            return
+
+        def work():
+            try:
+                self.write_waiting(vid)
+            except Exception as e:
+                if self.audit:
+                    self.audit.log("maint.error", vm=vid, err=str(e)[:160])
+        threading.Thread(target=work, daemon=True).start()
+
+    def _delivery_note(self, vid, live) -> str:
+        """What the person is told about a file that is on its way to a machine."""
+        if live:
+            return "sent to the running guest"
+        if not self.maint.available():
+            return "queued: applies when this VM next starts with the agent installed"
+        c = self.maint.cold(vid)
+        if c == "awake":
+            return "saved: it is written into the machine's disk when the machine is switched off, or before it next starts"
+        if c == "frozen":
+            return "saved: a frozen machine cannot be changed, so it is written when the machine is switched off completely"
+        self._write_waiting_soon(vid)
+        return "being written into the machine's disk now (the machine is switched off)"
 
     def _put_overlay(self, vid, path, data, version=None, **meta):
         name = uuid.uuid4().hex
@@ -1266,7 +1375,8 @@ class VMOS:
             t.write_bytes(data)
         self.index.save()
         self.audit.log("transfer.done", src=src_vm, dst=dst_vm, name=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
-        return {"path": dest_path, "version": ver}
+        live = bool(self.agent and self.agent.connected and self.runtime.active == dst_vm)
+        return {"path": dest_path, "version": ver, "delivery": self._delivery_note(dst_vm, live)}
 
     def port_window(self, dst_ip, port, proto, admin_pw, ttl=None):
         self.admin(admin_pw, "gateway.window", dst=dst_ip, port=port)
@@ -1348,6 +1458,7 @@ class _AgentProvider:
 
     def hello(self, info):
         self.c.index.kv_set("agent_seen", 1)
+        self.c.index.kv_set(f"agent_seen:{self.vid}", 1)                  # this machine has a helper (VMOS still works without one)
 
     def mark(self, rid, status, detail, sha):
         self.c.index.overlay_status(rid, status, detail, sha or None)

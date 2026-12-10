@@ -31,7 +31,7 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
 | `tools/kiosk/` | Builds the **VMOS Kiosk Browser** ISO (a locked-down full-screen browser as an operating system) |
 | `vmos/` | The engine: vault, encrypted disks, QEMU control, search, snapshots, firewall, web API |
 | `vmos/static/` | The web interface (bundled fonts and noVNC; no internet needed) |
-| `agent/` | The "helper" you install inside a machine so edits can be written into it |
+| `agent/` | The optional "helper" you can put inside a machine (not needed: VMOS reads and changes a machine's disk from outside) |
 | `deploy/` | Installer, uninstaller, preflight, systemd units (including the firewall helper), PXE image builder |
 | `selftest/` | Source of the 512-byte test guest used by the built-in self-test |
 | `tests/` | 700+ automated tests, including ones that boot real QEMU guests |
@@ -48,9 +48,9 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
   and deletes the plain installer file. After you finish installing, **Installation finished…** removes the install disc from the machine and
   deletes its sealed copy too. Windows Server 2022 and 2025 evaluation editions download directly from Microsoft's permanent shortcut links. Windows 11 and 10 come from Microsoft's own page: VMOS guides you to copy the link, because those links
   are generated per visit and expire after 24 hours. For Windows, VMOS attaches a small **helper disc** (volume `VMOS_SETUP`) holding a Setup
-  answer file: it can switch off Windows 11's TPM / Secure Boot / RAM checks, and at your first sign-in it installs Python, the virtio serial driver
-  and the VMOS helper (the host fetches Python from python.org and the driver from the virtio-win project, caches them, and puts them on the disc).
-  Wait for the helper window to finish before pressing *Installation finished…*, which removes both discs. *Something else* accepts any https link. Add your own entries in `/etc/vmos/catalog-extra.json`:
+  answer file: it can switch off Windows 11's TPM / Secure Boot / RAM checks. If you tick the optional box, at your first sign-in it also installs Python, the virtio serial driver
+  and the optional VMOS helper (the host fetches Python from python.org and the driver from the virtio-win project, caches them, and puts them on the disc). Nothing needs to be installed in a machine for VMOS to read or edit it.
+  If you chose the helper, wait for its window to finish before pressing *Installation finished…*, which removes the discs. *Something else* accepts any https link. Add your own entries in `/etc/vmos/catalog-extra.json`:
   `[{"family":"My distro","version":"1.0","edition":"Server","url":"https://…/x.iso","sha256":"…"}]`. A site that is down shows as "unavailable" and never blocks the others.
 - **Several people, one server (new).** *People → Add a person* creates an account; *New machine → Who is it for?* makes a **private machine**
   for that person. Each person signs in at `/portal` with their own password and lands on their own machine, shown in the browser like a terminal
@@ -63,7 +63,8 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
   An optional **recovery code** per machine (shown once at creation, kept offline) is the break-glass way in if a password is lost: using it
   needs the admin password and is logged. Machines made before this feature are unchanged and stay on the operator console.
 - **Search without waking.** The Sleuth Kit reads ext2/3/4, NTFS and FAT filesystems straight from the encrypted blocks; text, PDF and Office files are indexed.
-- **Edits reach the guest through the helper**, which uses the guest's own filesystem driver: atomic writes, conflict copies instead of overwrites.
+- **Nothing is installed inside a machine.** VMOS changes a machine's disk from outside, while the machine is switched off, with **libguestfs** (the same tool virt-customize and virt-v2v use): it starts a small throw-away Linux, hands it the disk over VMOS's own encrypted disk server, and that Linux mounts the machine's file systems with its own drivers. Edited files and files sent from another machine are written in this way (atomic replace, a `.vmos-conflict-vN` copy instead of an overwrite when the file changed meanwhile, paths that climb out of their folder refused); Linux updates run the machine's own `apt-get` inside its file system. Only a machine that is completely off can be changed; an open machine is shut down by its power button first, a frozen one is switched off. The disk on the host stays encrypted throughout. The optional helper (`agent/`) still works for what only a program inside can do: Windows updates from VMOS and sending files out of a running machine.
+- **Typing from your clipboard.** Ctrl+V (or Paste) over the screen types your computer's clipboard into the machine as keystrokes (US layout), so it works at any login screen in any machine with nothing installed in it. It has a stop button, a slow mode, and asks above 3,000 characters.
 - **Network and firewall.** Each machine gets its own tap port in a **zone** (a separate bridged network with its own DHCP and address range). Out of the box machines reach the
   internet and nothing else; IPv6 is off, a machine cannot use an address that isn't its own, and `VMOS_VPN_IF` still gives an optional VPN kill-switch. *Share & network* is a firewall console in the style of a SonicWall:
   zones, zone-to-zone access rules (allow / block / drop, schedules, hit counters), address / service / schedule objects, port forwards, a connection tester, live connections and a
@@ -103,7 +104,7 @@ administrator / auditor landings were driven through a real browser against a re
 `kiosk` user with the web engine's own sandbox active, showed the bookmarks from a configuration disc, refused an off-list site by mouse click, ignored about 30 escape key combinations
 (including Ctrl+Alt+F2, Alt+F4, Alt+Tab, the Windows key, Ctrl+Alt+Delete) with the screen unchanged, and powered itself off from an ACPI request. The built-in tests cover the same rules at the code level.
 
-**Vulnerability checks and patching, checked here:** matching a machine's software against advisories (Ubuntu and Debian package versions, Windows and .NET builds, NVD ranges, exploited-in-the-wild priority), the helper's
+**Vulnerability checks and patching, checked here:** matching a machine's software against advisories (Ubuntu and Debian package versions, Windows and .NET builds, NVD ranges, exploited-in-the-wild priority), the machine's disk read from outside (a Linux `dpkg` database on a real ext4 disk, and a Windows registry file, real-format, on a real NTFS volume: 117,000 keys compared with an independent reader), patching a Linux disk from outside with real libguestfs (a stand-in package manager, since the lab has no Internet), the optional helper's
 read, patch and restart requests over a simulated link (with a real `dpkg` database for the Linux reader), the plan that is built per machine, the second reading that decides *fixed* or *still vulnerable*, restart handling, set-aside rules, alerts by
 e-mail and web hook against local test servers, and the whole screen in a real browser (desktop and phone) with its tour. The shape of CISA's exploited-vulnerability file was confirmed against the live file.
 
@@ -116,15 +117,15 @@ e-mail and web hook against local test servers, and the whole screen in a real b
 - A real guest receiving an address from the DHCP service and reaching the internet through the private network (the firewall was tested with real packets between network namespaces, and with a real DHCP client, but not with a real guest).
 - The firewall under real systemd on Ubuntu 22.04 (the helper service, bridges per zone, `ufw` forwarding), and its screens against a live ruleset (they were driven in a browser against the saved-but-not-enforced mode).
 - Several machines running at once (needed for machine-to-machine traffic between running machines) and intrusion prevention: planned. The VPN is built; remote access was run on real WireGuard on an Ubuntu 22.04 server, while site-to-site tunnels and a real phone app are not yet verified (see `docs/FIREWALL.md`).
-- The helper running inside a real Linux guest over a real virtio-serial port; and any Windows guest (Windows support is written, untested).
+- The optional helper running inside a real Linux guest over a real virtio-serial port; and any Windows guest (Windows support is written, untested).
+- **Changing a machine from outside on your server.** It was run here with real libguestfs, but not with a real Ubuntu Server's package manager reaching the real Internet, and not as the unprivileged `vmos` service under systemd (the installer builds libguestfs's small Linux once as root for that reason). It needs the machine to be completely off; a Windows machine that used Fast Startup cannot be written to until it has been restarted once from the Start menu. Windows updates cannot be installed from outside at all.
 - **Vulnerability feeds against the live sites** (OSV, Microsoft, NVD, EPSS): the sites could not be reached from where this was built, so they were tested against sample data in the published formats. **Reading and patching a real Windows machine** (including IIS and .NET) and a real Linux guest through the helper are untested. Ubuntu Pro / ESM-only fixes show as "no fix published yet", and RPM-based systems are inventory only. See `docs/VULNERABILITIES.md`.
 - NTFS/FAT path mapping on a real guest (ext4 mapping by UUID is tested).
 - Starting under real systemd on a fresh server, and the PXE image builder.
 - The kiosk disc and the Add-a-person / Roles screens for it **on your hardware**: the whole path (role, person, sign-in, noVNC showing the browser) has not been run end to end with the real disc through the app, only each half separately. Boot speed with KVM, Hyper-V's display and the mouse/keyboard path through the in-browser console are untested; keyboard layout in the kiosk is US.
-- **Anything Windows.** No Windows machine has been run through VMOS. The helper disc's answer file, the first-sign-in script, the Python and virtio
-  driver installs, and the helper's connection through the virtio driver are all written to Microsoft's and the vendors' documented behaviour
-  but untested. The downloads from python.org and fedorapeople.org have no published checksum to verify against. If the helper does not install,
-  its log is `C:\ProgramData\VMOS\setup.log` inside Windows, and the manual steps in Help still work.
+- **Anything Windows.** No Windows machine has been run through VMOS. Reading a Windows disk from outside was checked against a real Windows registry file on a real NTFS volume, not a full install. The optional helper's disc (its answer file, first-sign-in script, Python and virtio
+  driver installs and the connection through the virtio driver) is written to Microsoft's and the vendors' documented behaviour but untested, which is one reason it is now optional. The downloads from python.org and fedorapeople.org have no published checksum to verify against. If the optional helper does not install,
+  its log is `C:\ProgramData\VMOS\setup.log` inside Windows. Nothing else depends on it.
 - **The online catalog against the live vendor sites.** The sites could not be reached from where this was built, so every source was tested against
   sample data in the formats the vendors publish, plus a local mock server for the download, checksum, sealing and cleanup. If a vendor changed its
   layout, that one family shows "unavailable" with the reason; send that text and the parser can be fixed in minutes.

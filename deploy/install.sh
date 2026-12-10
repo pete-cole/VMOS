@@ -40,6 +40,12 @@ PY
 fi
 apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base conntrack iproute2 wireguard-tools e2fsprogs openssl curl >/dev/null
 ok "QEMU, Python, firewall tools"
+# Updating and editing a machine that is switched off, from outside, with nothing installed in it (libguestfs). Optional: VMOS runs without it and says what is missing.
+if apt-get install -y -qq libguestfs-tools python3-guestfs ntfs-3g >/dev/null 2>&1; then
+  ok "Tools for updating and editing switched-off machines (libguestfs)"
+else
+  warn "Could not install libguestfs. VMOS still works, but updating and editing switched-off machines needs it. Later:  sudo apt-get install libguestfs-tools python3-guestfs ntfs-3g   then run this installer again."
+fi
 
 step "2/6  Creating the VMOS user and folders"
 id vmos >/dev/null 2>&1 || useradd --system --home /var/lib/vmos --shell /usr/sbin/nologin vmos
@@ -48,6 +54,15 @@ install -d -o vmos -g vmos -m 0700 /var/lib/vmos /var/lib/vmos/vault /var/lib/vm
 install -d -o vmos -g vmos -m 0750 /var/lib/vmos/images
 install -d -m 0755 /etc/vmos /opt/vmos
 ok "User 'vmos', vault in /var/lib/vmos"
+# libguestfs opens a disk with a small throw-away Linux. Ubuntu keeps its kernel unreadable to ordinary users, so it is made ONCE here, as root, and VMOS (which is not root) just uses it.
+if command -v libguestfs-make-fixed-appliance >/dev/null 2>&1; then
+  GFA=/var/lib/vmos/guestfs-appliance
+  if [ ! -f "$GFA/kernel" ] || [ ! -f "$GFA/root" ]; then
+    rm -rf "$GFA"; install -d -m 0755 "$GFA"
+    if libguestfs-make-fixed-appliance "$GFA" >/dev/null 2>&1; then chmod -R a+rX "$GFA"; ok "The small Linux used to open switched-off machines (made once, about 300 MB)"
+    else rm -rf "$GFA"; warn "Could not make the small Linux used to open switched-off machines. Later:  sudo libguestfs-make-fixed-appliance /var/lib/vmos/guestfs-appliance && sudo chmod -R a+rX /var/lib/vmos/guestfs-appliance"; fi
+  fi
+fi
 
 step "3/6  Installing VMOS"
 rm -rf /opt/vmos/vmos /opt/vmos/deploy /opt/vmos/agent

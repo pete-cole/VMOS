@@ -4,7 +4,7 @@ lead: See what is installed on each machine, how recently it was read, and what 
 
 ![Machines & software](shot:56-vuln-machines)
 
-VMOS keeps a list of what is installed on each machine, read through the helper inside it. The list is compared with new public vulnerabilities every day, **even for machines that are switched off**. Refresh the list from time to time by checking the machine.
+VMOS keeps a list of what is installed on each machine, read straight from its disk (nothing is installed inside the machine). The list is compared with new public vulnerabilities every day, **even for machines that are switched off**. Refresh the list from time to time by checking the machine.
 
 ## Each machine's card
 
@@ -13,7 +13,7 @@ VMOS keeps a list of what is installed on each machine, read through the helper 
 * **When it was last read.**
 * Buttons: **Check now** (reads just this machine), **Patch**, and **Restart** if an update is waiting for one.
 
-A sleeping machine must be **started for a moment** to be read. VMOS says so before it does that, and the machine that is open is frozen meanwhile and resumed after.
+A sleeping machine is read **from its disk, without starting it**. Only a machine whose disk cannot be read from outside (an encrypted or unusual disk) has to be started for a moment and asked through the optional helper; VMOS says so before it does that, and the machine that is open is frozen meanwhile and resumed after.
 
 ## Look through the software
 

@@ -7,7 +7,7 @@ lead: Your starting point: what is awake, how the server is doing, and the next 
 ## What you see
 
 * **The status line** says which machine is awake (only one can be), or that everything is sealed and encrypted.
-* **Your path** lists the first steps: create a machine, open its screen, install the helper, make a restore point, make a backup. Done steps are ticked; the next one is highlighted.
+* **Your path** lists the first steps: create a machine, open its screen, check it for weaknesses, make a restore point, make a backup. Done steps are ticked; the next one is highlighted.
 * **The tiles** show *Storage* and *Memory* free, the *Last backup* and the *Speed*. If *Speed* says *Slow mode* (*No KVM*), machines will run slowly: see [System](topic:system).
 * **Edits waiting** appears when you have saved file edits for a switched-off machine; they are written in the next time it starts.
 

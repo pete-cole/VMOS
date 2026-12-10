@@ -1,5 +1,5 @@
 import os, sys
-os.environ.update(VMOS_KDF_T="1", VMOS_KDF_M="1024", VMOS_KDF_P="1", VMOS_VULN_AUTO="0")        # no test may start the daily check, which would reach for the Internet
+os.environ.update(VMOS_KDF_T="1", VMOS_KDF_M="1024", VMOS_KDF_P="1", VMOS_VULN_AUTO="0", VMOS_MAINT="0")        # no test may start the daily check, which would reach for the Internet
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import pytest
 from vmos.config import Config

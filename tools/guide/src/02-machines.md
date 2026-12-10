@@ -39,13 +39,13 @@ Each card is one machine. A green dot means it is **awake**. A snowflake or "Fro
 ![Who the machine is for](shot:03-new-3)
 
 !!! tip "Windows"
-    On the size page there are two ticked-by-default options for Windows: skip the Windows 11 checks, and install the VMOS helper at first sign-in. Leave both on unless you have a reason.
+    On the size page, for Windows 11, there is a ticked-by-default option to skip the Windows 11 checks (leave it on unless you have a reason). There is also an unticked, optional box that puts the VMOS helper in Windows at first sign-in. You do not need it: VMOS reads and edits the machine's disk from outside.
 
 ## When the installer finishes
 
 1. Let the installer finish and restart the machine from inside.
 2. On the machine card, press **Installation finished…** (it shows while the install disc is still attached) and confirm **Yes, installation is finished**. VMOS removes the install disc. If the machine is still running, this happens when it powers off.
-3. For Windows with the helper, sign in once first and wait for the helper window to say it finished.
+3. If you chose the optional Windows helper, sign in once first and wait for the helper window to say it finished.
 
 ## Start, freeze and switch off
 

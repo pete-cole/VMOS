@@ -3,9 +3,9 @@ import { api } from "../api.js";
 import { S, refreshCore } from "../store.js";
 import { go } from "../nav.js";
 import { emptyState } from "./common.js";
-import { withAdmin, helperDialog } from "../actions.js";
+import { withAdmin } from "../actions.js";
 
-const STAT = { pending: ["Waiting for the machine to start", "warn"], applied: ["Written into the machine", "ok"], conflict: ["Conflict: your version was saved beside the file", "bad"], unmapped: ["Needs a filesystem mapping", "bad"], error: ["Failed", "bad"] };
+const STAT = { pending: ["Waiting for the machine to be switched off", "warn"], applied: ["Written into the machine", "ok"], conflict: ["Conflict: your version was saved beside the file", "bad"], unmapped: ["Needs a filesystem mapping", "bad"], error: ["Failed", "bad"] };
 function snippet(s) {
   const out = []; let last = 0;
   for (const m of s.matchAll(/\[([^\]]*)\]/g)) { out.push(s.slice(last, m.index), h("mark", {}, m[1])); last = m.index + m[0].length; }
@@ -36,8 +36,8 @@ export function mount() {
     const items = S.pending || [];
     clear(queue).append(h("h2", { style: { marginBottom: "10px" } }, "Edits and transfers"),
       items.length ? h("div", { class: "stack", style: { gap: "8px" } }, items.map((x) => { const [t, c] = STAT[x.status] || [x.status, ""]; return h("div", { class: "libitem" }, icon("file", 18), h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "mono", style: { wordBreak: "break-all" } }, x.path), h("div", { class: "hint" }, `${x.vm_name || x.vm_id} · version ${x.version}${x.detail && x.status !== "applied" ? " · " + x.detail : ""}`)), h("span", { class: `chip ${c}` }, t)); }))
-        : h("p", { class: "hint" }, "Nothing waiting. Files you edit in a switched-off machine are written in by the helper the next time it starts."),
-      S.active ? h("div", { style: { marginTop: "10px" } }, h("button", { class: "btn sm", onclick: async () => { try { const r = await api("/api/agent/sync", {}); toast(`Sent ${r.sent} item(s) to the machine.`, "ok"); await refreshCore(); } catch (e) { toast(e.message, "error"); } } }, icon("refresh", 15), "Retry now")) : null);
+        : h("p", { class: "hint" }, "Nothing waiting. A file you edit in a machine that is switched off is written straight into its disk, with nothing installed inside the machine."),
+      items.some((x) => x.status !== "applied") ? h("div", { style: { marginTop: "10px" } }, h("button", { class: "btn sm", onclick: async () => { try { const r = await api("/api/agent/sync", {}); toast(r.sent ? `Handled ${r.sent} file${r.sent > 1 ? "s" : ""}.` : "Nothing could be written right now. A running or frozen machine is written when it is switched off.", r.sent ? "ok" : "info", 5000); await refreshCore(); } catch (e) { toast(e.message, "error"); } } }, icon("refresh", 15), "Retry now")) : null);
   }
 
   async function preview(x) {
@@ -45,12 +45,12 @@ export function mount() {
     try { p = await api(`/api/preview?vm=${x.vm_id}&path=${encodeURIComponent(x.path)}`); } catch (e) { return toast(e.message, "error"); }
     closeDrawer();
     const ta = h("textarea", { class: "input", readOnly: !p.editable, "aria-label": "File contents", style: { minHeight: "320px" } }); ta.value = p.text || "";
-    const runningHere = S.active === x.vm_id, live = runningHere && S.agent?.connected;
+    const runningHere = S.active === x.vm_id, live = runningHere && S.agent?.connected, frozen = x.vm_state === "suspended";
     const note = h("div", { class: "chip " + (live ? "ok" : "warn"), style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px" } }, icon(live ? "check" : "clock", 15),
-      live ? "Saving writes the change into the running machine right away." : runningHere ? "The helper is not installed in this machine, so a saved edit waits in the queue." : "This machine is off. A saved edit is written in the next time it starts with the helper installed.");
+      live ? "Saving writes the change into the running machine right away." : runningHere ? "This machine is running. A saved edit is written into its disk when it is switched off." : frozen ? "This machine is frozen. A saved edit is written into its disk when it is switched off completely." : "This machine is off. A saved edit is written straight into its disk, so it is there when the machine starts.");
     const close = () => { api(`/api/buffers/${p.buffer}/close`, {}).catch(() => {}); closeDrawer(); };
     drawer = h("aside", { class: "drawer", role: "dialog", "aria-label": "File preview" }, h("div", { class: "dh" }, icon("file", 22), h("div", { style: { flex: 1, minWidth: 0 } }, h("h3", { class: "mono", style: { wordBreak: "break-all", fontSize: "15px" } }, x.path), h("div", { class: "hint" }, `${x.vm_name} · ${fmtBytes(p.size)} · version ${p.version}`)), h("button", { class: "icon-btn", "aria-label": "Close", onclick: close }, icon("x", 18))),
-      h("div", { class: "db" }, p.editable ? note : h("div", { class: "chip" }, "Binary or unsupported file: preview only"), ta, !live && p.editable ? h("button", { class: "btn sm ghost", onclick: helperDialog }, icon("help", 15), "How do I install the helper?") : null),
+      h("div", { class: "db" }, p.editable ? note : h("div", { class: "chip" }, "Binary or unsupported file: preview only"), ta),
       h("div", { class: "df" }, p.editable ? h("button", { class: "btn admin", onclick: save }, icon("key", 16), "Save edit…") : null, h("button", { class: "btn", onclick: () => sendTo(x) }, icon("share", 16), "Send to another machine…"), h("span", { class: "spacer" }), h("button", { class: "btn ghost", onclick: close }, "Close")));
     document.body.append(drawer);
     async function save() {

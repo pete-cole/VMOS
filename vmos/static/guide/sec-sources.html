@@ -99,7 +99,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <h2>When it checks</h2>
 <ol>
 <li>Choose whether the <strong>daily check</strong> is on, and the <strong>time</strong>: pick a time when nobody is working. If switched off, it checks only when you ask.</li>
-<li>Choose <strong>Also read sleeping machines</strong>. If nothing is awake, VMOS starts each sleeping machine for a minute or two, reads it and puts it back. If a machine is awake, only that one is read and nothing is ever frozen without asking.</li>
+<li>Choose <strong>Also read sleeping machines</strong>. VMOS already reads every machine from its disk without starting it; this switch matters only for a machine whose disk cannot be read from outside. If nothing is awake, VMOS starts that machine for a minute or two, asks the optional helper inside it, and puts it back.</li>
 <li>Between checks, the stored list is compared with every new vulnerability, so a weakness published tonight is flagged tomorrow even for machines that were off.</li>
 </ol>
 <h2>What patching does by default</h2>

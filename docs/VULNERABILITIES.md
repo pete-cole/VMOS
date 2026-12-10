@@ -17,19 +17,24 @@ an amber number means something can be patched. The ✦ button at the top starts
 | **Passwords & backups** | The volume and admin passwords, backups, *Lock vault now*. (This was the old Security page.) |
 | **Activity log** | The tamper-evident record of everything done in VMOS, including every patch, restart and setting changed here. |
 
-## How it knows what is installed: the helper, version 2
+## How it knows what is installed: from the disk, with nothing inside the machine
 
-Each machine is read by the **helper**, the small program you install inside the machine once. Version 2 of the helper can do exactly three things for the host,
-and nothing else: **read** what is installed, **install a list of updates** the host worked out, and **restart**. It does not run arbitrary commands, and the update list is
-checked strictly (package names or KB numbers only) before anything runs.
+VMOS reads each machine **straight from its disk**, with the same reader that powers *Find files* (The Sleuth Kit over the decrypted blocks). Nothing is installed in the machine, and a switched-off or frozen machine is not started.
 
-- **New machines** get it from the normal helper steps (Help → *What is the helper?*).
-- **Machines that already have the helper** need the new file once. Copy `agent/vmos_agent.py` into the machine and run the installer again
-  (`agent/install-linux.sh`, or `agent\install-windows.ps1` from an elevated PowerShell); both now restart the helper so the new version takes over. Checking a machine whose helper is too old
-  stops with a message saying so.
-- **Linux:** the helper reads the package database (`dpkg`) and patches with `apt-get install --only-upgrade`. Debian, Ubuntu and Mint are fully supported; other families
-  (RPM-based) are listed in the inventory but cannot be matched or patched yet.
-- **Windows:** the helper reads the registry, installed updates and the Windows Update agent, and patches through Windows Update. See *Limits* below: this is written but untested on real Windows.
+- **Linux:** the package list is `/var/lib/dpkg/status`, the operating system comes from `os-release`. Debian, Ubuntu, Mint and Kali are supported; other families (RPM-based) are listed in the inventory but cannot be matched or patched yet. Symbolic links are followed inside the disk, never outside it. The running kernel is assumed to be the newest one installed.
+- **Windows:** the registry's `SOFTWARE` hive is read through NTFS by a small reader written for this (it was compared with an independent reader on a real 37 MB Windows 7 hive: 117,488 keys and 193,870 values, no real differences), giving the Windows build, installed programs, .NET and IIS, and the installed hotfixes from the component store. What Windows has downloaded but not installed, and whether it is waiting for a restart, cannot be known from the disk.
+- **As last written.** A machine that is running may not yet have written its latest changes; the reading is labelled as read from the disk, and shutting the machine down gives the most accurate one. A hive marked "dirty" (Windows did not close it cleanly) is noted.
+- **What the reader cannot open:** encrypted disks, logical volumes (LVM), XFS and Btrfs. Those can still be read through the **optional helper**, and a machine whose helper is connected is read through it when it is awake.
+
+### Updating
+
+- **Linux** machines are updated **from outside, while switched off**: VMOS opens the disk with libguestfs and runs the machine's own `apt-get update` and `apt-get install --only-upgrade` inside its file system (`virt-customize`), then reads the disk again to prove the fix. A machine that is open is asked to shut down by its power button first and started again afterwards; a frozen one is resumed only to shut it down properly, and stays off. The package names are checked strictly before anything runs. The updates are downloaded over the **server's** Internet connection.
+- **Windows** cannot be updated from outside. Windows installs its own updates; VMOS reads the result. With the **optional helper** inside Windows, VMOS can start Windows Update itself, as before.
+
+### The optional helper
+
+The helper (`agent/vmos_agent.py`, version 2) is still supported for what only a program inside can do. It can do exactly three things for the host, and nothing else: **read** what is installed (including what is waiting and whether a restart is due), **install a list of updates** the host worked out, and **restart**. It does not run arbitrary commands.
+A machine whose helper is connected is read and patched through it. Machines that already have the helper need no action; machines that do not have it need none either.
 
 ## The daily check
 
@@ -92,8 +97,9 @@ severity to be told about. A message is sent when a check finds something **new*
 ## Limits you should know about
 
 - **Feeds are tested against sample data, not the live sites.** The formats of CISA, OSV, Microsoft and NVD were written from their published documentation and checked against stored samples (the CISA file's shape was confirmed against the live file). If a vendor changes its format, that one source shows "unavailable" with the reason; send that text and the reader can be fixed quickly.
-- **Windows is untested.** The Windows reader and patcher, and the IIS / .NET matching, have only been run against a simulated machine. No real Windows machine has been read or patched yet.
-- **Not run in a real guest yet.** The helper's three requests are tested over a simulated link and against a real `dpkg` database; a full run inside a real virtual machine through virtio-serial has not been done.
+- **Windows is only partly tested.** Reading a Windows disk was checked against a real Windows registry file placed on a real NTFS volume, but no complete Windows installation has been read or patched, and Windows updates cannot be installed from outside.
+- **Updating from outside was tested with real libguestfs, a stand-in package manager and no Internet.** The machine's real `apt-get` reaching real package servers over the server's connection has not been run. A Windows machine that used Fast Startup cannot be written to until it has been restarted once; the machine must be completely off.
+- **The helper has never run in a real guest.** Its three requests are tested over a simulated link and against a real `dpkg` database; a full run inside a real virtual machine through virtio-serial has not been done. That is why it is optional.
 - **Fixes that need a subscription** (for example Ubuntu Pro / ESM) are shown as "no fix published yet", because they are not in the ordinary update sources.
 - **Patching needs the machine to reach its update servers.** If a zone rule blocks the Internet for that machine, the proof will say the fix is still missing.
 - **RPM-based Linux** (Fedora, RHEL…) is inventory only. Software installed outside the package manager (copied folders, portable programs) is only found on Windows, where it registers itself.
@@ -115,5 +121,6 @@ severity to be told about. A message is sent when a check finds something **new*
 
 - Engine: `vmos/vuln/` (`versions`, `inventory`, `aliases`, `cvss`, `db`, `match`, `net`, `sources/`, `store`, `plan`, `notify`, `service`, `patching`).
 - API: `vmos/vulnapi.py` (`/api/vuln/…`; every change needs the admin password and the `X-VMOS` header).
-- Helper: `agent/vmos_agent.py` (`VERSION = 2`, capabilities `scan`, `patch`, `restart`).
-- Tests: `tests/test_vuln_engine.py`, `test_agent_survey.py`, `test_vuln_service.py`, `test_vuln_patch.py`, `test_vuln_admin.py`, with a simulated Linux and Windows guest in `tests/vulnkit.py`.
+- Reading from the disk: `vmos/vuln/offline.py` (file systems, `dpkg`, Windows) and `vmos/vuln/hive.py` (the registry reader). Changing a switched-off machine: `vmos/maint.py` and `vmos/maint_worker.py` (libguestfs); the patch path is in `vmos/vuln/patching.py` (`_first_look`, `_switch_off`, `_install_from_outside`).
+- Optional helper: `agent/vmos_agent.py` (`VERSION = 2`, capabilities `scan`, `patch`, `restart`).
+- Tests: `tests/test_vuln_engine.py`, `test_agent_survey.py`, `test_vuln_service.py`, `test_vuln_patch.py`, `test_vuln_admin.py`, with a simulated Linux and Windows guest in `tests/vulnkit.py`; and for the helper-free path `test_offline_scan.py`, `test_maint.py`, `test_maint_core.py` and `test_vuln_outside.py` (real libguestfs, skipped where it is not installed), with `tests/hivekit.py` building registry files.

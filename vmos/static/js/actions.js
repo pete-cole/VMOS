@@ -114,7 +114,7 @@ const PRESETS = { light: { cpus: 1, mem: 2048, disk: 20, t: "Light", d: "Browsin
 export function createMachineDialog() {
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16, maxCpu = Math.max(2, Math.min(16, S.overview?.cpus || 8));
   const first = ram < 8 ? "light" : "standard";                      // never default to a size the server can't give
-  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, helper: true, os: null, osOk: false, owner: "", recovery: false, people: [] };
+  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, helper: false, os: null, osOk: false, owner: "", recovery: false, people: [] };
   api("/api/users").then((r) => { st.people = r.users.filter((u) => !u.disabled); if (alive()) draw(true); }).catch(() => {});
   const m = modal({ title: "New machine", wide: true, body: h("div"), closable: true });
   const stepsBar = () => h("div", { class: "steps" }, ["What to run", "System type", "Power & name"].map((t, i) => h("div", { class: `s ${i === st.step ? "on" : ""} ${i < st.step ? "done" : ""}` }, h("i", {}, i < st.step ? icon("check", 13) : String(i + 1)), t)));
@@ -169,7 +169,7 @@ export function createMachineDialog() {
         st.source === "online" && st.os?.entry?.win11 ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.bypass, onchange: (e) => { st.bypass = e.target.checked; } }),
           h("span", {}, " Skip Windows 11's TPM, Secure Boot and memory checks automatically ", h("span", { class: "hint" }, "(recommended: VMOS attaches a small helper disc, and it is removed with the installer)"))) : null,
         st.source === "online" && st.os?.entry?.family === "windows" ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.helper, onchange: (e) => { st.helper = e.target.checked; } }),
-          h("span", {}, " Install the VMOS helper automatically the first time you sign in to Windows ", h("span", { class: "hint" }, "(recommended: lets VMOS write your offline edits into this machine. Adds Python and the virtio driver; about 40 MB downloaded from python.org and the virtio-win project, kept on the helper disc)"))) : null,
+          h("span", {}, " Also install the optional VMOS helper the first time you sign in to Windows ", h("span", { class: "hint" }, "(not needed: VMOS reads and edits the machine's disk from outside. The helper adds Windows updates from VMOS and sending files out of a running machine. Adds Python and the virtio driver; about 40 MB downloaded from python.org and the virtio-win project)"))) : null,
         st.source === "online" ? h("label", { class: "check", style: { margin: "0 0 14px" } }, h("input", { type: "checkbox", checked: st.keep, onchange: (e) => { st.keep = e.target.checked; } }),
           " Keep a copy of the installer in my image library ", h("span", { class: "hint" }, "(unencrypted; by default it is deleted once sealed in the vault)")) : null,
         h("div", { class: "field" }, h("label", { for: "mname" }, "Name"), h("input", { class: "input", id: "mname", value: st.name, placeholder: "e.g. Work Linux", maxlength: 80, oninput: (e) => { st.name = e.target.value; refresh(); } })),
@@ -256,7 +256,7 @@ export function helperDialog() {
       h("div", {}, h("b", {}, S.agent?.connected ? `Helper connected (${S.agent.os}, ${S.agent.host})` : S.active ? "Waiting for the helper…" : "No machine is running"), h("div", { class: "d" }, S.agent?.connected ? "Edits and files can now be written straight into this machine." : S.active ? "It appears here the moment it starts inside the machine." : "Start a machine first, then follow the steps.")));
   };
   draw(); const on = () => draw(); bus.addEventListener("state", on);
-  const m = modal({ title: "Install the helper", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, "The helper is a tiny program that lives inside a machine. It lets VMOS write the files you edit offline straight into that machine, and pass files between machines. Install it once per machine. It cannot run commands or read anything you haven't sent."), seg, box, h("div", { style: { marginTop: "16px" } }, status)], actions: [{ label: "Done", kind: "primary" }] });
+  const m = modal({ title: "The optional helper", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, "You do not need this. VMOS already reads and changes a machine's disk from outside, with nothing installed in it: it checks for weaknesses, updates Linux machines, and writes the files you edit or send. The helper is a tiny program you can add to a machine for two extras: installing Windows updates from VMOS, and sending files out of a machine while it is running. It cannot run commands or read anything you haven't sent."), seg, box, h("div", { style: { marginTop: "16px" } }, status)], actions: [{ label: "Done", kind: "primary" }] });
   m.done.then(() => bus.removeEventListener("state", on));
 }
 
@@ -264,7 +264,7 @@ export function helperDialog() {
 export function installDoneDialog(vm) {
   confirmDialog({ title: "Remove the install disc?", confirm: "Yes, installation is finished",
     message: `Only do this once ${vm.name} has finished installing and starts from its own disk. ` +
-      "For Windows with the helper: first sign in once and wait for the helper window to say it finished. " + (S.active === vm.id ? "Shut it down from inside (or use Power off) and VMOS removes the disc and deletes its sealed copy the moment it stops." : "VMOS will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
+      "If you chose the optional Windows helper: first sign in once and wait for the helper window to say it finished. " + (S.active === vm.id ? "Shut it down from inside (or use Power off) and VMOS removes the disc and deletes its sealed copy the moment it stops." : "VMOS will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
     if (!yes) return;
     try {
       const r = await api(`/api/vms/${vm.id}/install-done`, {});

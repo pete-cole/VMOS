@@ -98,12 +98,12 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <h2>Send a file between machines</h2>
 <p>From the machine that is awake, to a machine that is sealed. The file lands in the destination's inbox.</p>
 <ol>
-<li>Put the file in the helper's <strong>outbox</strong> folder inside the awake machine (on Linux <code>/var/spool/vmos/outbox</code>). The helper must be installed: press <strong>Install the helper</strong> on this tab, or see <a href="screen.html">Screen</a>.</li>
+<li>Put the file in the <strong>outbox</strong> folder of the awake machine (on Linux <code>/var/spool/vmos/outbox</code>). This one step needs the optional helper inside the machine: see <a href="screen.html">Screen</a>. From a machine that is switched off or frozen you do not need it: see the last line below.</li>
 <li>On this tab, under <strong>Send a file between machines</strong>, choose the <strong>File from the awake machine</strong> and <strong>Send to</strong> the destination machine.</li>
 <li>Press <strong>Approve and send</strong> and type the admin password.</li>
 <li>A message says where it arrives inside the destination.</li>
 </ol>
-<p>To send from a machine that is switched off, use <a href="find-files.html">Find files</a> instead.</p>
+<p>To send from a machine that is switched off or frozen, use <a href="find-files.html">Find files</a>: find the file and press <strong>Send to another machine</strong>. Nothing has to be installed. The file lands in the destination's <code>vmos-transfers</code> folder, written straight into its disk when it is off.</p>
 <h2>Open a network window</h2>
 <p>A window lets the running machine reach <strong>exactly one address</strong> for a few seconds, whatever the rules say, then it closes by itself. It is handy for a one-off job. For something lasting, add a rule.</p>
 <ol>

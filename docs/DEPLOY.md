@@ -208,8 +208,11 @@ After an update, open **Security and Vulnerabilities** in the left menu. VMOS ke
 against CISA's exploited-vulnerability list, OSV (Ubuntu and Debian), Microsoft's Security Update Guide, NIST's database and FIRST's exploit-likelihood scores, and tells you which machines are affected.
 **Patch** installs the fixes (after a restore point), restarts the machine if needed, and then reads it again to prove the fix is in. There is a three-minute tour behind the ✦ button.
 
-- **One thing to do once per existing machine:** the list is read by version 2 of the helper. Copy the new `agent/vmos_agent.py` into each machine that already has the helper and run its installer again
-  (`agent/install-linux.sh`, or `agent\install-windows.ps1` as administrator). New machines get the new helper from the normal steps. Checking a machine that still has the old one stops with a message saying so.
-- **Internet from the machine:** patching downloads the updates from the vendor, inside the machine. If a firewall rule blocks its Internet, the proof will say the fix did not arrive.
+- **Nothing has to be installed inside your machines.** The list is read straight from each machine's disk, and Linux machines are updated by running their own package manager on their disk from outside, while they are switched off.
+  That uses **libguestfs**, which the installer installs (`libguestfs-tools`, `python3-guestfs`, `ntfs-3g`) and for which it builds a small Linux once, as root, in `/var/lib/vmos/guestfs-appliance` (about 300 MB).
+  Ubuntu keeps its kernel unreadable to ordinary users, which is why VMOS, which does not run as root, uses that ready-made copy. If the installer could not install libguestfs, VMOS still runs, says what is missing where it matters, and you can fix it later with
+  `sudo apt-get install libguestfs-tools python3-guestfs ntfs-3g` and by running the installer again. `VMOS_MAINT=0` in `/etc/vmos/vmos.env` turns changing switched-off machines off.
+- **Machines that already have the helper** keep working: an open machine with a connected helper is still patched through it, and a Windows machine that has said hello is still woken for it. The helper is optional now.
+- **Internet for updates:** Linux updates downloaded from outside use **the server's own Internet connection** (not the machine's zone and its firewall rules), from the package sources written inside the machine. Through the optional helper it is the machine's own connection, as before. If the server cannot reach the machine's package sources, the proof will say the fix did not arrive.
 - **After a server restart** unlock the vault once; a check that was missed runs then.
 - Alerts by e-mail or web hook, the sources, and the limits (live feeds and real Windows are not yet tested) are in [`VULNERABILITIES.md`](VULNERABILITIES.md).

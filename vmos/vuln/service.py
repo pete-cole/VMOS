@@ -357,6 +357,37 @@ class VulnService(PatchMixin):
         self._store_report(t, rep)
         return rep
 
+    def _read_disk(self, t, job=None, step=None) -> dict:
+        """Read what is installed straight from the machine's disk: nothing runs inside it and it is not started, frozen or touched."""
+        from . import offline
+        if job is not None:
+            self._say(job, step, f"Reading the disk of “{t['name']}”…", 20)
+        try:
+            raw = offline.read_machine(self.c._store(t["vid"]))
+        except offline.Unreadable as e:
+            raise VulnError(str(e))
+        try:
+            rep = I.clean_report(raw, now=self.now())
+        except ValueError as e:
+            raise VulnError(f"The list read from “{t['name']}” could not be understood: {e}")
+        self._store_report(t, rep)
+        return rep
+
+    def _helper_now(self, t):
+        """The helper of the awake machine if it is there right now (no waiting, nothing to install)."""
+        a = self.c.agent
+        if self.c.runtime.active == t["vid"] and a and a.connected and "scan" in (a.info.get("caps") or []):
+            return a
+        return None
+
+    def read_machine(self, t, job=None, step=None, why_not=None) -> dict:
+        """The best list available without disturbing anyone: the helper's, when the awake machine has one (it also knows about waiting updates
+        and the running kernel), otherwise the disk's."""
+        link = self._helper_now(t)
+        if link is not None:
+            return self._scan_via(t, link, job, step)
+        return self._read_disk(t, job, step)
+
     def _scan_one(self, t, job, switch_ok: bool) -> str:
         """Read one machine. Returns '' when read, otherwise why it was not."""
         step = self._step(job, f"Reading “{t['name']}”")
@@ -365,6 +396,18 @@ class VulnService(PatchMixin):
             if t["private"]:
                 self._end(step, False, "Belongs to one person, so the administrator cannot look inside it.")
                 return "private"
+            link = self._helper_now(t)
+            if link is not None:
+                self._scan_via(t, link, job, step)
+                self._end(step, True, "Done (read by the helper)")
+                return ""
+            try:
+                self._read_disk(t, job, step)
+                self._end(step, True, "Done (read from its disk)")
+                return ""
+            except VulnError as e:
+                reason = str(e)
+            # The disk could not be read from outside (encrypted, logical volumes, a file system the reader does not know). The helper may still know.
             if self.c.runtime.active == t["vid"]:
                 link = self._helper(t, 25, job, step)
                 self._scan_via(t, link, job, step)
@@ -376,9 +419,11 @@ class VulnService(PatchMixin):
                     self._settle(t, prior, job)
                     self._release()
             else:
-                self._end(step, True, "Not awake; its last list is used.")
-                return "asleep"
-            self._end(step, True, "Done")
+                reason += " “Check every machine” starts it and asks the optional helper inside it, if it has one."
+                self._fail(t, reason)
+                self._end(step, False, reason)
+                return reason
+            self._end(step, True, "Done (read by the helper)")
             return ""
         except Cancelled:
             self._end(step, False, "Cancelled")
@@ -673,8 +718,9 @@ class VulnService(PatchMixin):
         return t
 
     def check(self, scope="awake", kind="manual", admin_pw=None):
-        """scope: 'awake' reads only the machine that is awake (no disruption); 'all' wakes the others in turn (needs the admin password);
-        'auto' is the daily run: it reads the others only when nothing is awake and the administrator allowed rolling checks."""
+        """scope: 'awake' reads every machine from its disk (nothing is started, no password) and the awake one through its helper if it has one; 'all' also starts,
+        one at a time, a machine whose disk cannot be read from outside, to ask its helper (needs the admin password);
+        'auto' is the daily run: it does that only when nothing is awake and the administrator allowed rolling checks."""
         if scope not in ("awake", "all", "auto"):
             raise VulnError("Unknown kind of check.")
         if scope == "all":
@@ -684,11 +730,11 @@ class VulnService(PatchMixin):
             cur = self._awake_blocker()
             if cur and cur["private"]:
                 raise VulnError(f"“{cur['name']}” belongs to a person who is using it now. Checking the other machines would freeze their session. Try again when they have signed out.")
-        title = {"awake": "Checking this machine and the advisory sources", "all": "Checking every machine", "auto": "Daily vulnerability check"}[scope]
+        title = {"awake": "Checking the machines and the advisory sources", "all": "Checking every machine", "auto": "Daily vulnerability check"}[scope]
         return self._start("check", title, lambda job: self._check_job(job, scope, kind), {"scope": scope})
 
     def scan(self, vid, admin_pw=None):
-        """Read one machine now. The machine that is awake needs no password; waking another one (which freezes the awake one for a few minutes) does."""
+        """Read one machine now. Its disk is read from outside, so no password is needed and nothing is started; the password only allows the fallback of starting a machine whose disk cannot be read."""
         if vid == HOST:
             return self._start("scan", "Reading this server", lambda job: self._after_scan(job, lambda: self._scan_host(job), None, ""), {"vid": vid})
         t = next((x for x in self.targets() if x["vid"] == vid), None)
@@ -696,14 +742,14 @@ class VulnService(PatchMixin):
             raise KeyError(vid)
         if t["private"]:
             raise VulnError("This machine belongs to one person, so the administrator cannot look inside it.")
-        if self.c.runtime.active != vid:
-            if not admin_pw:
-                raise VulnError(f"“{t['name']}” is not awake. Reading it means starting it, which freezes whatever is open for a few minutes, so the administrator's password is needed.")
-            self.c.admin(admin_pw, "vuln.scan", vm=vid)
+        switch_ok = False
+        if self.c.runtime.active != vid and admin_pw:
+            self.c.admin(admin_pw, "vuln.scan", vm=vid)             # only needed for the rare machine whose disk cannot be read from outside: it has to be started
             cur = self._awake_blocker()
             if cur and cur["private"]:
                 raise VulnError(f"“{cur['name']}” belongs to a person who is using it now. Try again when they have signed out.")
-        return self._start("scan", f"Reading “{t['name']}”", lambda job: self._after_scan(job, lambda: self._scan_one(t, job, switch_ok=True), self.c.runtime.active, f"checking “{t['name']}”"), {"vid": vid})
+            switch_ok = True
+        return self._start("scan", f"Reading “{t['name']}”", lambda job: self._after_scan(job, lambda: self._scan_one(t, job, switch_ok=switch_ok), self.c.runtime.active, f"checking “{t['name']}”"), {"vid": vid})
 
     def _after_scan(self, job, read, origin, what=""):
         try:
@@ -741,8 +787,6 @@ class VulnService(PatchMixin):
             for t in order:
                 self._check_cancel()
                 awake = t["vid"] == awake_id
-                if not awake and not rolling:
-                    continue
                 if not awake and t["private"]:
                     counts["skipped"] += 1
                     continue

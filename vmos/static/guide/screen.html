@@ -123,8 +123,16 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <td>Fills your whole screen. Press Esc to leave.</td>
 </tr>
 <tr>
-<td><strong>Paste text</strong></td>
-<td>Types text onto the machine's clipboard. Then press Ctrl+V inside the machine. Use this to move a password or a command in.</td>
+<td><strong>Paste</strong></td>
+<td>Types what is on your own computer's clipboard into the machine, as if you had typed it. You can also just press <strong>Ctrl+V</strong> (⌘V on a Mac) while the screen is selected. See <em>Pasting from your computer</em> below.</td>
+</tr>
+<tr>
+<td><strong>Paste from a box…</strong></td>
+<td>Opens a box where you type or paste text, choose the speed, and press <strong>Type it in</strong>. Use it when the browser will not let VMOS read your clipboard.</td>
+</tr>
+<tr>
+<td><strong>Ctrl+V → my computer / the machine</strong></td>
+<td>Chooses what Ctrl+V does over the screen: paste from your computer (the default), or send the key to the machine itself. <strong>Ctrl+Shift+V</strong> always pastes from your computer.</td>
 </tr>
 <tr>
 <td><strong>Suspend</strong></td>
@@ -144,17 +152,18 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 </tr>
 </tbody>
 </table>
-<p>The pill above the screen shows <strong>Helper not installed</strong> until you install the small helper program in the machine. Install it once: it lets VMOS write files you edit while the machine is off, pass files between machines, and read which software is installed (for <a href="sec-vulns.html">Security and Vulnerabilities</a>).</p>
-<h2>Install the helper</h2>
-<ol>
-<li>Start the machine and open a terminal (Linux) or PowerShell as Administrator (Windows) inside it.</li>
-<li>Click the <strong>Helper not installed</strong> pill above the screen (or press <strong>How do I install the helper?</strong> in <a href="find-files.html">Find files</a>). A box shows the steps for Linux and for Windows.</li>
-<li>Follow the steps. Wait a few seconds. The pill changes to <strong>Helper connected</strong>.</li>
-</ol>
-<div class="admonition warning">
-<p class="admonition-title">Windows</p>
-<p>The Windows helper is included but has not been tested on a real Windows machine yet. Report what happens.</p>
-</div>
+<h2>Pasting from your computer</h2>
+<p>Copy something on your own computer, click the machine's screen and press <strong>Ctrl+V</strong> (⌘V on a Mac), or press <strong>Paste</strong>. VMOS <strong>types</strong> the text into the machine, key by key. That works in any machine, in any program, and even at a login screen, and nothing has to be installed in the machine.</p>
+<ul>
+<li><strong>It is typing.</strong> The machine sees keystrokes, so it needs to be ready for text (a text box has the cursor in it). A small box over the screen shows the progress, with <strong>Stop</strong> (or press <strong>Esc</strong>).</li>
+<li><strong>Long text.</strong> More than 3,000 characters asks you to confirm first; more than 100,000 is refused.</li>
+<li><strong>Speed.</strong> Normal is fast. If a program drops letters, use <strong>Paste from a box…</strong> and choose <strong>Slow</strong>.</li>
+<li><strong>Keyboard layout.</strong> VMOS assumes the machine uses a US keyboard layout. Curly quotes and long dashes are typed as plain ones. Letters that are not on a US keyboard are sent as Unicode where the machine understands it, and VMOS tells you how many there were.</li>
+<li><strong>Your browser decides about the clipboard.</strong> Reading it needs your click or keypress, and the browser may ask permission the first time. If it will not allow it, use <strong>Paste from a box…</strong>.</li>
+<li><strong>Caps Lock</strong> is handled for you.</li>
+</ul>
+<h2>The optional helper</h2>
+<p>A green <strong>Helper connected</strong> pill appears above the screen only if you have put the optional helper program in the machine. You do not need it for anything above, for file editing, for checking or for updating Linux. It adds two things: installing Windows updates from VMOS, and sending files out of a machine while it is running. Help has the steps (<strong>About the optional helper</strong>).</p>
 <h2>If the screen does not show</h2>
 <ul>
 <li><strong>"The screen connection dropped".</strong> The machine may have been suspended or shut down. Press <strong>Reconnect</strong>. If it is no longer running, start it from <a href="machines.html">Machines</a>.</li>

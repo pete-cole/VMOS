@@ -15,7 +15,7 @@ Do these in order. Tick each when it works. If it does not, note the **page**, w
 
 * [ ] Create a Linux machine from a downloaded system. Install it, press **Installation finished…**, start it. ([Machines](topic:machines))
 * [ ] Use the screen, paste text and use full screen. ([Screen](topic:screen))
-* [ ] Install the helper. The pill turns to **Helper connected**.
+* [ ] Check the machine for weaknesses with **Check now** (nothing is installed in it), edit a file in a switched-off machine and start it to see the change, and paste text from your computer into the screen.
 * [ ] Suspend and resume. Shut down and start.
 * [ ] Make a restore point, change something, restore, and see it come back. ([Restore points](topic:restore-points))
 * [ ] Search for a file in a switched-off machine, preview it, edit it and send it to another machine. ([Find files](topic:find-files))

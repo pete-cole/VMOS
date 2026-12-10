@@ -24,7 +24,7 @@ VMOS keeps **one machine awake at a time**. If someone else is using it you see 
 |---|---|
 | **Ctrl+Alt+Del** | Sends that key combination to your machine. |
 | **Full screen** | Fills your whole screen. Press Esc to leave. |
-| **Paste text** | Puts text on the machine's clipboard. Then press Ctrl+V inside the machine. |
+| **Paste** | Types what is on your own computer's clipboard into your machine, as if you typed it. You can also just press **Ctrl+V** (⌘V on a Mac) while the screen is selected. **Paste from a box…** opens a box to type or paste text first, with a slow speed for fussy programs. |
 | **Lock** | Freezes your machine and locks the page. |
 | **Shut down** | Switches it off. If it does not respond, you are asked to force it off. |
 

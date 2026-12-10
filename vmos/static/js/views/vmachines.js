@@ -6,8 +6,7 @@ import { patchDialog, restartDialog, checkDialog } from "./vpatch.js";
 import { input } from "./netkit.js";
 
 async function scanNow(app, m) {
-  if (m.host || m.state === "active") { try { await api("/api/vuln/scan", { vid: m.vid }); app.watch(); } catch (e) { toast(e.message, "error"); } return; }
-  checkDialog(app, { vid: m.vid, name: m.name });
+  try { await api("/api/vuln/scan", { vid: m.vid }); app.watch(); } catch (e) { toast(e.message, "error"); }               // read from its disk: no password and nothing is started
 }
 
 async function software(m) {
@@ -60,8 +59,8 @@ export function mount(app) {
   };
   const real = d.machines.filter((m) => !m.host), host = d.machines.find((m) => m.host);
   return { el: h("div", { class: "stack" },
-    h("p", { class: "hint" }, "VMOS keeps a list of what is installed on each machine, read through the helper inside it. The list is compared with new public vulnerabilities every day, even for machines that are switched off. Refresh the list from time to time by checking the machine."),
-    real.length ? h("div", { class: "grid mgrid" }, real.map(card)) : h("div", { class: "card empty" }, icon("cube", 30, "faint"), h("b", {}, "No machines yet"), h("p", { class: "hint" }, "Create a machine first. Install the helper inside it so VMOS can read what it contains.")),
+    h("p", { class: "hint" }, "VMOS keeps a list of what is installed on each machine, read straight from its disk (nothing is installed inside the machine). The list is compared with new public vulnerabilities every day, even for machines that are switched off. Refresh the list from time to time by checking the machine."),
+    real.length ? h("div", { class: "grid mgrid" }, real.map(card)) : h("div", { class: "card empty" }, icon("cube", 30, "faint"), h("b", {}, "No machines yet"), h("p", { class: "hint" }, "Create a machine first. VMOS reads what it contains straight from its disk.")),
     host ? h("div", { class: "grid mgrid" }, card(host)) : null) };
 }
 export { when, safeUrl };

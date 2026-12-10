@@ -163,7 +163,7 @@ def test_while_the_check_uses_the_machine_bay_nobody_can_pull_a_machine_away_fro
     gate = lab.rt.machines[b].gate = __import__("threading").Event()
     lab.svc.check("all", admin_pw=ADM)
     end = time.time() + 6
-    while not lab.core.bay_hold and time.time() < end:
+    while not (lab.core.bay_hold and lab.core.bay_hold.get("vid")) and time.time() < end:      # the disks are tried first (they cannot be read here), then a machine is started
         time.sleep(0.01)
     assert lab.core.bay_hold and lab.core.bay_hold["vid"] in (a, b)
     other = a if lab.core.bay_hold["vid"] == b else b

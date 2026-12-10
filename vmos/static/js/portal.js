@@ -1,10 +1,11 @@
 import { $, h, icon, mark, clear, toast, modal, confirmDialog } from "./dom.js";
 import { api } from "./api.js";
+import { attachPaste } from "./clip.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guide.js";
 
 const root = $("#root");
 let view = "", timer = null, tick = null, secure = true;
-let rfb = null, up = false, shown = null, gen = 0, fit = true;
+let rfb = null, up = false, shown = null, gen = 0, fit = true, paste = null;
 let last = null, idleLeft = 0, lastPing = 0, ui = null;
 
 const fmtMem = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`;
@@ -12,7 +13,7 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 /* ---------- plumbing ---------- */
 function stopAll() { clearInterval(timer); clearInterval(tick); timer = tick = null; teardown(); }
-function teardown() { gen++; if (rfb && up) { try { rfb.disconnect(); } catch { /* closed */ } } rfb = null; up = false; shown = null; }
+function teardown() { gen++; if (paste) { paste.destroy(); paste = null; } if (rfb && up) { try { rfb.disconnect(); } catch { /* closed */ } } rfb = null; up = false; shown = null; }
 
 async function boot() {
   stopAll(); view = "";
@@ -204,17 +205,13 @@ async function console_(st) {
   const cover = h("div", { class: "cover" }, h("div", {}, h("div", { class: "spin" }), h("p", { style: { marginTop: "12px" } }, "Connecting to your screen…")));
   const screen = h("div", { "aria-label": `${m ? m.name : "Your machine"} screen` });
   const box = h("div", { class: "screenbox" }, screen, cover);
+  paste = attachPaste({ host: box, getRfb: () => (rfb && up ? rfb : null) });
   const tool = h("div", { class: "ctool" }, h("b", {}, m ? m.name : "Your machine"), h("span", { class: "spacer" }),
     h("button", { class: "btn sm", onclick: () => rfb && up && rfb.sendCtrlAltDel() }, icon("keyboard", 16), "Ctrl+Alt+Del"),
     h("button", { class: "btn sm", onclick: (e) => { fit = !fit; if (rfb && up) { rfb.scaleViewport = fit; rfb.clipViewport = !fit; rfb.dragViewport = !fit; } e.currentTarget.lastChild.textContent = fit ? "Fit to window" : "Actual size"; } }, icon("max", 16), "Fit to window"),
     h("button", { class: "btn sm", onclick: () => box.requestFullscreen && box.requestFullscreen() }, icon("max", 16), "Full screen"),
-    h("button", { class: "btn sm", onclick: pasteDialog }, icon("clip", 16), "Paste text"));
+    paste.el);
   clear(ui.main).append(h("div", { class: "cwrap pcon" }, tool, box));
-  function pasteDialog() {
-    const t = h("textarea", { class: "input", placeholder: "Text to put on your machine's clipboard" });
-    modal({ title: "Paste text into your machine", body: [h("p", { class: "muted", style: { marginBottom: "10px" } }, "This puts the text on the machine's clipboard. Then paste inside it as usual."), t],
-      actions: [{ label: "Cancel", kind: "ghost" }, { label: "Send to clipboard", kind: "primary", onclick: () => { if (rfb && up) rfb.clipboardPasteFrom(t.value); toast("Sent. Press Ctrl+V inside the machine.", "ok"); } }] });
-  }
   const cov = (title, text, ...btns) => { clear(cover).append(h("div", {}, h("h3", {}, title), h("p", { style: { margin: "6px 0 14px", opacity: 0.8 } }, text), h("div", { class: "row", style: { justifyContent: "center" } }, btns))); cover.style.display = ""; };
   try {
     const [{ default: RFB }, con] = await Promise.all([import("/static/vendor/novnc/core/rfb.js"), api("/api/portal/console")]);

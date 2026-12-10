@@ -88,7 +88,7 @@ def test_machine_settings_can_be_changed_when_stopped(ready):
 
 def test_journey_tracks_the_users_progress(ready):
     cl, core = ready
-    assert cl.get("/api/journey").json() == {"machine": False, "started": False, "helper": False, "restore_point": False, "backup": False}
+    assert cl.get("/api/journey").json() == {"machine": False, "started": False, "helper": False, "checked": False, "restore_point": False, "backup": False}
     vm = post(cl, "/api/vms", name="A", size_gb=0.01).json(); core.index.kv_set("ever_opened", 1)
     post(cl, f"/api/vms/{vm['id']}/snapshots"); post(cl, "/api/backup")
     j = cl.get("/api/journey").json(); assert j["machine"] and j["started"] and j["restore_point"] and j["backup"] and not j["helper"]

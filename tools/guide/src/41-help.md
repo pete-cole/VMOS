@@ -6,7 +6,7 @@ lead: Short answers to common questions, the words VMOS uses, and the keyboard s
 
 ## Find an answer
 
-Open **Help** and press a question to open its answer. They cover: how VMOS keeps your work safe, what the two passwords are for, how to install an operating system (including Windows), what the helper is, how to patch your machines, how to turn on fast virtualization, what to do when the screen says "connection dropped", why search cannot find a file you just saved, what a `.vmos-conflict` file is, and whether it works on a phone.
+Open **Help** and press a question to open its answer. They cover: how VMOS keeps your work safe, what the two passwords are for, how to install an operating system (including Windows), whether you need to install anything inside a machine, how to patch your machines, how to turn on fast virtualization, what to do when the screen says "connection dropped", why search cannot find a file you just saved, what a `.vmos-conflict` file is, and whether it works on a phone.
 
 Some answers have a button that takes you straight to the page that does it.
 
@@ -18,7 +18,7 @@ Some answers have a button that takes you straight to the page that does it.
 | **Awake / sealed** | Awake: decrypted and running in memory. Sealed: stored encrypted, using no memory. |
 | **Frozen (suspended)** | A machine saved mid-use. It continues from the same moment when resumed. |
 | **Restore point** | A snapshot of a machine's disk you can rewind to. |
-| **Helper** | A small program inside a machine that lets VMOS exchange files with it. |
+| **Helper** | An optional small program inside a machine. VMOS does not need it: it reads and changes a machine's disk from outside. It adds Windows updates from VMOS and sending files out of a running machine. |
 | **Vault** | The encrypted storage that holds everything. |
 
 ## Keyboard

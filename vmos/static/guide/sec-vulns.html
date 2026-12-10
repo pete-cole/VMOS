@@ -97,8 +97,8 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p>VMOS keeps a list of what is installed on every machine and checks it each day against public vulnerability databases. When something is wrong it tells you which machines are affected, patches them with one click, and then proves the patch worked.</p>
 <h2>Before you start</h2>
 <ol>
-<li><strong>Install the helper</strong> in each machine you want checked. VMOS reads the software list through it. See <a href="screen.html">Screen</a>.</li>
-<li>Machines are read while awake or, if you allow it, by waking each sleeping one for a minute or two (see <a href="sec-sources.html">Sources &amp; alerts</a>).</li>
+<li><strong>Nothing has to be installed in your machines.</strong> VMOS reads the list of software straight from each machine's disk, whether the machine is on, frozen or off, and never starts it to do so. This works for Linux machines that keep their packages in the apt database (Ubuntu, Debian, Mint, Kali) and for Windows, on ordinary ext4, NTFS or FAT disks. A disk VMOS cannot open from outside (encrypted, logical volumes, XFS or Btrfs) can be read through the optional helper instead (see <a href="screen.html">Screen</a>).</li>
+<li>The list is <strong>as last written to the disk</strong>. A machine that is running may not yet have written its latest changes, and a Windows machine cannot say that it is waiting for a restart. Shutting a machine down gives the most accurate reading.</li>
 <li>Private machines belong to one person and cannot be read from here. Patch their <strong>template</strong> instead, then give people new copies (see <a href="templates.html">Templates</a>).</li>
 </ol>
 <h2>The first page</h2>
@@ -125,7 +125,8 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <li><strong>Restart afterwards when an update needs it</strong>: kernel and Windows updates protect the machine only once it has restarted. Each machine is read again after its restart.</li>
 </ul>
 </li>
-<li>If a sleeping machine needs patching it is <strong>started, then put back</strong>. If one machine is awake, it is <strong>frozen while the others are patched and resumed exactly where you left it.</strong></li>
+<li><strong>Linux machines are updated from outside, on their disk, while switched off.</strong> VMOS runs the machine's own package manager on the machine's own disk, using the server's Internet connection. A machine that is open is asked to shut down (the way its power button does), updated and started again; a frozen machine is switched off and stays off. Save your work in an open machine first. Machines that are already off are updated without being started at all, and the machine you have open is not disturbed.
+    <strong>Windows machines install their own updates</strong> (Windows Update): VMOS cannot install them from outside, but it reads the result from the disk afterwards. If you put the optional helper in a Windows machine, VMOS can start the updates itself.</li>
 <li>Type the <strong>admin password</strong> to approve and press the patch button. Every change is written to the activity log.</li>
 </ol>
 <figure><img src="img/52-patch-dialog.jpg" alt="The patch box" loading="lazy"><figcaption>The patch box</figcaption></figure>

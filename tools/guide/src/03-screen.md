@@ -19,22 +19,28 @@ The Screen shows the display of the machine that is awake. Click inside it and u
 | **Ctrl+Alt+Del** | Sends that key combination to the machine (your own computer would otherwise catch it). |
 | **Fit to window** | Scales the picture to the space available. |
 | **Full screen** | Fills your whole screen. Press Esc to leave. |
-| **Paste text** | Types text onto the machine's clipboard. Then press Ctrl+V inside the machine. Use this to move a password or a command in. |
+| **Paste** | Types what is on your own computer's clipboard into the machine, as if you had typed it. You can also just press **Ctrl+V** (⌘V on a Mac) while the screen is selected. See *Pasting from your computer* below. |
+| **Paste from a box…** | Opens a box where you type or paste text, choose the speed, and press **Type it in**. Use it when the browser will not let VMOS read your clipboard. |
+| **Ctrl+V → my computer / the machine** | Chooses what Ctrl+V does over the screen: paste from your computer (the default), or send the key to the machine itself. **Ctrl+Shift+V** always pastes from your computer. |
 | **Suspend** | Freezes the machine exactly as it is. |
 | **Shut down** | Presses the machine's power button, so it closes its programs and turns off cleanly. |
 | **Force off** | Pulls the plug. Use it only if the machine has not responded to **Shut down** within 45 seconds: anything unsaved inside is lost. |
 | **Reconnect** | Re-opens the link to the display if it dropped. |
 
-The pill above the screen shows **Helper not installed** until you install the small helper program in the machine. Install it once: it lets VMOS write files you edit while the machine is off, pass files between machines, and read which software is installed (for [Security and Vulnerabilities](topic:sec-vulns)).
+## Pasting from your computer
 
-## Install the helper
+Copy something on your own computer, click the machine's screen and press **Ctrl+V** (⌘V on a Mac), or press **Paste**. VMOS **types** the text into the machine, key by key. That works in any machine, in any program, and even at a login screen, and nothing has to be installed in the machine.
 
-1. Start the machine and open a terminal (Linux) or PowerShell as Administrator (Windows) inside it.
-2. Click the **Helper not installed** pill above the screen (or press **How do I install the helper?** in [Find files](topic:find-files)). A box shows the steps for Linux and for Windows.
-3. Follow the steps. Wait a few seconds. The pill changes to **Helper connected**.
+* **It is typing.** The machine sees keystrokes, so it needs to be ready for text (a text box has the cursor in it). A small box over the screen shows the progress, with **Stop** (or press **Esc**).
+* **Long text.** More than 3,000 characters asks you to confirm first; more than 100,000 is refused.
+* **Speed.** Normal is fast. If a program drops letters, use **Paste from a box…** and choose **Slow**.
+* **Keyboard layout.** VMOS assumes the machine uses a US keyboard layout. Curly quotes and long dashes are typed as plain ones. Letters that are not on a US keyboard are sent as Unicode where the machine understands it, and VMOS tells you how many there were.
+* **Your browser decides about the clipboard.** Reading it needs your click or keypress, and the browser may ask permission the first time. If it will not allow it, use **Paste from a box…**.
+* **Caps Lock** is handled for you.
 
-!!! warning "Windows"
-    The Windows helper is included but has not been tested on a real Windows machine yet. Report what happens.
+## The optional helper
+
+A green **Helper connected** pill appears above the screen only if you have put the optional helper program in the machine. You do not need it for anything above, for file editing, for checking or for updating Linux. It adds two things: installing Windows updates from VMOS, and sending files out of a machine while it is running. Help has the steps (**About the optional helper**).
 
 ## If the screen does not show
 

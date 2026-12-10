@@ -16,7 +16,7 @@ function describe(e) {
     case "snapshot.take": return ["rewind", `Restore point made for ${vm(e.vm)}`, ""]; case "snapshot.restore": return ["rewind", `${vm(e.vm)} rolled back`, ""]; case "snapshot.rotation_blocked": return ["alert", "A locked restore point blocked automatic rotation", "warn"];
     case "transfer.done": return ["share", `File “${e.name}” sent from ${vm(e.src)} to ${vm(e.dst)}`, ""]; case "gateway.window": return ["wifi", `Network window opened to ${e.dst}:${e.port}`, ""];
     case "backup.done": return ["drive", "Backup completed", ""]; case "image.upload": return ["upload", `Image “${e.name}” added to the library`, ""]; case "image.delete": return ["trash", `Image “${e.name}” removed`, ""];
-    case "agent.apply": return ["file", `Helper: ${e.status} (${e.detail || ""})`, e.status === "applied" ? "" : "warn"]; case "agent.outbox": return ["share", `File “${e.name}” received from ${vm(e.vm)}`, ""];
+    case "agent.apply": return ["file", `Helper: ${e.status} (${e.detail || ""})`, e.status === "applied" ? "" : "warn"]; case "maint.apply": return ["file", `Written into ${vm(e.vm)} while it was switched off: ${e.status} (${e.detail || ""})`, e.status === "applied" ? "" : "warn"]; case "agent.outbox": return ["share", `File “${e.name}” received from ${vm(e.vm)}`, ""];
     case "credentials.volume_changed": return ["key", "Volume password changed", "admin"]; case "credentials.admin_changed": return ["key", "Admin password changed", "admin"];
     default: return ["info", e.event, ""];
   }

@@ -2,7 +2,7 @@ import { h, icon, mark, fmtBytes, ago } from "../dom.js";
 import { S, active } from "../store.js";
 import { go } from "../nav.js";
 import { thumb, emptyState } from "./common.js";
-import { createMachineDialog, helperDialog, openMachine, suspendActive, shutdownActive } from "../actions.js";
+import { createMachineDialog, openMachine, suspendActive, shutdownActive } from "../actions.js";
 import { startTour, tourChooser } from "../tour.js";
 
 const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? "Working late" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening"; };
@@ -18,7 +18,7 @@ export function mount() {
     const steps = [
       { k: "machine", t: "Create your first machine", d: "Install an operating system, or import one you already have.", run: createMachineDialog },
       { k: "started", t: "Start it", d: "Open the screen and use it like any computer.", run: () => (S.vms.length ? go("machines") : createMachineDialog()) },
-      { k: "helper", t: "Install the helper inside it", d: "Lets VMOS edit files in a machine that is switched off.", run: helperDialog },
+      { k: "checked", t: "Check it for weaknesses", d: "VMOS reads what is installed, straight from its disk, and tells you what needs updating.", run: () => go("security") },
       { k: "restore_point", t: "Make a restore point", d: "A rewind button for the machine, before you try something risky.", run: () => go("restore") },
       { k: "backup", t: "Back up your vault", d: "A safe copy you can restore if the disk ever fails.", run: () => go("security") },
     ];
