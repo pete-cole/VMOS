@@ -261,7 +261,8 @@ def test_the_web_api_patches_with_the_password_and_explains_every_refusal(lab):
     a = checked(lab)
     r = lab.cl.post("/api/vuln/patch", json={"admin_password": "wrong-Admin-1!zz", "vids": [a]}, headers=H)
     assert r.status_code in (400, 401, 403) and r.status_code != 200
-    assert lab.cl.post("/api/vuln/patch", json={"vids": [a]}, headers=H).status_code == 422                       # a password is required by the form itself
+    r = lab.cl.post("/api/vuln/patch", json={"vids": [a]}, headers=H)                                               # none typed, and no admin window open
+    assert r.status_code == 401 and "admin password" in r.json()["error"].lower()
     r = lab.cl.post("/api/vuln/patch", json={"admin_password": ADM, "vids": [a], "restore_point": False}, headers=H)
     assert r.status_code == 200 and r.json()["job"] == lab.svc.job["id"]
     j = lab.wait()

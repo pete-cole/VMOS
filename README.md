@@ -5,6 +5,8 @@ Only one machine is awake at a time; the rest stay sealed. Freeze, resume, rewin
 
 **New here? Open `docs/START-HERE.html` in any browser.** It walks through everything with screenshots.
 **Using VMOS? Every screen has a *How to use this page* link at the top right** (it opens that page of the How-To Guide in a new tab, and follows the tab on Share & network and Security and Vulnerabilities), and a **Guide** button that downloads the whole guide as a PDF. The guide is also at `https://<server>:8443/guide/`, readable without signing in.
+
+**Tired of typing the admin password, or of the console locking?** The **key button** in the top bar opens an *admin window* (admin changes stop asking) or a *lock window* (the console stays unlocked) for 15 minutes, 30 minutes, 1 hour or 24 hours. Both are opened by typing the admin password once and ended with *Back to normal*; they live in the server's memory only, belong to that one browser sign-in, and every action in them is still in the activity log. Changing a password always asks.
 **Deploying for several people? Read [`docs/DEPLOY.md`](docs/DEPLOY.md):** install, the one sign-in address, first administrator, roles, templates and the browser-only kiosk machine.
 
 ## Quick start

@@ -9,7 +9,7 @@ from .fw import compile as C, model as M
 
 class FwBody(BaseModel):
     model_config = {"extra": "allow"}
-    admin_password: str = Field(min_length=1)
+    admin_password: str = ""
 
     def data(self) -> dict:
         return {k: v for k, v in self.model_dump().items() if k != "admin_password"}

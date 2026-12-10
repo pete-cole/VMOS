@@ -20,13 +20,14 @@ from .core import VMOS, VMOSError
 from .crypto import PolicyError
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
 from . import selftest, syscheck
-from .vault import AuthError, LockedOut
+from .adminwin import CHOICES as WINDOW_CHOICES
+from .vault import AuthError, LockedOut, WINDOW_KEY
 
 STATIC = Path(__file__).parent / "static"
 
 
 class Pw(BaseModel):
-    admin_password: str = Field(min_length=1)
+    admin_password: str = ""        # empty is allowed only while this console's admin window is open (see adminwin.py); otherwise the server asks for it
 
 
 class InitIn(BaseModel):
@@ -109,6 +110,16 @@ class WindowIn(Pw):
 class PwChange(BaseModel):
     new_password: str
     admin_password: str
+
+
+class WindowStart(BaseModel):
+    kind: str = Field(pattern="^(admin|lock)$")
+    minutes: int
+    admin_password: str = ""
+
+
+class WindowEnd(BaseModel):
+    kind: str = Field("all", pattern="^(admin|lock|all)$")
 
 
 class UserIn(Pw):
@@ -246,14 +257,28 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     async def guard(request: Request, call_next):
         if request.method not in ("GET", "HEAD") and request.headers.get("x-vmos") != "1":
             return JSONResponse({"error": "missing X-VMOS header"}, 403)     # CSRF: cross-site forms cannot set it
-        r = await call_next(request)
+        tok = request.cookies.get("vmos")
+        key = core.windows.admin_key(tok) if tok and alive(tok) else None   # this console's open admin window, for this one request only
+        ctx = WINDOW_KEY.set(key)
+        try:
+            r = await call_next(request)
+        finally:
+            WINDOW_KEY.reset(ctx)
         r.headers.update({"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
                           "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
         return r
 
+    def alive(tok):
+        """Is this console signed in right now? (Does not count as use.) A lock window keeps it signed in past the idle time."""
+        exp = sessions.get(tok or "")
+        return bool(exp) and core.vault.unlocked and (exp > time.time() or core.windows.lock_open(tok))
+
     def valid_token(tok):
         exp = sessions.get(tok or "")
-        if not exp or exp < time.time() or not core.vault.unlocked:
+        if not exp or not core.vault.unlocked:
+            return False
+        if exp < time.time() and not core.windows.lock_open(tok):
+            core.windows.forget(tok, "expired")
             return False
         sessions[tok] = time.time() + core.cfg.session_idle_s
         lk = linked.get(tok)
@@ -268,6 +293,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             except PortalAuth:
                 sessions.pop(tok, None)
                 linked.pop(tok, None)
+                core.windows.forget(tok, "signed-out")
                 return False
         return True
 
@@ -314,7 +340,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.get("/api/status")
     def status(request: Request):
         tok = request.cookies.get("vmos")
-        return {"initialised": core.initialised(), "unlocked": core.vault.unlocked and sessions.get(tok or "", 0) > time.time()}
+        return {"initialised": core.initialised(), "unlocked": alive(tok)}
 
     @app.post("/api/init")
     def init(b: InitIn, response: Response):
@@ -324,13 +350,16 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.init(b.volume_password, b.admin_password)
         return _login(response)
 
+    def _cookie(response, tok, seconds):
+        response.set_cookie("vmos", tok, httponly=True, samesite="strict", secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"), max_age=seconds)
+
     def _login(response, link=None):
         portal.start()
         tok = secrets.token_urlsafe(32)
         sessions[tok] = time.time() + core.cfg.session_idle_s
         if link:
             linked[tok] = link
-        response.set_cookie("vmos", tok, httponly=True, samesite="strict", secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"), max_age=core.cfg.session_idle_s)
+        _cookie(response, tok, core.cfg.session_idle_s)
         return {"ok": True}
 
     @app.post("/api/unlock")
@@ -347,7 +376,41 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.lock()
         sessions.clear()
         linked.clear()
+        core.windows.clear("locked")
         return {"ok": True}
+
+    # ---- admin window and lock window (see adminwin.py)
+    def _window_view(tok):
+        v = core.windows.status(tok)
+        v["normal_minutes"] = max(1, core.cfg.session_idle_s // 60)
+        return v
+
+    @app.get("/api/window", dependencies=S)
+    def window_status(request: Request):
+        return _window_view(request.cookies.get("vmos"))
+
+    @app.post("/api/window/start", dependencies=S)
+    def window_start(b: WindowStart, request: Request, response: Response):
+        tok = request.cookies.get("vmos")
+        if b.minutes not in WINDOW_CHOICES:
+            raise ValueError("Choose 15 minutes, 30 minutes, 1 hour or 24 hours.")
+        if b.kind == "admin":                              # always the real password: a window is never opened by another window
+            key = core.admin(b.admin_password, "window.admin", strict=True, minutes=b.minutes)
+            core.windows.start("admin", tok, b.minutes, key)
+        else:                                              # loosening the idle lock needs the admin password too (or an open admin window)
+            core.admin(b.admin_password, "window.lock", minutes=b.minutes)
+            core.windows.start("lock", tok, b.minutes)
+            _cookie(response, tok, max(core.cfg.session_idle_s, b.minutes * 60))
+        return _window_view(tok)
+
+    @app.post("/api/window/end", dependencies=S)
+    def window_end(b: WindowEnd, request: Request, response: Response):
+        tok = request.cookies.get("vmos")
+        had_lock = core.windows.lock_open(tok)
+        core.windows.end(tok, None if b.kind == "all" else b.kind, "reverted")        # tightening never needs a password
+        if had_lock and b.kind in ("lock", "all"):
+            _cookie(response, tok, core.cfg.session_idle_s)           # normal again: the sign-in lasts the usual time, counted from now
+        return _window_view(tok)
 
     # ---- VMs
     @app.get("/api/vms", dependencies=S)
@@ -861,6 +924,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         for k in gone:
             linked.pop(k, None)
             sessions.pop(k, None)
+            core.windows.forget(k, "signed-out")
         response.delete_cookie("vmos_u")
         if gone:
             response.delete_cookie("vmos")

@@ -56,6 +56,8 @@ Everyone signs in at `https://<server-ip>:8443/portal`.
 
 Your machine also freezes if you stop typing for a while. The top bar counts down (*Locks in 4:32*). The idle time comes from your role.
 
+The operator console locks by itself after 15 minutes. To stay unlocked longer while you work on the server, open a [lock window](topic:windows) from the key button (15 minutes up to 24 hours; it needs the admin password).
+
 ![Locking](shot:20-lock-confirm)
 
 !!! tip "Forgot the volume password"

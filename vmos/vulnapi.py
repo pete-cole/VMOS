@@ -23,14 +23,14 @@ class PlanIn(BaseModel):
 
 
 class PatchIn(PlanIn):
-    admin_password: str = Field(min_length=1)
+    admin_password: str = ""
     restart: bool | None = None
     restore_point: bool | None = None
 
 
 class RestartIn(BaseModel):
     vid: str = Field(min_length=1, max_length=40)
-    admin_password: str = Field(min_length=1)
+    admin_password: str = ""
 
 
 class IgnoreIn(BaseModel):
@@ -38,17 +38,17 @@ class IgnoreIn(BaseModel):
     vid: str = Field("", max_length=40)
     days: int = Field(0, ge=0, le=3650)
     reason: str = Field("", max_length=200)
-    admin_password: str = Field(min_length=1)
+    admin_password: str = ""
 
 
 class SettingsIn(BaseModel):
-    admin_password: str = Field(min_length=1)
+    admin_password: str = ""
     settings: dict
 
 
 class NotifyTestIn(BaseModel):
     channel: str = Field(pattern="^(email|hook)$")
-    admin_password: str = Field(min_length=1)
+    admin_password: str = ""
 
 
 class ReadIn(BaseModel):

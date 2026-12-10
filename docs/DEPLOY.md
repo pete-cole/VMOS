@@ -157,7 +157,7 @@ Machines live in **zones**, separate networks with their own address range. Out 
 (not VMOS, not your own network). Everything below is optional, and nothing changes until you change it.
 
 1. **Open *Share & network*.** *Overview* shows each zone, its machines (a lit dot is the awake one) and what the zone may reach. The first time you change something it asks for your **admin password**;
-   tick *Keep firewall editing unlocked for 10 minutes* if you are making several changes (the chip at the top counts down and *Lock now* ends it).
+   choose *After this, stop asking for* (15 minutes, 30 minutes, 1 hour or 24 hours) if you are making several changes. That opens an **admin window**: the key button at the top counts it down and *Back to normal* ends it. The same button can keep the console unlocked longer than its usual 15 minutes (a **lock window**). Both are explained in the guide page *Admin and lock windows*.
 2. **Make a zone** (*Zones → New zone*) for a team that should be kept apart, such as *Finance*. Pick a name; VMOS suggests a free address range. Leave *Machines in this zone may talk to each other* on, or turn it off for strict separation.
 3. **Choose a zone per role** (*Roles → Edit → Network*): the zone its machines live in, whether they get the Internet (everything, **web only**, none), and whether they talk to their own role only, everyone, or nobody.
    VMOS writes the matching rules for you; they appear, locked, under *Access rules → From roles*.

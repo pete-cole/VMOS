@@ -2,6 +2,7 @@
 import { h, icon, toast, clear, modal, confirmDialog, ago } from "../dom.js";
 import { api } from "../api.js";
 import { setTabHowto } from "../guide.js";
+import { clockText } from "../adminwin.js";
 import { change, send, context, zoneLabel, field, input, check, sel, zoneItems, suggestSubnet, shortName, note, onEditLock, lockEditing, heldUntil, editingUnlocked, FIXED } from "./netkit.js";
 import * as rules from "./netrules.js";
 import * as objects from "./netobjects.js";
@@ -48,7 +49,7 @@ export function mount() {
     clear(lockChip);
     if (!editingUnlocked()) return;
     const left = Math.max(0, Math.round((heldUntil() - Date.now()) / 1000));
-    lockChip.append(h("span", { class: "chip admin" }, icon("key", 14), `Editing unlocked · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`, h("button", { class: "linkbtn", onclick: () => { lockEditing(); toast("Editing is locked again.", "ok", 2500); } }, "Lock now")));
+    lockChip.append(h("span", { class: "chip admin" }, icon("key", 14), `Admin window open · ${clockText(left)}`, h("button", { class: "linkbtn", onclick: async () => { if (await lockEditing()) toast("Back to normal: the admin password is asked for again.", "ok", 3500); } }, "Back to normal")));
   };
   const off = onEditLock(paintLock); tick = setInterval(paintLock, 1000); paintLock();
   soft = setInterval(() => { if (app.tab === "overview" && !document.querySelector("dialog[open]") && !document.hidden) app.reload(); }, 8000);
@@ -59,7 +60,7 @@ export function mount() {
     test: (a) => rules.mountTest(a), connections: (a) => connections(a), history: (a) => history(a),
   };
   const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Share & network"),
-      h("p", {}, "Machines live in zones: separate networks with their own address range. Rules decide who may talk to whom. Anything you haven't allowed is blocked. Changes need your admin password and can be undone from History.")), lockChip),
+      h("p", {}, "Machines live in zones: separate networks with their own address range. Rules decide who may talk to whom. Anything you haven't allowed is blocked. Changes need your admin password (or an open admin window) and can be undone from History.")), lockChip),
     tourNudge("network"), banner, strip, body);
   paint();
   return { el, update() {}, destroy() { dead = true; clearInterval(tick); clearInterval(soft); off(); view && view.destroy && view.destroy(); } };

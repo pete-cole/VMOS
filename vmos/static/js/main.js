@@ -6,6 +6,7 @@ import { mountUnlock } from "./unlock.js";
 import { mountSetup } from "./setup.js";
 import { startTour, tourChooser } from "./tour.js";
 import { wake } from "./actions.js";
+import { windowButton } from "./adminwin.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
 const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["system", "System", "pulse"], ["help", "Help", "help"]];
@@ -49,7 +50,7 @@ function shell() {
     h("button", { class: "btn sm", onclick: async () => { try { await api("/api/portal/logout", {}); } catch { /* already out */ } location.href = "/portal"; } }, icon("user", 15), `Sign out ${who.name}`)] : [];
   clear(root).append(h("div", { class: "shell" },
     h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand" }, mark(30, 4), h("span", {}, "VMOS")), ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, lock, guideLinks()), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, windowButton(), lock, guideLinks()), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   paintChrome();
 }

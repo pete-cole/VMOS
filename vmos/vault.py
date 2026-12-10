@@ -9,6 +9,7 @@ import json
 import os
 import threading
 import time
+from contextvars import ContextVar
 from pathlib import Path
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import serialization as ser
@@ -19,6 +20,11 @@ from .crypto import check_distinct, check_policy, derive, hkdf, unwrap, wrap
 
 class AuthError(Exception):
     pass
+
+
+# The admin signing key of an open admin window (see adminwin.py). The API sets it for the length of ONE request, from the signed-in console's
+# cookie, so an operation that is given no admin password can use it. It is never set for another request or another console.
+WINDOW_KEY: ContextVar = ContextVar("vmos_admin_window_key", default=None)
 
 
 class LockedOut(Exception):
@@ -108,8 +114,14 @@ class Vault:
             raise AuthError("vault locked")
         return hkdf(self.mk, label, n)
 
-    def admin_key(self, admin_pw: str) -> Ed25519PrivateKey:
-        """Re-authenticate as admin. Success == AES-GCM tag verifies; the key is returned for ONE operation."""
+    def admin_key(self, admin_pw: str, strict: bool = False) -> Ed25519PrivateKey:
+        """Re-authenticate as admin. Success == AES-GCM tag verifies; the key is returned for ONE operation.
+        With no password, the key of this console's open admin window is used instead, unless strict (changing a password always asks)."""
+        if not admin_pw:
+            k = None if strict else WINDOW_KEY.get()
+            if k is None:
+                raise AuthError("Type the admin password." if strict else "The admin window has ended. Type the admin password.")
+            return k
         with self._lock:
             self._throttle("admin")
             h = self._hdr()
@@ -124,7 +136,7 @@ class Vault:
         return self.admin_key(admin_pw).sign(msg).hex()
 
     def change_volume_password(self, new_vol: str, admin_pw: str):
-        self.admin_key(admin_pw)
+        self.admin_key(admin_pw, strict=True)
         check_policy(new_vol, "volume password")
         check_distinct(new_vol, admin_pw)
         h = self._hdr()
@@ -133,7 +145,7 @@ class Vault:
         self._save(h)
 
     def change_admin_password(self, old_admin: str, new_admin: str):
-        key = self.admin_key(old_admin)
+        key = self.admin_key(old_admin, strict=True)
         check_policy(new_admin, "admin password")
         h = self._hdr()
         try:  # distinctness vs. the volume password without ever storing it

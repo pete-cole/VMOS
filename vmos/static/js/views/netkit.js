@@ -1,38 +1,19 @@
 // Shared pieces for the firewall screens: the admin-password step, plain-language names, form controls.
-import { h, icon, toast, modal } from "../dom.js";
+import { h, icon, toast, askAdmin } from "../dom.js";
 import { api } from "../api.js";
 
-/* ---------- admin password: asked on the first change; the person may keep it for ten minutes ---------- */
-const HOLD_MS = 10 * 60 * 1000;
-let held = null, timer = null;
-const watchers = new Set();
-export const editingUnlocked = () => !!held && Date.now() < held.until;
-export const heldUntil = () => (editingUnlocked() ? held.until : 0);
-export function lockEditing() { held = null; clearTimeout(timer); watchers.forEach((f) => f()); }
-export function onEditLock(f) { watchers.add(f); return () => watchers.delete(f); }
-function hold(pw) { held = { pw, until: Date.now() + HOLD_MS }; clearTimeout(timer); timer = setTimeout(lockEditing, HOLD_MS); watchers.forEach((f) => f()); }
-
-function askPw(why) {
-  return new Promise((res) => {
-    let val = null;
-    const inp = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); ok(); } } });
-    const keep = h("input", { type: "checkbox", "aria-label": "Keep editing unlocked for 10 minutes" });
-    const ok = () => { if (inp.value) { val = inp.value; m.close("ok"); } };
-    const m = modal({ title: "Admin password", kind: "admin", body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, why), inp,
-      h("label", { class: "check", style: { marginTop: "14px" } }, keep, h("span", {}, "Keep firewall editing unlocked for 10 minutes")),
-      h("p", { class: "hint", style: { marginTop: "10px" } }, "This is the second password you chose, not the one that unlocks your vault. Every change is still checked and written to the activity log.")],
-      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Approve", kind: "admin", icon: "key", close: false, onclick: ok }] });
-    m.done.then(() => { const pw = val; inp.value = ""; if (pw && keep.checked) hold(pw); res(pw); });
-    setTimeout(() => inp.focus(), 50);
-  });
-}
+/* ---------- admin password: asked on each change unless the admin window is open (adminwin.js) ---------- */
+import { adminOpen, adminUntil, endWindow, onWindow } from "../adminwin.js";
+export const editingUnlocked = adminOpen;
+export const heldUntil = adminUntil;
+export const lockEditing = () => endWindow("admin");
+export const onEditLock = onWindow;
 
 /** Runs one firewall change. Resolves to the result (true when there is none), or false if it was cancelled or refused (the reason is shown). */
 export async function change(why, fn) {
-  const pw = editingUnlocked() ? held.pw : await askPw(why);
+  const pw = await askAdmin(why);
   if (pw == null) return false;
   try { const r = await fn(pw); return r === undefined ? true : r; } catch (e) {
-    if (/admin password/i.test(e.message)) lockEditing();
     toast(e.message, "error"); return false;
   }
 }

@@ -4,7 +4,7 @@ lead: How the firewall works in one minute, and a seven-step way to try it.
 
 ![Share & network: Overview](shot:30-net-overview)
 
-**Share & network** is the firewall. Machines live in **zones**: separate networks, each with its own address range. **Rules** say who may talk to whom. **Anything you have not allowed is blocked.** Every change needs your admin password and can be undone from [History](topic:net-history).
+**Share & network** is the firewall. Machines live in **zones**: separate networks, each with its own address range. **Rules** say who may talk to whom. **Anything you have not allowed is blocked.** Every change needs your admin password (or an open [admin window](topic:windows)) and can be undone from [History](topic:net-history).
 
 The tabs across the top are the sections. Each has its own page in this guide:
 

@@ -10,7 +10,7 @@ Press **Lock vault now** to seal everything at once. The page reloads at the unl
 
 ## Change a password
 
-The **volume password** unlocks your data. The **admin password** approves anything that changes policy. They **must be different**. If you lose a password it cannot be recovered, because the data is encrypted with a key made from them. Keep both somewhere safe.
+The **volume password** unlocks your data. The **admin password** approves anything that changes policy. They **must be different**. If you lose a password it cannot be recovered, because the data is encrypted with a key made from them. Keep both somewhere safe. To stop being asked for the admin password for a while, see [Admin and lock windows](topic:windows).
 
 1. Press **Change volume password** or **Change admin password**.
 2. Type the **current** password, then the **new** one twice.

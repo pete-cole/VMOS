@@ -1,5 +1,6 @@
 // DOM helpers, icons, toasts and dialogs. Nothing here ever injects raw HTML: every string is a text node.
 // Native append()/replaceChildren() turn null into the text "null". Conditional children are everywhere in this UI, so skip them globally.
+import { WINDOW_PW } from "./api.js";
 for (const m of ["append", "prepend", "replaceChildren"]) {
   const native = Element.prototype[m];
   Element.prototype[m] = function (...kids) { return native.apply(this, kids.flat(Infinity).filter((k) => k != null && k !== false)); };
@@ -102,16 +103,26 @@ export function confirmDialog({ title, message, confirm = "Confirm", danger = fa
     m.done.then((v) => res(v === "yes"));
   });
 }
-/** Admin re-authentication. Resolves to the password, or null if cancelled. */
-export function askAdmin(why) {
+/** Filled in by adminwin.js: whether this console's admin window is open, and how to open one. (dom.js cannot import it: it would loop.) */
+export const adminHook = { open: () => false, start: async () => false, choices: [[15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [1440, "24 hours"]] };
+/** Admin re-authentication. Resolves to the password, or null if cancelled. While the admin window is open it does not ask and resolves to
+ *  WINDOW_PW, which api() sends as an empty password. force: always ask (opening a window needs the real password). choose: offer to open a window from here. */
+export function askAdmin(why, { force = false, choose = true } = {}) {
+  if (!force && adminHook.open()) return Promise.resolve(WINDOW_PW);
   return new Promise((res) => {
     const inp = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } } });   // preventDefault: otherwise the Enter also "presses" the button that gets focus back when this closes, and the question is asked twice
+    const keep = choose ? h("select", { class: "input", "aria-label": "After this, stop asking for the admin password", style: { marginTop: "6px" } }, h("option", { value: "0" }, "Just this change"), adminHook.choices.map(([m, t]) => h("option", { value: String(m) }, t))) : null;
     let val = null;
     const go = () => { if (inp.value) { val = inp.value; m.close("ok"); } };
     const m = modal({ title: "Admin password", kind: "admin", body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, why), inp,
+      keep ? h("div", { class: "field", style: { marginTop: "14px" } }, h("label", {}, "After this, stop asking for"), keep, h("div", { class: "hint" }, "Typing the password once opens an admin window. You can go back to normal from the key button at the top.")) : null,
       h("p", { class: "hint", style: { marginTop: "10px" } }, "This is the second password you chose, not the one that unlocks your vault.")],
       actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Approve", kind: "admin", icon: "key", close: false, onclick: go }] });
-    m.done.then(() => { inp.value = ""; res(val); });
+    m.done.then(async () => {
+      const pw = val, mins = keep ? +keep.value : 0; inp.value = ""; val = null;
+      if (pw && mins && !(await adminHook.start(mins, pw))) return res(null);      // a wrong password is explained by the window, and nothing goes ahead
+      res(pw);
+    });
     setTimeout(() => inp.focus(), 50);
   });
 }

@@ -30,7 +30,7 @@ Everyone signs in at the same address. People land on their own machine. Adminis
 | Password | What it does | Where you type it |
 |---|---|---|
 | **Volume password** | Unlocks all the data when VMOS starts. | The unlock screen, and when you change it. |
-| **Admin password** | Approves anything with consequences: deleting, saving edits, firewall changes, sending files between machines. | A small box that appears when you press an orange **key** button. |
+| **Admin password** | Approves anything with consequences: deleting, saving edits, firewall changes, sending files between machines. | A small box that appears when you press an orange **key** button. To stop being asked for a while, open an [admin window](topic:windows). |
 
 They must be different. Neither can be recovered if lost, because the data is encrypted with a key made from them. Keep them somewhere safe.
 
@@ -55,7 +55,7 @@ The menu is on the left (along the bottom on a phone).
 | System | Is the server ready? Self-test | [System](topic:system) |
 | Help | Answers to common questions | [Help](topic:help) |
 
-The **✦** button in the top bar starts a guided tour: *Welcome* (2 minutes), *Share & network* (3 minutes) and *Security and Vulnerabilities* (3 minutes). The **moon** button switches between light and dark. The **padlock** locks the console.
+The **✦** button in the top bar starts a guided tour: *Welcome* (2 minutes), *Share & network* (3 minutes) and *Security and Vulnerabilities* (3 minutes). The **moon** button switches between light and dark. The **padlock** locks the console. The **key** opens the [admin and lock windows](topic:windows).
 
 ## On a phone or tablet
 

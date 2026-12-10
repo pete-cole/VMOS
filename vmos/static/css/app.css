@@ -244,3 +244,11 @@ textarea.input{height:auto;padding:10px 12px;line-height:1.45;resize:vertical}
 .guidefloat .btn{background:var(--surface)}
 @media (max-width:1100px){.guidebar .howto .gl{display:none}.guidebar .howto{width:34px;padding:0;justify-content:center}}
 @media (max-width:760px){.guidebar{gap:6px}.guidebar .gl{display:none}.guidebar .btn{width:38px;height:38px;padding:0;justify-content:center;border-radius:12px}.top{gap:8px}.top .resident{min-width:0;max-width:44vw;overflow:hidden}.top .resident .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ptop{gap:8px;flex-wrap:wrap}.ptop .brand{order:-2;flex:1 1 60%;justify-content:flex-start}.ptop .spacer{display:none}.ptop .guidebar{order:-1}}
+/* Admin and lock windows: the key button in the top bar and the dialog behind it */
+.winbtn{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;flex:none}
+.winbtn .i{color:var(--admin)}
+.winbtn.on{border-color:color-mix(in srgb,var(--admin) 60%,transparent);color:var(--admin);background:color-mix(in srgb,var(--admin) 12%,transparent);font-variant-numeric:tabular-nums}
+.winCard.open{border-color:color-mix(in srgb,var(--admin) 55%,transparent)}
+.winCard b{font-variant-numeric:tabular-nums}
+@media (max-width:1100px){.winbtn:not(.on) .wl{display:none}.winbtn:not(.on){width:34px;padding:0;justify-content:center}}
+@media (max-width:760px){.winbtn:not(.on){width:38px;height:38px;border-radius:12px}.winbtn.on{height:38px;max-width:46vw;overflow:hidden;text-overflow:ellipsis}}

@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from . import catalog as _catalog, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
 from .accounts import Accounts, make_password
+from .adminwin import Windows
 from .agent import AgentLink
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, RotationBlocked
@@ -34,6 +35,7 @@ class VMOS:
     def __init__(self, cfg: Config = None, runtime=None):
         self.cfg = cfg or Config()
         self.vault = Vault(self.cfg)
+        self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Runtime(self.cfg)
         self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = None
@@ -108,6 +110,7 @@ class VMOS:
                 self.nbd.stop()
             if self.index:
                 self.index.save()
+            self.windows.clear("locked")                   # windows end with the lock, and their key is forgotten
             self.vault.lock()
             self.stores = self.index = self.nbd = self.accounts = None
 
@@ -550,13 +553,21 @@ class VMOS:
                 self.suspend_active()
             self._forget_key(vid)
 
-    def admin(self, admin_pw, action, **detail):
+    def _log(self, event, **detail):
+        a = self.audit
+        if a is not None:
+            a.log(event, **detail)
+
+    def admin(self, admin_pw, action, strict=False, **detail):
+        """Check the admin password (or, with none given, this console's open admin window) and write the approval to the audit log."""
         try:
-            self.vault.admin_key(admin_pw)
+            key = self.vault.admin_key(admin_pw, strict=strict)
         except AuthError:
-            self.audit.log("admin.denied", action=action)
+            if admin_pw:                                   # nothing typed is not a wrong guess: it only means there is no open window
+                self.audit.log("admin.denied", action=action)
             raise
-        self.audit.log("admin.ok", action=action, **detail)
+        self.audit.log("admin.ok", action=action, **({"via": "window"} if not admin_pw else {}), **detail)
+        return key
 
     def _free_bytes(self):
         return shutil.disk_usage(self.cfg.vault_dir).free

@@ -109,7 +109,7 @@ def test_objects_nat_dns_history(web):
 def test_admin_password_is_required_and_checked(web):
     c, _ = web
     r = c.post("/api/fw/rules", json={"name": "x", "src_zone": "machines", "dst_zone": "wan"}, headers=H)
-    assert r.status_code == 422                                                            # no admin password at all
+    assert r.status_code == 401 and "admin password" in r.json()["error"].lower()          # none typed, and no admin window open
     r = call(c, "POST", "/api/fw/dns", servers=["8.8.8.8"], admin_password="not-the-admin-password")
     assert r.status_code in (400, 401, 403) and "admin password" in r.json()["error"].lower()
     assert overview(c)["policy"]["dns"] != ["8.8.8.8"]
