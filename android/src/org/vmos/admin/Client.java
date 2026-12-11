@@ -1,0 +1,113 @@
+package org.vmos.admin;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * The conversation with the VMOS server, step by step:
+ *   enroll   once, with the one-time code from the QR code: hands over this phone's public key. The private key never leaves the phone.
+ *   session  every time: the server sends a number to sign, the phone signs it with its private key, and the server answers with the pass the web page needs.
+ * Plain Java, so the desktop test can run the very same code against a real server.
+ */
+final class Client {
+    /** The phone's key. sign returns the signature in base64 (DER, ECDSA with SHA-256) of the UTF-8 text. */
+    interface Sig {
+        String publicKey() throws Exception;
+
+        String sign(String message) throws Exception;
+    }
+
+    static final class Result {
+        boolean ok;
+        boolean reached;                                   // some server answered (even with a refusal)
+        String base = "";
+        String error = "";
+        JSONObject data = new JSONObject();
+    }
+
+    private final String pin;
+    private final Sig sig;
+
+    Client(String pin, Sig sig) {
+        this.pin = pin;
+        this.sig = sig;
+    }
+
+    /** Ask each address in turn. The first that answers decides: its answer, good or bad, is the result. */
+    Result call(List<String> bases, String path, JSONObject body) {
+        Result r = new Result();
+        String last = "no address to try";
+        for (String base : bases) {
+            try {
+                Http.Reply rep = Http.post(base, path, body, pin, 4000, 9000);
+                r.reached = true;
+                r.base = base;
+                r.data = rep.json();
+                r.ok = rep.code >= 200 && rep.code < 300;
+                if (!r.ok) r.error = rep.error();
+                Diag.log(path + " at " + base + " -> " + rep.code + (r.ok ? "" : " " + r.error));
+                return r;
+            } catch (IOException e) {
+                last = String.valueOf(e.getMessage());
+                Diag.log(path + " at " + base + " failed: " + last);
+            }
+        }
+        r.error = "Could not reach VMOS (" + last + ")";
+        return r;
+    }
+
+    private static JSONArray arr(List<String> xs) {
+        JSONArray a = new JSONArray();
+        for (String x : xs) a.put(x);
+        return a;
+    }
+
+    Result enroll(List<String> bases, String invite, String install, String name, List<String> tailnet) {
+        try {
+            JSONObject b = new JSONObject();
+            b.put("v", 1);
+            b.put("invite", invite);
+            b.put("install", install);
+            b.put("pub", sig.publicKey());
+            b.put("name", name);
+            b.put("tailnet", arr(tailnet));
+            return call(bases, "/app/api/enroll", b);
+        } catch (Exception e) {
+            return failed("Could not prepare the pairing request: " + e.getMessage());
+        }
+    }
+
+    Result session(List<String> bases, String device, List<String> tailnet) {
+        try {
+            JSONObject c = new JSONObject();
+            c.put("device", device);
+            Result ch = call(bases, "/app/api/challenge", c);
+            if (!ch.ok) return ch;
+            String nonce = ch.data.optString("nonce", "");
+            if (nonce.length() == 0) return failed("The server did not send a number to sign.");
+            JSONObject b = new JSONObject();
+            b.put("device", device);
+            b.put("nonce", nonce);
+            b.put("sig", sig.sign("vmos-app-session\n" + device + "\n" + nonce));
+            b.put("tailnet", arr(tailnet));
+            List<String> same = new ArrayList<String>();
+            same.add(ch.base);                              // the number is only good at the server that sent it
+            return call(same, "/app/api/session", b);
+        } catch (JSONException e) {
+            return failed("Could not prepare the sign-in request: " + e.getMessage());
+        } catch (Exception e) {
+            return failed("Could not sign with this phone's key: " + e.getMessage());
+        }
+    }
+
+    private static Result failed(String why) {
+        Result r = new Result();
+        r.error = why;
+        return r;
+    }
+}

@@ -1,0 +1,592 @@
+"""VMOS on the administrator's phone, over Tailscale.
+
+What this keeps, all of it in the encrypted vault:
+  invites   a one-time code per QR code (only a hash of it is kept), good for 15 minutes, for one phone
+  devices   each enrolled phone: its public key (the private half never leaves the phone), its Tailscale address, when it was last seen
+  signer    the key VMOS signs the app with (one per VMOS server, so that a phone can update the app later)
+
+How a phone gets in, and why only that phone can:
+  1. The QR code opens a page on the server that hands out the app, made for this one code (the code is inside the app, signed by this server).
+  2. The app makes a key inside the phone's secure keystore and gives the server only the public half, spending the code. It cannot be spent twice.
+  3. The server finds that phone on the Tailscale network and writes its address into the firewall (fw/phone.py): inbound and outbound for the VMOS port.
+  4. Each time the app opens, the server sends it a number to sign. Only the phone's key can; the signed answer buys a pass (a cookie) for this address only.
+     A request that comes over Tailscale without that pass, or from another address, is refused before anything else looks at it.
+The administrator still signs in to the console on the phone with their own password: the pass opens the door, not the console.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import secrets
+import socket
+import struct
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from ..vuln.store import Store
+from . import apk as A
+from .tailscale import Tailscale, tailnet_v4
+
+TEMPLATE = Path(__file__).with_name("vmos-admin-template.apk")
+INVITE_TTL, SESSION_TTL, NONCE_TTL = 15 * 60, 12 * 3600, 90
+MAX_INVITES, MAX_DEVICES = 5, 20
+TAILNET4 = ipaddress.ip_network("100.64.0.0/10")
+TAILNET6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+OPEN_PATHS = ("/app/api/enroll", "/app/api/challenge", "/app/api/session", "/app/i/")     # these prove themselves; everything else over Tailscale needs a pass
+HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
+DEV_RE = re.compile(r"^p_[0-9a-f]{8}\Z")
+MESSAGE = "vmos-app-session\n{device}\n{nonce}"
+
+
+class PhoneError(Exception):
+    # The phone's own doors never answer 401: Java's HttpURLConnection (and so Android's) refuses to hand over the body of a 401 for a request it has already sent.
+    def __init__(self, message: str, status: int = 400, code: str = "error"):
+        super().__init__(message)
+        self.status, self.code = status, code
+
+
+def _h(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def is_tailnet(ip: str) -> bool:
+    try:
+        a = ipaddress.ip_address(str(ip).split("%")[0])
+    except ValueError:
+        return False
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    return a in TAILNET4 if a.version == 4 else a in TAILNET6
+
+
+def norm_ip(ip: str) -> str:
+    """A client address as text, with the IPv4-in-IPv6 form unwrapped (::ffff:100.64.1.2 -> 100.64.1.2)."""
+    try:
+        a = ipaddress.ip_address(str(ip or "").split("%")[0])
+    except ValueError:
+        return str(ip or "")
+    return str(a.ipv4_mapped) if a.version == 6 and a.ipv4_mapped else str(a)
+
+
+def tls_fingerprint(path) -> str:
+    """SHA-256 of the certificate VMOS presents (the first one in the file), which is how the phone recognises this server."""
+    try:
+        cert = x509.load_pem_x509_certificate(Path(path).read_bytes())
+    except (OSError, ValueError, TypeError):
+        return ""
+    return hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+
+def local_addresses() -> list[dict]:
+    """The server's own IPv4 addresses a phone might use: [{ip, iface, kind: lan|tailnet}]. Machine bridges and tunnels are left out."""
+    out = []
+    try:
+        names = sorted(os.listdir("/sys/class/net"))
+    except OSError:
+        return out
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for n in names:
+            if n == "lo" or n.startswith(("vmz-", "vt", "vmtap", "vmos-wg", "docker", "br-", "veth", "virbr", "wg")):
+                continue
+            try:
+                ip = socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", n[:15].encode()))[20:24])      # SIOCGIFADDR
+            except OSError:
+                continue
+            a = ipaddress.ip_address(ip)
+            if a.is_link_local or a.is_loopback:
+                continue
+            out.append({"ip": ip, "iface": n, "kind": "tailnet" if a in TAILNET4 else "lan"})
+    finally:
+        s.close()
+    return out
+
+
+def valid_pub(b64: str) -> bytes:
+    """The phone's public key (X.509 SubjectPublicKeyInfo, P-256) as bytes, or PhoneError."""
+    try:
+        raw = base64.b64decode(b64, validate=True)
+        key = serialization.load_der_public_key(raw)
+    except (binascii.Error, ValueError, TypeError):
+        raise PhoneError("The phone's key is not valid.", 400, "bad-key") from None
+    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp256r1":
+        raise PhoneError("The phone's key is not a P-256 key.", 400, "bad-key")
+    return raw
+
+
+def verify(pub_b64: str, message: str, sig_b64: str) -> bool:
+    try:
+        key = serialization.load_der_public_key(base64.b64decode(pub_b64, validate=True))
+        key.verify(base64.b64decode(sig_b64, validate=True), message.encode(), ec.ECDSA(hashes.SHA256()))
+        return True
+    except Exception:
+        return False
+
+
+class PhoneApp:
+    def __init__(self, core, ts: Tailscale | None = None, now=time.time, tls_cert: str | None = None, template: Path | None = None):
+        self.c, self.now = core, now
+        self.ts = ts or Tailscale()
+        self.template = Path(template or TEMPLATE)
+        self.tls_path = tls_cert if tls_cert is not None else os.environ.get("VMOS_TLS_CERT", "")
+        self.ts_if = os.environ.get("VMOS_TS_IF", "tailscale0")
+        self.store = Store(Path(core.cfg.vault_dir) / "phoneapp", core.vault.subkey("phoneapp"))
+        self.mu = threading.RLock()
+        doc = self.store.load("phone", None) or {}
+        self.st = {"enabled": bool(doc.get("enabled")), "signer": doc.get("signer") or {}, "invites": doc.get("invites") or {}, "devices": doc.get("devices") or {}}
+        self.sessions: dict[str, dict] = {}
+        self.nonces: dict[str, dict] = {}
+        self.fails: dict[str, list] = {}
+        self.hits: dict[str, list] = {}
+        self.fw_state = {"ok": True, "error": "", "at": 0, "applying": False}
+        self._dirty = False
+        self._saved = 0.0
+        self._bound_at = 0.0
+        self._tsc = (0.0, None)
+        self._pub_lock = threading.Lock()
+        self._pub_again = False
+
+    # ------------------------------------------------------------------------------------------------------------------ storage
+    def _save(self):
+        with self.mu:
+            self.store.save("phone", self.st)
+            self._saved, self._dirty = self.now(), False
+
+    def _audit(self, event, **kw):
+        if self.c.audit:
+            self.c.audit.log(event, **kw)
+
+    def _admin(self, pw, action, **detail):
+        self.c.admin(pw or None, action, **detail)
+
+    # ------------------------------------------------------------------------------------------------------------------ what the page shows
+    def _ts(self, fresh=False) -> dict:
+        at, st = self._tsc
+        if fresh or st is None or self.now() - at > 3:
+            st = self.ts.status()
+            self._tsc = (self.now(), st)
+        return st
+
+    def https(self) -> dict:
+        fp = tls_fingerprint(self.tls_path) if self.tls_path else ""
+        return {"ok": bool(fp), "fingerprint": fp,
+                "note": "" if fp else "The phone app needs VMOS to use HTTPS. Set VMOS_TLS_CERT and VMOS_TLS_KEY in /etc/vmos/vmos.env (see the deploy notes), restart VMOS, then come back."}
+
+    def listening(self) -> dict:
+        """A phone arrives on the server's Tailscale address, so VMOS has to listen on every address, not only on one of the home network's."""
+        host = (self.c.cfg.host or "").strip()
+        ok = host in ("0.0.0.0", "::", "")
+        return {"host": host, "ok": ok, "note": "" if ok else f"VMOS only listens on {host}, so a phone cannot reach it over Tailscale. In /etc/vmos/vmos.env set VMOS_HOST=0.0.0.0, then restart VMOS (sudo systemctl restart vmos) and unlock it again."}
+
+    def servers(self, prefer: str = "") -> list[dict]:
+        """Where a phone should look for VMOS, best first: the Tailscale address, then the addresses on the home network."""
+        port, out = self.c.cfg.port, []
+        st = self._ts()
+        ip4 = (st.get("me") or {}).get("ip4")
+        if st.get("state") == "running" and ip4:
+            out.append({"url": f"https://{ip4}:{port}", "kind": "tailnet"})
+        lan = [a["ip"] for a in local_addresses() if a["kind"] == "lan"]
+        if prefer and prefer not in lan and HOST_RE.match(prefer):
+            lan.insert(0, prefer)
+        elif prefer in lan:
+            lan.remove(prefer)
+            lan.insert(0, prefer)
+        out += [{"url": f"https://{h}:{port}", "kind": "lan"} for h in lan[:4]]
+        return out
+
+    def _dev_view(self, d: dict, st: dict) -> dict:
+        peer = next((p for p in st.get("peers", []) if d["ip"] and p["ip4"] == d["ip"]), None)
+        state = "removed" if d.get("revoked") else "ready" if d["ip"] else "waiting"
+        v = {"id": d["id"], "name": d["name"], "created": d["created"], "last_seen": d.get("last_seen", 0), "ip": d["ip"], "node": d.get("node", ""), "state": state, "note": d.get("note", ""),
+             "online": bool(peer and peer["online"]), "account": d.get("account", ""), "install": d["install"][:8],
+             "rule": f"Allow {d['ip']} to reach VMOS on port {self.c.cfg.port}, in and out, on {self.ts_if}" if d["ip"] and not d.get("revoked") else ""}
+        if state == "waiting":
+            taken = {x["ip"] for x in self.st["devices"].values() if x["ip"]}
+            v["choices"] = [{"ip": p["ip4"], "name": p["name"], "os": p["os"], "online": p["online"]} for p in st.get("peers", []) if p["ip4"] and p["ip4"] not in taken][:20]
+        return v
+
+    def overview(self) -> dict:
+        with self.mu:
+            st = self._ts(True)
+            self._sweep()
+            return {
+                "enabled": self.st["enabled"], "port": self.c.cfg.port, "https": self.https(), "listen": self.listening(), "template": self.template.exists(),
+                "signer": A.cert_sha256(base64.b64decode(self.st["signer"]["cert"])) if self.st["signer"] else "",
+                "tailscale": {k: v for k, v in st.items() if k != "peers"} | {"peer_count": len(st.get("peers", []))},
+                "addresses": local_addresses(), "servers": self.servers(),
+                "invites": [{"id": i["id"], "label": i["label"], "state": i["state"], "created": i["created"], "expires": i["expires"]} for i in sorted(self.st["invites"].values(), key=lambda x: -x["created"])
+                            if i["state"] in ("waiting", "downloaded")],
+                "devices": [self._dev_view(d, st) for d in sorted(self.st["devices"].values(), key=lambda x: x["created"]) if not d.get("revoked")],
+                "firewall": {"interface": self.ts_if, "port": self.c.cfg.port, "applied": self.fw_state, "plan": self.firewall_plan()},
+            }
+
+    # ------------------------------------------------------------------------------------------------------------------ the switch
+    def set_enabled(self, on: bool, admin_pw: str = "") -> dict:
+        self._admin(admin_pw, "phone.enable" if on else "phone.disable")
+        with self.mu:
+            self.st["enabled"] = bool(on)
+            if not on:
+                self.sessions.clear()
+                self.nonces.clear()
+                for i in self.st["invites"].values():
+                    if i["state"] in ("waiting", "downloaded"):
+                        i["state"] = "revoked"
+            self._save()
+        self._audit("phone.enabled" if on else "phone.disabled")
+        self.publish()
+        return {"enabled": self.st["enabled"]}
+
+    # ------------------------------------------------------------------------------------------------------------------ Tailscale
+    def ts_login(self, admin_pw: str = "") -> dict:
+        self._admin(admin_pw, "phone.tailscale.login")
+        r = self.ts.login(self._hostname())
+        self._audit("phone.tailscale", what="sign-in started")
+        self._tsc = (0.0, None)
+        return r
+
+    def ts_login_key(self, key: str, admin_pw: str = "") -> dict:
+        self._admin(admin_pw, "phone.tailscale.key")
+        r = self.ts.login_key(key, self._hostname())
+        self._audit("phone.tailscale", what="signed in with a key" if r.get("ok") else "key refused")
+        self._tsc = (0.0, None)
+        return r
+
+    def ts_logout(self, admin_pw: str = "") -> dict:
+        self._admin(admin_pw, "phone.tailscale.logout")
+        r = self.ts.logout()
+        self._audit("phone.tailscale", what="signed out")
+        self._tsc = (0.0, None)
+        return r
+
+    def _hostname(self) -> str:
+        n = re.sub(r"[^a-z0-9-]", "-", socket.gethostname().lower()).strip("-")[:30]
+        return n or "vmos"
+
+    # ------------------------------------------------------------------------------------------------------------------ the QR code and the app
+    def _identity(self) -> tuple[bytes, bytes]:
+        with self.mu:
+            if not self.st["signer"]:
+                key, cert = A.new_identity()
+                self.st["signer"] = {"key": key.decode(), "cert": base64.b64encode(cert).decode()}
+                self._save()
+            s = self.st["signer"]
+            return s["key"].encode(), base64.b64decode(s["cert"])
+
+    def _sweep(self):
+        now = self.now()
+        for i in self.st["invites"].values():
+            if i["state"] in ("waiting", "downloaded") and i["expires"] < now:
+                i["state"] = "expired"
+        for k in [k for k, i in self.st["invites"].items() if i["state"] in ("expired", "revoked", "used") and now - i["expires"] > 86400]:
+            del self.st["invites"][k]
+        for k in [k for k, s in self.sessions.items() if s["exp"] < now]:
+            del self.sessions[k]
+        for k in [k for k, n in self.nonces.items() if n["exp"] < now]:
+            del self.nonces[k]
+
+    def new_invite(self, label: str, host: str, admin_pw: str = "") -> dict:
+        self._admin(admin_pw, "phone.invite")
+        with self.mu:
+            if not self.st["enabled"]:
+                raise PhoneError("Switch phone access on first (the switch at the top of this page).", 409, "disabled")
+            https = self.https()
+            if not https["ok"]:
+                raise PhoneError(https["note"], 409, "no-https")
+            if not self.template.exists():
+                raise PhoneError("The app file is missing from this VMOS install. Run android/build.sh, or update VMOS.", 500, "no-template")
+            self._sweep()
+            if sum(1 for i in self.st["invites"].values() if i["state"] in ("waiting", "downloaded")) >= MAX_INVITES:
+                raise PhoneError("There are already five unused QR codes. Cancel one first.", 409, "too-many")
+            if sum(1 for d in self.st["devices"].values() if not d.get("revoked")) >= MAX_DEVICES:
+                raise PhoneError("The most phones VMOS allows are already paired. Remove one first.", 409, "too-many")
+            host = (host or "").strip()
+            if host and not HOST_RE.match(host):
+                raise PhoneError("That address is not valid.", 400, "bad-host")
+            lan = [a["ip"] for a in local_addresses() if a["kind"] == "lan"]
+            host = host or (lan[0] if lan else "")
+            if not host:
+                raise PhoneError("VMOS could not find an address on your network to put in the QR code. Type one in.", 409, "no-address")
+            token = secrets.token_urlsafe(24)
+            iid = "i_" + secrets.token_hex(3)
+            inv = {"id": iid, "hash": _h(token), "label": (label or "My phone").strip()[:40] or "My phone", "created": self.now(), "expires": self.now() + INVITE_TTL, "state": "waiting",
+                   "install": str(uuid.uuid4()), "host": host, "device": ""}
+            self.st["invites"][iid] = inv
+            self._save()
+        url = f"https://{host}:{self.c.cfg.port}/app/i/{token}"
+        self._audit("phone.invite", id=iid, label=inv["label"])
+        from ..fw.vpn import qr_data_uri
+        return {"id": iid, "url": url, "qr": qr_data_uri(url), "expires": inv["expires"], "label": inv["label"]}
+
+    def revoke_invite(self, iid: str, admin_pw: str = "") -> dict:
+        self._admin(admin_pw, "phone.invite.cancel", id=iid)
+        with self.mu:
+            i = self.st["invites"].get(iid)
+            if not i:
+                raise PhoneError("That QR code is not in the list.", 404, "unknown")
+            if i["state"] in ("waiting", "downloaded"):
+                i["state"] = "revoked"
+            self._save()
+        return {"ok": True}
+
+    def _invite(self, token: str, states=("waiting", "downloaded")) -> dict:
+        if not self.st["enabled"]:
+            raise PhoneError("Phone access is switched off in VMOS.", 403, "disabled")
+        h = _h(token or "")
+        with self.mu:
+            self._sweep()
+            for i in self.st["invites"].values():
+                if secrets.compare_digest(i["hash"], h):
+                    if i["state"] in states:
+                        return i
+                    raise PhoneError("This QR code has already been used or has run out. Make a new one in VMOS.", 410, "gone")
+        raise PhoneError("This QR code is not valid. Make a new one in VMOS.", 404, "unknown")
+
+    def landing(self, token: str) -> dict:
+        i = self._invite(token)
+        with self.mu:
+            if i["state"] == "waiting":
+                i["state"] = "downloaded"
+                self._save()
+        return {"label": i["label"], "expires": i["expires"]}
+
+    def build_apk(self, token: str) -> bytes:
+        i = self._invite(token)
+        https = self.https()
+        if not https["ok"]:
+            raise PhoneError(https["note"], 409, "no-https")
+        key, cert = self._identity()
+        cfg = {"v": 1, "invite": token, "install": i["install"], "fp": https["fingerprint"], "servers": self.servers(i["host"]), "name": "VMOS"}
+        with self.mu:
+            if i["state"] == "waiting":
+                i["state"] = "downloaded"
+                self._save()
+        return A.stamp_and_sign(self.template.read_bytes(), {"assets/vmos-enroll.json": json.dumps(cfg, separators=(",", ":")).encode()}, key, cert)
+
+    # ------------------------------------------------------------------------------------------------------------------ phones
+    def _limit(self, ip: str, n=40):
+        now = self.now()
+        hits = [t for t in self.hits.get(ip, []) if now - t < 60]
+        hits.append(now)
+        self.hits[ip] = hits[-100:]
+        if len(self.hits) > 500:
+            self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < 60}
+        if len(hits) > n:
+            raise PhoneError("Too many tries. Wait a minute.", 429, "rate")
+
+    def _ips(self, claimed) -> list[str]:
+        out = []
+        for x in list(claimed or [])[:6]:
+            try:
+                a = ipaddress.IPv4Address(str(x))
+            except ValueError:
+                continue
+            if a in TAILNET4 and str(a) not in out:
+                out.append(str(a))
+        return out
+
+    def enroll(self, body: dict, ip: str) -> dict:
+        ip = norm_ip(ip)
+        self._limit(ip, 20)
+        inv = self._invite(str(body.get("invite") or ""))
+        pub = valid_pub(str(body.get("pub") or ""))
+        with self.mu:
+            if str(body.get("install") or "") != inv["install"]:
+                raise PhoneError("This copy of the app was made for a different QR code.", 403, "wrong-install")
+            did = "p_" + secrets.token_hex(4)
+            name = re.sub(r"[\x00-\x1f\x7f<>]", "", str(body.get("name") or "Phone")).strip()[:40] or "Phone"
+            dev = {"id": did, "name": name, "label": inv["label"], "pub": base64.b64encode(pub).decode(), "install": inv["install"], "created": self.now(), "last_seen": self.now(),
+                   "claimed": self._ips(body.get("tailnet")), "ip": "", "node": "", "account": "", "note": "", "revoked": False}
+            self.st["devices"][did] = dev
+            inv["state"], inv["device"] = "used", did
+            self._save()
+        self._audit("phone.enrolled", device=did, name=name)
+        bound = self._try_bind(dev)
+        self.publish()
+        return {"ok": True, "device": did, "bound": bound, "servers": self.servers(inv["host"]), "state": "ready" if bound else "waiting-tailnet"}
+
+    def challenge(self, body: dict, ip: str) -> dict:
+        ip = norm_ip(ip)
+        self._limit(ip)
+        dev = self._device(str(body.get("device") or ""))
+        nonce = base64.urlsafe_b64encode(secrets.token_bytes(24)).decode().rstrip("=")
+        with self.mu:
+            self._sweep()
+            if len(self.nonces) > 300:
+                raise PhoneError("Too many sign-ins at once. Wait a moment.", 429, "rate")
+            self.nonces[nonce] = {"device": dev["id"], "exp": self.now() + NONCE_TTL}
+        return {"nonce": nonce}
+
+    def _device(self, did: str) -> dict:
+        if not self.st["enabled"]:
+            raise PhoneError("Phone access is switched off in VMOS.", 403, "disabled")
+        d = self.st["devices"].get(did) if DEV_RE.match(did or "") else None
+        if not d:
+            raise PhoneError("VMOS does not know this phone. Scan a new QR code to pair it again.", 403, "unknown-device")
+        if d.get("revoked"):
+            raise PhoneError("This phone was removed from VMOS. Scan a new QR code to pair it again.", 403, "revoked")
+        return d
+
+    def session(self, body: dict, ip: str) -> dict:
+        ip = norm_ip(ip)
+        self._limit(ip)
+        dev = self._device(str(body.get("device") or ""))
+        now = self.now()
+        with self.mu:
+            fails = [t for t in self.fails.get(dev["id"], []) if now - t < 300]
+            if len(fails) >= 5:
+                raise PhoneError("Too many wrong answers from this phone. Wait a few minutes.", 429, "rate")
+            nonce = str(body.get("nonce") or "")
+            n = self.nonces.pop(nonce, None)
+            if not n or n["device"] != dev["id"] or n["exp"] < now:
+                raise PhoneError("The sign-in took too long. Try again.", 403, "expired-nonce")
+            if not verify(dev["pub"], MESSAGE.format(device=dev["id"], nonce=nonce), str(body.get("sig") or "")):
+                fails.append(now)
+                self.fails[dev["id"]] = fails
+                self._audit("phone.refused", device=dev["id"], why="wrong signature")
+                raise PhoneError("This phone could not prove who it is.", 403, "bad-signature")
+            claimed = self._ips(body.get("tailnet"))
+            if claimed and claimed != dev["claimed"]:
+                dev["claimed"] = claimed
+            self.fails.pop(dev["id"], None)
+        bound = bool(dev["ip"]) or self._try_bind(dev)
+        if is_tailnet(ip) and dev["ip"] != ip:
+            self._audit("phone.refused", device=dev["id"], why="wrong address")
+            raise PhoneError("This address is not the one paired with this phone.", 403, "wrong-address")
+        token = secrets.token_urlsafe(32)
+        with self.mu:
+            self.sessions[_h(token)] = {"device": dev["id"], "ip": ip, "exp": now + SESSION_TTL}
+            dev["last_seen"] = now
+            self._dirty = True
+        self.publish() if bound and not self.fw_state["at"] else None
+        return {"ok": True, "token": token, "state": "ready" if bound else "waiting-tailnet", "servers": self.servers(), "device": dev["id"], "expires_in": SESSION_TTL}
+
+    # ------------------------------------------------------------------------------------------------------------------ finding the phone on Tailscale
+    def _try_bind(self, dev: dict, st: dict | None = None, choose: str = "") -> bool:
+        st = st or self._ts(True)
+        if st.get("state") != "running":
+            return False
+        me_user = (st.get("me") or {}).get("user", "")
+        peers = [p for p in st.get("peers", []) if p["ip4"]]
+        with self.mu:
+            taken = {d["ip"] for d in self.st["devices"].values() if d["ip"] and d["id"] != dev["id"] and not d.get("revoked")}
+            pick = None
+            if choose:
+                pick = next((p for p in peers if p["ip4"] == choose), None)
+            else:
+                for ip in dev.get("claimed", []):
+                    pick = next((p for p in peers if p["ip4"] == ip or ip in p["ips"]), None)
+                    if pick:
+                        break
+                if not pick:
+                    cand = [p for p in peers if p["os"].lower() == "android" and p["online"] and p["ip4"] not in taken]
+                    pick = cand[0] if len(cand) == 1 else None
+            if not pick or pick["ip4"] in taken:
+                return False
+            if me_user and pick["user"] and pick["user"] != me_user:
+                dev["note"] = "That Tailscale device belongs to a different Tailscale account than this server."
+                return False
+            dev.update(ip=pick["ip4"], node=pick["name"], account=pick["account"], note="", bound_at=self.now())
+            self._save()
+        self._audit("phone.bound", device=dev["id"], address=dev["ip"])
+        return True
+
+    def bind(self, did: str, ip: str, admin_pw: str = "") -> dict:
+        self._admin(admin_pw, "phone.bind", device=did)
+        dev = self._device(did)
+        if not self._try_bind(dev, choose=ip):
+            raise PhoneError(dev.get("note") or "That Tailscale device is not available.", 409, "cannot-bind")
+        self.publish()
+        return {"ok": True}
+
+    def remove(self, did: str, admin_pw: str = "") -> dict:
+        self._admin(admin_pw, "phone.remove", device=did)
+        with self.mu:
+            d = self.st["devices"].get(did)
+            if not d:
+                raise PhoneError("That phone is not in the list.", 404, "unknown")
+            d["revoked"], d["ip"] = True, ""
+            for k in [k for k, s in self.sessions.items() if s["device"] == did]:
+                del self.sessions[k]
+            self._save()
+        self._audit("phone.removed", device=did)
+        self.publish()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------------------------------------------------------ the door
+    def gate(self, ip: str, cookie: str | None, path: str) -> str | None:
+        """None to let the request through; a sentence when it must be refused. Only requests that arrive over Tailscale are judged."""
+        ip = norm_ip(ip)
+        if not is_tailnet(ip):
+            return None
+        if any(path == p or path.startswith(p) for p in OPEN_PATHS):
+            return None
+        if not self.st["enabled"]:
+            return "Phone access is switched off in VMOS."
+        s = self.sessions.get(_h(cookie)) if cookie else None
+        now = self.now()
+        if not s or s["exp"] < now or s["ip"] != ip:
+            return "This phone is not signed in. Open the VMOS app."
+        d = self.st["devices"].get(s["device"])
+        if not d or d.get("revoked") or d["ip"] != ip:
+            return "This phone is not allowed."
+        d["last_seen"] = now
+        self._dirty = True
+        return None
+
+    def firewall_plan(self) -> dict:
+        devs = [] if not self.st["enabled"] else [{"id": d["id"], "ip": d["ip"]} for d in self.st["devices"].values() if d["ip"] and not d.get("revoked")]
+        return {"if": self.ts_if, "port": self.c.cfg.port, "devices": devs}
+
+    def publish(self):
+        """Give the firewall the new list of phones. The root helper may take a few seconds, so it happens in the background."""
+        fw = getattr(self.c, "fw", None)
+        if not fw:
+            return
+        with self._pub_lock:
+            if self.fw_state.get("applying"):
+                self._pub_again = True
+                return
+            self.fw_state["applying"] = True
+
+        def go():
+            while True:
+                try:
+                    r = fw.republish()
+                    self.fw_state.update(ok=bool(r.get("ok")), error=str(r.get("error", ""))[:300], at=self.now())
+                except Exception as e:
+                    self.fw_state.update(ok=False, error=f"{type(e).__name__}: {str(e)[:200]}", at=self.now())
+                with self._pub_lock:
+                    if not self._pub_again:
+                        self.fw_state["applying"] = False
+                        return
+                    self._pub_again = False
+        threading.Thread(target=go, daemon=True).start()
+
+    def tick(self):
+        """Every few seconds: look for phones that have not been found on Tailscale yet, forget old passes, save what changed."""
+        now = self.now()
+        with self.mu:
+            self._sweep()
+            waiting = [d for d in self.st["devices"].values() if not d["ip"] and not d.get("revoked")]
+        if waiting and self.st["enabled"] and now - self._bound_at > 8:
+            self._bound_at = now
+            st = self._ts(True)
+            changed = False
+            for d in waiting:
+                changed = self._try_bind(d, st) or changed
+            if changed:
+                self.publish()
+        if self._dirty and now - self._saved > 60:
+            self._save()

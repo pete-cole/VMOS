@@ -1,0 +1,451 @@
+"""The phone app, from both ends: the administrator's APP page (switch, Tailscale, QR code, phones) and a pretend phone that does exactly what the Android app does
+(makes a key, enrolls with the QR code, signs the server's challenge, carries the pass). The tests prove that only that phone, only from its own Tailscale address,
+can reach VMOS over Tailscale, and that the firewall is told the same thing."""
+import base64
+import datetime as dt
+import json
+import re
+import shutil
+import subprocess
+import zipfile
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from conftest import ADM, VOL
+from vmos.api import create_app
+from vmos.core import VMOS
+from vmos.phoneapp.tailscale import Tailscale
+
+H = {"X-VMOS": "1"}
+PHONE_IP, PHONE_NODE = "100.101.102.103", "pixel-8"
+SERVER_IP = "100.64.0.1"
+
+
+def tailscale_json(peers=None, state="Running"):
+    peers = peers if peers is not None else [{"HostName": PHONE_NODE, "DNSName": PHONE_NODE + ".tail1234.ts.net.", "TailscaleIPs": [PHONE_IP, "fd7a:115c:a1e0::1"], "OS": "android", "Online": True, "UserID": 7}]
+    return json.dumps({"BackendState": state, "AuthURL": "", "Self": {"HostName": "vmos", "DNSName": "vmos.tail1234.ts.net.", "TailscaleIPs": [SERVER_IP], "UserID": 7},
+                       "CurrentTailnet": {"Name": "pete.example"}, "User": {"7": {"LoginName": "pete@example.com"}},
+                       "Peer": {f"k{i}": p for i, p in enumerate(peers)}})
+
+
+class FakeTs(Tailscale):
+    """The real parser, with a pretend `tailscale` command."""
+
+    def __init__(self, peers=None, state="Running"):
+        self.peers, self.state, self.calls = peers, state, []
+        super().__init__(run=self._run, spawn=self._spawn, which=lambda _: "/usr/bin/tailscale", user="vmos")
+
+    def _run(self, argv, timeout=10):
+        self.calls.append(argv)
+        if argv[:3] == ["tailscale", "status", "--json"]:
+            return 0, tailscale_json(self.peers, self.state), ""
+        bad = next((a[11:] for a in argv if a.startswith("--auth-key=tskey-bad")), "")
+        if bad:
+            return 1, "", f"invalid key {bad}"             # a real tailscale may echo what it was given
+        return 0, "", ""
+
+    def _spawn(self, argv):
+        self.calls.append(argv)
+        raise OSError("not in tests")
+
+
+def make_cert(path):
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "vmos")])
+    now = dt.datetime.now(dt.timezone.utc)
+    cert = x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + dt.timedelta(days=30)).sign(key, hashes.SHA256())
+    path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+
+
+class Phone:
+    """What the Android app does: a key that stays in the phone, the QR code's one-time code, and a signature over the server's number."""
+
+    def __init__(self):
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.pub = base64.b64encode(self.key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode()
+        self.device = ""
+
+    def sign(self, text):
+        return base64.b64encode(self.key.sign(text.encode(), ec.ECDSA(hashes.SHA256()))).decode()
+
+    def enroll(self, c, cfg, tailnet=(PHONE_IP,)):
+        return c.post("/app/api/enroll", json={"v": 1, "invite": cfg["invite"], "install": cfg["install"], "pub": self.pub, "name": "Pixel 8", "tailnet": list(tailnet)}, headers=H)
+
+    def login(self, c, tailnet=(PHONE_IP,), sig=None):
+        n = c.post("/app/api/challenge", json={"device": self.device}, headers=H)
+        if n.status_code != 200:
+            return n
+        nonce = n.json()["nonce"]
+        return c.post("/app/api/session", json={"device": self.device, "nonce": nonce, "sig": sig or self.sign(f"vmos-app-session\n{self.device}\n{nonce}"), "tailnet": list(tailnet)}, headers=H)
+
+
+@pytest.fixture
+def web(cfg, tmp_path):
+    core = VMOS(cfg)
+    app = create_app(cfg, core)
+    c = TestClient(app)
+    assert c.post("/api/init", json={"volume_password": VOL, "admin_password": ADM}, headers=H).status_code == 200
+    make_cert(tmp_path / "tls.pem")
+    core.phone.tls_path = str(tmp_path / "tls.pem")
+    core.phone.ts = FakeTs()
+    core.phone.publish = lambda: core.fw.republish()          # in the tests the firewall is asked at once, not from a background thread
+    core.phone.servers = lambda prefer="": ([{"url": f"https://{SERVER_IP}:8443", "kind": "tailnet"}] + ([{"url": f"https://{prefer or '192.168.1.20'}:8443", "kind": "lan"}]))
+    yield c, core, app
+    app.state.portal.stop()
+    if core.vault.unlocked:
+        core.lock()
+
+
+def call(c, url, method="POST", **body):
+    body.setdefault("admin_password", ADM)
+    return c.request(method, url, json=body, headers=H)
+
+
+def ok(r):
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def pair(c, core, label="Pete's phone"):
+    ok(call(c, "/api/app/enable", on=True))
+    inv = ok(call(c, "/api/app/invite", label=label, host="192.168.1.20"))
+    token = inv["url"].rsplit("/", 1)[1]
+    r = c.get(f"/app/i/{token}/VMOS.apk")
+    assert r.status_code == 200
+    z = zipfile.ZipFile(__import__("io").BytesIO(r.content))
+    cfg = json.loads(z.read("assets/vmos-enroll.json"))
+    p = Phone()
+    e = ok(p.enroll(c, cfg))
+    p.device = e["device"]
+    return p, cfg, token, e
+
+
+# ---- the page: admin only, off by default ---------------------------------------------------------------------------------------------
+def test_page_is_for_a_signed_in_administrator_only(web):
+    c, core, app = web
+    anon = TestClient(app)
+    for m, u in (("GET", "/api/app"), ("POST", "/api/app/enable"), ("POST", "/api/app/invite"), ("POST", "/api/app/tailscale/login")):
+        assert anon.request(m, u, json={"on": True}, headers=H).status_code == 401, u
+    ov = ok(c.get("/api/app", headers=H))
+    assert ov["enabled"] is False and ov["https"]["ok"] and ov["firewall"]["plan"]["devices"] == []
+    assert ov["tailscale"]["state"] == "running" and ov["tailscale"]["me"]["ip4"] == SERVER_IP
+    assert ov["listen"]["ok"] is False and "VMOS_HOST=0.0.0.0" in ov["listen"]["note"]             # the tests run on 127.0.0.1: a phone could not arrive
+    core.cfg.host = "0.0.0.0"
+    assert ok(c.get("/api/app", headers=H))["listen"] == {"host": "0.0.0.0", "ok": True, "note": ""}
+
+
+def test_switch_needs_the_admin_password_and_gates_the_qr(web):
+    c, core, _ = web
+    r = c.post("/api/app/enable", json={"on": True, "admin_password": "nope-nope-nope"}, headers=H)
+    assert r.status_code == 401 and core.phone.st["enabled"] is False
+    r = call(c, "/api/app/invite", label="x")
+    assert r.status_code == 409 and r.json()["code"] == "disabled"
+    assert ok(call(c, "/api/app/enable", on=True))["enabled"] is True
+    assert "qr" in ok(call(c, "/api/app/invite", label="x"))
+
+
+def test_qr_needs_https_and_a_safe_address(web):
+    c, core, _ = web
+    ok(call(c, "/api/app/enable", on=True))
+    core.phone.tls_path = ""
+    r = call(c, "/api/app/invite", label="x", host="192.168.1.20")
+    assert r.status_code == 409 and r.json()["code"] == "no-https"
+    core.phone.tls_path = core.phone.tls_path or ""
+    r = call(c, "/api/app/invite", label="x", host="evil host/../")
+    assert r.status_code in (400, 409)
+
+
+def test_qr_code_is_one_use_and_expires(web):
+    c, core, _ = web
+    p, cfg, token, e = pair(c, core)
+    assert e["state"] == "ready" and e["bound"] is True
+    assert p.enroll(c, cfg).status_code == 410                                  # used
+    inv2 = ok(call(c, "/api/app/invite", label="second"))
+    t2 = inv2["url"].rsplit("/", 1)[1]
+    assert c.get(f"/app/i/{t2}").status_code == 200                              # landing page names the phone, offers the file
+    assert "VMOS.apk" in c.get(f"/app/i/{t2}").text
+    core.phone.now = lambda: __import__("time").time() + 16 * 60
+    assert c.get(f"/app/i/{t2}").status_code == 410
+    assert c.get(f"/app/i/{t2}/VMOS.apk").status_code == 410
+    core.phone.now = __import__("time").time
+    assert c.get("/app/i/not-a-real-code").status_code == 404
+
+
+def test_invite_secret_is_not_stored(web):
+    c, core, _ = web
+    ok(call(c, "/api/app/enable", on=True))
+    inv = ok(call(c, "/api/app/invite", label="x", host="192.168.1.20"))
+    token = inv["url"].rsplit("/", 1)[1]
+    assert token not in json.dumps(core.phone.st)
+    assert inv["url"].startswith("https://192.168.1.20:8443/app/i/") and inv["qr"].startswith("data:image/")
+    for f in (core.cfg.vault_dir / "phoneapp").glob("*"):
+        assert token.encode() not in f.read_bytes()
+
+
+# ---- the app file ---------------------------------------------------------------------------------------------------------------------
+def test_apk_is_signed_by_this_server_and_carries_only_its_own_code(web, tmp_path):
+    c, core, _ = web
+    ok(call(c, "/api/app/enable", on=True))
+    a = ok(call(c, "/api/app/invite", label="A", host="192.168.1.20"))
+    b = ok(call(c, "/api/app/invite", label="B", host="192.168.1.20"))
+    ra, rb = (c.get(f"/app/i/{x['url'].rsplit('/', 1)[1]}/VMOS.apk") for x in (a, b))
+    assert ra.headers["content-type"] == "application/vnd.android.package-archive" and ra.content != rb.content
+    ca, cb = (json.loads(zipfile.ZipFile(__import__("io").BytesIO(r.content)).read("assets/vmos-enroll.json")) for r in (ra, rb))
+    assert ca["invite"] != cb["invite"] and ca["install"] != cb["install"]
+    assert ca["fp"] == core.phone.https()["fingerprint"] and ca["servers"][0]["kind"] == "tailnet"
+    if shutil.which("apksigner"):
+        f = tmp_path / "a.apk"
+        f.write_bytes(ra.content)
+        r = subprocess.run(["apksigner", "verify", "-v", "--print-certs", str(f)], capture_output=True, text=True)
+        assert r.returncode == 0 and "Verified using v2 scheme (APK Signature Scheme v2): true" in r.stdout, r.stdout + r.stderr
+        f2 = tmp_path / "b.apk"
+        f2.write_bytes(rb.content)
+        r2 = subprocess.run(["apksigner", "verify", "--print-certs", str(f2)], capture_output=True, text=True)
+        sha = lambda t: re.search(r"SHA-256 digest: (\w+)", t).group(1)
+        assert sha(r.stdout) == sha(r2.stdout)                           # one signer for every copy from this server, so a phone can update the app later
+
+
+# ---- the phone ------------------------------------------------------------------------------------------------------------------------
+def test_enrol_binds_the_phone_to_its_tailscale_address_and_the_firewall_follows(web):
+    c, core, _ = web
+    p, cfg, token, e = pair(c, core)
+    ov = ok(c.get("/api/app", headers=H))
+    d = ov["devices"][0]
+    assert d["ip"] == PHONE_IP and d["state"] == "ready" and "inbound and outbound" not in d["rule"] and PHONE_IP in d["rule"] and "8443" in d["rule"]
+    assert ov["firewall"]["plan"] == {"if": "tailscale0", "port": 8443, "devices": [{"id": p.device, "ip": PHONE_IP}]}
+    assert core.fw.state()["phone"]["devices"][0]["ip"] == PHONE_IP
+
+
+def test_phone_signs_in_and_only_it_can(web):
+    c, core, _ = web
+    p, cfg, token, e = pair(c, core)
+    r = ok(p.login(c))
+    assert r["ok"] and r["token"] and r["state"] == "ready"
+    stranger = Phone()
+    stranger.device = p.device                                                  # knows the id, has not the key
+    bad = stranger.login(c)
+    assert bad.status_code == 403 and bad.json()["code"] == "bad-signature"
+    assert p.login(c).status_code == 200                                         # the real phone is not locked out by a stranger's one miss
+    n = ok(c.post("/app/api/challenge", json={"device": p.device}, headers=H))["nonce"]
+    sig = p.sign(f"vmos-app-session\n{p.device}\n{n}")
+    body = {"device": p.device, "nonce": n, "sig": sig, "tailnet": [PHONE_IP]}
+    assert c.post("/app/api/session", json=body, headers=H).status_code == 200
+    again = c.post("/app/api/session", json=body, headers=H)                      # a recorded answer is useless the second time
+    assert again.status_code == 403 and again.json()["code"] == "expired-nonce"
+    assert c.post("/app/api/challenge", json={"device": "p_00000000"}, headers=H).json()["code"] == "unknown-device"
+
+
+def test_wrong_answers_are_rationed(web):
+    c, core, _ = web
+    p, cfg, token, e = pair(c, core)
+    s = Phone()
+    s.device = p.device
+    codes = [s.login(c).status_code for _ in range(7)]
+    assert codes[:5] == [403] * 5 and set(codes[5:]) == {429}
+
+
+def test_over_tailscale_only_the_signed_in_phone_gets_in(web):
+    c, core, app = web
+    p, cfg, token, e = pair(c, core)
+    ts_phone = TestClient(app, client=(PHONE_IP, 40000))
+    other = TestClient(app, client=("100.100.100.100", 40000))
+    lan = TestClient(app, client=("192.168.1.77", 40000))
+    for who in (ts_phone, other):
+        r = who.get("/api/system/info")
+        assert r.status_code == 403 and r.json()["code"] == "no-pass"           # no pass, no page: not even the sign-in screen
+        assert who.get("/").status_code == 403 and who.get("/static/js/main.js").status_code == 403
+    assert lan.get("/api/system/info").status_code == 200                        # the home network is untouched
+    r = ok(p.login(ts_phone))
+    tok = r["token"]
+    assert ts_phone.get("/api/system/info", cookies={"vmos_dev": tok}).status_code == 200
+    assert ts_phone.get("/", cookies={"vmos_dev": tok}).status_code == 200
+    stolen = other.get("/api/system/info", cookies={"vmos_dev": tok})            # the pass copied to another device on the tailnet
+    assert stolen.status_code == 403
+    assert TestClient(app, client=("100.100.100.100", 40000)).post("/app/api/challenge", json={"device": p.device}, headers=H).status_code == 200      # the app's own doors stay open (they check for themselves)
+    wrong_ip = other.post("/app/api/session", json={"device": p.device, "nonce": "x", "sig": "x"}, headers=H)
+    assert wrong_ip.status_code == 403 and wrong_ip.json()["code"] == "expired-nonce"
+    n = ok(other.post("/app/api/challenge", json={"device": p.device}, headers=H))["nonce"]
+    r2 = other.post("/app/api/session", json={"device": p.device, "nonce": n, "sig": p.sign(f"vmos-app-session\n{p.device}\n{n}"), "tailnet": [PHONE_IP]}, headers=H)
+    assert r2.status_code == 403 and r2.json()["code"] == "wrong-address"        # even with the right key, from an address that is not the phone's
+
+
+def test_ipv6_form_of_a_tailnet_address_is_judged_the_same(web):
+    c, core, app = web
+    p, cfg, token, e = pair(c, core)
+    mapped = TestClient(app, client=("::ffff:100.100.100.100", 40000))
+    assert mapped.get("/api/system/info").status_code == 403
+    assert TestClient(app, client=("fd7a:115c:a1e0::5", 40000)).get("/api/system/info").status_code == 403
+
+
+def test_console_websockets_need_the_pass_too(web):
+    c, core, app = web
+    p, cfg, token, e = pair(c, core)
+    w = TestClient(app, client=("100.100.100.100", 40000))
+    for url in ("/api/console/ws", "/api/portal/console/ws"):
+        with pytest.raises(WebSocketDisconnect) as x:
+            with w.websocket_connect(url):
+                pass
+        assert x.value.code == 4403
+
+
+def test_switching_off_cuts_everyone_and_empties_the_firewall(web):
+    c, core, app = web
+    p, cfg, token, e = pair(c, core)
+    ts_phone = TestClient(app, client=(PHONE_IP, 40000))
+    tok = ok(p.login(ts_phone))["token"]
+    assert ts_phone.get("/api/system/info", cookies={"vmos_dev": tok}).status_code == 200
+    ok(call(c, "/api/app/enable", on=False))
+    assert core.fw.state()["phone"] == {"if": "tailscale0", "port": 8443, "devices": []}
+    assert ts_phone.get("/api/system/info", cookies={"vmos_dev": tok}).status_code == 403
+    assert p.login(ts_phone).status_code == 403
+    ok(call(c, "/api/app/enable", on=True))
+    assert core.fw.state()["phone"]["devices"][0]["ip"] == PHONE_IP              # the phone stays paired; it has to sign in again
+    assert ts_phone.get("/api/system/info", cookies={"vmos_dev": tok}).status_code == 403
+    tok2 = ok(p.login(ts_phone))["token"]
+    assert ts_phone.get("/api/system/info", cookies={"vmos_dev": tok2}).status_code == 200
+
+
+def test_removing_a_phone_closes_the_door_for_good(web):
+    c, core, app = web
+    p, cfg, token, e = pair(c, core)
+    ts_phone = TestClient(app, client=(PHONE_IP, 40000))
+    tok = ok(p.login(ts_phone))["token"]
+    ok(call(c, f"/api/app/device/{p.device}/remove"))
+    assert core.fw.state()["phone"]["devices"] == []
+    assert ts_phone.get("/api/system/info", cookies={"vmos_dev": tok}).status_code == 403
+    r = p.login(ts_phone)
+    assert r.status_code == 403 and r.json()["code"] == "revoked"
+    assert ok(c.get("/api/app", headers=H))["devices"] == []
+
+
+def test_two_phones_are_kept_apart(web):
+    c, core, app = web
+    p1, *_ = pair(c, core, "one")
+    core.phone.ts = FakeTs(peers=[{"HostName": "a", "DNSName": "a.ts.net.", "TailscaleIPs": [PHONE_IP], "OS": "android", "Online": True, "UserID": 7},
+                                  {"HostName": "b", "DNSName": "b.ts.net.", "TailscaleIPs": ["100.101.102.104"], "OS": "android", "Online": True, "UserID": 7}])
+    inv = ok(call(c, "/api/app/invite", label="two", host="192.168.1.20"))
+    cfg = json.loads(zipfile.ZipFile(__import__("io").BytesIO(c.get(f"/app/i/{inv['url'].rsplit('/', 1)[1]}/VMOS.apk").content)).read("assets/vmos-enroll.json"))
+    p2 = Phone()
+    e = ok(p2.enroll(c, cfg, tailnet=("100.101.102.104",)))
+    p2.device = e["device"]
+    ips = {d["ip"] for d in core.fw.state()["phone"]["devices"]}
+    assert ips == {PHONE_IP, "100.101.102.104"}
+    t2 = ok(p2.login(TestClient(app, client=("100.101.102.104", 1)), tailnet=("100.101.102.104",)))["token"]
+    assert TestClient(app, client=(PHONE_IP, 1)).get("/api/system/info", cookies={"vmos_dev": t2}).status_code == 403      # phone two's pass does not work from phone one
+
+
+def test_phone_found_on_tailscale_later_is_bound_by_the_timer(web):
+    c, core, app = web
+    core.phone.ts = FakeTs(peers=[])
+    ok(call(c, "/api/app/enable", on=True))
+    inv = ok(call(c, "/api/app/invite", label="x", host="192.168.1.20"))
+    cfg = json.loads(zipfile.ZipFile(__import__("io").BytesIO(c.get(f"/app/i/{inv['url'].rsplit('/', 1)[1]}/VMOS.apk").content)).read("assets/vmos-enroll.json"))
+    p = Phone()
+    e = ok(p.enroll(c, cfg, tailnet=()))
+    p.device = e["device"]
+    assert e["state"] == "waiting-tailnet" and core.fw.state()["phone"]["devices"] == []
+    d = ok(c.get("/api/app", headers=H))["devices"][0]
+    assert d["state"] == "waiting" and d["choices"] == []
+    core.phone.ts = FakeTs()                                                      # the phone's Tailscale comes up
+    core.phone._bound_at = 0
+    core.phone.tick()
+    assert core.fw.state()["phone"]["devices"][0]["ip"] == PHONE_IP
+
+
+def test_admin_can_choose_the_address_when_it_cannot_be_told(web):
+    c, core, app = web
+    peers = [{"HostName": "tablet", "DNSName": "t.ts.net.", "TailscaleIPs": ["100.90.0.1"], "OS": "ios", "Online": True, "UserID": 7},
+             {"HostName": "phone", "DNSName": "p.ts.net.", "TailscaleIPs": ["100.90.0.2"], "OS": "ios", "Online": True, "UserID": 7}]
+    core.phone.ts = FakeTs(peers=peers)
+    p, cfg, token, e = pair(c, core)
+    assert e["state"] == "waiting-tailnet"
+    d = ok(c.get("/api/app", headers=H))["devices"][0]
+    assert {x["ip"] for x in d["choices"]} == {"100.90.0.1", "100.90.0.2"}
+    assert call(c, f"/api/app/device/{p.device}/bind", ip="100.77.7.7").status_code == 409
+    ok(call(c, f"/api/app/device/{p.device}/bind", ip="100.90.0.2"))
+    assert core.fw.state()["phone"]["devices"][0]["ip"] == "100.90.0.2"
+
+
+def test_a_device_on_someone_elses_tailscale_account_is_not_accepted(web):
+    c, core, app = web
+    core.phone.ts = FakeTs(peers=[{"HostName": "x", "DNSName": "x.ts.net.", "TailscaleIPs": [PHONE_IP], "OS": "android", "Online": True, "UserID": 99}])
+    p, cfg, token, e = pair(c, core)
+    assert e["state"] == "waiting-tailnet" and core.fw.state()["phone"]["devices"] == []
+    assert "different Tailscale account" in ok(c.get("/api/app", headers=H))["devices"][0]["note"]
+
+
+def test_locked_vault_shuts_the_phone_door(web):
+    c, core, app = web
+    p, cfg, token, e = pair(c, core)
+    core.lock()
+    assert core.phone is None
+    assert c.post("/app/api/challenge", json={"device": p.device}, headers=H).status_code == 423
+    w = TestClient(app, client=(PHONE_IP, 1))
+    assert w.get("/api/system/info").status_code == 403
+
+
+# ---- Tailscale ------------------------------------------------------------------------------------------------------------------------
+def test_tailscale_actions_need_the_admin_password_and_never_keep_a_key(web):
+    c, core, _ = web
+    ts = core.phone.ts
+    assert c.post("/api/app/tailscale/key", json={"key": "tskey-auth-abcdefghijk", "admin_password": "wrong-wrong"}, headers=H).status_code == 401
+    assert not any("--auth-key" in " ".join(a) for a in ts.calls)
+    assert call(c, "/api/app/tailscale/key", key="hello").json()["ok"] is False        # not a key
+    r = ok(call(c, "/api/app/tailscale/key", key="tskey-auth-abcdefghijk"))
+    assert r["ok"] is True
+    up = next(a for a in ts.calls if "--auth-key=tskey-auth-abcdefghijk" in a)
+    assert "--accept-dns=false" in up and "--operator=vmos" in up
+    bad = ok(call(c, "/api/app/tailscale/key", key="tskey-bad-12345678"))
+    assert bad["ok"] is False and "12345678" not in bad["error"]
+    assert "tskey-auth-abcdefghijk" not in json.dumps(core.phone.st) and "tskey-auth-abcdefghijk" not in (core.cfg.vault_dir / "audit.log").read_bytes().decode("latin1")
+    ok(call(c, "/api/app/tailscale/logout"))
+    assert ["tailscale", "logout"] in ts.calls
+
+
+def test_tailscale_sign_in_link_comes_from_tailscale_itself(web):
+    c, core, _ = web
+    ts = core.phone.ts
+    ts.state = "NeedsLogin"
+    ov = ok(c.get("/api/app", headers=H))["tailscale"]
+    assert ov["state"] == "needs-login" and ov["auth_url"] == ""
+    ts._out, ts._began, ts._proc = "To authenticate, visit:\n\n\thttps://login.tailscale.com/a/0123456789ab\n", ts.now(), object()
+    assert ok(c.get("/api/app", headers=H))["tailscale"]["auth_url"] == "https://login.tailscale.com/a/0123456789ab"
+
+
+def test_tailscale_missing_or_refused_is_explained(web):
+    c, core, _ = web
+    ts = core.phone.ts
+    ts.which = lambda _: None
+    t = ok(c.get("/api/app", headers=H))["tailscale"]
+    assert t["state"] == "missing" and "install.sh" in t["install_cmd"]
+    ts.which = lambda _: "/usr/bin/tailscale"
+    ts._run = lambda argv, timeout=10: (1, "", "Access denied: status access denied")
+    ts.run = ts._run
+    t = ok(c.get("/api/app", headers=H))["tailscale"]
+    assert t["state"] == "no-access" and t["operator_cmd"] == "sudo tailscale set --operator=vmos"
+
+
+# ---- the firewall's side --------------------------------------------------------------------------------------------------------------
+def test_firewall_digest_notices_a_phone_change(web):
+    c, core, _ = web
+    fw = core.fw
+    before = fw._dg({"nft": "", "zones": [], "dns": [], "names": None, "limits": None, "filter": [], "threat": None, "vpn": None})
+    pair(c, core)
+    after = fw._dg({"nft": "", "zones": [], "dns": [], "names": None, "limits": None, "filter": [], "threat": None, "vpn": None})
+    assert before != after
+
+
+def test_no_phone_service_means_a_closed_door_not_an_absent_one(web):
+    c, core, _ = web
+    pair(c, core)
+    phone, core.phone = core.phone, None
+    try:
+        assert core.fw.state()["phone"] == {"if": "tailscale0", "port": 8443, "devices": []}
+    finally:
+        core.phone = phone

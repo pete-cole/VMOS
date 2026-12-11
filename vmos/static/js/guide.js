@@ -10,7 +10,7 @@ export const guideUrl = (slug) => (slug && slug !== "index" ? `/guide/${slug}.ht
 /** The guide page for each screen of the console. Share & network and Security and Vulnerabilities are further split by tab (see tabGuide). */
 export const ROUTE_GUIDE = {
   home: "home", machines: "machines", people: "people", roles: "roles", templates: "templates", console: "screen", files: "find-files",
-  restore: "restore-points", share: "net-overview", security: "sec-vulns", performance: "performance", system: "system", help: "help",
+  restore: "restore-points", share: "net-overview", security: "sec-vulns", performance: "performance", system: "system", help: "help", app: "phone-app",
 };
 /** Tabs of Share & network (ids as in views/network.js) and of Security and Vulnerabilities (ids as in views/security.js). */
 export const NET_TABS = ["overview", "zones", "rules", "publish", "objects", "names", "limits", "filter", "threat", "vpn", "test", "connections", "history", "files"];
@@ -56,9 +56,9 @@ export function guideDownload(cls = "") {
     icon("download", 16), h("span", { class: "gl" }, "Guide"));
 }
 
-/** Both together, as one group for the top right. */
-export function guideLinks(cls = "") {
-  return h("span", { class: `guidebar ${cls}`.trim() }, howtoLink(), guideDownload());
+/** Both together, as one group for the top right. `extra` (the APP button, in the console) goes to the right of them. */
+export function guideLinks(cls = "", ...extra) {
+  return h("span", { class: `guidebar ${cls}`.trim() }, howtoLink(), guideDownload(), ...extra);
 }
 
 /** For pages that have no top bar (unlock, set-up, errors): a small bar fixed to the top right corner. Replaced if called again. */

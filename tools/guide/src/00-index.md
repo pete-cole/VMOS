@@ -54,6 +54,7 @@ The menu is on the left (along the bottom on a phone).
 | Security and Vulnerabilities | Daily checks and one-click patching | [Vulnerabilities](topic:sec-vulns) |
 | Performance | Which cores are busy, and what is using the memory | [Performance](topic:performance) |
 | System | Is the server ready? Self-test | [System](topic:system) |
+| APP (top bar, next to Guide) | Use VMOS on your Android phone over Tailscale | [Phone app](topic:phone-app) |
 | Help | Answers to common questions | [Help](topic:help) |
 
 The **✦** button in the top bar starts a guided tour: *Welcome* (2 minutes), *Share & network* (3 minutes) and *Security and Vulnerabilities* (3 minutes). The **moon** button switches between light and dark. The **padlock** locks the console. The **key** opens the [admin and lock windows](topic:windows).

@@ -279,3 +279,18 @@ textarea.input{height:auto;padding:10px 12px;line-height:1.45;resize:vertical}
 @media (max-width:1100px){.pgrid{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:640px){.urow{grid-template-columns:minmax(0,1fr) 84px}.urow .ubar{grid-column:1/-1;order:3}.urow .share{display:none}.pstats{gap:20px}}
 @media (prefers-reduced-motion:reduce){.core,.ubar i{transition:none}}
+/* ---- APP: the phone app page (views/app.js) */
+.appswitch{border-width:2px}.appswitch.on{border-color:color-mix(in srgb,var(--ok) 55%,var(--line))}
+.appico{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:var(--lit-soft);color:var(--lit);flex:none}.appico.sm{width:38px;height:38px;border-radius:12px}
+.stepno{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--lit);color:#241a00;font:700 13px var(--sans);flex:none}
+.appcode{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}.appcode code{font:13.5px var(--mono);word-break:break-all;flex:1;min-width:0}
+.appkv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 18px;font-size:14.5px}.appkv span{color:var(--muted)}.appkv b{word-break:break-word}
+.appkey summary{cursor:pointer;color:var(--muted);font-size:13.5px;margin-top:12px}.appkey[open] summary{margin-bottom:4px}.card.appkey summary{margin-top:0;color:var(--text);font-size:15px}
+.qrbox{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start;margin-top:18px;padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--surface2)}
+.qrimg{background:#fff;border-radius:12px;padding:6px;line-height:0;max-width:100%}.qrimg img{width:min(280px,100%);height:auto;image-rendering:pixelated}.qrimg p{line-height:1.4;padding:14px;color:#333;max-width:260px}
+.appsteps{margin:0;padding-left:20px;display:grid;gap:8px;font-size:14.5px;color:var(--muted)}.appsteps b{color:var(--text)}
+.appphone{padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--bg)}
+.apprule{display:flex;gap:6px;align-items:center;margin-top:4px}.apprule svg{color:var(--ok);flex:none}
+.appfwrow{display:flex;gap:10px;align-items:center}.appfwrow code{font:14px var(--mono)}
+@media (max-width:760px){.appico{width:44px;height:44px}.qrbox{padding:12px;gap:16px}.appkv{grid-template-columns:minmax(0,1fr)}.appkv span{margin-top:6px}}
+.guidebar .appbtn.on{border-color:var(--lit);background:var(--lit-soft)}.guidebar .appbtn .i{color:var(--lit)}

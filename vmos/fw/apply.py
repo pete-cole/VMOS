@@ -19,6 +19,7 @@ from pathlib import Path
 from ..crypto import PolicyError
 from . import compile as C
 from . import model as M
+from . import phone as P
 from . import threat as T
 from . import vpn as V
 from . import weblists as W
@@ -163,6 +164,17 @@ class Applier:
             text += "add element inet vmosfw windows { " + ", ".join(keep) + " }\n"
         self.run(["nft", "-c", "-f", "-"], inp=text)
         self.run(["nft", "-f", "-"], inp=text)
+
+    # ---- the phone app's door: its own small table too (see fw/phone.py)
+    def phone(self, plan, web_port) -> dict:
+        """plan is None (an older control service, or the feature never used): no table. Otherwise the table is replaced whole."""
+        if plan is None:
+            self.run(["nft", "-f", "-"], inp=P.remove_text(), check=False)
+            return {"devices": 0}
+        text = P.ruleset(P.check(plan, web_port))
+        self.run(["nft", "-c", "-f", "-"], inp=text)
+        self.run(["nft", "-f", "-"], inp=text)
+        return {"devices": len(P.check(plan, web_port)["devices"])}
 
     # ---- threat blocking: its own table, so a new list or a flood setting never touches the access rules
     def _bans(self) -> list:
@@ -402,7 +414,9 @@ class Applier:
             if d is None:
                 from . import model
                 pol = model.default_policy(os.environ.get("VMOS_SUBNET", "10.77.0.0/24"))
-                d = {"version": 0, "state": {"policy": pol, "machines": [], "roles": [], "fqdn": {}, "uplink": {}}, "dns": os.environ.get("VMOS_DNS", "")}
+                d = {"version": 0, "state": {"policy": pol, "machines": [], "roles": [], "fqdn": {}, "uplink": {},
+                                             "phone": {"if": os.environ.get("VMOS_TS_IF", "tailscale0"), "port": int(os.environ.get("VMOS_PORT", 8443)), "devices": []}},      # before VMOS has been unlocked no phone may reach it
+                     "dns": os.environ.get("VMOS_DNS", "")}
             res["version"] = int(d.get("version", 0))
             built = C.build(d["state"])
             self.bridges(built)
@@ -411,6 +425,7 @@ class Applier:
             self.filters(built, built["dns"])
             res["threat"] = self.threat(built)
             res["vpn"] = self.vpn(built, C.check_keys(d["state"].get("vpn_keys")))
+            res["phone"] = self.phone(d["state"].get("phone"), int((d["state"].get("uplink") or {}).get("web_port") or 8443))
             res["ok"] = True
         except Exception as e:                                           # reported to the administrator in plain words; nothing half-applied stays hidden
             res["error"] = str(e)[:600]

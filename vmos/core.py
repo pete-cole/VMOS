@@ -40,7 +40,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Runtime(self.cfg)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = None
         self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
         self.vmkeys: dict[str, bytearray] = {}        # per-machine keys, only while an owner is signed in and the machine is awake
         self.provisions: dict[str, dict] = {}         # person id -> progress of building their machine from a template
@@ -81,6 +81,8 @@ class VMOS:
         self.index = Index(c.vault_dir / "index.enc", v.subkey("index"))
         self.audit = Audit(c.vault_dir / "audit.log", v.subkey("audit"))
         self.accounts = Accounts(self.index, c)
+        from .phoneapp.service import PhoneApp
+        self.phone = PhoneApp(self)                        # before the firewall, so that its very first plan already includes the paired phones
         from .fw.store import Firewall
         self.fw = Firewall(self)
         from .vuln.service import VulnService
@@ -101,6 +103,7 @@ class VMOS:
         if v and v.patching():
             raise VMOSError("Patches are being installed right now. Locking now would freeze a machine halfway through. Wait for it to finish, or cancel it from Security and Vulnerabilities.")
         self.vuln = None
+        self.phone = None                                  # no phone gets in while the vault is locked
         if v:
             v.stop()                                       # before taking the lock: the check may be waiting for it
         with self.mu:
@@ -1446,6 +1449,9 @@ class VMOS:
                 if self.fw and time.time() - last_fw >= 30:               # schedules, changed web names, a restarted firewall service
                     last_fw = time.time()
                     self.fw.tick()
+                ph = self.phone
+                if ph:                                                    # finds paired phones on Tailscale, forgets old passes
+                    ph.tick()
                 try:
                     self.perf.sample()                                        # the Performance page already has a past when it is opened
                 except Exception:

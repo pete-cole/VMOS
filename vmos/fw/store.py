@@ -215,7 +215,12 @@ class Firewall:
             if d["person"] and d["person"] not in people:           # someone who was removed or switched off loses their devices' access at once
                 d["enabled"] = False
         return {"policy": pol, "machines": self.machines(pol), "roles": self.role_profiles(pol), "fqdn": self.resolve_names(pol, refresh_names), "safe": self.resolve_safe(pol, refresh_names),
-                "uplink": {"egress_if": cfg.egress_if, "vpn_if": cfg.vpn_if, "web_port": cfg.port}, "now": dt.datetime.now().isoformat(timespec="seconds")}
+                "uplink": {"egress_if": cfg.egress_if, "vpn_if": cfg.vpn_if, "web_port": cfg.port}, "now": dt.datetime.now().isoformat(timespec="seconds"),
+                "phone": (self.c.phone.firewall_plan() if getattr(self.c, "phone", None) else {"if": os.environ.get("VMOS_TS_IF", "tailscale0"), "port": cfg.port, "devices": []})}      # who may reach VMOS over Tailscale (fw/phone.py); part of every push so no other change undoes it. No phone service (locked): nobody.
+
+    def republish(self) -> dict:
+        """The list of phones changed: give the helper the whole state again."""
+        return self.reconcile(force=True)
 
     def _push(self, state: dict) -> dict:
         cfg = self.c.cfg
@@ -300,7 +305,9 @@ class Firewall:
         """What the helper was last given: the compiled result plus which version of each web-filter list it was built from."""
         t = built.get("threat") or {}
         files = [f for k in ("known", "geo") for f in (t.get(k) or {}).get("files", [])]
-        return self._digest(built) + self.lists.stamp({f for p in built.get("filter", []) for f in p["files"]}) + self.threat.stamp(files)
+        ph = getattr(self.c, "phone", None)
+        return (self._digest(built) + self.lists.stamp({f for p in built.get("filter", []) for f in p["files"]}) + self.threat.stamp(files)
+                + (hashlib.sha256(json.dumps(ph.firewall_plan(), sort_keys=True).encode()).hexdigest() if ph else ""))        # a phone paired or removed counts as a change
 
     def reconcile(self, force=False, refresh_names=False) -> dict:
         """Make the running firewall match what VMOS knows now (new machines, role changes, schedules, changed web names). Cheap when nothing changed."""

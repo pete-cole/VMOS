@@ -18,6 +18,7 @@ from .catalog import NetError
 from .accounts import LoginError, Throttled
 from .core import VMOS, VMOSError
 from .crypto import PolicyError
+from .phoneapp.service import OPEN_PATHS, is_tailnet
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
 from . import selftest, syscheck
 from .adminwin import CHOICES as WINDOW_CHOICES
@@ -253,10 +254,22 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     async def _nf(_, e):
         return JSONResponse({"error": f"not found: {e}"}, 404)
 
+    def tailnet_refusal(ip, cookie, path):
+        """Anything that arrives over Tailscale must come from a paired phone that has signed in with the app (see phoneapp/service.py). The home network is not affected."""
+        if not is_tailnet(ip):
+            return None
+        ph = core.phone
+        if ph:
+            return ph.gate(ip, cookie, path)
+        return None if any(path == o or path.startswith(o) for o in OPEN_PATHS) else "VMOS is locked."
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.method not in ("GET", "HEAD") and request.headers.get("x-vmos") != "1":
             return JSONResponse({"error": "missing X-VMOS header"}, 403)     # CSRF: cross-site forms cannot set it
+        why = tailnet_refusal(request.client.host if request.client else "", request.cookies.get("vmos_dev"), request.url.path)
+        if why:
+            return JSONResponse({"error": why, "code": "no-pass"}, 403)
         tok = request.cookies.get("vmos")
         key = core.windows.admin_key(tok) if tok and alive(tok) else None   # this console's open admin window, for this one request only
         ctx = WINDOW_KEY.set(key)
@@ -486,6 +499,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.websocket("/api/console/ws")
     async def console_ws(ws: WebSocket):
+        if tailnet_refusal(ws.client.host if ws.client else "", ws.cookies.get("vmos_dev"), "/api/console/ws"):
+            return await ws.close(code=4403)
         if not valid_token(ws.cookies.get("vmos")):
             return await ws.close(code=4401)
         origin = ws.headers.get("origin")
@@ -949,6 +964,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.websocket("/api/portal/console/ws")
     async def portal_console_ws(ws: WebSocket):
+        if tailnet_refusal(ws.client.host if ws.client else "", ws.cookies.get("vmos_dev"), "/api/portal/console/ws"):
+            return await ws.close(code=4403)
         tok = ws.cookies.get("vmos_u")
         try:
             s = portal.session(tok)
@@ -1013,8 +1030,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.cfg.setup_code = f"{code[:4]}-{code[4:]}"
         print(f"\n  VMOS setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
     app.state.core = core
-    from . import fwapi, vulnapi
+    from . import fwapi, phoneapi, vulnapi
     fwapi.register(app, core, S)
     vulnapi.register(app, core, S)
+    phoneapi.register(app, core, S)
 
     return app

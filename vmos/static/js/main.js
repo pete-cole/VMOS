@@ -10,6 +10,9 @@ import { windowButton } from "./adminwin.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
 const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
+/** Screens that are not in the menu: reached from a button in the top bar. */
+const EXTRA = [["app", "Phone app", "phone"]];
+const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install VMOS on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
 const root = $("#root");
 let cur = null, curId = null;
 
@@ -50,7 +53,7 @@ function shell() {
     h("button", { class: "btn sm", onclick: async () => { try { await api("/api/portal/logout", {}); } catch { /* already out */ } location.href = "/portal"; } }, icon("user", 15), `Sign out ${who.name}`)] : [];
   clear(root).append(h("div", { class: "shell" },
     h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand" }, mark(30, 4), h("span", {}, "VMOS")), ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, windowButton(), lock, guideLinks()), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, windowButton(), lock, guideLinks("", appButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   paintChrome();
 }
@@ -66,8 +69,9 @@ function paintBadge() {
   for (const id of ["nav-badge", "tab-badge"]) { const b = document.getElementById(id); if (!b) continue; b.hidden = !t; b.textContent = t > 99 ? "99+" : String(t); b.className = `nbadge ${k}`; b.title = n ? `${n} being exploited or critical` : `${m} to patch or restart`; }
 }
 async function route() {
-  const id = ROUTES.find((r) => r[0] === here()) ? here() : "home";
-  setHowto(ROUTE_GUIDE[id], ROUTES.find((r) => r[0] === id)[1]);          // the "How to use this page" link follows the screen (tabs refine it)
+  const all = ROUTES.concat(EXTRA), id = all.find((r) => r[0] === here()) ? here() : "home";
+  setHowto(ROUTE_GUIDE[id], all.find((r) => r[0] === id)[1]);
+  const ab = $("#app-btn"); if (ab) { ab.classList.toggle("on", id === "app"); id === "app" ? ab.setAttribute("aria-current", "page") : ab.removeAttribute("aria-current"); }          // the "How to use this page" link follows the screen (tabs refine it)
   document.querySelectorAll(".nav").forEach((a) => { const on = a.getAttribute("href") === `#/${id}`; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
   if (id === curId && cur) return;
   cur && cur.destroy && cur.destroy();

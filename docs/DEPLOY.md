@@ -216,3 +216,26 @@ against CISA's exploited-vulnerability list, OSV (Ubuntu and Debian), Microsoft'
 - **Internet for updates:** Linux updates downloaded from outside use **the server's own Internet connection** (not the machine's zone and its firewall rules), from the package sources written inside the machine. Through the optional helper it is the machine's own connection, as before. If the server cannot reach the machine's package sources, the proof will say the fix did not arrive.
 - **After a server restart** unlock the vault once; a check that was missed runs then.
 - Alerts by e-mail or web hook, the sources, and the limits (live feeds and real Windows are not yet tested) are in [`VULNERABILITIES.md`](VULNERABILITIES.md).
+
+## 13. VMOS on your Android phone over Tailscale (*APP* in the top bar)
+
+The **APP** button next to **Guide** opens a page where an administrator installs the VMOS phone app and lets one phone in over **Tailscale**, so a phone on 5G reaches VMOS without a hole in your home router. The page has an on/off switch at the top, a Tailscale card, a one-time QR code per phone, the list of paired phones and the firewall rule. The guide page *Phone app* (APP, then **How to use this page**) walks through it.
+
+One-time preparation on the server:
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh        # Tailscale on the server (or the same from tailscale.com/download)
+sudo tailscale set --operator=vmos                      # lets VMOS (which runs as user vmos) control it; the page shows this command when it is needed
+sudo nano /etc/vmos/vmos.env                            # VMOS_HOST=0.0.0.0, and VMOS_TLS_CERT / VMOS_TLS_KEY (the app only speaks HTTPS)
+cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan # new code, including the firewall helper (vmos-fw) that adds the phone rule
+sudo systemctl restart vmos vmos-fw                     # then unlock once at /
+```
+
+Then in the console: **APP**, switch **Phone access** on, **Sign in to Tailscale** (Tailscale's own page offers Google, Apple, Microsoft and GitHub; VMOS never sees that password), **Make a QR code**, and scan it with the phone (first install over your home Wi-Fi). Install **Tailscale** on the phone from the Play Store and sign in with the same account.
+
+What is enforced, and where:
+
+- **Firewall (`vmos-fw`).** A separate nft table `vmos_phone` (priority −10) controls only TCP on the VMOS port, on the Tailscale interface (`tailscale0`, change with `VMOS_TS_IF`): inbound and outbound are accepted only for the Tailscale address of a paired phone, IPv6 on that port is closed, and with the switch off, or no phone paired, the port is closed to everything on Tailscale. Before VMOS is unlocked after a start, the helper applies the same lock-down with no phone. Other things Tailscale carries (SSH, say) are untouched. `sudo nft list table inet vmos_phone` shows it.
+- **Control service.** Anything that arrives from a Tailscale address (100.64.0.0/10) needs a pass that only the paired phone can get: the app signs a one-time number with a key that never leaves the phone, and the pass works only from that phone's address. The pass is checked before any page, API call or machine screen (WebSocket). The home network is not affected.
+- **Honest limits.** Android does not tell a server which *app* (UID) a connection came from, so the rule names the phone's Tailscale address, and the app proves itself with its own key. Other devices on your Tailscale network are blocked from the VMOS port by design. The app is signed by this VMOS server, not by Google, so Android asks you to allow the install. Each QR code works once and for 15 minutes. To rebuild the app file after changing the Android source: `android/build.sh` (needs `aapt zipalign dalvik-exchange libandroid-23-java default-jdk-headless`).
+

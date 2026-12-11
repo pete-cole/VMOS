@@ -28,6 +28,7 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
 | `docs/DEPLOY.md` | Deploying for several people: install, addresses, sign-in, roles, templates, kiosk |
 | `docs/VULNERABILITIES.md` | Daily vulnerability checks, one-click patching with proof, alerts, sources and limits |
 | `docs/FIREWALL.md` | The firewall: zones, rules, publishing, filtering, VPN |
+| `android/` | Source of the VMOS **phone app** (a small framework-only Android app) and `build.sh` that rebuilds `vmos/phoneapp/vmos-admin-template.apk`; VMOS stamps and signs a copy per QR code (see `docs/DEPLOY.md` section 13) |
 | `tools/kiosk/` | Builds the **VMOS Kiosk Browser** ISO (a locked-down full-screen browser as an operating system) |
 | `vmos/` | The engine: vault, encrypted disks, QEMU control, search, snapshots, firewall, web API |
 | `vmos/static/` | The web interface (bundled fonts and noVNC; no internet needed) |

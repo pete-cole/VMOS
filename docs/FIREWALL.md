@@ -135,6 +135,10 @@ What it cannot do, so you are not surprised:
 * **The tunnels start after the vault is unlocked**, because the keys live in the encrypted index. After a restart the server's VPN is down until you unlock.
 * **A lost private key cannot be recovered**; make a new key for the device.
 
+## The phone app's door (APP page)
+
+Separate from the zones and rules above, `vmos-fw` also keeps one small table, `vmos_phone`, for the VMOS phone app. It touches only TCP traffic to and from the VMOS web port on the Tailscale interface (`tailscale0`): a connection is accepted only from the Tailscale address of a paired phone, in both directions, IPv6 on that port is closed, and with the switch on the APP page off (or no phone paired) the port is closed to everything on Tailscale. It is built from checked data (an interface name, a port and a list of `100.64.0.0/10` addresses), never from text. It is not part of the rule list, cannot be edited from Share & network, and is applied with every other firewall change so that none can undo it. Details are in [`DEPLOY.md`](DEPLOY.md), section 13.
+
 ## How it is enforced (so you can trust it)
 
 * A Linux bridge per zone (`vmz-<name>`) and one tap port per machine (`vt<id>`), with a fixed hardware address and a reserved IP address handed out by DHCP.

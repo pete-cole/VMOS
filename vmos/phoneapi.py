@@ -1,0 +1,150 @@
+"""Web API of the phone app (the APP page). The page and everything that changes something is for a signed-in administrator, and changes also need the
+administrator's password. The few doors the phone itself uses (/app/i/... and /app/api/...) are open: each proves itself (a one-time QR code, or a signature
+only the paired phone can make), and they are the only paths a phone can reach over Tailscale without a pass."""
+from __future__ import annotations
+
+import html
+import json
+import time
+
+from fastapi import Body, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from pydantic import BaseModel, Field
+
+from .phoneapp.service import PhoneError
+
+PLAY = "https://play.google.com/store/apps/details?id=com.tailscale.ipn"
+
+
+class Pw(BaseModel):
+    admin_password: str = ""
+
+
+class OnIn(Pw):
+    on: bool
+
+
+class KeyIn(Pw):
+    key: str = Field(min_length=1, max_length=300)
+
+
+class InviteIn(Pw):
+    label: str = Field("", max_length=60)
+    host: str = Field("", max_length=253)
+
+
+class BindIn(Pw):
+    ip: str = Field(min_length=7, max_length=15)
+
+
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VMOS for Android</title>
+<style>
+body{{margin:0;font:16px/1.5 system-ui,sans-serif;background:#0f1216;color:#e8ecf1}}
+main{{max-width:34rem;margin:0 auto;padding:24px 18px 48px}}
+h1{{font-size:1.4rem;margin:.2rem 0 1rem}} p,li{{color:#c4ccd6}} li{{margin:.5rem 0}}
+.btn{{display:block;text-align:center;background:#f2c230;color:#161200;font-weight:700;text-decoration:none;padding:16px;border-radius:12px;margin:1.2rem 0}}
+.box{{background:#171c23;border:1px solid #2a323d;border-radius:12px;padding:12px 16px;margin:1rem 0}} a{{color:#8ec5ff}} small{{color:#8e99a8}}
+</style></head><body><main>{body}</main></body></html>"""
+
+
+def page(body: str, status=200) -> HTMLResponse:
+    return HTMLResponse(PAGE.format(body=body), status, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+def register(app, core, S):
+    @app.exception_handler(PhoneError)
+    async def _phone_err(_, e):
+        return JSONResponse({"error": str(e), "code": e.code}, e.status)
+
+    def svc():
+        if not core.phone:
+            raise PhoneError("VMOS is locked. Unlock it at the computer first.", 423, "locked")
+        return core.phone
+
+    def ip_of(request: Request) -> str:
+        return request.client.host if request.client else ""
+
+    # ---- the administrator's page ------------------------------------------------------------------------------------------------
+    @app.get("/api/app", dependencies=S)
+    def app_overview():
+        return svc().overview()
+
+    @app.post("/api/app/enable", dependencies=S)
+    def app_enable(b: OnIn):
+        return svc().set_enabled(b.on, b.admin_password)
+
+    @app.post("/api/app/tailscale/login", dependencies=S)
+    def app_ts_login(b: Pw):
+        return svc().ts_login(b.admin_password)
+
+    @app.post("/api/app/tailscale/key", dependencies=S)
+    def app_ts_key(b: KeyIn):
+        return svc().ts_login_key(b.key, b.admin_password)
+
+    @app.post("/api/app/tailscale/logout", dependencies=S)
+    def app_ts_logout(b: Pw):
+        return svc().ts_logout(b.admin_password)
+
+    @app.post("/api/app/invite", dependencies=S)
+    def app_invite(b: InviteIn):
+        return svc().new_invite(b.label, b.host, b.admin_password)
+
+    @app.post("/api/app/invite/{iid}/cancel", dependencies=S)
+    def app_invite_cancel(iid: str, b: Pw):
+        return svc().revoke_invite(iid, b.admin_password)
+
+    @app.post("/api/app/device/{did}/bind", dependencies=S)
+    def app_bind(did: str, b: BindIn):
+        return svc().bind(did, b.ip, b.admin_password)
+
+    @app.post("/api/app/device/{did}/remove", dependencies=S)
+    def app_remove(did: str, b: Pw):
+        return svc().remove(did, b.admin_password)
+
+    # ---- the QR code lands here, on the phone's browser --------------------------------------------------------------------------
+    @app.get("/app/i/{token}")
+    def app_landing(token: str, request: Request):
+        try:
+            p = svc()
+            p._limit(ip_of(request), 30)
+            info = p.landing(token)
+        except PhoneError as e:
+            hint = "<p>Make a new QR code on the APP page of VMOS and scan that one.</p>" if e.status in (404, 410) else ""
+            return page(f"<h1>VMOS for Android</h1><div class=box><p>{html.escape(str(e))}</p></div>{hint}", e.status)
+        mins = max(1, int((info["expires"] - time.time()) // 60))
+        body = (f"<h1>VMOS for Android</h1><p>This app was made for <b>{html.escape(info['label'])}</b>, and only for it. It stops working if you remove the phone in VMOS.</p>"
+                f"<a class=btn href='/app/i/{html.escape(token)}/VMOS.apk' download='VMOS.apk'>Download the VMOS app</a>"
+                "<ol><li>Open the downloaded file. If Android asks, allow your browser to install apps. This is needed once, because the app does not come from the Play Store.</li>"
+                "<li>If Play Protect asks, choose <b>More details</b>, then <b>Install anyway</b>. VMOS signs this app itself, so Google has not seen it.</li>"
+                f"<li>Install <b>Tailscale</b> from the <a href='{PLAY}'>Play Store</a> and sign in with the same Tailscale account as the VMOS server. Tailscale offers Google and Apple sign-in on its own page.</li>"
+                "<li>Open the <b>VMOS</b> app. It pairs this phone with the server by itself.</li></ol>"
+                f"<div class=box><small>This QR code stops working in about {mins} minutes, or as soon as one phone has used it.</small></div>")
+        return page(body)
+
+    @app.get("/app/i/{token}/VMOS.apk")
+    def app_download(token: str, request: Request):
+        try:
+            p = svc()
+            p._limit(ip_of(request), 12)
+            data = p.build_apk(token)
+        except PhoneError as e:
+            return page(f"<h1>VMOS for Android</h1><div class=box><p>{html.escape(str(e))}</p></div>", e.status)
+        return Response(data, media_type="application/vnd.android.package-archive", headers={"Content-Disposition": 'attachment; filename="VMOS.apk"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    # ---- what the app itself says ------------------------------------------------------------------------------------------------
+    def small(body):
+        if not isinstance(body, dict) or len(json.dumps(body)) > 8192:
+            raise PhoneError("That request is not valid.", 400, "bad-request")
+        return body
+
+    @app.post("/app/api/enroll")
+    def app_enroll(request: Request, body: dict = Body(...)):
+        return svc().enroll(small(body), ip_of(request))
+
+    @app.post("/app/api/challenge")
+    def app_challenge(request: Request, body: dict = Body(...)):
+        return svc().challenge(small(body), ip_of(request))
+
+    @app.post("/app/api/session")
+    def app_session(request: Request, body: dict = Body(...)):
+        return svc().session(small(body), ip_of(request))

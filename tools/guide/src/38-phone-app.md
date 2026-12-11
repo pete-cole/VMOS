@@ -1,0 +1,75 @@
+title: Phone app
+group: System and help
+lead: Use VMOS on your Android phone from anywhere, over 5G, without opening a hole in your home router. Only the phone you paired can get in.
+
+The **APP** button at the top right, next to **Guide**, opens this page. It is for administrators only. People who sign in at the portal never see it.
+
+## How it works
+
+Your phone and this server both join **your own Tailscale network**. Tailscale carries the traffic between them, so nothing has to be opened in your home router. VMOS then adds one firewall rule that lets **only your paired phone** open the VMOS web page over Tailscale, in both directions. Every other device on your Tailscale network, and anyone else who might reach the server through it, is dropped before VMOS answers.
+
+The app is a small Android program made by VMOS itself for **one phone**. Each QR code makes a different copy, signed by this server. On the phone the app makes a key that never leaves the phone. Each time the app opens, the server sends it a number to sign, and only that phone's key can sign it. VMOS also checks that the request comes from the Tailscale address that was paired.
+
+!!! note "You still sign in on the phone"
+    The app opens the door. It does not sign you in. On the phone you type your own VMOS password, exactly as at the computer.
+
+## The switch at the top
+
+**Phone access** is on or off. Changing it needs your admin password.
+
+* **Off** (the default): nothing can reach VMOS over Tailscale, no QR code can be made and every pass is cancelled. Phones you paired stay paired.
+* **On**: paired phones can sign in with the app. Switching on again after being off makes the phones sign in again, which the app does by itself.
+
+## 1. Tailscale on this server
+
+VMOS needs Tailscale on the server, signed in to the same account as your phone. This card shows where you are:
+
+* **Not installed.** Run the command shown, in the server's terminal.
+* **Needs one command.** VMOS runs without special rights, so Tailscale must be told once that VMOS may control it. Run the command shown (`sudo tailscale set --operator=vmos`) and come back. The page notices on its own.
+* **Not signed in.** Press **Sign in to Tailscale**, approve with your admin password, then press **Open Tailscale sign-in**. That page belongs to Tailscale, and it offers **Google, Apple, Microsoft and GitHub**. Sign in with the same account you use on your phone. VMOS never sees your password. The page changes to **Connected** by itself.
+* **Sign in with an auth key instead.** For when the sign-in page is awkward: make an auth key in your Tailscale account (Settings, Keys) and paste it. VMOS uses it once and does not keep it.
+* **Connected.** Shows your account, your network and this server's Tailscale address. **Sign out of Tailscale** closes the way in until you sign in again.
+
+## 2. Add a phone
+
+1. Switch **Phone access** on, and make sure the Tailscale card says **Connected**.
+2. Give the phone a name. Choose the address the phone will use **the first time**, on your home Wi-Fi.
+3. Press **Make a QR code** and approve with your admin password. The code is shown once and works for 15 minutes, for one phone.
+4. On the phone, install **Tailscale** from the Play Store and sign in with the same Google or Apple account.
+5. Scan the QR code with the phone's camera and open the link. The browser warns about the certificate, because VMOS makes its own. Continue.
+6. Download the app and open the file. Android asks to allow installing from the browser once. If Play Protect asks, choose **More details**, then **Install anyway**. Google has not seen this app, because VMOS signs it for you.
+7. Open **VMOS** on the phone. It pairs itself with the server and the phone appears on this page within seconds.
+
+From then on the phone reaches VMOS over Tailscale, on Wi-Fi or on 5G.
+
+!!! tip "Use HTTPS"
+    The app only talks to VMOS over HTTPS. If VMOS is not set up for it, the page says so, and no QR code can be made. See the deploy notes: set `VMOS_TLS_CERT` and `VMOS_TLS_KEY`, and `VMOS_HOST=0.0.0.0` so that VMOS listens on the Tailscale address too.
+
+## 3. Paired phones
+
+Each phone shows its Tailscale address, whether it is on Tailscale now, when it was last seen and the exact firewall rule it has. If VMOS could not tell which Tailscale device is the phone, the phone says **Looking for it on Tailscale**: open the Tailscale app on the phone, or pick the right device from the list and press **This is the phone**. VMOS only accepts devices that belong to the same Tailscale account as the server.
+
+**Remove** takes the phone's firewall rule away and cancels its app at once. To use that phone again, scan a new QR code. Remove a lost phone straight away.
+
+## The firewall rule
+
+VMOS keeps one small firewall table for this. On the Tailscale connection, a connection to the VMOS web port is accepted only from the addresses of paired phones, in both directions. IPv6 on that port is closed. Everything else Tailscale carries (for example SSH) is left as it is. With the switch off, or with no phone paired, the port is closed to everything on Tailscale.
+
+!!! warning "Your other devices are shut out on purpose"
+    A computer on the same Tailscale network cannot open VMOS through Tailscale. Use the server's home address for it. This is what keeps a stolen Tailscale login on another device from being enough.
+
+!!! note "While VMOS is locked"
+    No phone gets in. Unlock VMOS at the computer first.
+
+## If it does not work
+
+Open the VMOS app and choose **Diagnostics**. It lists the steps in plain words (Tailscale app, Tailscale connection, VMOS) and says which one failed. **Copy diagnostics** puts it on the clipboard without any password or key in it.
+
+| You see | What to do |
+|---|---|
+| *Install the Tailscale app* | Install it from the Play Store, sign in, then press **Try again**. |
+| *Tailscale is off* | Open the Tailscale app and switch it on. |
+| *This is not your VMOS server* | The server's certificate changed. Remove the phone here and scan a new QR code. |
+| *This QR code has already been used or has run out* | Make a new one. Each works once. |
+| *This address is not the one paired with this phone* | The phone's Tailscale address changed. Remove it here and pair again. |
+| *VMOS is locked* | Unlock VMOS at the computer. |

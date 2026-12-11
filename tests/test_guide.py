@@ -81,6 +81,7 @@ def test_guide_pages_need_no_script_and_no_outside_resources():
 def test_every_screen_of_the_console_has_a_guide_page():
     g = js("guide.js")
     routes = re.findall(r'\["(\w+)", "[^"]+", "\w+"', re.search(r"const ROUTES = \[(.*?)\];", js("main.js"), re.S).group(1))
+    routes += re.findall(r'\["(\w+)", "[^"]+", "\w+"', re.search(r"const EXTRA = \[(.*?)\];", js("main.js"), re.S).group(1))       # screens reached from a button in the top bar (APP)
     mapped = dict(re.findall(r"(\w+): \"([\w-]+)\"", re.search(r"export const ROUTE_GUIDE = \{(.*?)\};", g, re.S).group(1)))
     assert set(routes) == set(mapped), "a screen in the menu has no entry in ROUTE_GUIDE (or the other way round)"
     for route, slug in mapped.items():
@@ -108,7 +109,8 @@ def test_the_pages_outside_the_console_have_guide_pages():
 # ------------------------------------------------------------------------------------------------ the links are on every part of the site
 def test_the_console_top_bar_the_portal_and_the_sign_in_pages_carry_the_links():
     main, portal, g = js("main.js"), js("portal.js"), js("guide.js")
-    assert re.search(r'h\("header", \{ class: "top" \}.*?guideLinks\(\)\)', main, re.S), "console top bar"
+    assert re.search(r'h\("header", \{ class: "top" \}.*?guideLinks\(""', main, re.S), "console top bar"
+    assert 'guideLinks("", appButton())' in main                                      # the APP button sits right of the Guide button
     assert re.search(r'class: "ptop" \}.*?guideLinks\(\)\)', portal, re.S), "portal top bar"
     assert "floatingGuide(PAGE_GUIDE.setup" in main and "floatingGuide(PAGE_GUIDE.unlock" in main and "floatingGuide(\"index\"" in main
     assert "floatingGuide(" in portal and "setHowto(" in portal and "removeFloatingGuide()" in portal
