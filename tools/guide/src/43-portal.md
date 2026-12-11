@@ -30,6 +30,10 @@ VMOS keeps **one machine awake at a time**. If someone else is using it you see 
 
 *Browser only* roles get a locked-down browser with bookmarks and nothing else.
 
+## Sending files into your machine
+
+**Drag files from your computer onto the screen**, or copy files in File Explorer or Finder and press **Ctrl+V** (⌘V on a Mac) over the screen. They appear inside your machine on a read-only **CD drive called VMOS_DROP**: open it and copy the files out. Up to 200 files and 512 MB at a time; folders have to be zipped first. A new drop replaces the previous one, and the drive goes away when your machine is frozen or shut down, so copy out what you need first. It does not work from a phone.
+
 ## If the screen drops
 
 *The screen connection dropped* means your machine may have been frozen or the link was lost. Press **Try again**.

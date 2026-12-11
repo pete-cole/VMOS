@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from . import catalog as _catalog, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
+from . import catalog as _catalog, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
 from .accounts import Accounts, make_password
 from .adminwin import Windows
 from .agent import AgentLink
@@ -1065,6 +1065,90 @@ class VMOS:
         if c and self.accounts.keyed(c["vm"]) and (actor is None or actor not in self.accounts.holders(c["vm"])):
             return None                                    # the screen of a private machine goes to its owner, not to the operator
         return c
+
+    # ---- files from the person's own computer into the machine that is awake (drag and drop, or paste a copied file): see drop.py
+    def _drop_dir(self, vid):
+        return self.cfg.ram_dir / vid / "drop"
+
+    def drop_target(self, actor=None, expect=None):
+        """The id of the awake machine this person may send files to, or an error that says why not. expect: the machine this person woke (the portal checks it)."""
+        vid = self.runtime.active
+        if not vid:
+            raise VMOSError("No machine is awake, so there is nowhere to send the files. Start one first.")
+        info = self.console_info(actor=actor)
+        if not info or info["vm"] != vid or (expect is not None and expect != vid):
+            raise VMOSError("That machine belongs to someone else, so files cannot be sent to it from here.")
+        if not hasattr(self.runtime, "drop_attach"):
+            raise VMOSError("This server cannot plug a drive into the machine.")
+        return vid
+
+    def drop_path(self, batch, name, want=0, actor=None, expect=None):
+        """Where to write one incoming file of a drop. Checks the person may, the name, how many files so far and that RAM can hold it."""
+        if not re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
+            raise VMOSError("That is not a valid transfer.")
+        vid = self.drop_target(actor, expect)
+        d = self._drop_dir(vid) / "in" / batch
+        d.mkdir(parents=True, exist_ok=True)
+        have = [f for f in d.iterdir() if f.is_file()]
+        if len(have) >= _drop.MAX_FILES:
+            raise VMOSError(f"A drop holds up to {_drop.MAX_FILES} files. Put the rest in a folder and send it as a zip file.")
+        cap = self.cfg.max_drop_mb << 20
+        used = sum(f.stat().st_size for f in d.iterdir() if f.is_file())
+        if want and used + want > cap:
+            raise VMOSError(f"That is more than the {self.cfg.max_drop_mb} MB VMOS sends into a machine at once. Send fewer files at a time, or put big ones in the image library instead.")
+        total, avail = self._meminfo()
+        if avail and (used + want) * 2 + (256 << 20) > avail:
+            raise VMOSError("The server does not have enough free memory to hold those files while it makes the drive (they are kept in memory, never on disk).")
+        return d / f"{len(have):03d}.part", cap - used
+
+    def drop_finish(self, batch, names, actor=None, expect=None):
+        """Makes the disc from what has arrived and plugs it into the machine. names: the name each file should have, in the order it was sent."""
+        if not re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
+            raise VMOSError("That is not a valid transfer.")
+        vid = self.drop_target(actor, expect)
+        base = self._drop_dir(vid)
+        d = base / "in" / batch
+        parts = sorted(d.glob("*.part")) if d.is_dir() else []
+        if not parts or len(parts) != len(names):
+            shutil.rmtree(d, ignore_errors=True)
+            raise VMOSError("The files did not all arrive. Try again.")
+        shown = _drop.unique_names(names)
+        iso = base / f"disc-{uuid.uuid4().hex[:8]}.iso"
+        try:
+            files = _drop.build_disc(list(zip(shown, parts)), iso)
+            digests = []
+            for p in parts:
+                h = hashlib.sha256()
+                with open(p, "rb") as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b""):
+                        h.update(chunk)
+                digests.append(h.hexdigest())
+        except Exception:
+            iso.unlink(missing_ok=True)
+            raise
+        finally:
+            shutil.rmtree(d, ignore_errors=True)               # the loose files are not needed any more: the disc holds them
+        with self.mu:
+            if self.runtime.active != vid:
+                iso.unlink(missing_ok=True)
+                raise VMOSError("The machine stopped before the files could be plugged in.")
+            try:
+                self.runtime.drop_attach(iso)
+            except Exception as e:
+                iso.unlink(missing_ok=True)
+                raise VMOSError(f"The files could not be plugged into the machine: {e}")
+        for p in base.glob("disc-*.iso"):
+            if p != iso:
+                p.unlink(missing_ok=True)
+        self.audit.log("drop.files", vm=vid, actor=actor, count=len(files), bytes=sum(s for _, s in files),
+                       files=[{"name": n, "bytes": s, "sha256": h} for (n, s), h in zip(files, digests)][:50])
+        return {"vm": vid, "files": [{"name": n, "size": s} for n, s in files], "drive": _drop.LABEL}
+
+    def drop_cancel(self, batch, actor=None, expect=None):
+        if re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
+            vid = self.runtime.active
+            if vid:
+                shutil.rmtree(self._drop_dir(vid) / "in" / batch, ignore_errors=True)
 
     @staticmethod
     def _meminfo():

@@ -23,9 +23,10 @@ const store = {
 
 /**
  * Wires paste into one screen. `host` is the element that holds the screen, `getRfb()` returns the connected screen or null.
+ * onFiles(files): called instead of typing when what was copied is one or more files (copied in Explorer or Finder).
  * Returns { send, stop, destroy, fromClipboard, openBox, guestFirst, noteGuestCopy }.
  */
-export function attachPaste({ host, getRfb }) {
+export function attachPaste({ host, getRfb, onFiles = null }) {
   let busy = null, pending = 0, guestCopied = false, held = null;
   const label = h("span", {}), pill = h("aside", { class: "typing", hidden: true }, h("span", { class: "spin" }), label, h("button", { class: "btn sm", onclick: () => stop() }, "Stop (Esc)"));
   host.append(pill);
@@ -120,6 +121,9 @@ export function attachPaste({ host, getRfb }) {
     clearTimeout(pending);
     e.preventDefault();
     const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    const files = e.clipboardData && onFiles ? [...e.clipboardData.files] : [];
+    const only = text.replace(/\r/g, "").trim();
+    if (files.length && (!only || only === files.map((f) => f.name).join("\n") || files.some((f) => f.name === only))) { guestCopied = false; onFiles(files); return; }   // files, not text (Finder also puts their names on the clipboard as text)
     if (text) { guestCopied = false; send(text); }
     else { const rfb = getRfb(); if (rfb) sendPaste(rfb, !!(held && held.ctrl)); }          // nothing to type from your computer (a file, a picture): the machine gets the key, so pasting inside it still works
   }

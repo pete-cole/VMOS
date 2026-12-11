@@ -6,15 +6,16 @@ import { emptyState, stateInfo } from "./common.js";
 import { attachPaste } from "../clip.js";
 import { loadViewer, stageWriter, watchStall, facts } from "../screenload.js";
 import { fullScreen } from "../fullscreen.js";
+import { attachDrop } from "../drop.js";
 import { attachSoftKeys, wantsSoftKeys } from "../softkeys.js";
 import { openMachine, suspendActive, shutdownActive, forceOff, helperDialog } from "../actions.js";
 
 export function mount() {
   const el = h("div", { class: "cwrap" });
-  let rfb = null, current = null, fit = true, token = 0, paste = null, full = null, soft = null;
+  let rfb = null, current = null, fit = true, token = 0, paste = null, full = null, soft = null, drop = null;
 
   let up = false, stopWatch = null;
-  function teardown() { token++; if (soft) { soft.destroy(); soft = null; } if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* already closed */ } } rfb = null; up = false; }
+  function teardown() { token++; if (drop) { drop.destroy(); drop = null; } if (soft) { soft.destroy(); soft = null; } if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* already closed */ } } rfb = null; up = false; }
 
   function empty() {
     teardown(); current = null;
@@ -30,7 +31,8 @@ export function mount() {
     const box = h("div", { class: "screenbox" }, screen, cover);
     full = fullScreen(box, { extra: () => (wantsSoftKeys() ? [h("button", { class: "btn sm", onclick: () => soft && soft.toggle() }, icon("keyboard", 16), "Keyboard")] : []) });
     const helper = h("span", { class: "chip" });
-    paste = attachPaste({ host: box, getRfb: () => (rfb && up ? rfb : null) });
+    drop = attachDrop({ host: box, getRfb: () => (rfb && up ? rfb : null), base: "/api" });
+    paste = attachPaste({ host: box, getRfb: () => (rfb && up ? rfb : null), onFiles: (f) => drop.send(f) });
     soft = attachSoftKeys({ host: box, getRfb: () => (rfb && up ? rfb : null), paste });
     const drawHelper = () => { clear(helper).append(h("span", { class: "dot ok" }), "Helper connected"); helper.style.cursor = "pointer"; helper.title = "The optional helper inside this machine is answering"; helper.onclick = helperDialog; helper.style.display = S.agent?.connected ? "" : "none"; };
     drawHelper(); el.update = drawHelper;

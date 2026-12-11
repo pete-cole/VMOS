@@ -144,6 +144,7 @@ def kill_stale_qemu(run_dir):
 class Runtime:
     def __init__(self, cfg):
         self.cfg, self.proc, self.vm_id, self.qmp, self.log = cfg, None, None, None, None
+        self._drop = None                                    # the block node of the file-drop disc that is plugged in, if any
         self.last_exit = None                                # how the last QEMU that ended on its own ended: {"vm": id, "code": n}; n < 0 means a signal (9: the kernel ran out of memory, or someone killed it)
 
     @property
@@ -293,8 +294,45 @@ class Runtime:
         t.join(5)
         self.qmp.cmd("cont")
 
+    def drop_attach(self, iso_path):
+        """Plug a disc of the person's files into the running machine as a USB CD drive (read-only for the machine), taking out the one that was there."""
+        if not self.qmp:
+            raise RuntimeError_("The machine is not running.")
+        self.drop_eject()
+        node = "vmosdrop" + os.urandom(3).hex()
+        self.qmp.cmd("blockdev-add", driver="file", **{"node-name": node, "filename": str(iso_path), "read-only": True})
+        try:
+            self.qmp.cmd("device_add", driver="usb-bot", id="vmosdropbot", bus="usb-bus.0")
+            self.qmp.cmd("device_add", driver="scsi-cd", id="vmosdropcd", drive=node, bus="vmosdropbot.0")
+        except RuntimeError_:
+            self._drop = node
+            self.drop_eject()
+            raise
+        self._drop = node
+
+    def drop_eject(self):
+        """Take the file-drop disc out, if one is plugged in. A frozen machine cannot be resumed with it plugged in, so this is done before freezing."""
+        node, self._drop = self._drop, None
+        if not node or not self.qmp:
+            return
+        for dev in ("vmosdropcd", "vmosdropbot"):
+            try:
+                self.qmp.cmd("device_del", id=dev)
+            except RuntimeError_:
+                pass                                           # already gone
+        end = time.time() + 5
+        while True:                                            # the block node can only be removed once the machine has really let go of it
+            try:
+                self.qmp.cmd("blockdev-del", **{"node-name": node})
+                return
+            except RuntimeError_:
+                if time.time() > end:
+                    raise
+                time.sleep(0.1)
+
     def freeze(self, out_path, key):
         """Stop the guest, stream its RAM+device state through AES-GCM into the vault, then quit QEMU."""
+        self.drop_eject()
         r, w = os.pipe()
         err = []
 
@@ -353,4 +391,4 @@ class Runtime:
             self.log.close()
         if self.vm_id:
             shutil.rmtree(self.cfg.ram_dir / self.vm_id, ignore_errors=True)   # purge staged RAM files
-        self.proc = self.qmp = self.vm_id = None
+        self.proc = self.qmp = self.vm_id = self._drop = None

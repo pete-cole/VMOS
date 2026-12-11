@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { attachPaste } from "./clip.js";
 import { loadViewer, stageWriter, watchStall, facts } from "./screenload.js";
 import { fullScreen } from "./fullscreen.js";
+import { attachDrop } from "./drop.js";
 import { attachSoftKeys, wantsSoftKeys } from "./softkeys.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guide.js";
 
@@ -16,8 +17,8 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 /* ---------- plumbing ---------- */
 function stopAll() { clearInterval(timer); clearInterval(tick); timer = tick = null; teardown(); }
-let stopWatch = null, full = null, soft = null;
-function teardown() { gen++; if (soft) { soft.destroy(); soft = null; } if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* closed */ } } rfb = null; up = false; shown = null; }
+let stopWatch = null, full = null, soft = null, drop = null;
+function teardown() { gen++; if (drop) { drop.destroy(); drop = null; } if (soft) { soft.destroy(); soft = null; } if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* closed */ } } rfb = null; up = false; shown = null; }
 
 async function boot() {
   stopAll(); view = "";
@@ -211,7 +212,8 @@ async function console_(st) {
   const screen = h("div", { "aria-label": `${m ? m.name : "Your machine"} screen` });
   const box = h("div", { class: "screenbox" }, screen, cover);
   full = fullScreen(box, { extra: () => (wantsSoftKeys() ? [h("button", { class: "btn sm", onclick: () => soft && soft.toggle() }, icon("keyboard", 16), "Keyboard")] : []) });
-  paste = attachPaste({ host: box, getRfb: () => (rfb && up ? rfb : null) });
+  drop = attachDrop({ host: box, getRfb: () => (rfb && up ? rfb : null), base: "/api/portal" });
+  paste = attachPaste({ host: box, getRfb: () => (rfb && up ? rfb : null), onFiles: (f) => drop.send(f) });
   soft = attachSoftKeys({ host: box, getRfb: () => (rfb && up ? rfb : null), paste });
   const tool = h("div", { class: "ctool" }, h("b", {}, m ? m.name : "Your machine"), h("span", { class: "spacer" }),
     h("button", { class: "btn sm", onclick: () => rfb && up && rfb.sendCtrlAltDel() }, icon("keyboard", 16), "Ctrl+Alt+Del"),

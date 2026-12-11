@@ -152,6 +152,10 @@ class EnterIn(BaseModel):
     vm: str = Field(min_length=1, max_length=20)
 
 
+class DropFinish(BaseModel):
+    names: list[str] = Field(min_length=1, max_length=200)
+
+
 class OwnPwChange(BaseModel):
     old_password: str = Field(min_length=1, max_length=200)
     new_password: str = Field(min_length=1, max_length=200)
@@ -491,6 +495,36 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/workspace/poweroff", dependencies=S)
     def poweroff():
         return {"vm": core.stop_active()}
+
+    # ---- files from the person's own computer into the machine that is awake (drag and drop, or paste a copied file)
+    async def drop_receive(request: Request, batch: str, name: str, actor=None, expect=None):
+        want = int(request.headers.get("content-length") or 0)
+        path, room = core.drop_path(batch, name, want, actor=actor, expect=expect)
+        size = 0
+        try:
+            with open(path, "wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > room:
+                        raise VMOSError(f"That is more than the {core.cfg.max_drop_mb} MB VMOS sends into a machine at once. Send fewer files at a time.")
+                    f.write(chunk)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return {"size": size}
+
+    @app.put("/api/drop/{batch}", dependencies=S)
+    async def drop_put(batch: str, name: str, request: Request):
+        return await drop_receive(request, batch, name)
+
+    @app.post("/api/drop/{batch}/finish", dependencies=S)
+    def drop_finish(batch: str, b: DropFinish):
+        return core.drop_finish(batch, b.names)
+
+    @app.delete("/api/drop/{batch}", dependencies=S)
+    def drop_cancel(batch: str):
+        core.drop_cancel(batch)
+        return {"ok": True}
 
     @app.get("/api/console", dependencies=S)
     def console():
@@ -954,6 +988,19 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.accounts.change_password(s.uid, b.old_password, b.new_password)
         core.index.save()
         core.audit.log("portal.password_changed", actor=s.uid)
+        return {"ok": True}
+
+    @app.put("/api/portal/drop/{batch}")
+    async def portal_drop_put(batch: str, name: str, request: Request, s=Depends(psession)):
+        return await drop_receive(request, batch, name, actor=s.uid, expect=portal.state(s)["awake"])
+
+    @app.post("/api/portal/drop/{batch}/finish")
+    def portal_drop_finish(batch: str, b: DropFinish, s=Depends(psession)):
+        return core.drop_finish(batch, b.names, actor=s.uid, expect=portal.state(s)["awake"])
+
+    @app.delete("/api/portal/drop/{batch}")
+    def portal_drop_cancel(batch: str, s=Depends(psession)):
+        core.drop_cancel(batch, actor=s.uid)
         return {"ok": True}
 
     @app.get("/api/portal/console")

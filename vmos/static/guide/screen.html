@@ -148,7 +148,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p>Copy something on your own computer, click the machine's screen and press <strong>Ctrl+V</strong> (⌘V on a Mac). VMOS <strong>types</strong> the text into the machine, key by key. That works in any machine, in any program, and even at a login screen, and nothing has to be installed in the machine. There is no button for it on a computer.</p>
 <ul>
 <li><strong>Copying inside the machine still works.</strong> If you press Ctrl+C (or Ctrl+X) inside the machine, the next Ctrl+V goes to the machine, so pasting there works as on a real computer. Coming back to this page from another window puts Ctrl+V back to pasting from your computer.</li>
-<li><strong>Nothing to type?</strong> If your computer's clipboard holds no text (a file or a picture, say), Ctrl+V goes to the machine.</li>
+<li><strong>Nothing to type?</strong> If your computer's clipboard holds no text or file (a picture, say), Ctrl+V goes to the machine. If it holds files, they are sent into the machine instead (see below).</li>
 <li><strong>Choosing for yourself.</strong> <strong>Ctrl+Shift+V</strong> (or Shift+Insert) always types your computer's clipboard. <strong>Ctrl+Alt+V</strong> always sends a real Ctrl+V to the machine.</li>
 <li><strong>It is typing.</strong> The machine sees keystrokes, so it needs to be ready for text (a text box has the cursor in it). A small box over the screen shows the progress, with <strong>Stop</strong> (or press <strong>Esc</strong>).</li>
 <li><strong>Long text.</strong> More than 3,000 characters asks you to confirm first; more than 100,000 is refused.</li>
@@ -156,6 +156,17 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <li><strong>Keyboard layout.</strong> VMOS assumes the machine uses a US keyboard layout. Curly quotes and long dashes are typed as plain ones. Letters that are not on a US keyboard are sent as Unicode where the machine understands it, and VMOS tells you how many there were.</li>
 <li><strong>On a phone</strong> there is no Ctrl+V key: open <strong>Keyboard</strong> and use the <strong>Paste</strong> key in the strip, or tap Ctrl and then V. The box opens by itself if the phone will not hand over its clipboard.</li>
 <li><strong>Caps Lock</strong> is handled for you.</li>
+</ul>
+<h2>Sending files into the machine</h2>
+<p><strong>Drag files from your computer onto the machine's screen</strong>, or <strong>copy files</strong> in File Explorer or Finder and press <strong>Ctrl+V</strong> (⌘V on a Mac) over the screen. Nothing has to be installed in the machine.</p>
+<ul>
+<li><strong>Where they appear.</strong> VMOS puts the files on a small disc and plugs it into the running machine as a <strong>CD drive called VMOS_DROP</strong>. In Windows, open File Explorer and look for the DVD drive. In Linux, the drive usually appears in the Files program by itself; if it does not, mount it (<code>sudo mount /dev/sr0 /mnt</code>). Copy the files out of it where you want them. File names are kept as they are, except that characters Windows does not allow are replaced with an underscore.</li>
+<li><strong>It is a drop, not a shared folder.</strong> The drive is read-only. A new drop replaces the previous one. The drive disappears when the machine is frozen, locked or shut down, so copy out what you need first.</li>
+<li><strong>Limits.</strong> Up to 200 files and 512 MB in all for each drop. Folders are left out (send a folder as a zip file). The files are held in the server's memory until the machine stops, which is why the total is limited.</li>
+<li><strong>Who can do it.</strong> The machine has to be awake and its screen showing. An administrator cannot send files into a private machine; its owner can.</li>
+<li><strong>Audit log.</strong> Every drop is recorded: who sent it, to which machine, and each file's name, size and a fingerprint.</li>
+<li><strong>On a phone</strong> there is no drag and drop, and the phone app cannot pick files for this. Use a computer to send files in.</li>
+<li>If a drop is refused you are told why (the machine is not awake, too big, the screen is not connected) and nothing is left behind.</li>
 </ul>
 <h2>The optional helper</h2>
 <p>A green <strong>Helper connected</strong> pill appears above the screen only if you have put the optional helper program in the machine. You do not need it for anything above, for file editing, for checking or for updating Linux. It adds two things: installing Windows updates from VMOS, and sending files out of a machine while it is running. Help has the steps (<strong>About the optional helper</strong>).</p>
