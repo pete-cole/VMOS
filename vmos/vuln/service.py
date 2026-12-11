@@ -264,6 +264,13 @@ class VulnService(PatchMixin):
         return s
 
     @staticmethod
+    def _progress(job, step, text, frac=None):
+        """What the card shows while one long step runs. It is not added to the log, which would fill with one line every few seconds."""
+        step["text"] = text[:200]
+        if frac is not None:
+            job["pct"] = max(job["pct"], min(79, 20 + int(frac * 55)))
+
+    @staticmethod
     def _end(step, ok=True, text=""):
         step["state"] = "done" if ok else "failed"
         if text:
@@ -509,8 +516,14 @@ class VulnService(PatchMixin):
                 out[src] = {"ok": True, "skipped": True}
                 continue
             step = self._step(job, f"Reading {INFO[src]['label']}") if job is not None else None
+            if src == "osv":                                               # the slow one: it shows how far it has got and stops when asked
+                kw = dict(kw, stop=self._check_cancel, say=(lambda t, f, s=step: self._progress(job, s, t, f)) if step is not None else None)
             try:
                 r = MOD[src].update(self.db, self.http, **kw)
+            except Cancelled:
+                if step is not None:
+                    self._end(step, False, "Cancelled")
+                raise
             except Exception as e:
                 r = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:150]}"}
             self._record(src, r)

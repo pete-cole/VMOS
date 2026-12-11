@@ -2,6 +2,7 @@
 Linux packages (a distribution fixes a bug in its own copy of the software without changing the version number the original authors gave it)."""
 from __future__ import annotations
 
+import concurrent.futures as cf
 import re
 import time
 
@@ -16,6 +17,8 @@ ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{2,80}\Z")
 ECO_RE = re.compile(r"^(Ubuntu|Debian)(:[A-Za-z0-9.]+)*\Z")
 PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.\-]{0,99}\Z")
 TTL = 20 * 3600
+PROBE = "osv2"                       # was "osv": the old one marked packages as asked before their advisories were safely stored, so those marks are not trusted
+WORKERS, BATCH, BUDGET, GIVE_UP = 4, 24, 480, 3        # advisories are read four at a time, 24 per round; one run reads for at most 8 minutes
 
 
 def _intervals(affected: dict) -> dict:
@@ -103,56 +106,104 @@ def parse(rec: dict, db) -> int:
     return n
 
 
-def update(db, http, queries=(), force=False, **_) -> dict:
-    """queries: (ecosystem, source package, version) of what is installed somewhere. Each is asked once a day."""
+def _left(db) -> dict:
+    p = db.meta("osv:pending", {})
+    return p if isinstance(p, dict) else {}
+
+
+def update(db, http, queries=(), force=False, say=None, stop=None, budget=BUDGET, clock=time.monotonic, **_) -> dict:
+    """queries: (ecosystem, source package, version) of what is installed somewhere. Each is asked once a day.
+
+    Two phases. First OSV is asked which advisories apply to which packages; the answers are written down at once, as a to-do list, before a package counts as asked. Then
+    the advisories on that list are read a few at a time until the list is empty or this run's time is up (the next check carries on). So a machine with thousands of
+    advisories never makes one check run for hours, a Cancel is honoured within seconds, and stopping half way loses nothing.
+    say(text, fraction) shows progress; stop() raises if the administrator cancelled."""
+    say, stop = say or (lambda *_: None), stop or (lambda: None)
     qs = sorted({q for q in queries if ECO_RE.match(q[0]) and PKG_RE.match(q[1]) and q[2]})
-    todo = [q for q in qs if force or not db.probed("osv", "|".join(q), TTL)]
-    if not todo:
+    todo = [q for q in qs if force or not db.probed(PROBE, "|".join(q), TTL)]
+    pend = _left(db)
+    if not todo and not pend:
         return {"ok": True, "n": 0, "note": "nothing new to ask" if qs else "no Ubuntu or Debian packages to check"}
     ids, errors, asked = {}, [], 0
     try:
         for i in range(0, len(todo), 400):
+            stop()
             chunk = todo[i:i + 400]
+            say(f"Asking OSV about packages {i + 1:,} to {i + len(chunk):,} of {len(todo):,}", None)
             pending = [{"package": {"name": n, "ecosystem": e}, "version": v} for e, n, v in chunk]
-            owners = list(range(len(chunk)))
+            found = {}
             while pending:
+                stop()
                 resp = http.post_json(QUERY, {"queries": pending})
                 results = resp.get("results") if isinstance(resp, dict) else None
                 if not isinstance(results, list) or len(results) != len(pending):
                     raise FeedError("OSV answered in a shape VMOS does not understand.")
-                nxt, nown = [], []
-                for q, own, r in zip(pending, owners, results):
+                nxt = []
+                for q, r in zip(pending, results):
                     for v in (r or {}).get("vulns") or []:
                         if isinstance(v, dict) and ID_RE.match(str(v.get("id") or "")):
-                            ids[v["id"]] = str(v.get("modified") or "")
+                            found[v["id"]] = str(v.get("modified") or "")
                     tok = (r or {}).get("next_page_token")
                     if tok:
                         nxt.append(dict(q, page_token=tok))
-                        nown.append(own)
-                pending, owners = nxt, nown
+                pending = nxt
+            for vid, mod in found.items():
+                if not (mod and db.meta(f"osv:rec:{vid}") == mod):
+                    pend[vid] = {"m": mod, "f": (pend.get(vid) or {}).get("f", 0)}
+            db.set_meta("osv:pending", pend)                                  # on the to-do list before the packages count as asked
+            ids.update(found)
             for q in chunk:
-                db.mark_probe("osv", "|".join(q))
+                db.mark_probe(PROBE, "|".join(q))
                 asked += 1
     except FeedError as e:
         errors.append(str(e))
-    stored = 0
-    for vid, modified in sorted(ids.items()):
-        if modified and db.meta(f"osv:rec:{vid}") == modified:
-            continue
-        try:
-            rec = http.get_json(VULN + vid)
-        except FeedError as e:
-            errors.append(str(e))
-            if len(errors) > 5:
-                break
-            continue
-        if not isinstance(rec, dict):
-            continue
-        stored += parse(rec, db)
-        db.set_meta(f"osv:rec:{vid}", modified)
-    if errors and not asked:
+
+    work = []
+    for vid in sorted(pend):
+        m = pend[vid].get("m", "")
+        if m and db.meta(f"osv:rec:{vid}") == m:
+            del pend[vid]                                                     # already stored by an earlier run
+        else:
+            work.append(vid)
+    total, done, got, stored, t0, said = len(work), 0, 0, 0, clock(), -1e9
+    try:
+        with cf.ThreadPoolExecutor(WORKERS) as pool:
+            for i in range(0, total, BATCH):
+                stop()
+                if clock() - t0 > budget or len(errors) > 5:
+                    break
+                batch = work[i:i + BATCH]
+                futs = [(vid, pool.submit(http.get_json, VULN + vid)) for vid in batch]
+                for vid, fu in futs:
+                    done += 1
+                    try:
+                        rec = fu.result()
+                    except FeedError as e:
+                        errors.append(str(e))
+                        item = pend[vid]
+                        item["f"] = item.get("f", 0) + 1
+                        if "404" in str(e) or item["f"] >= GIVE_UP:
+                            del pend[vid]                                     # gone, or hopeless: do not keep the check "unfinished" for ever
+                        continue
+                    if isinstance(rec, dict):
+                        stored += parse(rec, db)
+                        db.set_meta(f"osv:rec:{vid}", pend[vid].get("m", ""))
+                        got += 1
+                    del pend[vid]
+                if clock() - said > 2:
+                    said = clock()
+                    say(f"Reading advisory {done:,} of {total:,}", done / total if total else None)
+                if (i // BATCH) % 8 == 7:
+                    db.set_meta("osv:pending", pend)
+    finally:
+        db.set_meta("osv:pending", pend)
+    if errors and not asked and not got:
         return {"ok": False, "error": errors[0]}
-    out = {"ok": True, "n": len(ids), "note": f"{asked} packages asked about, {len(ids)} advisories apply"}
+    left = len(pend)
+    out = {"ok": True, "n": len(ids) or got, "note": f"{asked} packages asked about, {len(ids)} advisories apply" if asked else f"{got:,} advisories read"}
+    if left:
+        out["partial"] = True
+        out["note"] += f"; {left:,} still to read, the next check carries on"
     if errors:
         out["warn"] = f"{len(errors)} request(s) failed: {errors[0]}"
     return out

@@ -1,3 +1,4 @@
+import itertools
 import re
 import shutil
 import subprocess
@@ -209,6 +210,81 @@ def test_osv_follows_pages_ignores_junk_and_survives_a_failed_record():
     odd = osv.update(db, K.FakeHttp([("querybatch", {"results": "x"})]), queries=[("Debian:12", "zlib", "8")])
     assert odd["ok"] is False and "does not understand" in odd["error"]                                       # an answer of the wrong shape is a failure, never "nothing found"
     assert osv.update(db, K.FakeHttp(), queries=[])["ok"]
+
+
+def _osv_world(n):
+    """One package with n advisories, each of which can be read."""
+    ids = [f"USN-1-{i:02d}" for i in range(n)]
+    rec = lambda u, b: {"id": u.rsplit("/", 1)[1], "aliases": ["CVE-2024-7000"], "modified": "m", "affected": [{"package": {"ecosystem": "Debian:12", "name": "zlib"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1:1.2.13-2"}]}]}]}
+    return K.FakeHttp([("querybatch", {"results": [{"vulns": [{"id": i, "modified": "m"} for i in ids]}]}), ("vulns/", rec)]), ids
+
+
+ZLIB = [("Debian:12", "zlib", "1:1.2.11")]
+
+
+def test_osv_reads_for_a_limited_time_and_the_next_check_carries_on():
+    db = VulnDB(":memory:")
+    http, _ = _osv_world(30)
+    tick = itertools.count()
+    r = osv.update(db, http, queries=ZLIB, budget=2.5, clock=lambda: next(tick))                               # time is up after the first round of 24
+    assert r["ok"] and r["partial"] and "6 still to read" in r["note"] and http.count("/vulns/") == 24 and len(db.meta("osv:pending")) == 6
+    r = osv.update(db, http, queries=ZLIB)                                                                   # nobody is asked again, the rest is read
+    assert r["ok"] and not r.get("partial") and http.count("querybatch") == 1 and http.count("/vulns/") == 30 and db.meta("osv:pending") == {}
+    assert "nothing new" in osv.update(db, http, queries=ZLIB)["note"]
+
+
+def test_osv_stopping_half_way_loses_nothing_and_does_not_mark_unanswered_packages_as_asked():
+    class Stop(Exception):
+        pass
+    db = VulnDB(":memory:")
+    http, _ = _osv_world(30)
+
+    def stop_in_the_second_round():
+        if len(http.calls) > 24:
+            raise Stop()
+    with pytest.raises(Stop):
+        osv.update(db, http, queries=ZLIB, stop=stop_in_the_second_round)
+    assert len(db.meta("osv:pending")) == 6 and db.probed(osv.PROBE, "|".join(ZLIB[0]), 3600)                    # the package was asked, and what is left is written down
+    r = osv.update(db, http, queries=ZLIB)
+    assert r["ok"] and http.count("querybatch") == 1 and http.count("/vulns/") == 30 and db.meta("osv:pending") == {}
+
+    db2, http2 = VulnDB(":memory:"), _osv_world(3)[0]
+    n = itertools.count()
+
+    def stop_before_the_answer():
+        if next(n) >= 1:
+            raise Stop()
+    with pytest.raises(Stop):
+        osv.update(db2, http2, queries=ZLIB, stop=stop_before_the_answer)
+    assert not db2.probed(osv.PROBE, "|".join(ZLIB[0]), 3600)                                                    # never answered: asked again next time
+    assert osv.update(db2, http2, queries=ZLIB)["ok"] and http2.count("/vulns/") == 3
+
+
+def test_osv_asks_again_once_about_packages_marked_as_asked_by_the_old_version_that_lost_their_advisories():
+    db = VulnDB(":memory:")
+    db.mark_probe("osv", "|".join(ZLIB[0]))                                                                  # what the old check wrote before it was stopped
+    http, _ = _osv_world(5)
+    r = osv.update(db, http, queries=ZLIB)
+    assert r["ok"] and http.count("querybatch") == 1 and http.count("/vulns/") == 5
+
+
+def test_osv_shows_how_far_it_has_got():
+    db = VulnDB(":memory:")
+    http, _ = _osv_world(30)
+    said, tick = [], itertools.count(0, 3)
+    osv.update(db, http, queries=ZLIB, say=lambda t, f: said.append((t, f)), clock=lambda: next(tick))
+    assert said[0][0].startswith("Asking OSV about packages 1 to 1 of 1") and [t for t, _ in said][-1] == "Reading advisory 30 of 30" and said[-1][1] == 1.0
+
+
+def test_osv_an_advisory_that_is_gone_is_dropped_and_one_that_keeps_failing_is_given_up_on():
+    db = VulnDB(":memory:")
+    ids = [{"id": "USN-1-1", "modified": "m"}, {"id": "USN-1-2", "modified": "m"}]
+    http = K.FakeHttp([("querybatch", {"results": [{"vulns": ids}]}), ("vulns/USN-1-1", FeedError("The server answered 404.")), ("vulns/USN-1-2", FeedError("The server answered 500."))])
+    r = osv.update(db, http, queries=ZLIB)
+    assert r["ok"] and r["partial"] and "2 request" in r["warn"] and list(db.meta("osv:pending")) == ["USN-1-2"]
+    assert not osv.update(db, http, queries=ZLIB)["ok"] and list(db.meta("osv:pending")) == ["USN-1-2"]         # a run that only fails says so, and the advisory is tried again
+    assert not osv.update(db, http, queries=ZLIB)["ok"] and db.meta("osv:pending") == {}                        # third failure: given up, so later checks are not held up by it
+    assert "nothing new" in osv.update(db, http, queries=ZLIB)["note"]
 
 
 def test_osv_withdrawn_records_lose_their_rules_and_a_record_without_a_cve_keeps_its_own_name():

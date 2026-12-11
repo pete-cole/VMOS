@@ -53,6 +53,28 @@ def test_the_run_records_how_each_source_did_and_odd_answers_are_never_all_clear
     assert lab.svc.summary()["data_age_h"] is not None
 
 
+def test_cancel_works_in_the_middle_of_the_advisory_step_and_nothing_is_lost(lab):
+    a = lab.machine("Alpha", K.SimLinux())
+    lab.open(a)
+    asked = {"n": 0}
+    many = [f"UBUNTU-CVE-2024-9{i:03d}" for i in range(30)]                                                 # more than one round of 24, so there is a "middle"
+    lab.http.st["records"].update({i: dict(K.OSV_CVE, id=i, aliases=[i.replace("UBUNTU-", "")]) for i in many})
+    lab.http.st["hits"]["openssl"] = many
+
+    def cancelling(ans):
+        def f(url, body):
+            asked["n"] += 1
+            lab.svc.cancel()                                                                                # the administrator presses Cancel while the advisories are being read
+            return ans(url, body)
+        return f
+    lab.http.routes = [(sub, cancelling(ans) if sub == "api.osv.dev/v1/vulns/" else ans) for sub, ans in lab.http.routes]
+    j = lab.run(lambda: lab.svc.check("awake"))
+    assert j["state"] == "cancelled" and asked["n"] >= 1
+    assert [s["state"] for s in j["steps"] if "OSV" in s["name"]] == ["failed"] and [s["text"] for s in j["steps"] if "OSV" in s["name"]] == ["Cancelled"]
+    assert not lab.svc.job_view()["error"] and lab.svc.c.bay_hold is None                                  # the machine bay is free again
+    assert asked["n"] == 24 and len(lab.svc.db.meta("osv:pending")) == 7                                    # one round was read, the rest is written down for the next check
+
+
 def test_when_every_source_is_down_the_stored_knowledge_is_still_used_and_the_check_is_retried_in_an_hour(lab):
     a = lab.machine("Alpha", K.SimLinux())
     lab.open(a)
