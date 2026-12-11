@@ -42,6 +42,7 @@ class Server:
         self.calls = []
         self.fail_put_on = None        # name of a file whose upload is refused
         self.fail_finish = None
+        self.answer = {}               # what the server says about where the files went, over the usual "on a CD drive" answer
 
     def handle(self, route):
         r = route.request
@@ -57,7 +58,9 @@ class Server:
             if self.fail_finish:
                 return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": self.fail_finish}))
             names = json.loads(r.post_data)["names"]
-            return route.fulfill(status=200, content_type="application/json", body=json.dumps({"vm": "v1", "drive": "VMOS_DROP", "files": [{"name": n, "size": 1} for n in names]}))
+            body = {"vm": "v1", "via": "drive", "where": "", "drive": "VMOS_DROP", "helper": "none", "note": "", "files": [{"name": n, "size": 1} for n in names]}
+            body.update(self.answer)
+            return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
         return route.fulfill(status=200, content_type="application/json", body="{}")
 
 
@@ -126,6 +129,25 @@ def test_dropping_a_file_sends_it_and_then_finishes_the_batch(page):
     assert post["csrf"] == "1"
     t = " ".join(toasts(pg))
     assert "notes.txt" in t and "VMOS_DROP" in t
+
+
+def test_files_the_helper_saved_are_reported_with_their_folder_and_no_talk_of_a_cd_drive(page):
+    pg, srv = page
+    srv.answer = {"via": "helper", "where": "C:\\Users\\pete\\Desktop", "drive": None, "helper": "ok"}
+    drop(pg, [("notes.txt", 100)])
+    wait_done(pg)
+    t = " ".join(toasts(pg))
+    assert "notes.txt" in t and "C:\\Users\\pete\\Desktop" in t and "CD drive" not in t and "VMOS_DROP" not in t
+
+
+def test_a_cd_drive_answer_says_how_to_get_files_to_land_on_the_desktop_instead(page):
+    pg, srv = page
+    for helper, text in (("none", "With VMOS's helper installed"), ("old", "Update VMOS's helper"), ("failed", "could not save")):
+        srv.answer = {"helper": helper, "note": "no room"}
+        drop(pg, [("a.txt", 1)])
+        pg.wait_for_function("document.querySelector('.typing').hidden === true")
+        pg.wait_for_function("t => [...document.querySelectorAll('.toast')].some(x => x.textContent.includes(t))", arg=text)
+        assert any("CD drive called VMOS_DROP" in x for x in toasts(pg))
 
 
 def test_several_files_go_one_after_another_in_one_batch_and_names_with_odd_characters_are_encoded(page):

@@ -1,5 +1,6 @@
 // Sending files from your own computer into the machine that is awake: drop them on its screen, or copy files (in Explorer or Finder) and press Ctrl+V over the screen.
-// Nothing has to be installed in the machine. VMOS puts the files on a disc image kept in memory and plugs it into the running machine as a USB CD drive, where they can be copied from.
+// With VMOS's helper in the machine the files are simply saved on its Desktop. Without it nothing has to be installed: VMOS puts the files on a disc image
+// kept in memory and plugs it into the running machine as a USB CD drive, where they can be copied from.
 import { h, toast } from "./dom.js";
 import { api } from "./api.js";
 
@@ -58,10 +59,14 @@ export function attachDrop({ host, getRfb, base = "/api" }) {
         await putFile(`${base}/drop/${batch}?name=${encodeURIComponent(names[i])}`, f, (loaded) => show(`Sending ${files.length === 1 ? names[0] : `${files.length} files`}… ${total ? Math.min(99, Math.floor((before + loaded) * 100 / total)) : 0}%`));
         before += f.size;
       }
-      show("Plugging the drive into the machine…");
+      show("Putting the files into the machine…");
       const r = await api(`${base}/drop/${batch}/finish`, { names });
-      const n = r.files.length;
-      toast(`Sent ${n === 1 ? r.files[0].name : n + " files"} (${mb(total)}). They are on a new CD drive called ${r.drive} inside the machine: open it and copy them out.`, "ok", 12000);
+      const n = r.files.length, what = n === 1 ? r.files[0].name : n + " files";
+      if (r.via === "helper") toast(`Sent ${what} (${mb(total)}) into the machine. ${n === 1 ? "It is" : "They are"} in ${r.where}.`, "ok", 9000);
+      else toast(`Sent ${what} (${mb(total)}). ${n === 1 ? "It is" : "They are"} on a new CD drive called ${r.drive} inside the machine: open it and copy ${n === 1 ? "it" : "them"} out.`
+        + (r.helper === "none" ? " With VMOS's helper installed in the machine, files go straight to its Desktop instead (Help explains the helper)."
+          : r.helper === "old" ? " Update VMOS's helper in the machine and files will go straight to its Desktop instead (Help explains how)."
+          : r.helper === "failed" ? ` The machine's helper could not save ${n === 1 ? "it" : "them"} (${r.note}), so the CD drive was used.` : ""), "ok", 14000);
     } catch (e) {
       try { await api(`${base}/drop/${batch}`, undefined, "DELETE"); } catch { /* nothing was kept */ }
       toast(e.message, "error", 9000);

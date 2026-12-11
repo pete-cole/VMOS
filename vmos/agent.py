@@ -4,7 +4,8 @@ Trust model: the HOST is trusted by the guest; the GUEST is NOT trusted by the h
 treated as hostile input: strict JSON schema, frame/size caps, names reduced to a safe basename, writes only into this VM's
 RAM outbox. The channel has no command-execution message in either direction. (Version 2 of the guest helper adds three FIXED requests - scan, patch,
 restart - with strictly checked arguments; request() below is the only way they are sent, and a guest's answer to one is bounded in size
-(compressed and when unpacked), checksummed, and accepted only for a request that is actually waiting.)
+(compressed and when unpacked), checksummed, and accepted only for a request that is actually waiting. Version 3 adds one more fixed thing, drop: the host hands the helper
+a file the person dropped on the screen, to be saved where the person will find it; the guest still cannot ask the host for anything.)
 """
 import base64
 import collections
@@ -24,8 +25,9 @@ CHUNK = 96 * 1024
 MAX_FILE = 256 << 20
 MAX_VIOLATIONS = 10
 STATUSES = {"applied", "conflict", "unmapped", "error"}
-HELPER_VERSION = 2                       # the version of agent/vmos_agent.py that ships with this release
-KNOWN_CAPS = ("scan", "patch", "restart")
+DROP_ID_BASE = 1 << 40                   # ids of files being handed over for a drop: far above the ids of saved edits, so the two can never be mixed up
+HELPER_VERSION = 3                       # the version of agent/vmos_agent.py that ships with this release
+KNOWN_CAPS = ("scan", "patch", "restart", "drop")
 MAX_RPC = 4 << 20                        # an answer to a request: compressed size ...
 MAX_RPC_RAW = 16 << 20                   # ... and size once unpacked
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -74,6 +76,7 @@ class AgentLink:
         self.info, self.inflight, self.xfers, self.session = None, set(), {}, None
         self.wlock, self.closed, self.violations = threading.Lock(), False, 0
         self.calls, self.clock, self._rid, self.done = {}, threading.Lock(), 0, collections.deque(maxlen=32)
+        self.drops, self._did = {}, DROP_ID_BASE
         self.thread = threading.Thread(target=self._loop, daemon=True)
 
     @property
@@ -184,6 +187,12 @@ class AgentLink:
 
     def _on_ack(self, m):
         rid = m.get("id")
+        with self.clock:
+            w = self.drops.get(rid)
+        if w is not None:                                    # the answer to a file handed over for a drop: nobody else's business
+            w["status"], w["detail"] = m.get("status"), str(m.get("detail", ""))[:300]
+            w["ev"].set()
+            return
         if rid not in self.inflight or m.get("status") not in STATUSES:
             return self._violation()
         self.inflight.discard(rid)
@@ -206,6 +215,39 @@ class AgentLink:
             self._send({"t": "put_end", "id": row["id"]})
             n += 1
         return n
+
+    def deliver(self, name, path, size, sha256, timeout=None):
+        """Hand one file (read from `path`, which holds `size` bytes with this checksum) to the machine's helper, to be saved where the person will find it
+        (their Desktop, in Windows). Returns the helper's own words for where it went. Raises AgentError, with a message fit to show."""
+        if not self.connected:
+            raise AgentError("The machine's helper is not connected.")
+        if "drop" not in (self.info.get("caps") or []):
+            raise AgentError("The helper in this machine is too old to receive files. Update it (Help explains how).")
+        with self.clock:
+            self._did += 1
+            rid = self._did
+            w = self.drops[rid] = {"ev": threading.Event(), "status": None, "detail": ""}
+        try:
+            try:
+                self._send({"t": "put_begin", "id": rid, "kind": "drop", "fsid": "", "rel": name, "size": size, "sha256": sha256, "base_sha256": "", "version": 0})
+                with open(path, "rb") as f:
+                    for off in range(0, size, CHUNK):
+                        self._send({"t": "put_chunk", "id": rid, "off": off, "b64": base64.b64encode(f.read(CHUNK)).decode()})
+                self._send({"t": "put_end", "id": rid})
+            except OSError:
+                raise AgentError("The connection to the machine's helper closed.")
+            end = time.time() + (timeout if timeout else 60 + size / (1 << 20))     # a megabyte a second is the least the link manages
+            while not w["ev"].wait(1):
+                if self.closed:
+                    raise AgentError("The connection to the machine's helper closed.")
+                if time.time() > end:
+                    raise AgentError("The machine's helper did not answer in time.")
+        finally:
+            with self.clock:
+                self.drops.pop(rid, None)
+        if w["status"] != "applied":
+            raise AgentError(w["detail"] or "The machine's helper could not save the file.")
+        return w["detail"]
 
     # ---- guest -> host files (hostile input) --------------------------------------------------------------------------
     def _reject(self, xid, why):
@@ -245,11 +287,15 @@ class AgentLink:
     # ---- requests the host makes of the guest (the guest's answers are hostile input too) ------------------------------
     def _fail_calls(self, why):
         with self.clock:
-            calls = list(self.calls.values())
+            calls, drops = list(self.calls.values()), list(self.drops.values())
         for c in calls:
             if not c.ev.is_set():
                 c.error = c.error or why
                 c.ev.set()
+        for w in drops:
+            if not w["ev"].is_set():
+                w["status"], w["detail"] = "error", why
+                w["ev"].set()
 
     def request(self, kind, params=None, timeout=900, idle=150, on_progress=None):
         """Ask the helper for a scan, a patch or a restart, and wait for its answer (a dict). Raises AgentError with a message for the person."""

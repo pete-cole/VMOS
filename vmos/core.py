@@ -11,7 +11,7 @@ from pathlib import Path
 from . import catalog as _catalog, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
 from .accounts import Accounts, make_password
 from .adminwin import Windows
-from .agent import AgentLink
+from .agent import AgentError, AgentLink
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, RotationBlocked
 from .config import Config
@@ -1101,8 +1101,9 @@ class VMOS:
             raise VMOSError("The server does not have enough free memory to hold those files while it makes the drive (they are kept in memory, never on disk).")
         return d / f"{len(have):03d}.part", cap - used
 
-    def drop_finish(self, batch, names, actor=None, expect=None):
-        """Makes the disc from what has arrived and plugs it into the machine. names: the name each file should have, in the order it was sent."""
+    def drop_finish(self, batch, names, actor=None, expect=None, use_helper=True):
+        """Puts what has arrived into the machine: the helper saves the files on the person's Desktop when the machine has one that can, otherwise they are made into
+        a disc and plugged in as a USB CD drive. names: the name each file should have, in the order it was sent."""
         if not re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
             raise VMOSError("That is not a valid transfer.")
         vid = self.drop_target(actor, expect)
@@ -1113,9 +1114,8 @@ class VMOS:
             shutil.rmtree(d, ignore_errors=True)
             raise VMOSError("The files did not all arrive. Try again.")
         shown = _drop.unique_names(names)
-        iso = base / f"disc-{uuid.uuid4().hex[:8]}.iso"
         try:
-            files = _drop.build_disc(list(zip(shown, parts)), iso)
+            sizes = [p.stat().st_size for p in parts]
             digests = []
             for p in parts:
                 h = hashlib.sha256()
@@ -1123,26 +1123,79 @@ class VMOS:
                     for chunk in iter(lambda: f.read(1 << 20), b""):
                         h.update(chunk)
                 digests.append(h.hexdigest())
-        except Exception:
-            iso.unlink(missing_ok=True)
-            raise
+            placed, helper, note = self._drop_to_helper(vid, shown, parts, sizes, digests) if use_helper else (None, "skipped", "")
+            if placed is not None:
+                files, where = [(re.split(r"[\\/]", w)[-1] or n, sz) for w, n, sz in zip(placed, shown, sizes)], self._folder_of(placed[0])
+                via, drive = "helper", None
+            else:
+                iso = base / f"disc-{uuid.uuid4().hex[:8]}.iso"
+                try:
+                    files = _drop.build_disc(list(zip(shown, parts)), iso)
+                except Exception:
+                    iso.unlink(missing_ok=True)
+                    raise
+                where, via, drive = "", "drive", _drop.LABEL
         finally:
-            shutil.rmtree(d, ignore_errors=True)               # the loose files are not needed any more: the disc holds them
-        with self.mu:
-            if self.runtime.active != vid:
-                iso.unlink(missing_ok=True)
-                raise VMOSError("The machine stopped before the files could be plugged in.")
-            try:
-                self.runtime.drop_attach(iso)
-            except Exception as e:
-                iso.unlink(missing_ok=True)
-                raise VMOSError(f"The files could not be plugged into the machine: {e}")
-        for p in base.glob("disc-*.iso"):
-            if p != iso:
-                p.unlink(missing_ok=True)
-        self.audit.log("drop.files", vm=vid, actor=actor, count=len(files), bytes=sum(s for _, s in files),
+            shutil.rmtree(d, ignore_errors=True)               # the loose files are not needed any more: they are in the machine, or the disc holds them
+        if via == "drive":
+            with self.mu:
+                if self.runtime.active != vid:
+                    iso.unlink(missing_ok=True)
+                    raise VMOSError("The machine stopped before the files could be plugged in.")
+                try:
+                    self.runtime.drop_attach(iso)
+                except Exception as e:
+                    iso.unlink(missing_ok=True)
+                    raise VMOSError(f"The files could not be plugged into the machine: {e}")
+            for p in base.glob("disc-*.iso"):
+                if p != iso:
+                    p.unlink(missing_ok=True)
+        self.audit.log("drop.files", vm=vid, actor=actor, via=via, where=where, count=len(files), bytes=sum(s for _, s in files),
                        files=[{"name": n, "bytes": s, "sha256": h} for (n, s), h in zip(files, digests)][:50])
-        return {"vm": vid, "files": [{"name": n, "size": s} for n, s in files], "drive": _drop.LABEL}
+        return {"vm": vid, "via": via, "where": where, "drive": drive, "helper": helper, "note": note, "files": [{"name": n, "size": s} for n, s in files]}
+
+    HELPER_FILES = ("vmos_agent.py", "install-windows.ps1", "install-linux.sh")
+
+    def drop_helper_files(self, actor=None):
+        """Puts the optional helper's installer files into the awake machine on the CD drive (always the drive: this is how a machine gets, or updates, its helper)."""
+        vid = self.drop_target(actor, None)
+        src = Path(__file__).resolve().parent.parent / "agent"
+        names = [n for n in self.HELPER_FILES if (src / n).is_file()]
+        if not names:
+            raise VMOSError("This copy of VMOS has no helper files to send.")
+        batch = uuid.uuid4().hex[:16]
+        d = self._drop_dir(vid) / "in" / batch
+        d.mkdir(parents=True, exist_ok=True)
+        for i, n in enumerate(names):
+            shutil.copyfile(src / n, d / f"{i:03d}.part")
+        return self.drop_finish(batch, names, actor=actor, use_helper=False)
+
+    @staticmethod
+    def _folder_of(path):
+        """The folder part of the path the helper reports (it may be a Windows or a Linux path), cleaned of anything that is not text."""
+        path = re.sub(r"[\x00-\x1f\x7f]", "", str(path))
+        cut = max(path.rfind("\\"), path.rfind("/"))
+        return path[:cut] if cut > 0 else path
+
+    def _drop_to_helper(self, vid, names, parts, sizes, digests):
+        """Hands the files to the machine's helper, which saves them where the person will see them. Returns (where each file was saved, or None,
+        what the helper situation is, a note for the person). None means nothing was saved and the files have to go on a disc instead."""
+        a = self.agent
+        if not (a and a.connected and a.vm == vid and self.runtime.active == vid):
+            return None, "none", ""
+        if "drop" not in (a.info.get("caps") or []):
+            return None, "old", ""
+        placed = []
+        for n, p, sz, dg in zip(names, parts, sizes, digests):
+            try:
+                where = a.deliver(n, p, sz, dg)
+            except AgentError as e:
+                if placed:
+                    raise VMOSError(f"{len(placed)} of {len(names)} files were saved, then the machine's helper stopped: {e}")
+                self.audit.log("drop.helper_failed", vm=vid, error=str(e)[:200])
+                return None, "failed", str(e)
+            placed.append(re.sub(r"[\x00-\x1f\x7f]", "", where))                 # what the guest says is shown as plain text, nothing more
+        return placed, "ok", ""
 
     def drop_cancel(self, batch, actor=None, expect=None):
         if re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):

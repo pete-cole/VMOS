@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 
-VERSION = 2
+VERSION = 3
 MAX_FRAME = 512 * 1024
 CHUNK = 96 * 1024
 IS_WIN = os.name == "nt"
@@ -190,12 +190,99 @@ def atomic_write(dest, data):
             os.unlink(tmp)
 
 
+# ------------------------------------------------------------------------------------- files dropped on the machine's screen
+# The host hands over a file the person dropped on the screen (or pasted there). It is saved where the person will see it: the Desktop of whoever is at
+# the screen (a folder named "drop_folder" in the config file overrides that). It never replaces a file that is already there, and the name is cut down to a
+# plain file name here too: nothing in the message chooses a folder.
+DROP_BAD = re.compile(r'[\x00-\x1f\x7f<>:"/\\|?*]')
+DROP_WIN_PS = r"""
+$d = $null
+try {
+  $u = (Get-CimInstance Win32_ComputerSystem).UserName
+  if ($u) {
+    $sid = (New-Object System.Security.Principal.NTAccount($u)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+    $p = (Get-ItemProperty -LiteralPath "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
+    $c = Join-Path $p 'Desktop'
+    if (Test-Path -LiteralPath $c) { $d = $c }
+  }
+} catch {}
+if (-not $d) { $d = Join-Path $env:PUBLIC 'Desktop' }
+Write-Output ('DESKTOP|' + $d)
+"""
+
+
+def drop_name(name):
+    name = os.path.basename(str(name).replace("\\", "/"))
+    name = DROP_BAD.sub("_", name).strip().rstrip(". ")
+    return name[:200] if name else "file"
+
+
+def free_name(folder, name):
+    """`name`, or `name (2).ext`, `name (3).ext` ... when something by that name is already there: a drop never replaces a file."""
+    base, ext = os.path.splitext(name)
+    cand, n = name, 1
+    while os.path.lexists(os.path.join(folder, cand)):
+        n += 1
+        if n > 999:
+            raise OSError("too many files with that name")
+        cand = f"{base} ({n}){ext}"
+    return cand
+
+
+def linux_screen_user(run_user="/run/user", lookup=None, everyone=None):
+    """(uid, gid, home) of the person at the screen: a user with a login session (one with a graphical session first), else the first ordinary user."""
+    import pwd
+    lookup = lookup or pwd.getpwuid
+    try:
+        uids = sorted(int(n) for n in os.listdir(run_user) if n.isdigit())
+    except OSError:
+        uids = []
+    found = []
+    for uid in uids:
+        try:
+            pw = lookup(uid)
+        except KeyError:
+            continue
+        if uid >= 1000 and os.path.isdir(pw.pw_dir):
+            gui = any(os.path.exists(os.path.join(run_user, str(uid), n)) for n in ("wayland-0", "gdm"))
+            found.append((not gui, uid, pw))
+    if not found:
+        for pw in (everyone or pwd.getpwall)():
+            if pw.pw_uid >= 1000 and pw.pw_uid < 60000 and os.path.isdir(pw.pw_dir):
+                found.append((True, pw.pw_uid, pw))
+    if not found:
+        return None
+    pw = sorted(found, key=lambda f: (f[0], f[1]))[0][2]
+    return pw.pw_uid, pw.pw_gid, pw.pw_dir
+
+
+def drop_folder_linux(**kw):
+    u = linux_screen_user(**kw)
+    if not u:
+        return "/var/lib/vmos-agent/drops", None
+    uid, gid, home = u
+    desk = os.path.join(home, "Desktop")
+    return (desk if os.path.isdir(desk) else home), (uid, gid)
+
+
+def drop_folder_windows(run=None):  # pragma: no cover - untested: needs a Windows guest
+    public = os.path.join(os.environ.get("PUBLIC", r"C:\Users\Public"), "Desktop")
+    try:
+        rc, out = (run or powershell)(DROP_WIN_PS, timeout=60)
+        for ln in out.splitlines():
+            if ln.startswith("DESKTOP|") and os.path.isdir(ln[8:].strip()):
+                return ln[8:].strip(), None
+    except Exception:
+        pass
+    return public, None
+
+
 # ------------------------------------------------------------------------------------- software survey and patching
 # The host may ask for exactly three things: a list of what is installed (scan), the installation of named security updates
 # (patch) and a restart (restart). Every argument is checked against a strict pattern here (the host checks it too), nothing a
 # request contains is ever handed to a shell, and the scripts that are run are fixed text in this file. There is still no message
 # that runs a command of the host's choosing.
-CAPS = ["scan", "patch", "restart"]
+CAPS = ["scan", "patch", "restart", "drop"]
 MAX_PLAN_ITEMS = 200
 MAX_RPC = 4 << 20
 DEB_NAME = re.compile(r"^[a-z0-9][a-z0-9+.\-]{0,99}\Z")
@@ -592,6 +679,7 @@ class Agent:
         self.puts, self.sending, self.xid, self.stop = {}, {}, 0, False
         self.session = os.urandom(8).hex()                       # lets the host tell "same agent said hello again" from "agent restarted"
         self.survey, self.job_lock, self._said, self.reboot_delay = survey or Survey(), threading.Lock(), 0.0, 3
+        self._drop_seen = None                                   # (when, (folder, owner)): the person at the screen does not change from one second to the next
 
     # -- discovery
     def conf(self):
@@ -748,6 +836,8 @@ class Agent:
         if len(data) != meta["size"] or sha != meta.get("sha256"):
             return "error", "checksum mismatch in transit", ""
         rel, kind = str(meta.get("rel", "")), meta.get("kind", "edit")
+        if kind == "drop":
+            return self.apply_drop(rel, data, sha)
         if kind == "inbox":
             dest = safe_join(self.inbox, rel)
         else:
@@ -772,6 +862,26 @@ class Agent:
             return "applied", "replaced", sha
         atomic_write(dest, data)
         return "applied", "created", sha
+
+    def drop_dest(self):
+        """(folder, (uid, gid) or None) a dropped file is saved in."""
+        mine = self.conf().get("drop_folder")
+        if isinstance(mine, str) and mine.strip():
+            return mine.strip(), None
+        if self._drop_seen and time.time() - self._drop_seen[0] < 60:
+            return self._drop_seen[1]
+        where = drop_folder_windows() if IS_WIN else drop_folder_linux()
+        self._drop_seen = (time.time(), where)
+        return where
+
+    def apply_drop(self, rel, data, sha):
+        folder, owner = self.drop_dest()
+        os.makedirs(folder, exist_ok=True)
+        dest = os.path.join(folder, free_name(folder, drop_name(rel)))
+        atomic_write(dest, data)
+        if owner and not IS_WIN and os.geteuid() == 0:
+            os.chown(dest, *owner)
+        return "applied", dest, sha
 
     # -- guest -> host
     def _watch_outbox(self):

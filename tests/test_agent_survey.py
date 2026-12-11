@@ -351,7 +351,7 @@ def _quiet(fn):
 
 def test_the_helper_says_what_it_can_do_and_a_scan_comes_back_with_progress(pair):
     link, survey, _ = pair
-    assert link.info["v"] == 2 and link.info["caps"] == ["scan", "patch", "restart"]
+    assert link.info["v"] == 3 and link.info["caps"] == ["scan", "patch", "restart", "drop"]
     said = []
     res = link.request("scan", on_progress=lambda t, p: said.append((t, p)))
     assert res == survey.report and ("reading", 10) in said

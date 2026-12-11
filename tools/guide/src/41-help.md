@@ -18,7 +18,7 @@ Some answers have a button that takes you straight to the page that does it.
 | **Awake / sealed** | Awake: decrypted and running in memory. Sealed: stored encrypted, using no memory. |
 | **Frozen (suspended)** | A machine saved mid-use. It continues from the same moment when resumed. |
 | **Restore point** | A snapshot of a machine's disk you can rewind to. |
-| **Helper** | An optional small program inside a machine. VMOS does not need it: it reads and changes a machine's disk from outside. It adds sending files out of a running machine. |
+| **Helper** | An optional small program inside a machine. VMOS does not need it: it reads and changes a machine's disk from outside. It adds sending files out of a running machine, and saving files you drop on the screen onto the machine's Desktop. |
 | **Vault** | The encrypted storage that holds everything. |
 
 ## Keyboard

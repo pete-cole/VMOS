@@ -513,6 +513,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             raise
         return {"size": size}
 
+    @app.post("/api/drop/helper", dependencies=S)
+    def drop_helper():
+        return core.drop_helper_files()
+
     @app.put("/api/drop/{batch}", dependencies=S)
     async def drop_put(batch: str, name: str, request: Request):
         return await drop_receive(request, batch, name)

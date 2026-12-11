@@ -241,22 +241,28 @@ export function helperDialog() {
     h("p", {}, h("b", {}, "1. "), "Start the machine and open a terminal inside it."),
     h("p", {}, h("b", {}, "2. "), "Paste these three lines (they mount a read-only folder VMOS provides, then install):"),
     code("sudo mkdir -p /mnt/vmos-inbox\nsudo mount -t 9p -o trans=virtio,version=9p2000.L,ro vmos_inbox /mnt/vmos-inbox\nsudo bash /mnt/vmos-inbox/vmos-agent/install-linux.sh"),
-    h("p", {}, h("b", {}, "3. "), "Wait a few seconds. The box at the bottom turns green."));
+    h("p", {}, h("b", {}, "3. "), "Wait a few seconds. The box at the bottom turns green. Running the same lines again updates an older helper."));
+  const sendBtn = h("button", { class: "btn", disabled: !S.active, onclick: async (e) => {
+    e.currentTarget.disabled = true;
+    try { const r = await api("/api/drop/helper", {}); toast(`The helper's files are on a new CD drive called ${r.drive} inside the machine.`, "ok", 9000); } catch (x) { toast(x.message, "error"); }
+    e.currentTarget.disabled = !S.active;
+  } }, "Put the helper's files into the machine");
   const win = h("div", { class: "stack", style: { gap: "10px" } },
     h("p", { class: "chip warn", style: { whiteSpace: "normal" } }, icon("alert", 14), "Windows support is included but has not been tested on a real Windows machine yet."),
     h("p", {}, h("b", {}, "1. "), "In Windows, install Python 3.8 or newer (python.org) and the VirtIO serial driver from the virtio-win ISO (the “vioserial” driver)."),
-    h("p", {}, h("b", {}, "2. "), "Copy the helper folder into Windows. VMOS shares it at ", h("code", {}, "vmos_inbox"), " (needs the virtio-win 9p driver), or copy ", h("code", {}, "agent\\"), " from the VMOS download by any other means."),
-    h("p", {}, h("b", {}, "3. "), "Open PowerShell as Administrator in that folder and run:"), code("powershell -ExecutionPolicy Bypass -File .\\install-windows.ps1"));
+    h("p", {}, h("b", {}, "2. "), "Press this button. The helper's files appear in Windows on a CD drive called VMOS_DROP (look in File Explorer; it can take a few seconds). The same step updates a helper that is already there."),
+    h("div", {}, sendBtn),
+    h("p", {}, h("b", {}, "3. "), "Open PowerShell as Administrator in that drive and run:"), code("powershell -ExecutionPolicy Bypass -File .\\install-windows.ps1"));
   let tab = "lin";
   const box = h("div", {}), seg = h("div", { class: "seg", style: { marginBottom: "14px" } }, [["lin", "Linux"], ["win", "Windows"]].map(([k, t]) => h("button", { "aria-pressed": String(k === tab), onclick: () => { tab = k; [...seg.children].forEach((b, i) => b.setAttribute("aria-pressed", String(["lin", "win"][i] === k))); clear(box).append(k === "lin" ? lin : win); } }, t)));
   box.append(lin);
   const draw = () => {
     status.className = "check " + (S.agent?.connected ? "ok" : "");
     clear(status).append(h("div", { class: "st" }, S.agent?.connected ? icon("check", 16) : S.active ? h("span", { class: "spin" }) : icon("clock", 16)),
-      h("div", {}, h("b", {}, S.agent?.connected ? `Helper connected (${S.agent.os}, ${S.agent.host})` : S.active ? "Waiting for the helper…" : "No machine is running"), h("div", { class: "d" }, S.agent?.connected ? "Edits and files can now be written straight into this machine." : S.active ? "It appears here the moment it starts inside the machine." : "Start a machine first, then follow the steps.")));
+      h("div", {}, h("b", {}, S.agent?.connected ? `Helper connected (${S.agent.os}, ${S.agent.host})` : S.active ? "Waiting for the helper…" : "No machine is running"), h("div", { class: "d" }, S.agent?.connected ? ((S.agent.caps || []).includes("drop") ? "Edits can be written straight into this machine, and files you drop on its screen are saved on its Desktop." : "Edits can be written straight into this machine. This helper is out of date and cannot yet save files you drop on the screen: update it with the steps above.") : S.active ? "It appears here the moment it starts inside the machine." : "Start a machine first, then follow the steps.")));
   };
   draw(); const on = () => draw(); bus.addEventListener("state", on);
-  const m = modal({ title: "The optional helper", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, "You do not need this. VMOS already reads and changes a machine's disk from outside, with nothing installed in it: it checks for weaknesses, updates Linux and Windows machines, and writes the files you edit or send. The helper is a tiny program you can add to a machine for one extra: sending files out of a machine while it is running. It cannot run commands or read anything you haven't sent."), seg, box, h("div", { style: { marginTop: "16px" } }, status)], actions: [{ label: "Done", kind: "primary" }] });
+  const m = modal({ title: "The optional helper", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, "You do not need this. VMOS already reads and changes a machine's disk from outside, with nothing installed in it: it checks for weaknesses, updates Linux and Windows machines, and writes the files you edit or send. The helper is a tiny program you can add to a machine for two extras: sending files out of a machine while it is running, and saving files you drop on its screen straight onto its Desktop. It cannot run commands or read anything you haven't sent."), seg, box, h("div", { style: { marginTop: "16px" } }, status)], actions: [{ label: "Done", kind: "primary" }] });
   m.done.then(() => bus.removeEventListener("state", on));
 }
 
