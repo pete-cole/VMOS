@@ -5,14 +5,15 @@ import { go } from "../nav.js";
 import { emptyState, stateInfo } from "./common.js";
 import { attachPaste } from "../clip.js";
 import { loadViewer, stageWriter, watchStall, facts } from "../screenload.js";
+import { fullScreen } from "../fullscreen.js";
 import { openMachine, suspendActive, shutdownActive, forceOff, helperDialog } from "../actions.js";
 
 export function mount() {
   const el = h("div", { class: "cwrap" });
-  let rfb = null, current = null, fit = true, token = 0, paste = null;
+  let rfb = null, current = null, fit = true, token = 0, paste = null, full = null;
 
   let up = false, stopWatch = null;
-  function teardown() { token++; if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* already closed */ } } rfb = null; up = false; }
+  function teardown() { token++; if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* already closed */ } } rfb = null; up = false; }
 
   function empty() {
     teardown(); current = null;
@@ -26,6 +27,7 @@ export function mount() {
     const say = stageWriter(cover); let stage = "starting";
     const screen = h("div", { "aria-label": `${vm.name} screen` });
     const box = h("div", { class: "screenbox" }, screen, cover);
+    full = fullScreen(box);
     const helper = h("span", { class: "chip" });
     paste = attachPaste({ host: box, getRfb: () => (rfb && up ? rfb : null) });
     const drawHelper = () => { clear(helper).append(h("span", { class: "dot ok" }), "Helper connected"); helper.style.cursor = "pointer"; helper.title = "The optional helper inside this machine is answering"; helper.onclick = helperDialog; helper.style.display = S.agent?.connected ? "" : "none"; };
@@ -33,7 +35,7 @@ export function mount() {
     const tool = h("div", { class: "ctool" },
       h("button", { class: "btn sm", title: "Send Ctrl+Alt+Del to the machine", onclick: () => rfb && up && rfb.sendCtrlAltDel() }, icon("keyboard", 16), "Ctrl+Alt+Del"),
       h("button", { class: "btn sm", onclick: (e) => { fit = !fit; if (rfb && up) { rfb.scaleViewport = fit; rfb.clipViewport = !fit; rfb.dragViewport = !fit; } e.currentTarget.lastChild.textContent = fit ? "Fit to window" : "Actual size"; } }, icon("max", 16), "Fit to window"),
-      h("button", { class: "btn sm", onclick: () => box.requestFullscreen && box.requestFullscreen() }, icon("max", 16), "Full screen"),
+      h("button", { class: "btn sm", onclick: () => full && full.toggle() }, icon("max", 16), "Full screen"),
       paste.el,
       h("span", { class: "spacer" }), helper,
       h("button", { class: "btn sm", onclick: suspendActive }, icon("pause", 16), "Suspend"), h("button", { class: "btn sm", onclick: shutdownActive }, icon("power", 16), "Shut down"), h("button", { class: "btn sm danger", onclick: forceOff }, "Force off"));

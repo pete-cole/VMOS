@@ -147,8 +147,8 @@ def csite():
     srv.shutdown()
 
 
-def open_console(browser, csite, mode, init=""):
-    pg = browser.new_context().new_page()
+def open_console(browser, csite, mode, init="", viewport=None):
+    pg = browser.new_context(viewport=viewport).new_page() if viewport else browser.new_context().new_page()
     errors = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
     if init:
@@ -263,3 +263,84 @@ def test_the_portal_screen_that_never_answers_says_where_it_stopped(browser, psi
     assert pg.inner_text(".cover h3") == "The screen is not answering"
     assert "It stopped while opening the link to your machine's display." in pg.inner_text(".cover p")
     assert errors == []
+
+
+# ---- full screen ---------------------------------------------------------------------------------------------------------------
+NO_FULLSCREEN = "Object.defineProperty(document, 'fullscreenEnabled', { get: () => false }); Object.defineProperty(document, 'webkitFullscreenEnabled', { get: () => false });"
+PHONE = {"width": 390, "height": 740}
+
+
+def full_console(browser, csite, init=""):
+    pg, errors = open_console(browser, csite, "silent", init, viewport=PHONE)
+    pg.evaluate("window.mountConsole()")
+    pg.wait_for_selector("button:has-text('Full screen')")
+    return pg, errors
+
+
+def box_is_the_whole_window(pg):
+    r = pg.evaluate("(() => { const b = document.querySelector('.screenbox').getBoundingClientRect(); return [b.x, b.y, b.width, b.height, innerWidth, innerHeight]; })()")
+    return r[0] == 0 and r[1] == 0 and abs(r[2] - r[4]) < 1 and abs(r[3] - r[5]) < 1
+
+
+def test_where_the_browser_has_no_full_screen_the_screen_fills_the_window_instead_with_a_way_out(browser, csite):
+    pg, errors = full_console(browser, csite, NO_FULLSCREEN)
+    assert not box_is_the_whole_window(pg)                               # in the page, with the toolbar above it
+    pg.click("button:has-text('Full screen')")
+    pg.wait_for_selector(".screenbox.pagefull")
+    assert box_is_the_whole_window(pg)
+    assert pg.evaluate("document.documentElement.classList.contains('hasfull')")
+    pg.click(".exitfull")
+    pg.wait_for_function("!document.querySelector('.screenbox').classList.contains('pagefull')")
+    assert not pg.evaluate("document.documentElement.classList.contains('hasfull')")
+    assert pg.locator(".exitfull").count() == 0
+    assert pg.evaluate("history.state") is None                         # the history entry that was added for the back button is gone again
+    assert errors == []
+
+
+def test_the_phones_back_button_leaves_full_screen_and_stays_on_the_same_page(browser, csite):
+    pg, errors = full_console(browser, csite, NO_FULLSCREEN)
+    url = pg.url
+    pg.click("button:has-text('Full screen')")
+    pg.wait_for_selector(".screenbox.pagefull")
+    pg.evaluate("history.back()")                                       # what the phone's back button does inside the web view
+    pg.wait_for_function("!document.querySelector('.screenbox').classList.contains('pagefull')")
+    assert pg.url == url and pg.locator("button:has-text('Full screen')").count() == 1
+    assert errors == []
+
+
+def test_a_web_view_that_refuses_or_says_nothing_still_gets_full_screen(browser, csite):
+    refuses = "Object.defineProperty(document, 'fullscreenEnabled', { get: () => true }); Element.prototype.requestFullscreen = () => Promise.reject(new TypeError('Fullscreen is not enabled'));"
+    silent = "Object.defineProperty(document, 'fullscreenEnabled', { get: () => true }); Element.prototype.requestFullscreen = function () {};"
+    for init in (refuses, silent):
+        pg, errors = full_console(browser, csite, init)
+        pg.click("button:has-text('Full screen')")
+        pg.wait_for_selector(".screenbox.pagefull", timeout=5000)
+        assert box_is_the_whole_window(pg)
+        assert errors == []
+
+
+def test_a_browser_with_real_full_screen_uses_it_and_does_not_add_the_fallback(browser, csite):
+    pg, errors = full_console(browser, csite)
+    pg.click("button:has-text('Full screen')")
+    pg.wait_for_function("document.fullscreenElement && document.fullscreenElement.classList.contains('screenbox')", timeout=5000)
+    pg.wait_for_timeout(900)                                            # past the moment the fallback would have been added
+    assert pg.locator(".screenbox.pagefull").count() == 0
+    pg.evaluate("document.exitFullscreen()")                            # the toolbar is behind the full-screen screen now; the real browser leaves it with Escape or its own gesture
+    pg.wait_for_function("!document.fullscreenElement", timeout=5000)
+    assert errors == []
+
+
+def test_leaving_the_machine_while_in_full_screen_puts_the_page_back(browser, csite):
+    pg, errors = full_console(browser, csite, NO_FULLSCREEN)
+    pg.click("button:has-text('Full screen')")
+    pg.wait_for_selector(".screenbox.pagefull")
+    pg.evaluate("window.view.destroy()")
+    assert not pg.evaluate("document.documentElement.classList.contains('hasfull')")
+    assert errors == []
+
+
+def test_both_screens_use_the_full_screen_helper_not_the_bare_browser_call():
+    for name in ("views/console.js", "portal.js"):
+        src = (STATIC / "js" / name).read_text()
+        assert "box.requestFullscreen" not in src, name
+        assert "fullScreen(box)" in src and "full.toggle()" in src and "full.destroy()" in src, name

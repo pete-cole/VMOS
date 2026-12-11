@@ -2,6 +2,7 @@ import { $, h, icon, mark, clear, toast, modal, confirmDialog } from "./dom.js";
 import { api } from "./api.js";
 import { attachPaste } from "./clip.js";
 import { loadViewer, stageWriter, watchStall, facts } from "./screenload.js";
+import { fullScreen } from "./fullscreen.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guide.js";
 
 const root = $("#root");
@@ -14,8 +15,8 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 /* ---------- plumbing ---------- */
 function stopAll() { clearInterval(timer); clearInterval(tick); timer = tick = null; teardown(); }
-let stopWatch = null;
-function teardown() { gen++; if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* closed */ } } rfb = null; up = false; shown = null; }
+let stopWatch = null, full = null;
+function teardown() { gen++; if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* closed */ } } rfb = null; up = false; shown = null; }
 
 async function boot() {
   stopAll(); view = "";
@@ -208,11 +209,12 @@ async function console_(st) {
   const say = stageWriter(cover); let stage = "starting";
   const screen = h("div", { "aria-label": `${m ? m.name : "Your machine"} screen` });
   const box = h("div", { class: "screenbox" }, screen, cover);
+  full = fullScreen(box);
   paste = attachPaste({ host: box, getRfb: () => (rfb && up ? rfb : null) });
   const tool = h("div", { class: "ctool" }, h("b", {}, m ? m.name : "Your machine"), h("span", { class: "spacer" }),
     h("button", { class: "btn sm", onclick: () => rfb && up && rfb.sendCtrlAltDel() }, icon("keyboard", 16), "Ctrl+Alt+Del"),
     h("button", { class: "btn sm", onclick: (e) => { fit = !fit; if (rfb && up) { rfb.scaleViewport = fit; rfb.clipViewport = !fit; rfb.dragViewport = !fit; } e.currentTarget.lastChild.textContent = fit ? "Fit to window" : "Actual size"; } }, icon("max", 16), "Fit to window"),
-    h("button", { class: "btn sm", onclick: () => box.requestFullscreen && box.requestFullscreen() }, icon("max", 16), "Full screen"),
+    h("button", { class: "btn sm", onclick: () => full && full.toggle() }, icon("max", 16), "Full screen"),
     paste.el);
   clear(ui.main).append(h("div", { class: "cwrap pcon" }, tool, box));
   const cov = (title, text, ...btns) => { clear(cover).append(h("div", {}, h("h3", {}, title), h("p", { style: { margin: "6px 0 14px", opacity: 0.8 } }, text), h("div", { class: "row", style: { justifyContent: "center" } }, btns))); cover.style.display = ""; };

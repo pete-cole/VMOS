@@ -18,7 +18,7 @@ The Screen shows the display of the machine that is awake. Click inside it and u
 |---|---|
 | **Ctrl+Alt+Del** | Sends that key combination to the machine (your own computer would otherwise catch it). |
 | **Fit to window** | Scales the picture to the space available. |
-| **Full screen** | Fills your whole screen. Press Esc to leave. |
+| **Full screen** | Fills your whole screen. Press Esc to leave. Where the browser cannot do that (the phone app, for example), the machine fills the whole window instead, with an **Exit full screen** button at the top right; the phone's back button leaves it too. |
 | **Paste** | Types what is on your own computer's clipboard into the machine, as if you had typed it. You can also just press **Ctrl+V** (⌘V on a Mac) while the screen is selected. See *Pasting from your computer* below. |
 | **Paste from a box…** | Opens a box where you type or paste text, choose the speed, and press **Type it in**. Use it when the browser will not let VMOS read your clipboard. |
 | **Ctrl+V → my computer / the machine** | Chooses what Ctrl+V does over the screen: paste from your computer (the default), or send the key to the machine itself. **Ctrl+Shift+V** always pastes from your computer. |

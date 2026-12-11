@@ -29,6 +29,10 @@ Switching it off, or on, needs your admin password and applies to **QR codes you
 
 You can take screenshots and record the screen in the app. That is the default. The **Block screenshots** switch in the *Add a phone* card turns it the other way: Android then refuses screenshots and screen recording in the app (the phone says that the app does not allow it) and shows a blank picture of the app in its list of recent apps. Without the block, that list can show what was on the screen when you left the app. Changing the switch needs your admin password and reaches every paired phone the next time its app signs in, which happens when it opens, so nothing has to be installed again.
 
+## Full screen
+
+The **Full screen** button above a machine's screen fills the phone's display. From app version 1.2 the status and navigation bars are hidden too, and the back button leaves full screen. An app installed before that still works: the machine fills the app's window, with an **Exit full screen** button at the top right. To get 1.2, scan a new QR code and install over the app; the pairing normally stays.
+
 !!! note "What the lock does not do"
     It protects against someone who picks up your phone. It is not a second password for VMOS: you still sign in with your VMOS password on the phone.
 

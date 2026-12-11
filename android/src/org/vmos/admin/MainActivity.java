@@ -43,6 +43,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.SslErrorHandler;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -96,6 +97,9 @@ public class MainActivity extends Activity {
     private long lastSession, lastAuto;
     private String base = "";
     private boolean webShown;
+    private View fullView;                                  // the page's own full-screen view (the machine's screen), while it is shown
+    private WebChromeClient.CustomViewCallback fullBack;
+    private int barsBefore;
 
     // ------------------------------------------------------------------------------------------------------------------------ screen
     @Override
@@ -272,8 +276,43 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        // Without this the page's "Full screen" button cannot work in a web view. The page asks, and the screen is shown over everything with the status and navigation bars hidden.
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback cb) {
+                if (fullView != null) {
+                    cb.onCustomViewHidden();
+                    return;
+                }
+                fullView = view;
+                fullBack = cb;
+                view.setBackgroundColor(Color.BLACK);
+                root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                View d = getWindow().getDecorView();
+                barsBefore = d.getSystemUiVisibility();
+                d.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                endFull();
+            }
+        });
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
+    }
+
+    /** Puts the page back after its full screen: the bars come back, the screen goes back into the page. Safe to call when there is no full screen. */
+    private void endFull() {
+        if (fullView == null) return;
+        View v = fullView;
+        WebChromeClient.CustomViewCallback cb = fullBack;
+        fullView = null;
+        fullBack = null;
+        root.removeView(v);
+        getWindow().getDecorView().setSystemUiVisibility(barsBefore);
+        if (cb != null) cb.onCustomViewHidden();
     }
 
     private boolean certMatches(SslCertificate sc) {
@@ -311,6 +350,7 @@ public class MainActivity extends Activity {
     }
 
     private void showPanel() {
+        endFull();
         web.setVisibility(View.GONE);
         panel.setVisibility(View.VISIBLE);
         webShown = false;
@@ -610,6 +650,7 @@ public class MainActivity extends Activity {
         long away = pausedAt == 0 ? 0 : now - pausedAt;
         pausedAt = 0;
         if (authRequired && webShown && !busy && away > AWAY_LOCKS) {          // out of sight for a while: cover VMOS and ask again
+            endFull();
             web.setVisibility(View.GONE);
             panel.setVisibility(View.VISIBLE);
             say("Locked. Confirm it's you to open VMOS.", DIM);
@@ -632,7 +673,8 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webShown && web.getVisibility() == View.VISIBLE && web.canGoBack()) web.goBack();
+        if (fullView != null) endFull();                                   // back leaves the full screen first
+        else if (webShown && web.getVisibility() == View.VISIBLE && web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
 }

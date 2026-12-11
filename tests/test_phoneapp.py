@@ -620,3 +620,15 @@ def test_the_whole_install_over_tailscale_download_then_pair_then_sign_in(web):
 
 def urlpath(u):
     return "/" + u.split("/", 3)[3]
+
+
+def test_the_shipped_app_can_show_the_page_in_full_screen_and_says_which_version_it_is():
+    """The page's Full screen button needs the app to allow it (a web view otherwise ignores it). The app in the repository is the one every QR code hands out."""
+    from pathlib import Path
+    apk = zipfile.ZipFile(Path(__file__).resolve().parents[1] / "vmos" / "phoneapp" / "vmos-admin-template.apk")
+    dex = apk.read("classes.dex")
+    assert b"onShowCustomView" in dex and b"onHideCustomView" in dex
+    manifest = (Path(__file__).resolve().parents[1] / "android" / "AndroidManifest.xml").read_text()
+    assert 'android:versionCode="3"' in manifest and 'android:versionName="1.2"' in manifest
+    src = (Path(__file__).resolve().parents[1] / "android" / "src" / "org" / "vmos" / "admin" / "MainActivity.java").read_text()
+    assert src.count("endFull()") >= 5                                  # back, locking, the connection panel and the page's own exit all let go of it
