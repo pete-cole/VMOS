@@ -19,13 +19,14 @@ export function mount() {
   function build(vm) {
     const t = thumb(vm), state = h("span", { class: "chip state" }), title = h("h3"), specs = h("div", { class: "specs" }), actions = h("div", { class: "row", style: { gap: "8px" } });
     const veil = h("div", { class: "veil" }, h("div", { class: "ring" }, icon("lock", 22)));
-    const menu = menuButton([{ icon: "sliders", label: "Settings", onclick: () => machineSettingsDialog(cur) }, { icon: "rewind", label: "Restore points", onclick: () => { S.restoreVm = cur.id; go("restore"); } },
+    const menu = menuButton([{ icon: "sliders", label: "Settings", onclick: () => machineSettingsDialog(cur) }, { icon: "rewind", label: "Restore points", onclick: () => { S.restoreVm = cur.id; go("restore"); } }, { icon: "folder", label: "File transfer", onclick: () => { S.transferVm = cur.id; go("transfer"); } },
       { icon: "key", label: "Recover with a code…", onclick: () => recoverDialog(cur) }, { icon: "trash", label: "Delete…", danger: true, onclick: () => deleteMachine(cur) }], "Machine menu");
     const disc = h("div", { class: "discbar" });
     const root = h("div", { class: "mcard" }, h("div", { class: "thumb" }, t.img, veil, h("div", { class: "state" }, state)), h("div", { class: "mbody" }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, title, h("span", { class: "spacer" }), menu), specs, disc, actions));
     let cur = vm;
     function update(v) {
       cur = v; const si = stateInfo(v, S.active);
+      menu.querySelectorAll("[role=menuitem]").forEach((b) => { if (b.textContent === "File transfer") b.style.display = v.private ? "none" : ""; });   // a person's private machine is not browsed by the operator
       root.classList.toggle("lit", v.id === S.active);
       state.className = `chip ${si.cls}`; clear(state).append(h("span", { class: `dot ${si.dot}` }), si.t);
       title.textContent = v.name; t.img.alt = `Screen of ${v.name}`;

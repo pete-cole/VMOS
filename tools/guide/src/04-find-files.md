@@ -24,7 +24,7 @@ VMOS looks inside each machine's disk without starting it. It reads Linux (ext2/
 
 1. Press a result. Text files show their contents. Binary files show a preview only.
 2. To change a text file, edit it and press **Save edit…**. This needs your admin password.
-3. If the machine is **off**, the edit is written straight into its disk (this takes up to half a minute) and is there when the machine starts. Nothing has to be installed in the machine. If it is **awake or frozen**, the edit waits under **Edits and transfers** and is written in when the machine is completely switched off, or press **Retry now** after shutting it down. (If you put the optional helper in an awake machine, the change is written in at once.)
+3. If the machine is **off**, the edit is written straight into its disk (this takes up to half a minute) and is there when the machine starts. Nothing has to be installed in the machine. If it is **awake or frozen**, the edit waits under **Edits and transfers** and is written in when the machine is completely switched off, or press **Retry now** after shutting it down.
 
 !!! tip "Conflicts are safe"
     If someone changed the same file inside the machine meanwhile, nothing is overwritten. Your version is saved next to it with `.vmos-conflict` in the name.

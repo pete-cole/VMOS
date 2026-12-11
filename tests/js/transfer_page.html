@@ -1,0 +1,17 @@
+<!doctype html><html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>file transfer page test</title>
+<link rel="stylesheet" href="/css/app.css">
+<div id="toasts"></div>
+<main class="page" id="root"></main>
+<script type="module">
+// The server's answers are faked by the test (Playwright routes); the real page code runs.
+import { S } from "/js/store.js";
+const q = new URLSearchParams(location.search);
+S.shared = [{ id: "v1", name: "Finance PC" }, { id: "v2", name: "Lab box" }];
+S.vms = S.shared; S.active = q.get("active") || null; S.pending = JSON.parse(q.get("pending") || "[]");
+if (q.get("pick")) S.transferVm = q.get("pick");
+const mod = await import("/js/views/transfer.js");
+window.S = S;
+window.view = mod.mount();
+document.getElementById("root").append(window.view.el);
+window.ready = true;
+</script>

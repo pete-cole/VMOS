@@ -1,21 +1,9 @@
-import { h, icon, toast, clear, fmtBytes } from "../dom.js";
+import { h, icon, toast } from "../dom.js";
 import { api } from "../api.js";
-import { S, refreshCore } from "../store.js";
 import { go } from "../nav.js";
-import { withAdmin, helperDialog } from "../actions.js";
+import { withAdmin } from "../actions.js";
 
 export function mount() {
-  const outbox = h("div"), outSel = h("select", { class: "input", "aria-label": "File to send" }), dst = h("select", { class: "input", "aria-label": "Destination machine" });
-  let files = [];
-  async function loadOut() {
-    files = S.active ? (await api("/api/outbox").catch(() => ({ files: [] }))).files : [];
-    clear(outSel).append(...(files.length ? files.map((f) => h("option", { value: f.name }, `${f.name} (${fmtBytes(f.size)})`)) : [h("option", { value: "" }, "No files waiting")]));
-    clear(dst).append(...S.shared.filter((v) => v.id !== S.active).map((v) => h("option", { value: v.id }, v.name)));
-    send.disabled = !files.length || !dst.children.length;
-  }
-  const send = h("button", { class: "btn admin", onclick: async () => {
-    try { await withAdmin("Approve sending this file between machines.", async (pw) => { const r = await api("/api/transfer", { src_vm: S.active, dst_vm: dst.value, name: outSel.value, admin_password: pw }); toast(`Sent. It arrives at ${r.path} inside the destination.`, "ok", 6000); await refreshCore(); loadOut(); }); } catch { /* shown */ }
-  } }, icon("key", 16), "Approve and send");
   const ip = h("input", { class: "input", placeholder: "192.168.1.20", inputmode: "decimal", "aria-label": "Address" }), port = h("input", { class: "input", type: "number", value: 445, min: 1, max: 65535, "aria-label": "Port" });
   let proto = "tcp"; const ttlOut = h("b", {}, "10 seconds"), ttl = h("input", { class: "range", type: "range", min: 5, max: 60, step: 5, value: 10, "aria-label": "Duration", oninput: () => (ttlOut.textContent = `${ttl.value} seconds`) });
   const seg = h("div", { class: "seg" }, ["tcp", "udp"].map((p) => h("button", { "aria-pressed": String(p === proto), onclick: () => { proto = p; [...seg.children].forEach((b, i) => b.setAttribute("aria-pressed", String(["tcp", "udp"][i] === p))); } }, p.toUpperCase())));
@@ -24,14 +12,12 @@ export function mount() {
   } }, icon("key", 16), "Open the window");
   const el = h("div", {},
     h("div", { class: "grid g2" },
-      h("div", { class: "card" }, h("h3", {}, "Send a file between machines"), h("p", { class: "lead" }, "From the machine that is awake, to a machine that is sealed. It lands in the destination's inbox."),
-        h("div", { class: "field" }, h("label", {}, "File from the awake machine"), outSel), h("div", { class: "field" }, h("label", {}, "Send to"), dst),
-        h("div", { class: "row" }, send), h("p", { class: "hint", style: { marginTop: "12px" } }, "To send a file from a machine that is switched off (or frozen), find it with ", h("a", { href: "#/files" }, "Find files"), " and choose “Send to another machine”: nothing has to be installed. To send from the machine that is awake, drop the file in its outbox folder ", h("button", { class: "btn sm ghost", onclick: helperDialog }, "(needs the optional helper)"), ".")),
+      h("div", { class: "card" }, h("h3", {}, "Send a file between machines"), h("p", { class: "lead" }, "Find the file with Find files, preview it and choose “Send to another machine”. It is read from the machine's disk and written into the other machine's disk, with nothing installed in either. To put a file from your own computer into a machine, use File transfer in the machine's ⋮ menu on the Machines page."),
+        h("div", { class: "row" }, h("button", { class: "btn", onclick: () => go("files") }, icon("search", 16), "Open Find files"), h("button", { class: "btn", onclick: () => go("machines") }, icon("cube", 16), "Open Machines"))),
       h("div", { class: "card" }, h("h3", {}, "Open a network window"), h("p", { class: "lead" }, "A window lets the running machine reach exactly one address for a few seconds, whatever the rules say, then it closes by itself. Handy for a one-off job. For something lasting, add a rule."),
         h("div", { class: "grid g2", style: { gap: "12px" } }, h("div", { class: "field" }, h("label", {}, "Address"), ip), h("div", { class: "field" }, h("label", {}, "Port"), port)),
         h("div", { class: "field" }, h("label", {}, "Protocol"), seg), h("div", { class: "field" }, h("label", {}, "Stays open for ", ttlOut), ttl), h("div", { class: "row" }, win))),
     h("div", { class: "card", style: { marginTop: "18px" } }, h("h3", {}, "How machines are kept apart"), h("div", { class: "grid g3", style: { marginTop: "12px" } },
       [["cpu", "One awake at a time", "Only one machine is ever decrypted in memory. The rest are sealed files."], ["wifi", "Walled-off network", "What machines may reach is decided by your zones and rules. Anything not allowed is blocked."], ["key", "You approve crossings", "Anything that crosses needs your admin password and is written to the activity log."]].map(([i, t, d]) => h("div", { class: "tile" }, icon(i, 22, "faint"), h("div", {}, h("b", {}, t), h("div", { class: "hint" }, d)))))));
-  loadOut();
-  return { el, update: loadOut };
+  return { el, update() {} };
 }

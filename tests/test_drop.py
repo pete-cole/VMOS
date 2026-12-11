@@ -118,7 +118,7 @@ def test_files_sent_to_the_awake_machine_become_a_disc_plugged_into_it(site):
     vid = shared_machine(op)
     r = send(op, "/api/drop", BATCH, [("notes.txt", b"hello"), ("empty.bin", b""), ("notes.txt", b"again")])
     assert r.status_code == 200, r.text
-    assert r.json() == {"vm": vid, "via": "drive", "where": "", "drive": "VMOS_DROP", "helper": "none", "note": "",
+    assert r.json() == {"vm": vid, "drive": "VMOS_DROP",
                         "files": [{"name": "notes.txt", "size": 5}, {"name": "empty.bin", "size": 0}, {"name": "notes (2).txt", "size": 5}]}
     (iso, data), = core.runtime.discs
     assert drop.read_back(iso) == ["empty.bin", "notes (2).txt", "notes.txt"]

@@ -6,7 +6,7 @@ import { S } from "../store.js";
 import { tourNudge } from "../tour.js";
 import { note } from "./netkit.js";
 import { jobCard, plural, when } from "./vkit.js";
-import { patchDialog, resultsDialog, checkDialog } from "./vpatch.js";
+import { patchDialog, resultsDialog } from "./vpatch.js";
 import * as vulns from "./vulns.js";
 import * as machines from "./vmachines.js";
 import * as history from "./vhistory.js";
@@ -56,8 +56,7 @@ export function mount() {
           h("p", { class: "hint", style: { marginTop: "6px" } }, `Last check ${s.last_check ? ago(s.last_check) : "never"}${s.next_check ? ` · next ${when(s.next_check)}` : " · daily check is off"}`))),
         h("div", { class: "row", style: { gap: "10px", marginTop: "16px" } },
           s.fixable ? h("button", { class: "btn primary", id: "v-patch-all", onclick: () => patchDialog(app, { title: "Patch everything" }) }, icon("bolt", 17), `Patch everything (${s.fixable})`) : null,
-          h("button", { class: `btn ${s.fixable ? "" : "primary"}`, id: "v-check", onclick: checkNow }, icon("search", 17), "Check now"),
-          h("button", { class: "btn", id: "v-check-all", onclick: () => checkDialog(app, { all: true }) }, icon("key", 16), "Check every machine"))),
+          h("button", { class: `btn ${s.fixable ? "" : "primary"}`, id: "v-check", onclick: checkNow }, icon("search", 17), "Check now"))),
       ready ? h("div", { class: "vtiles" }, tile(s.cves, "known weaknesses", s.cves ? "warn" : "ok"), tile(s.exploited, "being exploited", s.exploited ? "bad" : "ok"), tile(s.fixable, "can be patched now", s.fixable ? "lit" : ""), tile(`${s.scanned}/${s.machines}`, "machines read", s.uncovered ? "warn" : "")) : null,
       s.restart ? note("warn", h("b", {}, `${plural(s.restart, "machine")} ${s.restart === 1 ? "needs" : "need"} a restart. `), "Updates are installed but only protect the machine once it has restarted. ", h("button", { class: "linkbtn", onclick: () => show("machines") }, "Restart from Machines")) : null,
       s.uncovered || s.private || s.stale ? note("info", h("b", {}, "Not everything is covered. "), [s.uncovered ? `${plural(s.uncovered, "machine")} could not be read or have not been read yet.` : "", s.stale ? `${plural(s.stale, "reading")} older than a day and a half.` : "", s.private ? `${plural(s.private, "machine")} belong${s.private === 1 ? "s" : ""} to one person and cannot be read from here (patch their template instead).` : ""].filter(Boolean).join(" "), " ", h("button", { class: "linkbtn", onclick: () => show("machines") }, "See machines")) : null,

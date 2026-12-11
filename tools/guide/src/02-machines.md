@@ -39,13 +39,12 @@ Each card is one machine. A green dot means it is **awake**. A snowflake or "Fro
 ![Who the machine is for](shot:03-new-3)
 
 !!! tip "Windows"
-    On the size page, for Windows 11, there is a ticked-by-default option to skip the Windows 11 checks (leave it on unless you have a reason). There is also an unticked, optional box that puts the VMOS helper in Windows at first sign-in. You do not need it: VMOS reads and edits the machine's disk from outside.
+    On the size page, for Windows 11, there is a ticked-by-default option to skip the Windows 11 checks (leave it on unless you have a reason). VMOS never installs anything in the machine: it reads and edits the machine's disk from outside, and the box only attaches a small setup disc that Windows Setup reads.
 
 ## When the installer finishes
 
 1. Let the installer finish and restart the machine from inside.
 2. On the machine card, press **Installation finished…** (it shows while the install disc is still attached) and confirm **Yes, installation is finished**. VMOS removes the install disc. If the machine is still running, this happens when it powers off.
-3. If you chose the optional Windows helper, sign in once first and wait for the helper window to say it finished.
 
 ## Start, freeze and switch off
 
@@ -63,6 +62,7 @@ Each card is one machine. A green dot means it is **awake**. A snowflake or "Fro
 |---|---|
 | **Settings** | Name, memory, CPUs and hardware type. Only the name can be changed while the machine is awake or frozen. |
 | **Restore points** | Opens [Restore points](topic:restore-points) for this machine. |
+| **File transfer** | Browse the machine's disk and send files into a folder you choose: [File transfer](topic:file-transfer). Not shown for a private machine. |
 | **Recover with a code…** | For a private machine whose person forgot their password: gives access to someone you choose, with the recovery code. Needs the admin password. |
 | **Delete…** | Erases the machine, its restore points and its saved memory. Cannot be undone. |
 

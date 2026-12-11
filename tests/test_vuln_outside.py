@@ -1,4 +1,4 @@
-"""Patching a machine with NO helper inside it: its disk is read to find what is weak, then its own package manager runs on that disk from the outside while it is switched off,
+"""Patching a machine from outside, with nothing installed inside it: its disk is read to find what is weak, then its own package manager runs on that disk from the outside while it is switched off,
 and the disk is read again to prove the fix. Real libguestfs, real ext4 disks (skipped where it is not installed); the 'package manager' is a small script that changes
 the machine's package list the way apt would, because there is no Internet here."""
 import os
@@ -100,7 +100,7 @@ def test_a_switched_off_linux_is_read_patched_from_outside_and_proved_fixed_with
     assert box.svc._mdoc(a)["report"]["source"] == "disk" and versions(box, a)["openssl"] == "3.0.2-0ubuntu1.10"
     prev = box.svc.plan_preview([a])
     row = prev["machines"][0]
-    assert row["how"] == "disk" and row["how_note"] == "" and row["plan"]["debs"] == ["libssl3", "openssl"] and prev["work"] == 1 and prev["wakes"] == 0 and prev["shutdowns"] == 0
+    assert row["how"] == "disk" and row["how_note"] == "" and row["plan"]["debs"] == ["libssl3", "openssl"] and prev["work"] == 1 and prev["shutdowns"] == 0
     j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=240)
     assert j["state"] == "done", j
     r = j["result"]["machines"][0]
@@ -115,11 +115,10 @@ def test_a_switched_off_linux_is_read_patched_from_outside_and_proved_fixed_with
     assert ev and ev[0]["how"] == "disk" and ev[0]["ok"]
 
 
-def test_a_machine_that_is_awake_without_a_helper_is_shut_down_updated_and_started_again(box, monkeypatch):
+def test_a_machine_that_is_awake_is_shut_down_updated_and_started_again(box):
     a = box.new("Alpha")
     box.rt.machines[a] = K.SimLinux()
     box.open(a)
-    monkeypatch.setattr(box.svc, "_helper_now", lambda t: None)                                                           # as if no helper were installed in it
     box.run(lambda: box.svc.check("awake"))
     assert box.svc.plan_preview([a])["machines"][0]["how"] == "disk" and box.svc.plan_preview([a])["shutdowns"] == 1
     assert "shut down, updated from outside" in box.svc.plan_preview([a])["machines"][0]["how_note"]
@@ -130,14 +129,12 @@ def test_a_machine_that_is_awake_without_a_helper_is_shut_down_updated_and_start
     assert versions(box, a)["openssl"] == "3.0.2-0ubuntu1.18"
 
 
-def test_a_frozen_machine_is_switched_off_to_be_updated_and_stays_off(box, monkeypatch):
+def test_a_frozen_machine_is_switched_off_to_be_updated_and_stays_off(box):
     a = box.new("Alpha")
     box.rt.machines[a] = K.SimLinux()
     box.open(a)
     box.core.suspend_active()
     assert box.state(a) == "suspended"
-    monkeypatch.setattr(box.svc, "_helper_now", lambda t: None)
-    prev = box.svc.plan_preview([a])
     box.run(lambda: box.svc.check("awake"))
     row = box.svc.plan_preview([a])["machines"][0]
     assert row["how"] == "disk" and "frozen" in row["how_note"] and box.svc.plan_preview([a])["shutdowns"] == 1
@@ -167,24 +164,20 @@ def test_windows_is_updated_by_a_job_when_the_disk_tools_exist_and_is_told_plain
     cfg.maint = False                                                                                                          # the disk tools are not available on this server
     assert box.svc._how({"vid": a, "state": "dormant"}, "windows") == ("", patching.WINDOWS_NOTE)
     assert "Windows Update" in patching.WINDOWS_NOTE
-    box.core.index.kv_set(f"agent_seen:{a}", 1)
-    assert box.svc._how({"vid": a, "state": "dormant"}, "windows")[0] == "helper"                                              # a machine that has said hello keeps working as before
-    b = box.new("Beta")                                                                                                        # never had a helper
+    b = box.new("Beta")
     how, why = box.svc._how({"vid": b, "state": "dormant"}, "linux")
-    assert how == "" and "turned off" in why
-    assert box.svc._how({"vid": a, "state": "dormant"}, "linux")[0] == "helper"                                                 # one that did say hello can still be patched through it
+    assert how == "" and "turned off" in why                                                                                   # no helper to fall back on: the disk tools are the only way
     cfg.maint = True
 
 
-def test_restarting_a_machine_without_a_helper_shuts_it_down_properly_and_starts_it_again(box, monkeypatch):
+def test_restarting_a_machine_shuts_it_down_properly_and_starts_it_again(box):
     a = box.new("Alpha")
     box.rt.machines[a] = K.SimLinux()
     box.open(a)
-    monkeypatch.setattr(box.svc, "_helper_now", lambda t: None)
     j = box.run(lambda: box.svc.restart_machine(ADM, a), timeout=120)
     assert j["state"] == "done", j
     assert box.core.runtime.active == a and [s for s in box.rt.starts if s[0] == a] == [(a, "boot"), (a, "boot")]            # powered down by its own power button, then booted again
     assert "started again" in j["steps"][0]["text"] and box.core.bay_hold is None
-    b = box.new("Beta")                                                                                                        # never had a helper, and is switched off
+    b = box.new("Beta")                                                                                                        # switched off
     j = box.run(lambda: box.svc.restart_machine(ADM, b), timeout=120)                                                          # nothing to restart
     assert j["state"] == "done" and "nothing to restart" in j["steps"][0]["text"] and box.core.runtime.active == a             # and the machine that was open stayed open

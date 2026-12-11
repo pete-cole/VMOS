@@ -8,13 +8,11 @@ from .crypto import PolicyError
 
 
 class CheckIn(BaseModel):
-    scope: str = Field("awake", pattern="^(awake|all)$")
-    admin_password: str = ""
+    scope: str = Field("awake", pattern="^awake$")
 
 
 class ScanIn(BaseModel):
     vid: str = Field(min_length=1, max_length=40)
-    admin_password: str = ""
 
 
 class PlanIn(BaseModel):
@@ -84,11 +82,11 @@ def register(app, core, S):
 
     @app.post("/api/vuln/check", dependencies=S)
     def vuln_check(b: CheckIn):
-        return svc().check(scope=b.scope, kind="manual", admin_pw=b.admin_password or None)
+        return svc().check(scope=b.scope, kind="manual")
 
     @app.post("/api/vuln/scan", dependencies=S)
     def vuln_scan(b: ScanIn):
-        return svc().scan(b.vid, b.admin_password or None)
+        return svc().scan(b.vid)
 
     @app.post("/api/vuln/plan", dependencies=S)
     def vuln_plan(b: PlanIn):

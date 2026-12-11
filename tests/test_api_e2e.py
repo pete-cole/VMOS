@@ -15,7 +15,7 @@ class FakeRuntime:
     @property
     def active(self): return self.vm
     def start(self, vm, sock, ram_state=None, key=None, vnc_display=0):
-        d = self.cfg.ram_dir / vm["id"]; (d / "outbox").mkdir(parents=True, exist_ok=True)
+        d = self.cfg.ram_dir / vm["id"]; d.mkdir(parents=True, exist_ok=True)
         self.vm = vm["id"]; return {"vnc": "127.0.0.1:5900", "vnc_password": "x", "resumed": bool(ram_state)}
     def freeze(self, out, key):
         out.write_bytes(b"VMOSRAM1" + StreamEnc(key).seal(b"ram") ); self.stop()
@@ -63,7 +63,7 @@ def test_full_lifecycle(c):
 
     # Scenario A/C: foreground switching keeps exactly one VM resident; frozen RAM is encrypted at rest
     post(cl, f"/api/vms/{vmA['id']}/open")
-    assert (core.cfg.ram_dir / vmA["id"] / "inbox/docs/Q3_Financial_Report.txt").read_text().endswith("99%")
+    assert core.index.overlay_latest(vmA["id"])                                   # the edit is kept (and goes into the disk while the machine is off)
     post(cl, f"/api/vms/{vmB['id']}/open")
     assert core.runtime.active == vmB["id"] and core.index.vm(vmA["id"])["state"] == "suspended"
     assert (core._vmdir(vmA["id"]) / "ram.state.enc").exists()
@@ -71,11 +71,8 @@ def test_full_lifecycle(c):
     assert post(cl, "/api/workspace/suspend").json()["vm"] == vmA["id"]
     assert post(cl, "/api/workspace/restore").json()["vm"] == vmA["id"]          # Open Suspended | Last Known Workspace
 
-    assert core.outbox() == []                                                    # RAM staging was purged on suspend
-    (core.cfg.ram_dir / vmA["id"] / "outbox" / "report.txt").write_text("hand-over")
-    assert cl.get("/api/outbox").json()["files"][0]["name"] == "report.txt"
     # cross-VM transfer is default-deny: needs the admin password, lands in the destination's inbox, is audited
-    t = dict(src_vm=vmA["id"], dst_vm=vmB["id"], name="report.txt")
+    t = dict(src_vm=vmA["id"], dst_vm=vmB["id"], name="report.txt", from_path=hit["path"])
     assert post(cl, "/api/transfer", admin_password="Wrong-Admin-1!zz", **t).status_code == 401
     assert post(cl, "/api/transfer", admin_password=ADM, **t).status_code == 200
     assert core.index.overlay_latest(vmB["id"])

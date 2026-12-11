@@ -43,17 +43,16 @@ Copy something on your own computer, click the machine's screen and press **Ctrl
 
 **Drag files from your computer onto the machine's screen**, or **copy files** in File Explorer or Finder and press **Ctrl+V** (⌘V on a Mac) over the screen. A message tells you where they went.
 
-* **With the helper in the machine** (see below) the files are simply saved on the **Desktop** of whoever is at the screen, like a copy and paste. A file is never replaced: if the name is taken, the new one becomes `name (2).ext`.
-* **Without the helper** nothing has to be installed. VMOS plugs a small disc into the running machine as a **CD drive called VMOS_DROP**. In Windows, open File Explorer and look for the new DVD drive (it can take a few seconds to appear). In Linux it usually shows up in the Files program by itself; if not, mount it (`sudo mount /dev/sr0 /mnt`). Copy the files out of it. The drive is read-only, a new drop replaces the previous one, and it disappears when the machine is frozen, locked or shut down, so copy out what you need first. The message tells you when this is what happened and whether the helper is missing or needs updating.
+* VMOS plugs a small disc into the running machine as a **CD drive called VMOS_DROP**. Nothing has to be installed. In Windows, open File Explorer and look for the new DVD drive (it can take a few seconds to appear). In Linux it usually shows up in the Files program by itself; if not, mount it (`sudo mount /dev/sr0 /mnt`). Copy the files out of it. The drive is read-only, a new drop replaces the previous one, and it disappears when the machine is frozen, locked or shut down, so copy out what you need first. A file is never replaced on the disc: if the name is taken, the new one becomes `name (2).ext`.
 * **Limits.** Up to 200 files and 512 MB in all for each drop. Folders are left out (send a folder as a zip file). The files are held in the server's memory while they are on their way, which is why the total is limited.
 * **Who can do it.** The machine has to be awake and its screen showing. An administrator cannot send files into a private machine; its owner can.
 * **Audit log.** Every drop is recorded: who sent it, to which machine, where it went, and each file's name, size and a fingerprint.
 * **On a phone** there is no drag and drop, and the phone app cannot pick files for this. Use a computer to send files in.
 * If a drop is refused you are told why (the machine is not awake, too big, the screen is not connected) and nothing is left behind.
 
-## The optional helper
+## Files without the screen
 
-A green **Helper connected** pill appears above the screen only if you have put the optional helper program in the machine. You do not need it for anything above, for file editing, for checking or for updating Linux. It adds three things: installing Windows updates from VMOS, sending files out of a machine while it is running, and saving files you drop on the screen straight onto the machine's Desktop. A helper installed before this release cannot do the last one yet. To update it, open **Help → About the optional helper**, press **Put the helper's files into the machine**, and run the installer from the CD drive that appears (the helper window shows the steps). Until then drops use the CD drive. Help has the steps (**About the optional helper**).
+To browse a machine's folders, download a file, or send files into a folder you choose, use **File transfer** in the machine's ⋮ menu on [Machines](topic:machines). It works for every machine, in any state, and needs nothing installed in it. See [File transfer](topic:file-transfer).
 
 ## If the screen does not show
 

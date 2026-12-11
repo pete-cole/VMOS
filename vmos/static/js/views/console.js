@@ -8,7 +8,7 @@ import { loadViewer, stageWriter, watchStall, facts } from "../screenload.js";
 import { fullScreen } from "../fullscreen.js";
 import { attachDrop } from "../drop.js";
 import { attachSoftKeys, wantsSoftKeys } from "../softkeys.js";
-import { openMachine, suspendActive, shutdownActive, forceOff, helperDialog } from "../actions.js";
+import { openMachine, suspendActive, shutdownActive, forceOff } from "../actions.js";
 
 export function mount() {
   const el = h("div", { class: "cwrap" });
@@ -30,20 +30,17 @@ export function mount() {
     const screen = h("div", { "aria-label": `${vm.name} screen` });
     const box = h("div", { class: "screenbox" }, screen, cover);
     full = fullScreen(box, { extra: () => (wantsSoftKeys() ? [h("button", { class: "btn sm", onclick: () => soft && soft.toggle() }, icon("keyboard", 16), "Keyboard")] : []) });
-    const helper = h("span", { class: "chip" });
     drop = attachDrop({ host: box, getRfb: () => (rfb && up ? rfb : null), base: "/api" });
     paste = attachPaste({ host: box, getRfb: () => (rfb && up ? rfb : null), onFiles: (f) => drop.send(f) });
     soft = attachSoftKeys({ host: box, getRfb: () => (rfb && up ? rfb : null), paste });
-    const drawHelper = () => { clear(helper).append(h("span", { class: "dot ok" }), "Helper connected"); helper.style.cursor = "pointer"; helper.title = "The optional helper inside this machine is answering"; helper.onclick = helperDialog; helper.style.display = S.agent?.connected ? "" : "none"; };
-    drawHelper(); el.update = drawHelper;
     const tool = h("div", { class: "ctool" },
       h("button", { class: "btn sm", title: "Send Ctrl+Alt+Del to the machine", onclick: () => rfb && up && rfb.sendCtrlAltDel() }, icon("keyboard", 16), "Ctrl+Alt+Del"),
       h("button", { class: "btn sm", onclick: (e) => { fit = !fit; if (rfb && up) { rfb.scaleViewport = fit; rfb.clipViewport = !fit; rfb.dragViewport = !fit; } e.currentTarget.lastChild.textContent = fit ? "Fit to window" : "Actual size"; } }, icon("max", 16), "Fit to window"),
       h("button", { class: "btn sm", onclick: () => full && full.toggle() }, icon("max", 16), "Full screen"),
       soft.el,
-      h("span", { class: "spacer" }), helper,
+      h("span", { class: "spacer" }),
       h("button", { class: "btn sm", onclick: suspendActive }, icon("pause", 16), "Suspend"), h("button", { class: "btn sm", onclick: shutdownActive }, icon("power", 16), "Shut down"), h("button", { class: "btn sm danger", onclick: forceOff }, "Force off"));
-    if (vm.private) { [...tool.children].slice(0, 4).forEach((x) => x.remove()); helper.remove(); }      // the operator can only freeze or power off a private machine
+    if (vm.private) { [...tool.children].slice(0, 4).forEach((x) => x.remove()); }      // the operator can only freeze or power off a private machine
     el.replaceChildren(tool, box);
     const cov = (title, text, ...btns) => { clear(cover).append(h("div", {}, h("h3", {}, title), h("p", { style: { margin: "6px 0 14px", opacity: 0.8 } }, text), h("div", { class: "row", style: { justifyContent: "center" } }, btns))); cover.style.display = ""; };
     if (vm.private) return cov("This machine is private", `“${vm.name}” belongs to ${(vm.owners || []).join(", ") || "a person"}. Its screen is shown only to them, at the portal. You can still freeze it or switch it off with the buttons above.`);

@@ -87,12 +87,7 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
          "-rtc", "base=localtime" if compat else "base=utc",
          "-blockdev", f"driver=nbd,node-name=d0,server.type=unix,server.path={nbd_sock},export=disk0",
          "-device", "ide-hd,drive=d0,bus=ide.0,bootindex=1" if compat else "virtio-blk-pci,drive=d0,bootindex=1",
-         "-virtfs", f"local,id=inbox,path={ram_vm_dir}/inbox,mount_tag=vmos_inbox,security_model=none,readonly=on",
-         "-virtfs", f"local,id=outbox,path={ram_vm_dir}/outbox,mount_tag=vmos_outbox,security_model=none",
-         "-device", "qemu-xhci", "-device", "usb-tablet",
-         "-device", "virtio-serial-pci",
-         "-chardev", f"socket,id=vmosagent,path={cfg.run_dir}/{vm['id']}.agent,server=on,wait=off",
-         "-device", "virtserialport,chardev=vmosagent,name=org.vmos.agent"]
+         "-device", "qemu-xhci", "-device", "usb-tablet"]
     if vm.get("uefi"):
         # UEFI firmware: the code is a read-only host file; the firmware's settings (boot entries Windows writes during install) live in an encrypted store of their own.
         fw = find_ovmf(cfg)
@@ -106,7 +101,7 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
         p0 = 1 if compat else 0
         c += ["-blockdev", f"driver=nbd,node-name=cd0,server.type=unix,server.path={nbd_sock},export=cdrom,read-only=on",
               "-device", f"ide-cd,drive=cd0,bus=ide.{p0},bootindex=2"]
-        if vm.get("unattend"):                      # Windows setup helper disc (answer file + helper installers); never a boot device
+        if vm.get("unattend"):                      # Windows setup disc (answer file); never a boot device
             c += ["-blockdev", f"driver=nbd,node-name=cd1,server.type=unix,server.path={nbd_sock},export=unattend,read-only=on",
                   "-device", f"ide-cd,drive=cd1,bus=ide.{p0 + 1}"]
     nic = "e1000e" if compat else "virtio-net-pci"
@@ -176,8 +171,7 @@ class Runtime:
         c = self.cfg
         vnc_display = self._free_display() if vnc_display is None else vnc_display
         rvm = c.ram_dir / vm["id"]
-        for d in ("inbox", "outbox"):
-            (rvm / d).mkdir(parents=True, exist_ok=True)
+        rvm.mkdir(parents=True, exist_ok=True)
         c.run_dir.mkdir(parents=True, exist_ok=True)
         net, note = c.net_mode, ""
         port = (netdev or {}).get("ifname") or c.tap_if
@@ -198,7 +192,6 @@ class Runtime:
         c = self.cfg
         qmp_path = c.run_dir / f"{vm['id']}.qmp"
         qmp_path.unlink(missing_ok=True)
-        (c.run_dir / f"{vm['id']}.agent").unlink(missing_ok=True)
         cmd = build_cmd(c, vm, nbd_sock, qmp_path, vnc_display, rvm, incoming=bool(ram_state), net=net, netdev=netdev)
         self.log = open(rvm / "qemu.log", "wb")
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=self.log)
@@ -254,20 +247,6 @@ class Runtime:
 
     def request_powerdown(self):
         self.qmp.cmd("system_powerdown")                  # ACPI power button: the guest shuts itself down cleanly
-
-    def connect_agent(self, timeout=10):
-        """Host end of the guest-agent channel (QEMU listens; we connect). Returns a connected socket or None."""
-        path = self.cfg.run_dir / f"{self.vm_id}.agent"
-        end = time.time() + timeout
-        while time.time() < end:
-            try:
-                s = socket.socket(socket.AF_UNIX)
-                s.connect(str(path))
-                return s
-            except OSError:
-                s.close()
-                time.sleep(0.2)
-        return None
 
     def _thaw(self, path, key):
         r, w = os.pipe()

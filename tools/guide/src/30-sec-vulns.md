@@ -8,7 +8,7 @@ VMOS keeps a list of what is installed on every machine and checks it each day a
 
 ## Before you start
 
-1. **Nothing has to be installed in your machines.** VMOS reads the list of software straight from each machine's disk, whether the machine is on, frozen or off, and never starts it to do so. This works for Linux machines that keep their packages in the apt database (Ubuntu, Debian, Mint, Kali) and for Windows, on ordinary ext4, NTFS or FAT disks. A disk VMOS cannot open from outside (encrypted, logical volumes, XFS or Btrfs) can be read through the optional helper instead (see [Screen](topic:screen)).
+1. **Nothing has to be installed in your machines.** VMOS reads the list of software straight from each machine's disk, whether the machine is on, frozen or off, and never starts it to do so. This works for Linux machines that keep their packages in the apt database (Ubuntu, Debian, Mint, Kali) and for Windows, on ordinary ext4, NTFS or FAT disks. A disk VMOS cannot open from outside (encrypted, logical volumes, XFS or Btrfs) is listed as unreadable, with the reason.
 2. The list is **as last written to the disk**. A machine that is running may not yet have written its latest changes, and a Windows machine cannot say that it is waiting for a restart. Shutting a machine down gives the most accurate reading.
 3. Private machines belong to one person and cannot be read from here. Patch their **template** instead, then give people new copies (see [Templates](topic:templates)).
 

@@ -173,7 +173,7 @@ def test_a_failed_write_leaves_the_file_waiting_with_the_reason_and_retry_now_tr
     assert wait(lambda: "not written yet" in env.status()["detail"]), env.status()
     assert env.status()["status"] == "pending"
     monkeypatch.setattr(env.core.maint, "write_files", real)
-    out = post(env.cl, "/api/agent/sync").json()
+    out = post(env.cl, "/api/pending/retry").json()
     assert out["sent"] == 1 and env.status()["status"] == "applied" and env.disk(env.fin, "/docs/Q3.txt") == b"will fail first"
 
 

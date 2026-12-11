@@ -1,4 +1,4 @@
-"""The vulnerability service from the point of view of the administrator: real vault, real index, real helper protocol, pretend operating systems and a pretend Internet."""
+"""The vulnerability service from the point of view of the administrator: real vault, real index, the real readers over made-up package lists and registries, and a pretend Internet. Every machine is read from its disk: nothing is started, frozen or asked anything."""
 import datetime as dt
 import time
 
@@ -94,16 +94,15 @@ def test_when_every_source_is_down_the_stored_knowledge_is_still_used_and_the_ch
 
 
 # ---------------------------------------------------------------------------------------- a CVE that appears overnight
-def test_a_cve_published_overnight_is_reported_for_machines_that_are_switched_off(lab):
+def test_a_cve_published_overnight_is_reported_for_every_machine_whatever_state_it_is_in(lab):
     a = lab.machine("Alpha", K.SimLinux())
     b = lab.machine("Bravo", K.SimLinux())
     c = lab.machine("Charlie", K.SimLinux())
     lab.open(a)
-    j = lab.run(lambda: lab.svc.check("all", admin_pw=ADM))
+    j = lab.run(lambda: lab.svc.check("awake"))
     assert j["state"] == "done", j
-    assert [lab.state(x) for x in (a, b, c)] == ["active", "dormant", "dormant"]                               # everything is back as it was
-    assert lab.core.runtime.active == a
-    assert lab.rt.starts == [(a, "boot"), (b, "boot"), (c, "boot"), (a, "resume")]                             # Alpha was frozen while the others were read, then thawed
+    assert [lab.state(x) for x in (a, b, c)] == ["active", "dormant", "dormant"]                               # nothing was started, frozen or switched off
+    assert lab.core.runtime.active == a and lab.rt.starts == [(a, "boot")]
     assert {m["vid"]: m["cover"] for m in lab.svc.machines() if not m["host"]} == {a: "ok", b: "ok", c: "ok"}
     before = len(lab.svc._get("notes", []))
     lab.http.st["hits"]["bash"] = ["USN-9001-1"]                                                              # overnight: a new advisory for bash
@@ -112,7 +111,7 @@ def test_a_cve_published_overnight_is_reported_for_machines_that_are_switched_of
     lab.svc.tick()
     j = lab.wait()
     assert j["state"] == "done" and j["detail"]["scope"] == "auto"
-    assert lab.core.runtime.active == a and [lab.state(x) for x in (b, c)] == ["dormant", "dormant"]            # a machine was awake, so nobody was woken or frozen
+    assert lab.core.runtime.active == a and lab.rt.starts == [(a, "boot")] and [lab.state(x) for x in (b, c)] == ["dormant", "dormant"]
     g = next(g for g in lab.svc.groups() if g["cve"] == "CVE-2024-9001")
     assert names(g) == ["Alpha", "Bravo", "Charlie", "This server (VMOS)"] and g["published_today"] and g["new"]
     notes = lab.svc._get("notes", [])
@@ -123,73 +122,63 @@ def test_a_cve_published_overnight_is_reported_for_machines_that_are_switched_of
     assert lab.svc.summary()["new"] >= 1
 
 
-def test_the_daily_check_wakes_the_others_only_when_nothing_is_awake_and_puts_everything_back(lab):
+def test_the_daily_check_reads_every_machine_from_its_disk_and_starts_none(lab):
     a = lab.machine("Alpha", K.SimLinux())
     b = lab.machine("Bravo", K.SimLinux())
     lab.svc.tick()
     j = lab.wait()
     assert j["state"] == "done" and j["detail"]["scope"] == "auto"
-    assert lab.core.runtime.active is None and [lab.state(x) for x in (a, b)] == ["dormant", "dormant"]
+    assert lab.core.runtime.active is None and lab.rt.starts == [] and [lab.state(x) for x in (a, b)] == ["dormant", "dormant"]
     assert {m["vid"]: m["cover"] for m in lab.svc.machines() if not m["host"]} == {a: "ok", b: "ok"}
-    assert lab.rt.machines[a].restarts == 0
-    lab.svc.save_settings(ADM, {"rolling": False})
-    lab.clock.advance(86400 + 3600 * 12)
+    assert lab.svc._mdoc(a)["report"]["source"] == "disk"
+    lab.clock.advance(3600 * 12)                                                                                # read recently enough: the daily run leaves it alone
+    reads = len(lab.rt.machines[a].log)
     lab.svc.tick()
-    j = lab.wait()
-    assert lab.rt.starts.count((a, "boot")) == 1                                                                # rolling switched off: not woken again
-    assert j["state"] == "done" and j["detail"]["scope"] == "auto"
+    lab.clock.advance(86400)
+    lab.svc.tick()
+    lab.wait()
+    assert len(lab.rt.machines[a].log) > reads and lab.rt.starts == []
 
 
-def test_a_suspended_machine_is_frozen_again_and_a_dormant_one_is_switched_off_again(lab):
+def test_frozen_and_running_machines_are_read_without_being_touched(lab):
     a = lab.machine("Alpha", K.SimLinux())
     b = lab.machine("Bravo", K.SimLinux())
     lab.open(a)
     lab.core.open_vm(b)                                                                                         # Alpha is now suspended, Bravo awake
     lab.core.suspend_active()
     assert [lab.state(x) for x in (a, b)] == ["suspended", "suspended"]
-    j = lab.run(lambda: lab.svc.check("all", admin_pw=ADM))
-    assert j["state"] == "done" and [lab.state(x) for x in (a, b)] == ["suspended", "suspended"] and lab.core.runtime.active is None
+    starts = list(lab.rt.starts)
+    j = lab.run(lambda: lab.svc.check("awake"))
+    assert j["state"] == "done" and [lab.state(x) for x in (a, b)] == ["suspended", "suspended"] and lab.core.runtime.active is None and lab.rt.starts == starts
     assert {m["cover"] for m in lab.svc.machines() if not m["host"]} == {"ok"}
 
 
-def test_checking_all_machines_needs_the_password_and_never_freezes_a_persons_private_machine(lab):
+def test_a_persons_private_machine_is_never_read_by_the_administrator(lab):
     a = lab.machine("Alpha", K.SimLinux())
-    with pytest.raises(VulnError, match="password"):
-        lab.svc.check("all")
-    with pytest.raises(AuthError):
-        lab.svc.check("all", admin_pw="wrong-Admin-1!zz")
-    assert lab.svc.job is None
     bob = lab.core.create_user("bob", "Bob-Pass-2026!xyz", "user", ADM)
     p = lab.machine("Bob PC", K.SimLinux(), owner=bob["id"])
     assert lab.core.accounts.keyed(p)
-    j = lab.run(lambda: lab.svc.check("all", admin_pw=ADM))
+    j = lab.run(lambda: lab.svc.check("awake"))
     assert j["state"] == "done" and j["result"] is not None
     cover = {m["vid"]: m for m in lab.svc.machines() if not m["host"]}
     assert cover[a]["cover"] == "ok" and cover[p]["cover"] == "private" and "Belongs to one person" in cover[p]["why"]
-    assert not any(v == p for v, _ in lab.rt.starts)                           # never switched on
-    assert [lab.state(a)] == ["dormant"]
+    assert lab.rt.starts == [] and [lab.state(a)] == ["dormant"]                                                # never switched on
     with pytest.raises(VulnError, match="belongs to one person"):
-        lab.svc.scan(p, admin_pw=ADM)
-    lab.rt.vm = p                                                                                              # pretend Bob is working on his machine right now
-    with pytest.raises(VulnError, match="Bob PC.*person who is using it"):
-        lab.svc.check("all", admin_pw=ADM)
-    with pytest.raises(VulnError, match="person who is using it"):
-        lab.svc.scan(a, admin_pw=ADM)
-    assert lab.svc.job_view()["state"] != "running"
-    lab.rt.vm = None
+        lab.svc.scan(p)
+    with pytest.raises(VulnError, match="Unknown kind"):
+        lab.svc.check("all")                                                                                    # the old "wake every machine" check is gone
 
 
-def test_while_the_check_uses_the_machine_bay_nobody_can_pull_a_machine_away_from_it(lab):
+def test_while_one_machine_is_being_read_nobody_can_pull_machines_about(lab):
     a = lab.machine("Alpha", K.SimLinux())
     b = lab.machine("Bravo", K.SimLinux())
     gate = lab.rt.machines[b].gate = __import__("threading").Event()
-    lab.svc.check("all", admin_pw=ADM)
+    lab.svc.scan(b)
     end = time.time() + 6
-    while not (lab.core.bay_hold and lab.core.bay_hold.get("vid")) and time.time() < end:      # the disks are tried first (they cannot be read here), then a machine is started
+    while not lab.core.bay_hold and time.time() < end:
         time.sleep(0.01)
-    assert lab.core.bay_hold and lab.core.bay_hold["vid"] in (a, b)
-    other = a if lab.core.bay_hold["vid"] == b else b
-    for act in (lambda: lab.core.open_vm(other), lambda: lab.core.suspend_active(), lambda: lab.core.stop_active(), lambda: lab.core.shutdown_active()):
+    assert lab.core.bay_hold and "Bravo" in lab.core.bay_hold["what"]
+    for act in (lambda: lab.core.open_vm(a), lambda: lab.core.suspend_active(), lambda: lab.core.stop_active(), lambda: lab.core.shutdown_active()):
         with pytest.raises(VMOSError, match="security check is using the machine bay"):
             act()
     with pytest.raises(VulnError, match="still running"):
@@ -200,13 +189,12 @@ def test_while_the_check_uses_the_machine_bay_nobody_can_pull_a_machine_away_fro
     lab.core.open_vm(a)                                                                                         # free again
 
 
-def test_a_machine_without_a_working_helper_is_reported_and_does_not_stop_the_others(lab):
+def test_a_machine_that_cannot_be_read_is_reported_and_does_not_stop_the_others(lab):
     a = lab.machine("Alpha", K.SimLinux())
     b = lab.machine("Bravo", K.SimLinux())
     c = lab.machine("Charlie", K.SimLinux())
     lab.rt.machines[b].fail_scan = "disk is read-only"
-    lab.svc.wait["boot_first"] = 1
-    j = lab.run(lambda: lab.svc.check("all", admin_pw=ADM))
+    j = lab.run(lambda: lab.svc.check("awake"))
     assert j["state"] == "done"
     cover = {m["vid"]: m for m in lab.svc.machines() if not m["host"]}
     assert cover[a]["cover"] == "ok" and cover[c]["cover"] == "ok" and cover[b]["cover"] == "failed" and "disk is read-only" in cover[b]["why"]
@@ -214,24 +202,13 @@ def test_a_machine_without_a_working_helper_is_reported_and_does_not_stop_the_ot
     assert lab.svc.backoff[b] > lab.clock()                                                                      # not hammered every half minute
 
 
-def test_an_old_helper_is_named_as_the_problem(lab, monkeypatch):
-    monkeypatch.setattr(K.ga, "CAPS", [])                                     # the machine's helper greets the host like version 1 did: it can only move files
-    monkeypatch.setattr(K.ga, "VERSION", 1)
-    a = lab.machine("Alpha", K.SimLinux())
-    lab.open(a)
-    assert lab.core.agent.info["caps"] == [] and lab.core.agent.info["v"] == 1
-    j = lab.run(lambda: lab.svc.check("awake"))
-    m = next(m for m in lab.svc.machines() if m["vid"] == a)
-    assert m["cover"] == "failed" and "old version" in m["why"] and "Help" in m["why"]
-
-
-def test_cancelling_stops_between_machines_and_still_puts_things_back(lab):
+def test_cancelling_stops_between_machines(lab):
     a = lab.machine("Alpha", K.SimLinux())
     b = lab.machine("Bravo", K.SimLinux())
     gate = lab.rt.machines[a].gate = __import__("threading").Event()
-    lab.svc.check("all", admin_pw=ADM)
+    lab.svc.check("awake")
     end = time.time() + 6
-    while not lab.core.bay_hold and time.time() < end:
+    while not any(st["state"] == "running" and "Alpha" in st["name"] for st in (lab.svc.job_view().get("steps") or [])) and time.time() < end:
         time.sleep(0.01)
     lab.svc.cancel()
     gate.set()

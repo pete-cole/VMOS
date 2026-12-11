@@ -85,8 +85,8 @@ def test_settings_need_the_password_and_the_nvd_key_is_never_shown_again(lab):
     with pytest.raises(AuthError):
         lab.svc.save_settings("wrong-Admin-1!zz", {"hour": 4})
     assert lab.svc.settings()["hour"] == 3
-    out = lab.svc.save_settings(ADM, {"hour": 4, "nvd_key": key, "min_notify": "high", "daily": True, "rolling": False, "restart_after": False, "restore_point": False})
-    assert out["hour"] == 4 and out["nvd_key_set"] is True and "nvd_key" not in out and out["min_notify"] == "high" and out["rolling"] is False
+    out = lab.svc.save_settings(ADM, {"hour": 4, "nvd_key": key, "min_notify": "high", "daily": True, "restart_after": False, "restore_point": False})
+    assert out["hour"] == 4 and out["nvd_key_set"] is True and "nvd_key" not in out and out["min_notify"] == "high" and "rolling" not in out
     for blob in (json.dumps(lab.svc.public_settings()), json.dumps(lab.svc.overview(), default=str), json.dumps(lab.cl.get("/api/vuln", headers=H).json()), json.dumps(lab.cl.get("/api/vuln/summary", headers=H).json())):
         assert key not in blob
     assert lab.svc.settings()["nvd_key"] == key                                                                 # kept for use
@@ -186,7 +186,7 @@ def test_a_machine_that_was_deleted_stops_counting(lab):
     a = lab.machine("Alpha", K.SimLinux())
     b = lab.machine("Bravo", K.SimLinux())
     lab.open(a)
-    lab.run(lambda: lab.svc.check("all", admin_pw=ADM))
+    lab.run(lambda: lab.svc.check("awake"))
     assert "Bravo" in {m["name"] for g in lab.svc.groups() for m in g["machines"]}
     lab.core.delete_vm(b, ADM)
     lab.svc._forget_gone()
@@ -271,7 +271,7 @@ def test_the_web_api_patches_with_the_password_and_explains_every_refusal(lab):
     assert r.status_code == 400 and "nothing to patch" in r.text.lower()
     assert lab.cl.post("/api/vuln/cancel", headers=H).status_code == 400
     assert lab.cl.post("/api/vuln/check", json={"scope": "everything"}, headers=H).status_code == 422
-    assert lab.cl.post("/api/vuln/check", json={"scope": "all"}, headers=H).status_code == 400                    # needs the password
+    assert lab.cl.post("/api/vuln/check", json={"scope": "all"}, headers=H).status_code == 422                    # the old "wake every machine" check is gone
 
 
 def test_the_web_api_needs_a_signed_in_administrator_and_the_request_marker(lab):

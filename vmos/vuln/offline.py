@@ -12,9 +12,7 @@ The disk is read as it was last written: a change the machine still holds in mem
 """
 from __future__ import annotations
 
-import importlib.util
 import re
-from pathlib import Path
 
 try:
     import pytsk3
@@ -22,6 +20,7 @@ except ImportError:  # pragma: no cover
     pytsk3 = None
 
 from .. import prefetch
+from . import collect
 from .hive import Hive, HiveError, OfflineReg
 
 MAX_FILE = 256 << 20
@@ -30,22 +29,6 @@ LINK_LIMIT = 20
 
 class Unreadable(Exception):
     """The disk cannot be read from outside. The message is for the person."""
-
-
-_agent = None
-
-
-def agent():
-    """The helper's own collectors (parsers for os-release, kernels, the Windows software list), reused so both ways of reading give the same answer."""
-    global _agent
-    if _agent is None:
-        p = Path(__file__).resolve().parents[2] / "agent" / "vmos_agent.py"
-        if not p.is_file():
-            raise Unreadable("VMOS's own collectors are missing, so a disk cannot be read.")
-        spec = importlib.util.spec_from_file_location("vmos_agent_offline", p)
-        _agent = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(_agent)
-    return _agent
 
 
 class Files:
@@ -187,7 +170,7 @@ def parse_dpkg_status(text: str) -> list[dict]:
 
 def newest_kernel(items) -> str:
     """The kernel a restart would boot: the newest installed image of the flavour most of them are. (The one running now is only known to the machine.)"""
-    A = agent()
+    A = collect
     tails = [A.KERNEL_PKG.match(i["n"]).group(1) for i in items if i["n"].startswith("linux-image-") and A.KERNEL_PKG.match(i["n"])]
     keyed = [(A.kernel_key(t), t) for t in tails if A.kernel_key(t)]
     if not keyed:
@@ -202,7 +185,7 @@ def linux_report(files: Files) -> dict:
     osr_raw = files.read("/usr/lib/os-release") or files.read("/etc/os-release")
     if status is None or osr_raw is None:
         raise Unreadable("This is a Linux disk, but its package list is not one VMOS can read from outside (only apt-based systems such as Ubuntu and Debian are).")
-    A = agent()
+    A = collect
     osr = A.parse_os_release(osr_raw.decode("utf-8", "replace"))
     items = parse_dpkg_status(status.decode("utf-8", "replace"))
     if not items:
@@ -212,7 +195,7 @@ def linux_report(files: Files) -> dict:
     return {"os": {"family": "linux", "id": osr.get("ID", "").lower(), "name": osr.get("PRETTY_NAME") or osr.get("NAME", "Linux"), "version": osr.get("VERSION_ID", ""),
                    "codename": (osr.get("VERSION_CODENAME") or osr.get("UBUNTU_CODENAME") or "").lower(), "arch": "x86_64", "kernel": kern},
             "items": items, "kernel": {"running": kern, "newest": kern}, "reboot_required": False, "reboot_reasons": [], "hotfixes": [], "pending": [], "pending_known": False,
-            "agent_v": 0, "source": "disk", "note": ""}
+            "source": "disk", "note": ""}
 
 
 # -------------------------------------------------------------------------------------------------------------------- Windows
@@ -226,7 +209,7 @@ def windows_report(files: Files) -> dict:
     read, size = rd
     try:
         hive = Hive(read, size)
-        A = agent()
+        A = collect
 
         def listdir(d):
             names = files.listdir("/" + d.replace("\\", "/").split(":", 1)[-1].strip("/"))
@@ -240,7 +223,7 @@ def windows_report(files: Files) -> dict:
         raise Unreadable(str(e))
     if not raw["os"].get("build"):
         raise Unreadable("This disk's registry does not describe a Windows installation.")
-    raw.update(agent_v=0, source="disk", note="Windows has changes it has not written to its registry file yet, so this list may be a little behind. Switch it off cleanly for an exact one." if hive.dirty else "")
+    raw.update(source="disk", note="Windows has changes it has not written to its registry file yet, so this list may be a little behind. Switch it off cleanly for an exact one." if hive.dirty else "")
     return raw
 
 
@@ -249,7 +232,7 @@ def read_machine(store) -> dict:
     """A raw report (to be checked by inventory.clean_report) for the machine whose disk this is. Raises Unreadable with the reason."""
     fss = filesystems(store)
     if not fss:
-        raise Unreadable("Nothing on this disk could be opened from outside. It may be encrypted, or use logical volumes or a file system the reader does not know. The helper inside the machine can still list it.")
+        raise Unreadable("Nothing on this disk could be opened from outside. It may be encrypted, or use logical volumes or a file system the reader does not know.")
     for f in fss:
         if f.exists(HIVE):
             return windows_report(f)

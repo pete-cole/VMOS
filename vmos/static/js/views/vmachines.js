@@ -2,7 +2,7 @@
 import { h, icon, toast, modal, clear, copyText, ago } from "../dom.js";
 import { api } from "../api.js";
 import { sevChip, coverChip, plural, when, safeUrl } from "./vkit.js";
-import { patchDialog, restartDialog, checkDialog } from "./vpatch.js";
+import { patchDialog, restartDialog } from "./vpatch.js";
 import { input } from "./netkit.js";
 
 async function scanNow(app, m) {

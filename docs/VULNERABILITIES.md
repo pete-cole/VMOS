@@ -24,7 +24,7 @@ VMOS reads each machine **straight from its disk**, with the same reader that po
 - **Linux:** the package list is `/var/lib/dpkg/status`, the operating system comes from `os-release`. Debian, Ubuntu, Mint and Kali are supported; other families (RPM-based) are listed in the inventory but cannot be matched or patched yet. Symbolic links are followed inside the disk, never outside it. The running kernel is assumed to be the newest one installed.
 - **Windows:** the registry's `SOFTWARE` hive is read through NTFS by a small reader written for this (it was compared with an independent reader on a real 37 MB Windows 7 hive: 117,488 keys and 193,870 values, no real differences), giving the Windows build, installed programs, .NET and IIS, and the installed hotfixes from the component store. What Windows has downloaded but not installed, and whether it is waiting for a restart, cannot be known from the disk.
 - **As last written.** A machine that is running may not yet have written its latest changes; the reading is labelled as read from the disk, and shutting the machine down gives the most accurate one. A hive marked "dirty" (Windows did not close it cleanly) is noted.
-- **What the reader cannot open:** encrypted disks, logical volumes (LVM), XFS and Btrfs. Those can still be read through the **optional helper**, and a machine whose helper is connected is read through it when it is awake.
+- **What the reader cannot open:** encrypted disks, logical volumes (LVM), XFS and Btrfs. Such a machine is listed as one VMOS cannot read, with the reason.
 
 ### Updating
 
@@ -38,10 +38,9 @@ VMOS reads each machine **straight from its disk**, with the same reader that po
   - **The restore point is kept.** The automatic five-minute saves of an awake machine do not push out the restore point made before an update (for three days).
   - **If VMOS itself is cut off in the middle** (the service restarts, the server loses power), the job is noted in VMOS's own store before anything is written. As soon as the machine is completely off, VMOS removes the job's script and start entries from outside (and any job files an older, cut-off run left); the small result file and log stay. The job's start-up entry always replaces a leftover one, so a stale entry cannot run an old script. A clean-up that fails (for example because Windows was not shut down completely) is tried again every half hour; starting the machine once and switching it off from the Start menu makes it work.
 
-### The optional helper
+### No program inside the machine
 
-The helper (`agent/vmos_agent.py`, version 2) is still supported for what only a program inside can do. It can do exactly three things for the host, and nothing else: **read** what is installed (including what is waiting and whether a restart is due), **install a list of updates** the host worked out, and **restart**. It does not run arbitrary commands.
-A machine whose helper is connected is read and patched through it. Machines that already have the helper need no action; machines that do not have it need none either.
+There is no helper: VMOS used to offer an optional program to put inside a machine, and it was removed. Everything above is done from outside, so nothing is installed on a machine that belongs to someone else. What only a running machine knows (what Windows has downloaded but not installed, whether a restart is waiting) is therefore not known, and the report says so instead of guessing.
 
 ## The daily check
 
@@ -51,8 +50,7 @@ At the chosen hour (03:00 by default) VMOS asks the public sources about the sof
 Besides the daily check:
 
 - The machine that is awake is quietly read again when its last reading is more than six hours old (with a 30-minute back-off if it fails).
-- **Check now** reads the awake machine and refreshes the feeds.
-- **Check every machine** (admin password) also starts each sleeping machine in turn, reads it and puts it back. The daily check does this too if you leave *Also read sleeping machines* on, but only when nothing is awake.
+- **Check now** reads every machine from its disk (nothing is started, frozen or asked anything, and no password is needed) and refreshes the feeds. The daily check does the same for any machine not read in the last day.
 - The check runs while the vault is unlocked. After a server restart, unlock once; a check that was missed runs then.
 
 ### Sources
@@ -77,9 +75,9 @@ fix was seen; a source being down never makes a weakness disappear.
 **Patch** (on one weakness, on one machine, or *Patch everything*) shows a preview first: for each machine, exactly which packages or updates will be installed, whether a restart will be needed,
 and which items cannot be patched automatically and why. Then, with your **admin password**:
 
-1. The plan is built from the machine's own latest reading (never from the feed alone). On Windows, only updates Windows Update actually offers to that machine are included; if the fix is not offered yet, the item says so instead of pretending.
+1. The plan is built from the machine's own latest reading (never from the feed alone). A Windows machine asks Windows Update itself during the update job, so what it offers is only known afterwards.
 2. A **restore point** is made (you can untick this), so a bad update can be rolled back from *Restore points*.
-3. The awake machine is patched in place. A sleeping machine is started, patched and put back; whole jobs hold the single awake slot so nobody else is pushed out half way.
+3. A Linux machine is switched off if it is not already (an open one by its power button, a frozen one is resumed only to shut it down), updated from outside, and started again if it had been open. A Windows machine runs the one-time update job. A job holds the machine bay, so nobody else is pushed out half way.
 4. If an update needs a restart, the machine is restarted (you can untick this; the weakness then stays *waiting for restart* until you do it).
 5. The machine is **read again**. Every item gets one of: *Fixed and confirmed*, *Fixed after restart*, *Still vulnerable* (with the reason, for example "the fix is not in this machine's software sources yet") or *Could not be checked*.
 6. The result is recorded in *Alerts & history* and the activity log, with the before and after versions.
@@ -106,7 +104,6 @@ severity to be told about. A message is sent when a check finds something **new*
 - **Feeds are tested against sample data, not the live sites.** The formats of CISA, OSV, Microsoft and NVD were written from their published documentation and checked against stored samples (the CISA file's shape was confirmed against the live file). If a vendor changes its format, that one source shows "unavailable" with the reason; send that text and the reader can be fixed quickly.
 - **Windows is only partly tested.** Reading a Windows disk was checked against a real Windows registry file placed on a real NTFS volume, and the update job's files and registry entry were written into and removed from real NTFS volumes and real Windows registry files. **No Windows has run the job yet**: Windows itself was pretended in the tests (a function that writes the result the script would write). Use the practice run first on a machine you can afford to lose.
 - **Updating from outside was tested with real libguestfs, a stand-in package manager and no Internet.** The machine's real `apt-get` reaching real package servers over the server's connection has not been run. A Windows machine that used Fast Startup cannot be written to until it has been restarted once; the machine must be completely off.
-- **The helper has never run in a real guest.** Its three requests are tested over a simulated link and against a real `dpkg` database; a full run inside a real virtual machine through virtio-serial has not been done. That is why it is optional.
 - **Fixes that need a subscription** (for example Ubuntu Pro / ESM) are shown as "no fix published yet", because they are not in the ordinary update sources.
 - **Patching needs the machine to reach its update servers.** If a zone rule blocks the Internet for that machine, the proof will say the fix is still missing.
 - **RPM-based Linux** (Fedora, RHEL…) is inventory only. Software installed outside the package manager (copied folders, portable programs) is only found on Windows, where it registers itself.
@@ -117,7 +114,6 @@ severity to be told about. A message is sent when a check finds something **new*
 | Setting | Default | Notes |
 |---|---|---|
 | Check every day / hour | On, 03:00 | Off means it only checks when you ask |
-| Also read sleeping machines | On | Needs the single awake slot, so it only runs when nothing is awake |
 | Restore point before patching | On | |
 | Restart after patching when needed | On | |
 | Smallest severity to be told about | Medium | |
@@ -129,5 +125,5 @@ severity to be told about. A message is sent when a check finds something **new*
 - Engine: `vmos/vuln/` (`versions`, `inventory`, `aliases`, `cvss`, `db`, `match`, `net`, `sources/`, `store`, `plan`, `notify`, `service`, `patching`).
 - API: `vmos/vulnapi.py` (`/api/vuln/…`; every change needs the admin password and the `X-VMOS` header).
 - Reading from the disk: `vmos/vuln/offline.py` (file systems, `dpkg`, Windows) and `vmos/vuln/hive.py` (the registry reader). Changing a switched-off machine: `vmos/maint.py` and `vmos/maint_worker.py` (libguestfs); the patch path is in `vmos/vuln/patching.py` (`_first_look`, `_switch_off`, `_install_from_outside`, `_install_via_job`, `_run_guest`), and the Windows update job (script text, start entries, result checking) is `vmos/winjob.py`.
-- Optional helper: `agent/vmos_agent.py` (`VERSION = 3`, capabilities `scan`, `patch`, `restart`, `drop`).
-- Tests: `tests/test_vuln_engine.py`, `test_agent_survey.py`, `test_vuln_service.py`, `test_vuln_patch.py`, `test_vuln_admin.py`, with a simulated Linux and Windows guest in `tests/vulnkit.py`; and for the helper-free path `test_offline_scan.py`, `test_maint.py`, `test_maint_core.py`, `test_vuln_outside.py`, `test_winjob.py` and `test_winjob_run.py` (real libguestfs, skipped where it is not installed), with `tests/hivekit.py` building registry files.
+- The readers of a package list and of the Windows registry: `vmos/vuln/collect.py`.
+- Tests: `tests/test_vuln_engine.py`, `test_collect.py`, `test_vuln_service.py`, `test_vuln_patch.py`, `test_vuln_admin.py`, with made-up Linux and Windows machines in `tests/vulnkit.py`; and for the real-disk path `test_offline_scan.py`, `test_maint.py`, `test_maint_core.py`, `test_vuln_outside.py`, `test_winjob.py` and `test_winjob_run.py` (real libguestfs, skipped where it is not installed), with `tests/hivekit.py` building registry files.

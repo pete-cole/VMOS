@@ -22,6 +22,7 @@ class Config:
     setup_code: str = os.environ.get("VMOS_SETUP_CODE", "")        # one-time code required to create the vault from the browser
     max_upload_gb: int = int(os.environ.get("VMOS_MAX_UPLOAD_GB", 64))
     max_drop_mb: int = int(os.environ.get("VMOS_MAX_DROP_MB", 512))        # files sent into a running machine from the browser (kept in RAM until the machine stops), per drop
+    max_upload_mb: int = int(os.environ.get("VMOS_MAX_UPLOAD_MB", 512))     # File transfer: the most one upload into a machine may hold (it is kept in memory until written)
     max_downloads: int = int(os.environ.get("VMOS_MAX_DOWNLOADS", 2))     # OS downloads that run at once; more wait in a queue
     dl_mbit: float = float(os.environ.get("VMOS_DL_MBIT", 0))             # optional cap on ALL downloads together, megabits/s (0 = no cap, share what the line gives)
     qemu_bin: str = os.environ.get("VMOS_QEMU", "qemu-system-x86_64")

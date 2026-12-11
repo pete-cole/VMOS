@@ -81,14 +81,14 @@ class Index:
                               ("base_sha", "TEXT DEFAULT ''"), ("fsid", "TEXT DEFAULT ''"), ("rel", "TEXT DEFAULT ''"), ("kind", "TEXT DEFAULT 'edit'")]}
 
     def _migrate(self):
-        """Vaults created by v0.1.0 lack the guest-agent columns."""
+        """Vaults created by v0.1.0 lack some columns added later."""
         for table, cols in self.MIGRATIONS.items():
             have = {r["name"] for r in self.q(f"PRAGMA table_info({table})")}
             for name, ddl in cols:
                 if name not in have:
                     self.x(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
                     if table == "overlay" and name == "status":
-                        self.x("UPDATE overlay SET status='applied'")    # pre-agent overlays were delivered via the 9p inbox
+                        self.x("UPDATE overlay SET status='applied'")    # overlays from before delivery was tracked were already delivered
 
     def _compact(self, min_free=32 << 20):
         """The index lives in memory, and SQLite keeps pages it no longer needs. Give them back once there are many."""

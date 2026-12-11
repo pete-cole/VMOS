@@ -2,7 +2,7 @@
 import { api, uploadFile } from "./api.js";
 import { go } from "./nav.js";
 import { S, refreshCore, refreshExtra, refreshImages, active } from "./store.js";
-import { h, icon, toast, modal, confirmDialog, askAdmin, fmtBytes, copyText, clear, mark } from "./dom.js";
+import { h, icon, toast, modal, confirmDialog, askAdmin, fmtBytes, clear, mark } from "./dom.js";
 import { bus } from "./api.js";
 import { osPicker } from "./osPicker.js";
 import { recoveryBox } from "./views/common.js";
@@ -114,7 +114,7 @@ const PRESETS = { light: { cpus: 1, mem: 2048, disk: 20, t: "Light", d: "Browsin
 export function createMachineDialog() {
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16, maxCpu = Math.max(2, Math.min(16, S.overview?.cpus || 8));
   const first = ram < 8 ? "light" : "standard";                      // never default to a size the server can't give
-  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, helper: false, os: null, osOk: false, owner: "", recovery: false, people: [] };
+  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, os: null, osOk: false, owner: "", recovery: false, people: [] };
   api("/api/users").then((r) => { st.people = r.users.filter((u) => !u.disabled); if (alive()) draw(true); }).catch(() => {});
   const m = modal({ title: "New machine", wide: true, body: h("div"), closable: true });
   const stepsBar = () => h("div", { class: "steps" }, ["What to run", "System type", "Power & name"].map((t, i) => h("div", { class: `s ${i === st.step ? "on" : ""} ${i < st.step ? "done" : ""}` }, h("i", {}, i < st.step ? icon("check", 13) : String(i + 1)), t)));
@@ -167,9 +167,7 @@ export function createMachineDialog() {
         h("div", { class: "grid g3" }, slider("CPUs", st.cpus, 1, maxCpu, 1, (v) => String(v), (v) => (st.cpus = v, st.preset = "")), slider("Memory", st.mem, 1024, Math.max(2048, Math.floor(ram * 0.75) * 1024), 512, (v) => `${(v / 1024).toFixed(1)} GB`, (v) => (st.mem = v, st.preset = "")), slider("Disk", st.disk, 5, 500, 5, (v) => `${v} GB`, (v) => (st.disk = v, st.preset = ""))), w,
         h("p", { class: "hint", style: { marginBottom: "14px" } }, "Disk space is only used as the machine fills it, so a big disk costs nothing up front."),
         st.source === "online" && st.os?.entry?.win11 ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.bypass, onchange: (e) => { st.bypass = e.target.checked; } }),
-          h("span", {}, " Skip Windows 11's TPM, Secure Boot and memory checks automatically ", h("span", { class: "hint" }, "(recommended: VMOS attaches a small helper disc, and it is removed with the installer)"))) : null,
-        st.source === "online" && st.os?.entry?.family === "windows" ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.helper, onchange: (e) => { st.helper = e.target.checked; } }),
-          h("span", {}, " Also install the optional VMOS helper the first time you sign in to Windows ", h("span", { class: "hint" }, "(not needed: VMOS reads and edits the machine's disk from outside. The helper adds sending files out of a running machine. Adds Python and the virtio driver; about 40 MB downloaded from python.org and the virtio-win project)"))) : null,
+          h("span", {}, " Skip Windows 11's TPM, Secure Boot and memory checks automatically ", h("span", { class: "hint" }, "(recommended: VMOS attaches a small setup disc, and it is removed with the installer)"))) : null,
         st.source === "online" ? h("label", { class: "check", style: { margin: "0 0 14px" } }, h("input", { type: "checkbox", checked: st.keep, onchange: (e) => { st.keep = e.target.checked; } }),
           " Keep a copy of the installer in my image library ", h("span", { class: "hint" }, "(unencrypted; by default it is deleted once sealed in the vault)")) : null,
         h("div", { class: "field" }, h("label", { for: "mname" }, "Name"), h("input", { class: "input", id: "mname", value: st.name, placeholder: "e.g. Work Linux", maxlength: 80, oninput: (e) => { st.name = e.target.value; refresh(); } })),
@@ -193,7 +191,7 @@ export function createMachineDialog() {
       const o = st.os, e = o.entry;
       m.setActions([{ label: "Starting…", kind: "primary", disabled: true, close: false }]);
       try {
-        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep, win11_helper: !!(e.win11 && st.bypass), windows_helper: !!(e.family === "windows" && st.helper), owner: st.owner || null, recovery: !!(st.owner && st.recovery) };
+        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep, win11_bypass: !!(e.win11 && st.bypass), owner: st.owner || null, recovery: !!(st.owner && st.recovery) };
         if (e.custom || e.guided) body.url = o.url;
         if (e.custom && o.sha) body.sha256 = o.sha;
         await api("/api/downloads", body);
@@ -233,44 +231,11 @@ export function machineSettingsDialog(vm) {
       try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, profile: st.profile }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
 }
 
-/* ---------- install the helper (guest agent) ---------- */
-export function helperDialog() {
-  const code = (t) => h("div", { class: "codebox" }, t, h("button", { class: "btn sm ghost", onclick: () => copyText(t), "aria-label": "Copy" }, icon("copy", 15)));
-  const status = h("div", { class: "check" });
-  const lin = h("div", { class: "stack", style: { gap: "10px" } },
-    h("p", {}, h("b", {}, "1. "), "Start the machine and open a terminal inside it."),
-    h("p", {}, h("b", {}, "2. "), "Paste these three lines (they mount a read-only folder VMOS provides, then install):"),
-    code("sudo mkdir -p /mnt/vmos-inbox\nsudo mount -t 9p -o trans=virtio,version=9p2000.L,ro vmos_inbox /mnt/vmos-inbox\nsudo bash /mnt/vmos-inbox/vmos-agent/install-linux.sh"),
-    h("p", {}, h("b", {}, "3. "), "Wait a few seconds. The box at the bottom turns green. Running the same lines again updates an older helper."));
-  const sendBtn = h("button", { class: "btn", disabled: !S.active, onclick: async (e) => {
-    e.currentTarget.disabled = true;
-    try { const r = await api("/api/drop/helper", {}); toast(`The helper's files are on a new CD drive called ${r.drive} inside the machine.`, "ok", 9000); } catch (x) { toast(x.message, "error"); }
-    e.currentTarget.disabled = !S.active;
-  } }, "Put the helper's files into the machine");
-  const win = h("div", { class: "stack", style: { gap: "10px" } },
-    h("p", { class: "chip warn", style: { whiteSpace: "normal" } }, icon("alert", 14), "Windows support is included but has not been tested on a real Windows machine yet."),
-    h("p", {}, h("b", {}, "1. "), "In Windows, install Python 3.8 or newer (python.org) and the VirtIO serial driver from the virtio-win ISO (the “vioserial” driver)."),
-    h("p", {}, h("b", {}, "2. "), "Press this button. The helper's files appear in Windows on a CD drive called VMOS_DROP (look in File Explorer; it can take a few seconds). The same step updates a helper that is already there."),
-    h("div", {}, sendBtn),
-    h("p", {}, h("b", {}, "3. "), "Open PowerShell as Administrator in that drive and run:"), code("powershell -ExecutionPolicy Bypass -File .\\install-windows.ps1"));
-  let tab = "lin";
-  const box = h("div", {}), seg = h("div", { class: "seg", style: { marginBottom: "14px" } }, [["lin", "Linux"], ["win", "Windows"]].map(([k, t]) => h("button", { "aria-pressed": String(k === tab), onclick: () => { tab = k; [...seg.children].forEach((b, i) => b.setAttribute("aria-pressed", String(["lin", "win"][i] === k))); clear(box).append(k === "lin" ? lin : win); } }, t)));
-  box.append(lin);
-  const draw = () => {
-    status.className = "check " + (S.agent?.connected ? "ok" : "");
-    clear(status).append(h("div", { class: "st" }, S.agent?.connected ? icon("check", 16) : S.active ? h("span", { class: "spin" }) : icon("clock", 16)),
-      h("div", {}, h("b", {}, S.agent?.connected ? `Helper connected (${S.agent.os}, ${S.agent.host})` : S.active ? "Waiting for the helper…" : "No machine is running"), h("div", { class: "d" }, S.agent?.connected ? ((S.agent.caps || []).includes("drop") ? "Edits can be written straight into this machine, and files you drop on its screen are saved on its Desktop." : "Edits can be written straight into this machine. This helper is out of date and cannot yet save files you drop on the screen: update it with the steps above.") : S.active ? "It appears here the moment it starts inside the machine." : "Start a machine first, then follow the steps.")));
-  };
-  draw(); const on = () => draw(); bus.addEventListener("state", on);
-  const m = modal({ title: "The optional helper", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, "You do not need this. VMOS already reads and changes a machine's disk from outside, with nothing installed in it: it checks for weaknesses, updates Linux and Windows machines, and writes the files you edit or send. The helper is a tiny program you can add to a machine for two extras: sending files out of a machine while it is running, and saving files you drop on its screen straight onto its Desktop. It cannot run commands or read anything you haven't sent."), seg, box, h("div", { style: { marginTop: "16px" } }, status)], actions: [{ label: "Done", kind: "primary" }] });
-  m.done.then(() => bus.removeEventListener("state", on));
-}
-
 /* ---------- install disc ---------- */
 export function installDoneDialog(vm) {
   confirmDialog({ title: "Remove the install disc?", confirm: "Yes, installation is finished",
     message: `Only do this once ${vm.name} has finished installing and starts from its own disk. ` +
-      "If you chose the optional Windows helper: first sign in once and wait for the helper window to say it finished. " + (S.active === vm.id ? "Shut it down from inside (or use Power off) and VMOS removes the disc and deletes its sealed copy the moment it stops." : "VMOS will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
+      (S.active === vm.id ? "Shut it down from inside (or use Power off) and VMOS removes the disc and deletes its sealed copy the moment it stops." : "VMOS will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
     if (!yes) return;
     try {
       const r = await api(`/api/vms/${vm.id}/install-done`, {});

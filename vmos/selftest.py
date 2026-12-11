@@ -39,7 +39,6 @@ STEPS = [
     ("console", "Browser display is ready", "The display server your browser connects to is answering."),
     ("freeze", "Freeze memory into the vault", "The running machine is saved, encrypted, and shut down."),
     ("thaw", "Resume exactly where it stopped", "The saved machine continues from the same moment, not from a reboot."),
-    ("agent", "Helper channel is open", "The private line the in-machine helper will use is ready."),
     ("clean", "Clean up", "The temporary machine and its data are removed."),
 ]
 
@@ -169,13 +168,7 @@ def _run(core, job):
                 raise Fail("The machine restarted instead of resuming where it stopped.")
             return f"Resumed in {time.time() - t0:.2f} s; counter continued ({ctx['c']:,} → {c3:,})"
 
-        def agent():
-            a = core.agent
-            if not a or a.closed:
-                raise Fail("The helper channel did not open.", "Your QEMU may lack virtio-serial support: sudo apt install qemu-system-x86")
-            return "Channel open (the helper itself is installed later, inside your machines)"
-
-        for sid, fn in (("disk", disk), ("boot", boot), ("screen", screen), ("console", console), ("freeze", freeze), ("thaw", thaw), ("agent", agent)):
+        for sid, fn in (("disk", disk), ("boot", boot), ("screen", screen), ("console", console), ("freeze", freeze), ("thaw", thaw)):
             step(sid, fn)
     except Fail:
         for s in job["steps"]:

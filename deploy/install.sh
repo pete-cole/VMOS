@@ -71,8 +71,8 @@ if command -v libguestfs-make-fixed-appliance >/dev/null 2>&1; then
 fi
 
 step "3/6  Installing VMOS"
-rm -rf /opt/vmos/vmos /opt/vmos/deploy /opt/vmos/agent
-cp -r "$SRC/vmos" "$SRC/deploy" "$SRC/agent" "$SRC/requirements.txt" /opt/vmos/
+rm -rf /opt/vmos/vmos /opt/vmos/deploy /opt/vmos/agent       # /opt/vmos/agent: the old optional helper, gone now
+cp -r "$SRC/vmos" "$SRC/deploy" "$SRC/requirements.txt" /opt/vmos/
 find /opt/vmos -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 [ -x /opt/vmos/venv/bin/python ] || python3 -m venv /opt/vmos/venv
 /opt/vmos/venv/bin/pip install -q --upgrade pip

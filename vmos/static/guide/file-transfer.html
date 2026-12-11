@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>File transfer · VMOS How-To Guide</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1d2430;--muted:#5a6678;--line:#dfe3ea;--brand:#2f5fd0;--brand2:#e8eefc;--ok:#1d7a46;--warn:#9a5b00;--warnbg:#fff4de;--bad:#b3261e;--badbg:#fde8e6;--tipbg:#e7f5ec;--code:#eef1f6}
+@media (prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1a2029;--text:#e6e9ef;--muted:#9aa5b6;--line:#2b3441;--brand:#8fb0ff;--brand2:#202b45;--ok:#6fd39b;--warn:#f0b35a;--warnbg:#3a2d12;--bad:#ff9c93;--badbg:#3d1c1a;--tipbg:#16301f;--code:#222a36}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+a{color:var(--brand)}
+header.gtop{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:10px 20px;min-height:56px}
+header.gtop .brand{font-weight:700;color:var(--text);text-decoration:none;font-size:17px;white-space:nowrap}
+header.gtop .sp{flex:1}
+.gbtn{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);text-decoration:none;font-size:14px;font-weight:600;white-space:nowrap}
+.gbtn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.gbtn:hover{filter:brightness(.96)}
+.wrap{display:flex;gap:28px;max-width:1180px;margin:0 auto;padding:24px 20px 60px}
+nav.gnav{flex:0 0 250px;position:sticky;top:76px;align-self:flex-start;max-height:calc(100vh - 96px);overflow:auto;font-size:14px}
+nav.gnav h4{margin:18px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+nav.gnav h4:first-child{margin-top:0}
+nav.gnav a{display:block;padding:5px 10px;border-radius:8px;color:var(--text);text-decoration:none}
+nav.gnav a:hover{background:var(--brand2)}
+nav.gnav a.on{background:var(--brand2);color:var(--brand);font-weight:700}
+details.gnavm{display:none}
+main{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:30px 36px}
+main h1{margin:0 0 6px;font-size:30px;line-height:1.2}
+main p.lead{margin:0 0 22px;font-size:18px;color:var(--muted)}
+main .crumb{font-size:13px;color:var(--muted);margin-bottom:10px}
+main h2{margin:34px 0 10px;font-size:22px;padding-top:6px;border-top:1px solid var(--line)}
+main h2:first-of-type{border-top:0;margin-top:20px}
+main h3{margin:24px 0 6px;font-size:18px}
+main ol{padding-left:0;counter-reset:step;list-style:none}
+main ol>li{counter-increment:step;position:relative;padding:4px 0 8px 44px;min-height:34px}
+main ol>li::before{content:counter(step);position:absolute;left:0;top:2px;width:28px;height:28px;border-radius:50%;background:var(--brand);color:#fff;font-weight:700;font-size:14px;display:grid;place-items:center}
+main ol ol{margin-top:6px}
+main ul{padding-left:22px}
+main li{margin:3px 0}
+main code{background:var(--code);padding:1px 6px;border-radius:6px;font:0.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+main pre{background:var(--code);padding:12px 14px;border-radius:10px;overflow:auto}
+main pre code{padding:0;background:none}
+main table{border-collapse:collapse;width:100%;margin:12px 0;font-size:15px;display:block;overflow-x:auto}
+main th,main td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+main th{background:var(--brand2)}
+main figure{margin:16px 0;text-align:center}
+main figure img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+main figcaption{font-size:13px;color:var(--muted);margin-top:6px}
+.admonition{border-left:4px solid var(--brand);background:var(--brand2);border-radius:10px;padding:10px 16px;margin:16px 0}
+.admonition p{margin:6px 0}
+.admonition-title{font-weight:700;margin:0 0 2px!important}
+.admonition.tip{border-color:var(--ok);background:var(--tipbg)}
+.admonition.warning{border-color:var(--warn);background:var(--warnbg)}
+.admonition.danger{border-color:var(--bad);background:var(--badbg)}
+.pn{display:flex;gap:12px;justify-content:space-between;margin-top:34px;padding-top:18px;border-top:1px solid var(--line)}
+.pn a{flex:1;border:1px solid var(--line);border-radius:12px;padding:10px 14px;text-decoration:none;color:var(--text)}
+.pn a small{display:block;color:var(--muted);font-size:12px}
+.pn a.next{text-align:right}
+.toc{columns:2;column-gap:28px;padding:0;list-style:none}
+.toc li{break-inside:avoid;margin:0 0 4px;padding:0}
+.toc li::before{display:none}
+.toc h3{margin-top:14px}
+footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--muted);font-size:13px}
+@media (max-width:900px){
+ .wrap{display:block;padding:14px 12px 40px}
+ nav.gnav{display:none}
+ details.gnavm{display:block;margin-bottom:14px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:2px 12px;font-size:15px}
+ details.gnavm summary{cursor:pointer;font-weight:700;padding:12px 2px}
+ details.gnavm nav{padding-bottom:10px}
+ details.gnavm h4{margin:14px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+ details.gnavm a{display:block;padding:7px 8px;border-radius:8px;color:var(--text);text-decoration:none}
+ details.gnavm a.on{background:var(--brand2);color:var(--brand);font-weight:700}
+ main{padding:20px 16px;border-radius:12px}
+ main h1{font-size:25px}
+ .toc{columns:1}
+ header.gtop{padding:8px 12px}
+ .gbtn .t{display:none}
+ .gbtn.primary .t{display:inline}
+}
+
+@page{size:A4;margin:16mm 14mm 18mm}
+@media print{
+ body{background:#fff;color:#111;font-size:11pt}
+ header.gtop,nav.gnav,.pn,footer.gfoot,.noprint{display:none!important}
+ .wrap{display:block;padding:0;max-width:none}
+ main{border:0;padding:0;border-radius:0;background:#fff}
+ section.topic{break-before:page}
+ section.topic:first-of-type{break-before:auto}
+ main figure{break-inside:avoid;margin:10px 0}
+ main figure img{max-height:105mm;width:auto;max-width:100%;box-shadow:none}
+ main h2,main h3{break-after:avoid}
+ main table,.admonition{break-inside:avoid}
+}
+</style></head><body>
+<header class="gtop"><a class="brand" href="index.html">VMOS How-To Guide</a><span class="sp"></span>
+<a class="gbtn" href="VMOS-How-To-Guide.pdf" download><span class="t">Download the whole guide (PDF)</span><span aria-hidden="true">⬇</span></a>
+<a class="gbtn primary" href="/portal"><span class="t">Open VMOS</span></a></header>
+<div class="wrap"><nav class="gnav" aria-label="Guide contents"><h4>Start</h4><a href="index.html">Start here</a><h4>Everyday</h4><a href="home.html">Home</a><a href="machines.html">Machines</a><a href="screen.html">Screen</a><a href="find-files.html">Find files</a><a href="restore-points.html">Restore points</a><a href="file-transfer.html" class="on" aria-current="page">File transfer</a><h4>People and access</h4><a href="people.html">People</a><a href="roles.html">Roles</a><a href="templates.html">Templates</a><h4>Share &amp; network</h4><a href="net-overview.html">Overview</a><a href="net-zones.html">Zones</a><a href="net-rules.html">Access rules</a><a href="net-publish.html">Publish</a><a href="net-objects.html">Objects</a><a href="net-names.html">Addresses &amp; names</a><a href="net-limits.html">Speed limits</a><a href="net-filter.html">Web filtering</a><a href="net-threat.html">Threat blocking</a><a href="net-vpn.html">VPN</a><a href="net-test.html">Test</a><a href="net-connections.html">Connections</a><a href="net-history.html">History</a><a href="net-files.html">Files &amp; windows</a><h4>Security and Vulnerabilities</h4><a href="sec-vulns.html">Vulnerabilities</a><a href="sec-machines.html">Machines &amp; software</a><a href="sec-history.html">Alerts &amp; history</a><a href="sec-sources.html">Sources &amp; alerts</a><a href="sec-account.html">Passwords &amp; backups</a><a href="sec-log.html">Activity log</a><h4>System and help</h4><a href="phone-app.html">Phone app</a><a href="performance.html">Performance</a><a href="system.html">System</a><a href="help.html">Help</a><a href="signin.html">Sign in and unlock</a><a href="portal.html">The person&#x27;s portal</a><a href="windows.html">Admin and lock windows</a><h4>Testing</h4><a href="testing.html">Test plan</a><a href="limits.html">Known limits</a></nav><details class="gnavm"><summary>Contents</summary><nav aria-label="Guide contents"><h4>Start</h4><a href="index.html">Start here</a><h4>Everyday</h4><a href="home.html">Home</a><a href="machines.html">Machines</a><a href="screen.html">Screen</a><a href="find-files.html">Find files</a><a href="restore-points.html">Restore points</a><a href="file-transfer.html" class="on" aria-current="page">File transfer</a><h4>People and access</h4><a href="people.html">People</a><a href="roles.html">Roles</a><a href="templates.html">Templates</a><h4>Share &amp; network</h4><a href="net-overview.html">Overview</a><a href="net-zones.html">Zones</a><a href="net-rules.html">Access rules</a><a href="net-publish.html">Publish</a><a href="net-objects.html">Objects</a><a href="net-names.html">Addresses &amp; names</a><a href="net-limits.html">Speed limits</a><a href="net-filter.html">Web filtering</a><a href="net-threat.html">Threat blocking</a><a href="net-vpn.html">VPN</a><a href="net-test.html">Test</a><a href="net-connections.html">Connections</a><a href="net-history.html">History</a><a href="net-files.html">Files &amp; windows</a><h4>Security and Vulnerabilities</h4><a href="sec-vulns.html">Vulnerabilities</a><a href="sec-machines.html">Machines &amp; software</a><a href="sec-history.html">Alerts &amp; history</a><a href="sec-sources.html">Sources &amp; alerts</a><a href="sec-account.html">Passwords &amp; backups</a><a href="sec-log.html">Activity log</a><h4>System and help</h4><a href="phone-app.html">Phone app</a><a href="performance.html">Performance</a><a href="system.html">System</a><a href="help.html">Help</a><a href="signin.html">Sign in and unlock</a><a href="portal.html">The person&#x27;s portal</a><a href="windows.html">Admin and lock windows</a><h4>Testing</h4><a href="testing.html">Test plan</a><a href="limits.html">Known limits</a></nav></details><main id="top"><div class="crumb">Everyday</div><h1>File transfer</h1><p class="lead">Browse a machine&#x27;s disk folder by folder, send files from your computer into a folder you choose, and download a file. Nothing is installed in the machine.</p><p>VMOS reads a machine's disk from outside, the same way <a href="find-files.html">Find files</a> does. That is why nothing has to be installed inside the machine, on yours or on a customer's.</p>
+<h2>Open it</h2>
+<ol>
+<li>Open <strong>Machines</strong>.</li>
+<li>On the machine's card, press <strong>⋮</strong> and choose <strong>File transfer</strong>.</li>
+<li>Choose the machine at the top if you want a different one. A <strong>private</strong> machine (one that belongs to a person) is not listed: only its owner can open it.</li>
+</ol>
+<p>The page shows the folders of the machine's disk. Press a folder to go into it. The path across the top takes you back, and <strong>Up</strong> goes up one folder. A machine with more than one disk or partition has a button for each.</p>
+<div class="admonition note">
+<p class="admonition-title">You see what is saved on the disk</p>
+<p>If the machine is awake or frozen, the page shows what is saved on its disk, which can be a little behind what is on its screen (a file that was only just created may not be there yet).</p>
+</div>
+<h2>Send files into a folder</h2>
+<ol>
+<li>Go to the folder you want the files to land in.</li>
+<li>Press <strong>Upload here…</strong> and choose files, or drop files from your computer on the folder panel. Folders are left out: send a folder as a zip file.</li>
+<li>Type the admin password when asked. The files are sent, sealed in the vault, and written to the machine.</li>
+</ol>
+<p>If a file with the same name is already in the folder, VMOS adds a number (<code>report (2).pdf</code>) so nothing is overwritten. Tick <strong>Replace files that already have the same name</strong> to replace it instead.</p>
+<h3>When the files arrive</h3>
+<table>
+<thead>
+<tr>
+<th>The machine is</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Off</strong></td>
+<td>The files are written straight into its disk, which takes up to half a minute. They are there when the machine starts.</td>
+</tr>
+<tr>
+<td><strong>Awake or frozen</strong></td>
+<td>The files are kept safely and written into its disk when the machine is switched off completely. A line under the folder says how many are waiting, and <strong>See what is waiting</strong> opens the list under <a href="find-files.html">Find files</a>.</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition tip">
+<p class="admonition-title">Into a machine that is awake right now</p>
+<p>Drag the files onto the machine's screen on the <a href="screen.html">Screen</a> page, or copy them and press Ctrl+V there. They appear inside the machine as a CD drive.</p>
+</div>
+<h2>Download a file</h2>
+<p>Press <strong>Download</strong> at the end of a file's row. The download is recorded in the activity log.</p>
+<h2>Good to know</h2>
+<ul>
+<li><strong>Size.</strong> A single upload can be up to 512 MB in total, and 200 files. The limit is set with <code>VMOS_MAX_UPLOAD_MB</code> on the server. Files are held in the server's memory while they are sent, so a small server may refuse a large upload.</li>
+<li><strong>Which disks.</strong> Linux disks (ext2, ext3, ext4) and Windows disks (NTFS) can be browsed and written to, as can FAT disks. If a disk is encrypted inside the machine (for example with BitLocker), VMOS cannot read it.</li>
+<li><strong>Windows.</strong> A Windows machine's own folders such as <code>Windows</code> can be browsed, but put your files somewhere that belongs to a person, such as <code>Users</code>. Files written while Windows is off are there the next time it starts. If Windows was not shut down completely (Fast Startup keeps part of it asleep), the write is refused and the reason is shown under <a href="find-files.html">Find files</a>: restart it once from the Start menu, switch it off, and send again.</li>
+<li><strong>Everything is recorded.</strong> Each upload and download is in the activity log with who did it, the folder, and a checksum of each file.</li>
+<li><strong>If the disk tool is missing.</strong> The page says uploads are paused and why. Browsing and downloading still work.</li>
+</ul>
+<div class="admonition note">
+<p class="admonition-title">Not tested on a real Windows disk</p>
+<p>Reading and writing were tested on real Linux disks. NTFS is handled by the same tools, but try a small file first on a Windows machine.</p>
+</div><div class="pn"><a class="prev" href="restore-points.html"><small>← Previous</small>Restore points</a><a class="next" href="people.html"><small>Next →</small>People</a></div></main></div>
+<footer class="gfoot">VMOS 0.5.0 · This guide is served by your VMOS server, so it is always the version that matches what you installed.</footer>
+</body></html>

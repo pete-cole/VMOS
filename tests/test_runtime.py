@@ -19,7 +19,7 @@ def test_freeze_thaw_roundtrip_encrypts_ram(cfg, tmp_path, monkeypatch):
     assert rt.active == "vmx" and len(info["vnc_password"]) >= 8 and not info["resumed"]
     args = json.loads((tmp_path / "args.json").read_text())
     assert "-incoming" not in args and any("export=cdrom,read-only=on" in x for x in args)
-    assert any("name=org.vmos.agent" in x for x in args) and any("id=vmosagent" in x and "server=on" in x for x in args)   # agent channel wired
+    assert not any("vmosagent" in x or "virtserialport" in x or "virtfs" in x or "9p" in x for x in args)          # nothing connects the machine to the host but its screen, disk and network
     rt.freeze(out, key)
     assert rt.active is None and not (cfg.ram_dir / "vmx").exists()          # RAM staging purged
     blob = out.read_bytes()

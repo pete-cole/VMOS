@@ -105,7 +105,7 @@ def scan(store):
     count = kept = 0
     for idx, (off, fs) in enumerate(fss):
         prefix = f"/p{idx + 1}" if len(fss) > 1 else ""
-        fsid = bytes(fs.info.fs_id[:fs.info.fs_id_used]).hex()      # ext*: the UUID; lets the guest agent find the mount point
+        fsid = bytes(fs.info.fs_id[:fs.info.fs_id_used]).hex()      # ext*: the UUID; lets the disk writer find the right file system
         seen, stack = set(), [(fs.open_dir(path="/"), prefix)]
         skip = WINDOWS_OWN if _windows_root(fs) else set()
         while stack:
@@ -136,6 +136,115 @@ def scan(store):
                     count += 1
                     if count >= MAX_FILES:
                         return
+
+
+# ---- browsing: folders of a machine's disk, one at a time (File transfer) -----------------------------------------------------------------
+FS_NAMES = {n: getattr(pytsk3, "TSK_FS_TYPE_" + n, None) for n in ("NTFS", "FAT12", "FAT16", "FAT32", "EXFAT", "EXT2", "EXT3", "EXT4", "HFS", "ISO9660", "FFS", "SWAP")} if pytsk3 else {}
+TYPE_OF = {v: k for k, v in FS_NAMES.items() if v is not None}
+SHORT_NAME = re.compile(r"^[^.]{1,6}~\d+(\.[^.]{0,3})?$")             # a Windows 8.3 short name: the same file as its long name
+MAX_LIST = 5000
+
+
+class DiskError(Exception):
+    """A reason to show the person."""
+
+
+def clean_path(path):
+    """A folder or file path inside a volume, as '/a/b', or raises DiskError. A '..' anywhere is refused as given, never resolved."""
+    parts = str(path or "/").replace("\\", "/").split("/")
+    if any(p == ".." or "\0" in p for p in parts):
+        raise DiskError("That is not a usable path.")
+    return "/" + "/".join(p for p in parts if p and p != ".")
+
+
+def volumes(store):
+    """Every file system on the disk: [{id (where it starts), prefix (as in search results), fsid, type, size, system ('windows', 'linux' or ''), writable}]."""
+    if not pytsk3:
+        raise DiskError("The disk reader is not installed on this server (pytsk3).")
+    out, fss = [], _filesystems(_Img(store))
+    for idx, (off, fs) in enumerate(fss):
+        info = fs.info
+        kind = TYPE_OF.get(info.ftype, "")
+        fsid = bytes(info.fs_id[:info.fs_id_used]).hex()
+        system = "windows" if _windows_root(fs) else ""
+        if not system:
+            try:
+                fs.open(path="/etc/os-release")
+                system = "linux"
+            except (IOError, OSError):
+                pass
+        out.append({"id": str(off), "prefix": f"/p{idx + 1}" if len(fss) > 1 else "", "fsid": fsid, "type": kind.lower(), "size": info.block_size * info.block_count,
+                    "system": system, "writable": kind in ("NTFS", "FAT12", "FAT16", "FAT32", "EXT2", "EXT3", "EXT4") and bool(fsid)})
+    return out
+
+
+def _open_volume(store, volume):
+    try:
+        off = int(volume)
+    except (TypeError, ValueError):
+        raise DiskError("That is not a volume of this machine.")
+    for o, fs in _filesystems(_Img(store)):
+        if o == off:
+            return fs
+    raise DiskError("That volume is not on this machine's disk any more.")
+
+
+def list_dir(store, volume, path="/", limit=MAX_LIST):
+    """The entries of one folder: {path, entries: [{name, type ('dir', 'file', 'link', 'other'), size, mtime}], truncated}. Folders first, then by name."""
+    path = clean_path(path)
+    fs = _open_volume(store, volume)
+    try:
+        d = fs.open_dir(path=path)
+    except IOError:
+        raise DiskError("That folder could not be opened. It may have been removed, or the disk may be in the middle of a change.")
+    ntfs = fs.info.ftype == FS_NAMES.get("NTFS")
+    found, seen = [], {}
+    for e in d:
+        try:
+            name = e.info.name.name.decode("utf-8", "replace")
+            m = e.info.meta
+            if name in (".", "..") or m is None or not (e.info.name.flags & pytsk3.TSK_FS_NAME_FLAG_ALLOC):
+                continue
+            if path == "/" and ntfs and name.startswith("$"):
+                continue                                             # NTFS's own bookkeeping files
+            kind = {pytsk3.TSK_FS_META_TYPE_DIR: "dir", pytsk3.TSK_FS_META_TYPE_REG: "file", pytsk3.TSK_FS_META_TYPE_LNK: "link"}.get(m.type, "other")
+            row = {"name": name, "type": kind, "size": int(m.size) if kind == "file" else 0, "mtime": float(m.mtime)}
+        except (IOError, UnicodeError):
+            continue
+        if ntfs and m.addr in seen:                                  # NTFS lists a file under its long name and its 8.3 short name
+            old = found[seen[m.addr]]
+            if SHORT_NAME.match(old["name"]) and not SHORT_NAME.match(name):
+                found[seen[m.addr]] = row
+            continue
+        seen[m.addr] = len(found)
+        found.append(row)
+        if len(found) >= limit:
+            break
+    found.sort(key=lambda r: (r["type"] != "dir", r["name"].lower()))
+    return {"path": path, "entries": found, "truncated": len(found) >= limit}
+
+
+def open_path(store, volume, path):
+    """(size, chunks) for one regular file, read lazily so a big file is never held in memory."""
+    path = clean_path(path)
+    fs = _open_volume(store, volume)
+    try:
+        f = fs.open(path=path)
+    except IOError:
+        raise DiskError("That file could not be opened.")
+    if f.info.meta is None or f.info.meta.type != pytsk3.TSK_FS_META_TYPE_REG:
+        raise DiskError("That is not a file.")
+    size = int(f.info.meta.size)
+
+    def chunks():
+        off = 0
+        while off < size:
+            b = f.read_random(off, min(1 << 20, size - off))
+            if not b:
+                break
+            off += len(b)
+            yield b
+    return size, chunks()
 
 
 def read_file(store, loc, cap=64 << 20):

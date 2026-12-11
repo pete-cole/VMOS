@@ -11,7 +11,7 @@ Several independent public sources are read, because none of them knows everythi
 ## When it checks
 
 1. Choose whether the **daily check** is on, and the **time**: pick a time when nobody is working. If switched off, it checks only when you ask.
-2. Choose **Also read sleeping machines**. VMOS already reads every machine from its disk without starting it; this switch matters only for a machine whose disk cannot be read from outside. If nothing is awake, VMOS starts that machine for a minute or two, asks the optional helper inside it, and puts it back.
+2. VMOS reads every machine from its disk without starting it, so there is nothing to switch on for sleeping machines.
 3. Between checks, the stored list is compared with every new vulnerability, so a weakness published tonight is flagged tomorrow even for machines that were off.
 
 ## What patching does by default

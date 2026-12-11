@@ -161,7 +161,7 @@ class Key:
 
 
 class OfflineReg:
-    """The same questions the helper asks the live registry (subkeys(path, view), values(path, view)), answered from a SOFTWARE hive file.
+    """The same questions the collector asks a live registry (subkeys(path, view), values(path, view)), answered from a SOFTWARE hive file.
     Paths start with SOFTWARE\\, which is the file itself."""
 
     def __init__(self, hive: Hive):

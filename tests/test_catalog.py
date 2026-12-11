@@ -247,7 +247,7 @@ def test_api_roundtrip(app, srv, monkeypatch):
     assert cl.post("/api/downloads", json={"entry_id": eid, "name": "x"}).status_code == 403       # CSRF header required
 
 
-# ---- Windows 11 helper disc --------------------------------------------------------------------------------------------------
+# ---- Windows 11 setup disc --------------------------------------------------------------------------------------------------
 def test_win11_answer_file_and_disc():
     import io, xml.dom.minidom, pycdlib
     from vmos import unattend as U
@@ -260,7 +260,7 @@ def test_win11_answer_file_and_disc():
     assert out.getvalue() == U.answer_file()
 
 
-def test_runtime_attaches_helper_disc_only_when_present(cfg):
+def test_runtime_attaches_setup_disc_only_when_present(cfg):
     from vmos.runtime import build_cmd
     vm = {"id": "v1", "mem": 1024, "cpus": 1, "profile": "compat", "has_cdrom": 1}
     base = build_cmd(cfg, vm, "/s", "/q", 0, "/r")
@@ -269,13 +269,13 @@ def test_runtime_attaches_helper_disc_only_when_present(cfg):
     assert "export=unattend,read-only=on" in withh and "drive=cd1" in withh and "bootindex=2" in withh
 
 
-def test_win11_flow_attaches_then_removes_helper(app, srv, cfg, monkeypatch):
+def test_win11_flow_attaches_then_removes_setup_disc(app, srv, cfg, monkeypatch):
     cl, core = app
     monkeypatch.setattr(core.downloads, "_check_guided", lambda e, u: u)
     w = C.src_windows()[0]
     assert w["win11"] and not C.src_windows()[1].get("win11")
     w["url"] = "https://x/guided"
-    jid = core.downloads.start(w, "Win box", 64, 4096, 2, "compat", url=srv + "/good.iso", win11_helper=True)["id"]
+    jid = core.downloads.start(w, "Win box", 64, 4096, 2, "compat", url=srv + "/good.iso", win11_bypass=True)["id"]
     j = wait(core, jid)
     assert j["state"] == "done", j
     vid = j["vm_id"]
@@ -289,46 +289,36 @@ def test_win11_flow_attaches_then_removes_helper(app, srv, cfg, monkeypatch):
     assert set(core.nbd.exports) == {"disk0"}
     core.stop_active()
     # the flag is ignored for anything that isn't the Windows 11 entry
-    j2 = wait(core, core.downloads.start(C.src_windows()[1], "Win10", 64, 4096, 2, "compat", url=srv + "/good.iso", win11_helper=True)["id"])
+    j2 = wait(core, core.downloads.start(C.src_windows()[1], "Win10", 64, 4096, 2, "compat", url=srv + "/good.iso", win11_bypass=True)["id"])
     assert j2["state"] == "done" and core.index.kv_get(f"unattend:{j2['vm_id']}") is None
 
 
-def test_windows_helper_disc_carries_agent_and_installers(app, srv, cfg, monkeypatch):
+def test_the_setup_disc_holds_only_the_answer_file_and_only_windows_11_gets_one(app, srv, cfg, monkeypatch):
     import io, pycdlib
-    from vmos import fetcher
-    from vmos import unattend as U
     cl, core = app
     monkeypatch.setattr(core.downloads, "_check_guided", lambda e, u: u)
-    monkeypatch.setattr(fetcher, "VENDOR", {"python-3.12.10-amd64.exe": srv + "/good.iso", "virtio-win-gt-x64.msi": srv + "/good.iso"})
-    w10 = C.src_windows()[1]
-    j = wait(core, core.downloads.start(w10, "Win10 box", 64, 4096, 2, "compat", url=srv + "/good.iso", windows_helper=True)["id"])
-    assert j["state"] == "done", j
-    vid = j["vm_id"]
-    st = core._store(vid, "unattend")
-    iso = pycdlib.PyCdlib(); iso.open_fp(io.BytesIO(st.read(0, st.size)))
-    def get(p):
-        o = io.BytesIO(); iso.get_file_from_iso_fp(o, joliet_path=p); return o.getvalue()
-    xml = get("/autounattend.xml").decode()
-    assert "FirstLogonCommands" in xml and "VMOS_SETUP" in xml and "LabConfig" not in xml        # Windows 10: helper only, no Windows 11 bypass
-    assert b"VMOS guest agent" in get("/agent/vmos_agent.py")[:300]
-    assert b"VMOS_SETUP" in get("/setup/windows-first-logon.ps1") and len(get("/vendor/python-3.12.10-amd64.exe")) == len(ISO)
-    # Windows 11 with both options: bypass + helper in one answer file
     w11 = C.src_windows()[0]
-    j2 = wait(core, core.downloads.start(w11, "Win11 box", 64, 4096, 2, "compat", url=srv + "/good.iso", win11_helper=True, windows_helper=True)["id"])
-    st2 = core._store(j2["vm_id"], "unattend"); i2 = pycdlib.PyCdlib(); i2.open_fp(io.BytesIO(st2.read(0, st2.size)))
-    o = io.BytesIO(); i2.get_file_from_iso_fp(o, joliet_path="/autounattend.xml")
-    assert b"BypassTPMCheck" in o.getvalue() and b"FirstLogonCommands" in o.getvalue()
-    # a custom (non-Windows) entry never gets a helper disc even if the flag is sent
+    j = wait(core, core.downloads.start(w11, "Win11 box", 64, 4096, 2, "compat", url=srv + "/good.iso", win11_bypass=True)["id"])
+    assert j["state"] == "done", j
+    st = core._store(j["vm_id"], "unattend")
+    iso = pycdlib.PyCdlib(); iso.open_fp(io.BytesIO(st.read(0, st.size)))
+    names = sorted(c.file_identifier().decode("utf-16-be") for c in iso.list_children(joliet_path="/") if c.is_file())
+    o = io.BytesIO(); iso.get_file_from_iso_fp(o, joliet_path="/autounattend.xml")
+    xml = o.getvalue().decode()
+    assert names == ["autounattend.xml"]                                                  # no program, driver or script for the machine to run
+    assert "BypassTPMCheck" in xml and "FirstLogonCommands" not in xml and "VMOS_SETUP" not in xml.split("<unattend")[0]
+    # without the box ticked, or for anything that is not Windows 11, there is no disc
+    j2 = wait(core, core.downloads.start(w11, "Win11 plain", 64, 4096, 2, "compat", url=srv + "/good.iso")["id"])
+    assert core.index.kv_get(f"unattend:{j2['vm_id']}") is None
     e = {"id": "t", "family": "ubuntu", "version": "1", "edition": "x", "url": srv + "/good.iso", "sha256": "", "size": 0, "guided": False}
-    j3 = wait(core, core.downloads.start(e, "Linux", 8, 1024, 1, "virtio", windows_helper=True, win11_helper=True)["id"])
+    j3 = wait(core, core.downloads.start(e, "Linux", 8, 1024, 1, "virtio", win11_bypass=True)["id"])
     assert core.index.kv_get(f"unattend:{j3['vm_id']}") is None
 
 
-def test_first_logon_script_is_consistent_with_the_answer_file():
+def test_the_helper_is_gone_from_the_disc_and_the_program():
     from pathlib import Path
-    ps = (Path(__file__).parent.parent / "agent" / "windows-first-logon.ps1").read_text()
-    from vmos import unattend as U
-    assert "VMOS_SETUP" in ps and "windows-first-logon.ps1" in U.LOGON and "/q" in ps and "install-windows.ps1" in ps
+    root = Path(__file__).parent.parent
+    assert not (root / "agent").exists() and not (root / "vmos" / "agent.py").exists()
 
 
 # ---- scanning behaviour: no source waits behind another, slow ones time out, refresh keeps old results ---------------------------
@@ -379,11 +369,9 @@ def test_failed_refresh_keeps_the_old_list(tmp_path, monkeypatch):
     assert s["status"] == "ok" and not s["refreshing"] and "mirror down" in s["note"] and cat.snapshot()["entries"]["ubuntu"]
 
 
-def test_server_evaluation_downloads_directly_with_helper_and_follows_redirect(app, srv, cfg, monkeypatch):
-    """The fwlink is a redirect; the download must follow it, and the Windows helper applies to these entries too."""
+def test_server_evaluation_downloads_directly_and_follows_redirect(app, srv, cfg, monkeypatch):
+    """The fwlink is a redirect; the download must follow it. Nothing is added to the machine."""
     cl, core = app
-    from vmos import fetcher
-    monkeypatch.setattr(fetcher, "VENDOR", {"python-3.12.10-amd64.exe": srv + "/good.iso", "virtio-win-gt-x64.msi": srv + "/good.iso"})
     class Redir(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(302); self.send_header("Location", srv + "/good.iso"); self.end_headers()
@@ -391,27 +379,27 @@ def test_server_evaluation_downloads_directly_with_helper_and_follows_redirect(a
     r = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redir); threading.Thread(target=r.serve_forever, daemon=True).start()
     e = next(x for x in C.src_windows() if x["version"] == "Windows Server 2022")
     e = {**e, "url": f"http://127.0.0.1:{r.server_address[1]}/fwlink"}
-    j = wait(core, core.downloads.start(e, "Server", 64, 4096, 2, "compat", windows_helper=True)["id"])
+    j = wait(core, core.downloads.start(e, "Server", 64, 4096, 2, "compat")["id"])
     r.shutdown()
     assert j["state"] == "done", j
-    assert core.index.kv_get(f"unattend:{j['vm_id']}") == "1" and core.index.vm(j["vm_id"])["has_cdrom"] == 1
+    assert core.index.kv_get(f"unattend:{j['vm_id']}") is None and core.index.vm(j["vm_id"])["has_cdrom"] == 1
 
 
 # ---- every drive needs its own SATA port (this was a real start-up failure on Windows machines) ----------------------------------------
 import re as _re, shutil as _sh, subprocess as _sp
 
 
-def _cmd(cfg, profile, cd, helper):
+def _cmd(cfg, profile, cd, setup):
     from vmos.runtime import build_cmd
-    return build_cmd(cfg, {"id": "v1", "mem": 256, "cpus": 1, "profile": profile, "has_cdrom": cd, "unattend": helper}, "/s", "/q", 0, "/r")
+    return build_cmd(cfg, {"id": "v1", "mem": 256, "cpus": 1, "profile": profile, "has_cdrom": cd, "unattend": setup}, "/s", "/q", 0, "/r")
 
 
 @pytest.mark.parametrize("profile", ["virtio", "compat"])
-@pytest.mark.parametrize("cd,helper", [(0, 0), (1, 0), (1, 1)])
-def test_no_two_drives_share_a_sata_port(cfg, profile, cd, helper):
-    cmd = _cmd(cfg, profile, cd, helper)
+@pytest.mark.parametrize("cd,setup", [(0, 0), (1, 0), (1, 1)])
+def test_no_two_drives_share_a_sata_port(cfg, profile, cd, setup):
+    cmd = _cmd(cfg, profile, cd, setup)
     ports = [m.group(1) for a in cmd if (m := _re.search(r"ide-(?:hd|cd),.*bus=(ide\.\d)", a))]
-    assert len(ports) == len(set(ports)) == (1 if profile == "compat" else 0) + cd + helper
+    assert len(ports) == len(set(ports)) == (1 if profile == "compat" else 0) + cd + setup
     if profile == "virtio" and cd:
         assert "ide-cd,drive=cd0,bus=ide.0,bootindex=2" in cmd                     # unchanged for existing machines
 
@@ -455,20 +443,6 @@ def test_disc_problem_and_names(tmp_path):
     assert fetcher.disc_problem(ok) == ""
     assert fetcher._lead({"family": "windows", "version": "Windows Server 2022"}) == ""
     assert fetcher._lead({"family": "ubuntu", "version": "24.04"}) == "Ubuntu "
-
-
-def test_vendor_failure_is_not_fatal(tmp_path, monkeypatch):
-    import threading
-    from vmos import fetcher
-    from vmos.catalog import NetError
-    class C: pass
-    d = fetcher.Downloads.__new__(fetcher.Downloads)
-    d.core = C(); d.core.cfg = C(); d.core.cfg.cache_dir = tmp_path
-    def boom(name, url, dest, ev): raise NetError("Only https:// links are allowed.")
-    monkeypatch.setattr(fetcher.Downloads, "_fetch_vendor", staticmethod(boom))
-    files, missing = d._helper_files(threading.Event())
-    assert len(missing) == 2 and "Only https" in missing[0]
-    assert "/agent/vmos_agent.py" in files and not any(k.startswith("/vendor/") for k in files)
 
 
 def test_disc_layout_and_sealed_copy(tmp_path):

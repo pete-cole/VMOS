@@ -1,7 +1,6 @@
 """Shared pieces for the vulnerability tests: a fake Internet, small realistic feed answers and sample machine reports."""
 import json
 import time
-import re
 
 from vmos.vuln.net import FeedError
 
@@ -88,7 +87,7 @@ def linux_report(items=None, version="22.04", kernel="5.15.0-91-generic"):
                 {"k": "deb", "n": "libssl3", "v": "3.0.2-0ubuntu1.12", "s": "openssl", "sv": "3.0.2-0ubuntu1.12", "a": "amd64"},
                 {"k": "deb", "n": "curl", "v": "7.81.0-1ubuntu1.14", "s": "curl", "sv": "7.81.0-1ubuntu1.14", "a": "amd64"},
                 {"k": "deb", "n": "bash", "v": "5.1-6ubuntu1.1", "s": "bash", "sv": "5.1-6ubuntu1.1", "a": "amd64"}],
-            "hotfixes": [], "reboot_required": False, "agent_v": 2}
+            "hotfixes": [], "reboot_required": False}
 
 
 def windows_report(ubr=5122, chrome="120.0.6099.130", iis=True, pending=None, net="8.0.1"):
@@ -97,29 +96,25 @@ def windows_report(ubr=5122, chrome="120.0.6099.130", iis=True, pending=None, ne
     if iis:
         items.append({"k": "feature", "n": "Internet Information Services (IIS)", "v": "10.0"})
     return {"os": {"family": "windows", "id": "windows", "name": "Windows Server 2019 Standard", "version": "10.0", "build": 17763, "ubr": ubr, "arch": "x86_64", "server": True, "core": False},
-            "items": items, "hotfixes": ["KB5034127"], "pending": pending or [], "pending_known": True, "reboot_required": False, "agent_v": 2}
+            "items": items, "hotfixes": ["KB5034127"], "pending": pending or [], "pending_known": True, "reboot_required": False}
 
 
 # ------------------------------------------------------------------------------------------------------------ pretend machines
-import os as _os
-import socket as _socket
-import sys as _sys
-import threading as _threading
 import time as _time
-from pathlib import Path as _Path
 
-_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent / "agent"))
-import vmos_agent as ga                                                       # noqa: E402  (the real guest helper)
 from vmos.crypto import StreamEnc                                             # noqa: E402
+from vmos.vuln import collect as ga                                           # noqa: E402  (the real readers of a package list and of the Windows registry)
 
 OS_RELEASE = 'PRETTY_NAME="Ubuntu 22.04.3 LTS"\nNAME="Ubuntu"\nVERSION_ID="22.04"\nVERSION_CODENAME=jammy\nID=ubuntu\n'
 
 
-class SimBase(ga.Survey):
-    """What every pretend machine shares: it runs the REAL helper code (collectors, patch logic, protocol), and only the operating system under it is made up."""
+class SimBase:
+    """What every pretend machine shares. The security service reads its package list and installs its updates through the lab (see Lab), and only the operating system under the
+    real readers is made up. `reads` is turned on by lab.machine(): a machine that was only put in rt.machines (to be started and stopped) keeps its real disk."""
+    reads = False
+
     def __init__(self):
-        super().__init__(run=self.run)
-        self.agent, self.session, self.log, self.gate, self.fail_scan = None, "", [], None, ""
+        self.log, self.gate, self.fail_scan = [], None, ""
         self.offline = self.fail_install = False
         self.restarts = 0
 
@@ -128,20 +123,6 @@ class SimBase(ga.Survey):
 
     def boot(self):
         pass
-
-    def restart_soon(self):
-        self.restarts += 1
-
-        def go():
-            _time.sleep(0.15)
-            self.boot()
-            if self.agent:
-                self.agent.session = self.session = _os.urandom(8).hex()
-                self.agent.hello()
-        _threading.Thread(target=go, daemon=True).start()
-
-    def reboot(self):
-        self.run(["shutdown", "-r", "now"])
 
     def wait_gate(self):
         if self.gate:
@@ -175,15 +156,32 @@ class SimLinux(SimBase):
         self.reboot_flag = False
 
     def read(self, path, n=0):
-        return OS_RELEASE if path == "/etc/os-release" else "linux-image-generic\n" if path == "/var/run/reboot-required.pkgs" else ""
+        return OS_RELEASE if path == "/etc/os-release" else ""
 
-    def scan(self, say):
-        say("reading", 10)
+    def scan(self):
+        """What reading the disk shows: the kernel a restart would boot is the newest one installed (which one is running is only known to the machine)."""
+        from vmos.vuln import offline
         self.wait_gate()
-        return ga.linux_inventory(run=self.run, read=self.read, running=self.kernel, exists=lambda p: self.reboot_flag and p == "/var/run/reboot-required")
+        newest = offline.newest_kernel([{"n": n} for n in self.pkgs]) or self.kernel
+        return ga.linux_inventory(run=self.run, read=self.read, running=newest, exists=lambda p: False)
 
-    def patch(self, plan, say):
-        return ga.linux_patch(plan, say, run=self.run, inventory=lambda: self.scan(lambda *a: None), free=lambda p: 50 << 30, euid=lambda: 0)
+    def commands(self, cmds, on_line=None):
+        """What virt-customize does with the commands the host gives it: runs them one after another and stops at the first that fails."""
+        out = []
+        for c in cmds:
+            if "apt-get update" in c:
+                argv = ["apt-get", "update", "-q"]
+            elif "apt-get install" in c:
+                argv = ["apt-get", "install", "--"] + c.split(" -- ", 1)[1].split()
+            else:
+                return -1, "\n".join(out + ["could not start"])
+            if on_line:
+                on_line(" ".join(argv))
+            rc, text = self.run(argv)
+            out.append(text)
+            if rc:
+                return rc, "\n".join(out)
+        return 0, "\n".join(out)
 
     def run(self, argv, **kw):
         self.log.append(list(argv))
@@ -207,9 +205,6 @@ class SimLinux(SimBase):
                         out.append("Setting up linux-image-5.15.0-92-generic (5.15.0-92.102) ...")
                         self.reboot_flag = True
             return 0, "\n".join(out)
-        if argv[:2] == ["shutdown", "-r"]:
-            self.restart_soon()
-            return 0, ""
         return -1, "could not start"
 
 
@@ -230,8 +225,6 @@ class SimWindows(SimBase):
              r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full": {"Release": 528449}, r"SOFTWARE\Microsoft\InetStp": {"MajorVersion": 10, "MinorVersion": 0}}
         for i, (n, v) in enumerate(sorted(self.extra_apps.items())):
             t[ga.UNINSTALL + "\\{X%d}" % i] = {"DisplayName": n, "DisplayVersion": v, "Publisher": "Acme"}
-        if self.reboot_flag:
-            t[ga.CBS + r"\RebootPending"] = {}
         return t
 
     def reg(self):
@@ -243,45 +236,21 @@ class SimWindows(SimBase):
         return R()
 
     def ps(self, script, timeout=0, on_line=None):
-        self.log.append(script[:40])
         if script == ga.PS_HOTFIX:
             return 0, "\n".join("KB" + k for k in self.hot)
         if script == ga.PS_SCAN:
-            return 0, "RESULT|" + json.dumps({"ok": True, "updates": self.pending})
-        want = re.search(r"\$want = @\((.*)\)", script).group(1)
-        kbs = re.findall(r"'(\d+)'", want)
-        if self.offline:
-            return 1, "RESULT|" + json.dumps({"ok": False, "error": "0x80072EE2 The operation timed out"})
-        got = [u for u in self.pending if u["kb"] in kbs]
-        if self.no_install:
-            return 0, "RESULT|" + json.dumps({"ok": True, "code": 2, "found": len(got), "reboot": False, "results": [{"title": u["title"], "code": 2, "hresult": 0} for u in got]})
-        for u in got:
-            self.pending.remove(u)
-            self.hot.append(u["kb"])
-            self.next_ubr, self.reboot_flag = self.fix, True
-        if on_line:
-            on_line("PROGRESS|Installing")
-        return 0, "PROGRESS|Installing\nRESULT|" + json.dumps({"ok": True, "code": 2, "found": len(got), "reboot": True, "results": [{"title": u["title"], "code": 2, "hresult": 0} for u in got]})
+            return 1, "no Windows Update from the host's side"
+        raise AssertionError("unexpected script")
 
-    def scan(self, say):
-        say("reading", 10)
+    def scan(self):
         self.wait_gate()
         return ga.windows_inventory(reg=self.reg(), ps=self.ps, listdir=lambda d: (_ for _ in ()).throw(OSError()), env=lambda k: None)
 
-    def patch(self, plan, say):
-        return ga.windows_patch(plan, say, ps=self.ps, free=lambda p: 1 << 40)
-
-    def run(self, argv, **kw):
-        if argv[0] == "shutdown":
-            self.restart_soon()
-            return 0, ""
-        return -1, "no"
-
 
 class SimRuntime:
-    """Fake hypervisor: each machine's 'guest' runs the REAL helper in a thread, over a socketpair, with a pretend operating system under it."""
+    """Fake hypervisor: it starts, freezes and stops machines (which are made up) and says when one has switched itself off."""
     def __init__(self, cfg, tmp):
-        self.cfg, self.tmp, self.machines, self.vm, self.sock, self.guest, self._down = cfg, tmp, {}, None, None, None, False
+        self.cfg, self.tmp, self.machines, self.vm, self._down = cfg, tmp, {}, None, False
         self.starts, self.exit_code, self.last_exit = [], 0, None
 
     @property
@@ -290,45 +259,21 @@ class SimRuntime:
 
     def start(self, vm, sock, ram_state=None, key=None, vnc_display=0, **kw):
         vid = vm["id"]
-        m = self.machines[vid]
-        (self.cfg.ram_dir / vid / "outbox").mkdir(parents=True, exist_ok=True)
+        m = self.machines.get(vid)
         resumed = ram_state is not None
-        if not resumed:
+        if not resumed and m is not None:
             m.boot()
         self.starts.append((vid, "resume" if resumed else "boot"))
-        self.sock, self.guest = _socket.socketpair()
-        agent = ga.Agent(ga.Chan(sock=self.guest), str(self.tmp / f"agent-{vid}.json"), str(self.tmp / f"inbox-{vid}"), str(self.tmp / f"outbox-{vid}"), roots_fn=lambda: {}, survey=m)
-        agent.reboot_delay = 0.05
-        if resumed and m.session:
-            agent.session = m.session                                         # the same process, thawed
-        m.session, m.agent = agent.session, agent
-
-        def run():
-            try:
-                agent.run()
-            except (OSError, EOFError, ga.ProtocolError):
-                pass
-        _threading.Thread(target=run, daemon=True).start()
+        (self.cfg.ram_dir / vid).mkdir(parents=True, exist_ok=True)
         self.vm, self._down = vid, False
         return {"vnc": "127.0.0.1:5900", "vnc_password": "x", "resumed": resumed}
 
-    def connect_agent(self):
-        return self.sock
-
-    def _close(self):
-        for s in (self.sock, self.guest):
-            try:
-                s.close()
-            except Exception:
-                pass
-        self.vm = None
-
     def freeze(self, out, key):
         out.write_bytes(b"VMOSRAM1" + StreamEnc(key).seal(b"ram"))
-        self._close()
+        self.vm = None
 
     def stop(self):
-        self._close()
+        self.vm = None
 
     kill = stop
 
@@ -429,21 +374,56 @@ class Lab:
         s.http, s.now, s.notifier = self.http, self.clock, self.out
         s.started = self.clock() - 1000
         s.sleep = lambda x: time.sleep(min(x, 0.01))
-        s.wait = dict(boot_first=6, boot=6, resume=6, scan=20, patch=30, back=12, settle=6, stable=0.3)
+        s.wait = dict(patch=30, settle=6, job_start=6)
         s.host_inventory = lambda: linux_report()
+        self._real_read, self._maint = s._read_disk, None
+        s._read_disk = self._read
+
+    # What the service reads and changes in a pretend machine goes through these two places; a machine that has a real (small) disk is read and changed the real way.
+    def _read(self, t, job=None, step=None):
+        m = self.rt.machines.get(t["vid"])
+        if not getattr(m, "reads", False):
+            return self._real_read(t, job, step)
+        from vmos.vuln import inventory as I
+        from vmos.vuln.service import VulnError
+        s = self.svc
+        if job is not None:
+            s._say(job, step, f"Reading the disk of “{t['name']}”…", 20)
+        try:
+            raw = m.scan()
+        except RuntimeError as e:
+            raise VulnError(str(e))
+        rep = I.clean_report(raw, now=s.now())
+        s._store_report(t, rep)
+        return rep
+
+    def _pretend_maintenance(self):
+        """The tool that changes a switched-off machine's disk is not there in the test run: pretend machines get a stand-in with the same rules."""
+        from vmos.maint import MaintError
+        m = self._maint = self.core.maint
+        real = {"run_commands": m.run_commands, "problem": m.problem}
+
+        def run_commands(vid, commands, on_line=None, network=True, timeout=3600):
+            sim = self.rt.machines.get(vid)
+            if not getattr(sim, "reads", False):
+                return real["run_commands"](vid, commands, on_line=on_line, network=network, timeout=timeout)
+            why = m.cold(vid)
+            if why:
+                raise MaintError("The machine has to be switched off completely first." if why == "awake" else "The machine is frozen (its memory is saved). It has to be switched off first.")
+            return sim.commands(commands, on_line)
+        m.run_commands = run_commands
+        m.problem = lambda: ""
 
     def machine(self, name, sim, owner=None):
         vid = self.core.create_vm(name, 0.01, 512, 1, owner=owner)["id"]
+        sim.reads = True
         self.rt.machines[vid] = sim
+        if self._maint is None:
+            self._pretend_maintenance()
         return vid
 
-    def open(self, vid, wait=True):
+    def open(self, vid):
         self.core.open_vm(vid)
-        if wait:
-            end = time.time() + 6
-            while not (self.core.agent and self.core.agent.connected) and time.time() < end:
-                time.sleep(0.02)
-            assert self.core.agent and self.core.agent.connected
 
     def wait(self, timeout=30):
         end = time.time() + timeout
@@ -460,5 +440,3 @@ class Lab:
 
     def state(self, vid):
         return self.core.index.vm(vid)["state"]
-
-

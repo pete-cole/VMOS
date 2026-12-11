@@ -36,12 +36,11 @@ export async function patchDialog(app, { vids = null, cves = null, title = "Patc
     return h("div", { class: "prow" }, h("div", { class: "row", style: { flexWrap: "nowrap", gap: "10px" } }, icon("cube", 18, "faint"), h("b", { style: { flex: 1 } }, r.name),
       r.how === "disk" ? h("span", { class: `chip ${r.awake ? "lit" : ""}` }, r.awake ? "Awake: shut down, updated, started again" : r.state === "suspended" ? "Frozen: switched off to be updated" : "Switched off: updated from its disk")
         : r.how === "job" ? h("span", { class: `chip ${r.awake ? "lit" : ""}` }, r.awake ? "Awake: shut down, Windows updates itself, switched off" : r.state === "suspended" ? "Frozen: switched off, then Windows updates itself" : "Switched off: Windows updates itself when started")
-        : r.awake ? h("span", { class: "chip lit" }, "Awake") : h("span", { class: "chip" }, "Will be started, then put back"), p.restart_advised && r.how !== "disk" && r.how !== "job" ? h("span", { class: "chip warn" }, "May need a restart") : null),
-    r.how_note && (r.how === "disk" || r.how === "job") ? h("div", { class: "hint" }, r.how_note) : null,
+        : null),
+    r.how_note ? h("div", { class: "hint" }, r.how_note) : null,
     h("div", { class: "hint" }, `${plural(p.cves.length, "weakness", "weaknesses")} fixed by ${plural(ups.length, "update")}: `, h("span", { class: "mono" }, ups.slice(0, 8).join(", ") + (ups.length > 8 ? ` and ${ups.length - 8} more` : ""))),
     p.manual_n || p.nofix_n ? h("div", { class: "hint faint" }, [p.manual_n ? `${plural(p.manual_n, "fix")} must be installed by hand` : "", p.nofix_n ? `${plural(p.nofix_n, "weakness", "weaknesses")} ha${p.nofix_n === 1 ? "s" : "ve"} no fix yet` : ""].filter(Boolean).join(" · ")) : null);
   };
-  const freeze = plan.awake && plan.wakes > 0 && work.some((r) => !r.awake);
   const jobs = work.filter((r) => r.how === "job"), disk = work.filter((r) => r.how === "disk" && (r.awake || r.state === "suspended"));
   const dry = jobs.length ? check("Practice run first (installs nothing)", false, "VMOS starts the Windows machine, asks Windows Update what it would install, and switches it off again. Nothing is installed or changed, so you can see that this works on your machine before the real update. Only the Windows machines are included.") : null;
   const body = [h("p", { class: "muted", style: { marginBottom: "12px" } }, `${plural(plan.packages, "update")} will be installed on ${plural(work.length, "machine")}. VMOS reads every machine again afterwards to prove the weaknesses are gone.`),
@@ -49,7 +48,6 @@ export async function patchDialog(app, { vids = null, cves = null, title = "Patc
     disk.length ? note("info", h("b", {}, `${plural(disk.length, "machine")} will be shut down first. `), "Nothing is installed inside your machines: the update runs on the machine's disk from outside, so the machine has to be off. A machine that is open is asked to shut down the way its power button does, updated, and started again; whatever is open in it is closed, so save your work first.") : null,
     jobs.length ? note("info", h("b", {}, `${plural(jobs.length, "Windows machine")} will update itself. `), "Windows installs its own updates, so VMOS puts a one-time job on the machine's disk while it is switched off, starts it, and Windows runs the job once: it installs what Windows Update offers, restarts if it has to, and switches the machine off. Nothing stays installed in the machine afterwards. It usually takes 30 to 90 minutes, nobody can use the machine meanwhile, and it cannot be cancelled once Windows has started. A machine that is open is shut down first and started again afterwards; whatever is open in it is closed, so save your work first.") : null,
     blocked.length ? note("warn", h("b", {}, "Left out. "), blocked.map((r) => `${r.name}: ${r.how_note}`).join(" ")) : null,
-    freeze ? note("info", h("b", {}, `${plan.awake} is open now. `), "It is frozen while the others are patched, one at a time, and resumed exactly where you left it when the last one is done.") : null,
     h("div", { class: "stack", style: { gap: "10px", margin: "14px 0" } }, rp.el, rs.el, dry ? dry.el : null), rest.length ? h("p", { class: "hint", style: { marginBottom: "12px" } }, `Left out: ${names(rest.map((r) => `${r.name} (${(r.how_note && !r.how ? "cannot be patched from here, see above" : (r.skip || "nothing to do")).replace(/\.$/, "").toLowerCase()})`))}.`) : null, pwBox(pw)];
   const m = modal({ title: `${title}: ${plural(work.length, "machine")}`, kind: "admin", wide: true, body, actions: [{ label: "Cancel", kind: "ghost" },
     { label: work.length === 1 ? `Patch ${work[0].name}` : `Patch ${work.length} machines`, kind: "admin", icon: "key", close: false, onclick: async (e) => {
@@ -89,14 +87,6 @@ export async function restartDialog(app, { vid, name }) {
   const pw = await askAdmin(`Restart “${name}”. It is shut down the way its power button does and started again if it was open. A machine that is off or frozen is simply left off (it starts fresh next time). Whatever is open in a machine that is restarted is closed.`);
   if (pw == null) return;
   try { await api("/api/vuln/restart", { admin_password: pw, vid }); app.watch(); toast(`Restarting ${name}…`, "ok"); } catch (e) { toast(e.message, "error"); }
-}
-
-/** Reading one machine that is asleep, or all of them: both start machines, so both need the password. */
-export async function checkDialog(app, { vid = null, name = "", all = false } = {}) {
-  const why = all ? "VMOS already reads each machine from its disk without starting it. This also starts, one at a time, any machine whose disk cannot be read from outside (an encrypted or unusual disk) and asks the optional helper inside it. The machine that is open is frozen meanwhile and resumed after." : `“${name}” cannot be read from outside. Reading it means starting it for a moment and asking the optional helper inside it. The machine that is open is frozen meanwhile and resumed after.`;
-  const pw = await askAdmin(why);
-  if (pw == null) return;
-  try { await api(all ? "/api/vuln/check" : "/api/vuln/scan", all ? { scope: "all", admin_password: pw } : { vid, admin_password: pw }); app.watch(); } catch (e) { toast(e.message, "error"); }
 }
 
 /** Set a weakness aside on one machine (or everywhere) for a while, with a reason. */

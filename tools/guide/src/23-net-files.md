@@ -8,14 +8,13 @@ Machines are kept apart, and anything that crosses needs **your admin password**
 
 ## Send a file between machines
 
-From the machine that is awake, to a machine that is sealed. The file lands in the destination's inbox.
+From any machine to another one. Nothing has to be installed in either machine, and the file is read from the source machine's disk.
 
-1. Put the file in the **outbox** folder of the awake machine (on Linux `/var/spool/vmos/outbox`). This one step needs the optional helper inside the machine: see [Screen](topic:screen). From a machine that is switched off or frozen you do not need it: see the last line below.
-2. On this tab, under **Send a file between machines**, choose the **File from the awake machine** and **Send to** the destination machine.
-3. Press **Approve and send** and type the admin password.
-4. A message says where it arrives inside the destination.
+1. Open [Find files](topic:find-files) and find the file.
+2. Press **Send to another machine**, choose the destination and press **Approve and send**, then type the admin password.
+3. The file lands in the destination's `vmos-transfers` folder. It is written straight into the destination's disk when that machine is switched off; otherwise it waits under **Edits and transfers** and is written when the machine is switched off.
 
-To send from a machine that is switched off or frozen, use [Find files](topic:find-files): find the file and press **Send to another machine**. Nothing has to be installed. The file lands in the destination's `vmos-transfers` folder, written straight into its disk when it is off.
+To put a file from your own computer into a machine, use [File transfer](topic:file-transfer) in the machine's ⋮ menu.
 
 ## Open a network window
 

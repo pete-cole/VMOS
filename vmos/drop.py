@@ -28,6 +28,12 @@ def clean_name(name: str) -> str:
     return n
 
 
+def numbered(name: str, n: int) -> str:
+    """`name` with a number added before its ending: report.pdf, 2 -> "report (2).pdf"."""
+    stem, dot, ext = name.rpartition(".")
+    return f"{stem} ({n}).{ext}" if dot and stem else f"{name} ({n})"
+
+
 def unique_names(names):
     """The same names, cleaned, with " (2)", " (3)" added where two would otherwise be the same (a disc cannot hold two files of one name; case is ignored, as Windows does)."""
     seen, out = set(), []

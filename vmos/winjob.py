@@ -1,7 +1,6 @@
 """Windows updates with nothing installed inside the machine: a one-shot job, written onto its disk while it is switched off.
 
-Why this exists. Windows installs its own updates, and only a program running inside Windows can ask it to. VMOS used to need a resident "helper" for that.
-Instead VMOS now does what an imaging tool does: while the machine is completely off it writes a short script onto the disk, arranges for Windows to run it once at
+Why this exists. Windows installs its own updates, and only a program running inside Windows can ask it to. VMOS does what an imaging tool does, with nothing installed in the machine: while the machine is completely off it writes a short script onto the disk, arranges for Windows to run it once at
 the next start, starts the machine, and waits. The script asks Windows Update (the normal Windows Update COM interface, the same one the Settings page uses) for the updates
 Windows itself would install, installs them, restarts if they ask for it, writes a small result file, removes the way it was started, and switches the machine off. VMOS sees
 the machine switch itself off, reads the result file and the registry from the disk, and proves the fix from the new Windows build number.

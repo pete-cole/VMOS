@@ -11,7 +11,6 @@ from pathlib import Path
 from . import catalog as _catalog, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
 from .accounts import Accounts, make_password
 from .adminwin import Windows
-from .agent import AgentError, AgentLink
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, RotationBlocked
 from .config import Config
@@ -50,7 +49,6 @@ class VMOS:
         self.maint = Maintenance(self)                 # changes to a machine that is switched off (updates, files), made from the host
         self.perf = Perf()                             # how busy the processor cores and the memory are, and a short history of both (the Performance page)
         self._waiting_mu = threading.Lock()            # one write of waiting files at a time
-        self.agent = None
         self.console = None
         self.selftest_job = None
         self._stop = threading.Event()
@@ -107,7 +105,6 @@ class VMOS:
         if v:
             v.stop()                                       # before taking the lock: the check may be waiting for it
         with self.mu:
-            self._detach_agent()
             if self.runtime.active:
                 self.suspend_active()
             self.console = None
@@ -426,7 +423,7 @@ class VMOS:
         return _kiosk.config(u["display"] or u["name"], role["label"], u["sites"], role["restrict"], role["allow"])
 
     def _write_disc(self, vid, disc, data):
-        """(Re)make one of a machine's small helper discs from bytes. The machine's key must be loaded."""
+        """(Re)make one of a machine's small extra discs from bytes. The machine's key must be loaded."""
         st = self.stores.pop((vid, disc), None)
         if st:
             st.close()
@@ -583,7 +580,7 @@ class VMOS:
         return shutil.disk_usage(self.cfg.vault_dir).free
 
     # ---- create / import / convert ---------------------------------------------------------------------------------
-    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", helper=None, firmware=None, owner=None, recovery=False):
+    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", bypass=False, firmware=None, owner=None, recovery=False):
         """firmware: None/"auto" picks UEFI only for discs that cannot start with BIOS (newer Windows discs); "bios" or "uefi" force it."""
         with self.mu:
             if iso_path and (why := fetcher.not_installer(iso_path)):
@@ -600,14 +597,14 @@ class VMOS:
                 raise VMOSError("not enough free space on the vault drive")
             vid = uuid.uuid4().hex[:10]
             if not owner:
-                return self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, helper, fw)
+                return self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw)
             self.accounts.get(owner)                               # a machine for a person: its own random key, given to them alone
             dek = os.urandom(32)
             self.vmkeys[vid] = bytearray(dek)
             try:
                 self.accounts.give(vid, owner, dek)                # recorded first, so the machine is private from its very first byte
                 code = self.accounts.add_recovery(vid, dek) if recovery else None
-                vm = self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, helper, fw)
+                vm = self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw)
                 self.audit.log("vm.private", vm=vid, owner=owner, recovery=bool(recovery))
                 self.index.save()
                 return {**vm, **({"recovery_code": code} if code else {})}
@@ -617,7 +614,7 @@ class VMOS:
             finally:
                 self._forget_key(vid)
 
-    def _create_vm_body(self, vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, helper, fw):
+    def _create_vm_body(self, vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw):
         with self.mu:
             self._new_store(vid, size)
             if iso_path:
@@ -625,8 +622,8 @@ class VMOS:
             self.index.add_vm(vid, name, size, mem_mb, cpus, bool(iso_path), profile=profile if profile in ("virtio", "compat") else "virtio")
             if fw == "uefi":
                 self._make_nvram(vid)
-            if helper and iso_path:                             # a second, small disc for Windows: setup answer file + helper installers (see unattend.py)
-                self._make_helper_disc(vid, helper)
+            if bypass and iso_path:                             # a second, small disc for Windows 11: the setup answer file that skips the hardware checks (see unattend.py)
+                self._make_setup_disc(vid)
             self.audit.log("vm.create", vm=vid, name=name, iso=bool(iso_path))
             self.index.save()
             return self.index.vm(vid)
@@ -639,15 +636,8 @@ class VMOS:
         st.flush()
         self.index.kv_set(f"uefi:{vid}", 1)
 
-    def _make_helper_disc(self, vid, helper):
-        """helper = {"bypass": bool, "first_logon": bool, "files": {joliet_path: Path}}"""
-        opened = {jp: open(p, "rb") for jp, p in helper.get("files", {}).items()}
-        try:
-            data = _unattend.build_iso(helper.get("bypass", False), helper.get("first_logon", False),
-                                       {jp: (f, os.fstat(f.fileno()).st_size) for jp, f in opened.items()})
-        finally:
-            for f in opened.values():
-                f.close()
+    def _make_setup_disc(self, vid):
+        data = _unattend.build_iso()
         st = self._new_store(vid, -(-len(data) // (1 << 20)) * (1 << 20), "unattend")
         for off in range(0, len(data), 4 << 20):
             st.write(off, data[off:off + (4 << 20)])
@@ -748,7 +738,6 @@ class VMOS:
     def _purge_vm(self, vid):
         with self.mu:
             if self.runtime.active == vid:
-                self._detach_agent()
                 self.runtime.stop()
             for k in [k for k in self.stores if k[0] == vid]:
                 self.stores.pop(k).close()
@@ -773,7 +762,7 @@ class VMOS:
                 return False
             if self.runtime.active == vid or vm["state"] == "suspended":
                 raise VMOSError("Power the machine off first (a suspended machine cannot lose its disc). Use Shut down inside it, or Power off.")
-            for disc in ("cdrom", "unattend"):                 # the installer disc and, if there is one, the Windows 11 helper disc
+            for disc in ("cdrom", "unattend"):                 # the installer disc and, if there is one, the Windows 11 setup disc
                 st = self.stores.pop((vid, disc), None)
                 if st:
                     st.close()
@@ -823,7 +812,6 @@ class VMOS:
                 return {"already": True}
             if self.runtime.active:
                 self.suspend_active(_hold_ok=True)
-            self._deliver_overlay(vid)
             exports = {"disk0": Export(self._store(vid))}
             if vm["has_cdrom"]:
                 exports["cdrom"] = Export(self._store(vid, "cdrom"), readonly=True)
@@ -860,8 +848,6 @@ class VMOS:
             self.index.set_state(vid, "active")
             self.console = {"host": "127.0.0.1", "port": info.get("port") or int(str(info["vnc"]).rsplit(":", 1)[1]), "password": info["vnc_password"], "vm": vid}
             keyed = self.accounts.keyed(vid)
-            if not keyed:                                    # private machines have no helper link: it would put their files in the shared index
-                self._attach_agent(vid)
             if vm["name"] != SELFTEST_NAME and not keyed:    # the built-in self-test must leave no trace in the user's history
                 self.index.kv_set("last_workspace", vid)
                 self.index.kv_set("ever_opened", 1)
@@ -899,7 +885,6 @@ class VMOS:
             vid = self.runtime.active
             if not vid:
                 return None
-            self._detach_agent()
             self._save_thumb(vid)
             self.runtime.freeze(self._vmdir(vid) / "ram.state.enc", self._vsub(vid, f"ram:{vid}"))
             self._after_stop(vid, "suspended")
@@ -910,7 +895,6 @@ class VMOS:
             self._bay_check(_hold_ok)
             vid = self.runtime.active
             if vid:
-                self._detach_agent()
                 self._save_thumb(vid)
                 self.runtime.stop()
                 self._after_stop(vid, "dormant")
@@ -943,7 +927,6 @@ class VMOS:
             dead = self.runtime.exited() if hasattr(self.runtime, "exited") else None
             if dead:
                 code = (getattr(self.runtime, "last_exit", None) or {}).get("code")
-                self._detach_agent()
                 self.runtime.kill()
                 self._after_stop(dead, "dormant")
                 if isinstance(code, int) and code < 0:
@@ -1101,9 +1084,8 @@ class VMOS:
             raise VMOSError("The server does not have enough free memory to hold those files while it makes the drive (they are kept in memory, never on disk).")
         return d / f"{len(have):03d}.part", cap - used
 
-    def drop_finish(self, batch, names, actor=None, expect=None, use_helper=True):
-        """Puts what has arrived into the machine: the helper saves the files on the person's Desktop when the machine has one that can, otherwise they are made into
-        a disc and plugged in as a USB CD drive. names: the name each file should have, in the order it was sent."""
+    def drop_finish(self, batch, names, actor=None, expect=None):
+        """Puts what has arrived into the awake machine: the files are made into a disc and plugged in as a USB CD drive. names: the name each file should have, in the order it was sent."""
         if not re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
             raise VMOSError("That is not a valid transfer.")
         vid = self.drop_target(actor, expect)
@@ -1115,7 +1097,6 @@ class VMOS:
             raise VMOSError("The files did not all arrive. Try again.")
         shown = _drop.unique_names(names)
         try:
-            sizes = [p.stat().st_size for p in parts]
             digests = []
             for p in parts:
                 h = hashlib.sha256()
@@ -1123,85 +1104,146 @@ class VMOS:
                     for chunk in iter(lambda: f.read(1 << 20), b""):
                         h.update(chunk)
                 digests.append(h.hexdigest())
-            placed, helper, note = self._drop_to_helper(vid, shown, parts, sizes, digests) if use_helper else (None, "skipped", "")
-            if placed is not None:
-                files, where = [(re.split(r"[\\/]", w)[-1] or n, sz) for w, n, sz in zip(placed, shown, sizes)], self._folder_of(placed[0])
-                via, drive = "helper", None
-            else:
-                iso = base / f"disc-{uuid.uuid4().hex[:8]}.iso"
-                try:
-                    files = _drop.build_disc(list(zip(shown, parts)), iso)
-                except Exception:
-                    iso.unlink(missing_ok=True)
-                    raise
-                where, via, drive = "", "drive", _drop.LABEL
+            iso = base / f"disc-{uuid.uuid4().hex[:8]}.iso"
+            try:
+                files = _drop.build_disc(list(zip(shown, parts)), iso)
+            except Exception:
+                iso.unlink(missing_ok=True)
+                raise
         finally:
             shutil.rmtree(d, ignore_errors=True)               # the loose files are not needed any more: they are in the machine, or the disc holds them
-        if via == "drive":
-            with self.mu:
-                if self.runtime.active != vid:
-                    iso.unlink(missing_ok=True)
-                    raise VMOSError("The machine stopped before the files could be plugged in.")
-                try:
-                    self.runtime.drop_attach(iso)
-                except Exception as e:
-                    iso.unlink(missing_ok=True)
-                    raise VMOSError(f"The files could not be plugged into the machine: {e}")
-            for p in base.glob("disc-*.iso"):
-                if p != iso:
-                    p.unlink(missing_ok=True)
-        self.audit.log("drop.files", vm=vid, actor=actor, via=via, where=where, count=len(files), bytes=sum(s for _, s in files),
-                       files=[{"name": n, "bytes": s, "sha256": h} for (n, s), h in zip(files, digests)][:50])
-        return {"vm": vid, "via": via, "where": where, "drive": drive, "helper": helper, "note": note, "files": [{"name": n, "size": s} for n, s in files]}
-
-    HELPER_FILES = ("vmos_agent.py", "install-windows.ps1", "install-linux.sh")
-
-    def drop_helper_files(self, actor=None):
-        """Puts the optional helper's installer files into the awake machine on the CD drive (always the drive: this is how a machine gets, or updates, its helper)."""
-        vid = self.drop_target(actor, None)
-        src = Path(__file__).resolve().parent.parent / "agent"
-        names = [n for n in self.HELPER_FILES if (src / n).is_file()]
-        if not names:
-            raise VMOSError("This copy of VMOS has no helper files to send.")
-        batch = uuid.uuid4().hex[:16]
-        d = self._drop_dir(vid) / "in" / batch
-        d.mkdir(parents=True, exist_ok=True)
-        for i, n in enumerate(names):
-            shutil.copyfile(src / n, d / f"{i:03d}.part")
-        return self.drop_finish(batch, names, actor=actor, use_helper=False)
-
-    @staticmethod
-    def _folder_of(path):
-        """The folder part of the path the helper reports (it may be a Windows or a Linux path), cleaned of anything that is not text."""
-        path = re.sub(r"[\x00-\x1f\x7f]", "", str(path))
-        cut = max(path.rfind("\\"), path.rfind("/"))
-        return path[:cut] if cut > 0 else path
-
-    def _drop_to_helper(self, vid, names, parts, sizes, digests):
-        """Hands the files to the machine's helper, which saves them where the person will see them. Returns (where each file was saved, or None,
-        what the helper situation is, a note for the person). None means nothing was saved and the files have to go on a disc instead."""
-        a = self.agent
-        if not (a and a.connected and a.vm == vid and self.runtime.active == vid):
-            return None, "none", ""
-        if "drop" not in (a.info.get("caps") or []):
-            return None, "old", ""
-        placed = []
-        for n, p, sz, dg in zip(names, parts, sizes, digests):
+        with self.mu:
+            if self.runtime.active != vid:
+                iso.unlink(missing_ok=True)
+                raise VMOSError("The machine stopped before the files could be plugged in.")
             try:
-                where = a.deliver(n, p, sz, dg)
-            except AgentError as e:
-                if placed:
-                    raise VMOSError(f"{len(placed)} of {len(names)} files were saved, then the machine's helper stopped: {e}")
-                self.audit.log("drop.helper_failed", vm=vid, error=str(e)[:200])
-                return None, "failed", str(e)
-            placed.append(re.sub(r"[\x00-\x1f\x7f]", "", where))                 # what the guest says is shown as plain text, nothing more
-        return placed, "ok", ""
+                self.runtime.drop_attach(iso)
+            except Exception as e:
+                iso.unlink(missing_ok=True)
+                raise VMOSError(f"The files could not be plugged into the machine: {e}")
+        for p in base.glob("disc-*.iso"):
+            if p != iso:
+                p.unlink(missing_ok=True)
+        self.audit.log("drop.files", vm=vid, actor=actor, count=len(files), bytes=sum(s for _, s in files),
+                       files=[{"name": n, "bytes": s, "sha256": h} for (n, s), h in zip(files, digests)][:50])
+        return {"vm": vid, "drive": _drop.LABEL, "files": [{"name": n, "size": s} for n, s in files]}
 
     def drop_cancel(self, batch, actor=None, expect=None):
         if re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
             vid = self.runtime.active
             if vid:
                 shutil.rmtree(self._drop_dir(vid) / "in" / batch, ignore_errors=True)
+
+    # ---- File transfer: browse a machine's disk, upload into a folder, download a file. Nothing is installed in the machine --------------------------------
+    def _disk(self, vid):
+        self._not_private(vid)
+        if not any(v["id"] == vid for v in self.index.vms()):
+            raise VMOSError("There is no such machine.")
+        if not prefetch.available():
+            raise VMOSError("This server cannot read machine disks (the pytsk3 package is missing).")
+        return self._store(vid)
+
+    def fs_volumes(self, vid):
+        try:
+            vols = prefetch.volumes(self._disk(vid))
+        except prefetch.DiskError as e:
+            raise VMOSError(str(e))
+        why = self.maint.problem()
+        return {"volumes": vols, "state": self.maint.cold(vid) or "off", "can_write": not why, "why": why}
+
+    def fs_list(self, vid, volume, path="/"):
+        try:
+            return prefetch.list_dir(self._disk(vid), volume, path)
+        except prefetch.DiskError as e:
+            raise VMOSError(str(e))
+
+    def fs_open(self, vid, volume, path, actor=None):
+        """(file name, size, chunks) of one file on the machine's disk, for downloading. The download is recorded."""
+        try:
+            size, chunks = prefetch.open_path(self._disk(vid), volume, path)
+        except prefetch.DiskError as e:
+            raise VMOSError(str(e))
+        name = prefetch.clean_path(path).rsplit("/", 1)[-1] or "file"
+        self.audit.log("file.download", vm=vid, volume=volume, path=prefetch.clean_path(path), bytes=size, actor=actor)
+        return name, size, chunks
+
+    def _xfer_dir(self, vid):
+        return self.cfg.ram_dir / vid / "xfer" / "in"
+
+    def xfer_path(self, vid, batch, want=0):
+        """Where to write one incoming file of an upload. Checks the machine, how many files so far, the size, and that RAM can hold it."""
+        if not re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
+            raise VMOSError("That is not a valid transfer.")
+        self._disk(vid)
+        root = self._xfer_dir(vid)
+        if root.is_dir():
+            for old in root.iterdir():                          # an upload someone walked away from
+                if old.is_dir() and time.time() - old.stat().st_mtime > 3600:
+                    shutil.rmtree(old, ignore_errors=True)
+        d = root / batch
+        d.mkdir(parents=True, exist_ok=True)
+        have = [f for f in d.iterdir() if f.is_file()]
+        if len(have) >= _drop.MAX_FILES:
+            raise VMOSError(f"One upload holds up to {_drop.MAX_FILES} files. Send the rest in a second upload, or as a zip file.")
+        cap = self.cfg.max_upload_mb << 20
+        used = sum(f.stat().st_size for f in have)
+        if want and used + want > cap:
+            raise VMOSError(f"That is more than the {self.cfg.max_upload_mb} MB VMOS puts into a machine at once. Upload fewer files at a time.")
+        total, avail = self._meminfo()
+        if avail and (used + want) * 3 + (256 << 20) > avail:
+            raise VMOSError("The server does not have enough free memory to hold those files until they are written (they are kept in memory, never on the server's disk, while they wait).")
+        return d / f"{len(have):03d}.part", cap - used
+
+    def xfer_cancel(self, vid, batch):
+        if re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
+            shutil.rmtree(self._xfer_dir(vid) / batch, ignore_errors=True)
+
+    def xfer_finish(self, vid, batch, volume, folder, names, replace, admin_pw, actor=None):
+        """Queues what has arrived to be written into `folder` of the chosen volume, once the machine is switched off. names: one per file, in the order sent.
+        A name that is already taken in the folder gets a number added, unless replace is set."""
+        if not re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
+            raise VMOSError("That is not a valid transfer.")
+        store = self._disk(vid)
+        d = self._xfer_dir(vid) / batch
+        parts = sorted(d.glob("*.part")) if d.is_dir() else []
+        if not parts or len(parts) != len(names):
+            shutil.rmtree(d, ignore_errors=True)
+            raise VMOSError("The files did not all arrive. Try again.")
+        try:
+            vol = next((v for v in prefetch.volumes(store) if v["id"] == str(volume)), None)
+            if not vol:
+                raise VMOSError("That volume is not on this machine's disk.")
+            if not vol["writable"]:
+                raise VMOSError(f"VMOS cannot write into this kind of volume ({vol['type'] or 'unknown'}), or cannot tell which volume it is.")
+            folder = prefetch.clean_path(folder)
+            taken = {e["name"].lower() for e in prefetch.list_dir(store, volume, folder)["entries"]}
+        except prefetch.DiskError as e:
+            shutil.rmtree(d, ignore_errors=True)
+            raise VMOSError(str(e))
+        self.admin(admin_pw, "file.upload", vm=vid, volume=str(volume), folder=folder, count=len(parts))
+        waiting = {o["rel"] for o in self.index.overlay_latest(vid) if o["kind"] == "edit" and o["fsid"] == vol["fsid"] and o["status"] in ("pending", "error", "unmapped")}
+        queued, shown = [], []
+        try:
+            for part, raw in zip(parts, names):
+                name = _drop.clean_name(raw)
+                if not replace:
+                    n, final = 1, name
+                    while final.lower() in taken or (folder.rstrip("/") + "/" + final) in waiting:
+                        n += 1
+                        final = _drop.numbered(name, n)
+                    name = final
+                taken.add(name.lower())
+                rel = folder.rstrip("/") + "/" + name
+                data = part.read_bytes()
+                self._put_overlay(vid, vol["prefix"] + rel, data, kind="edit", base_sha="", fsid=vol["fsid"], rel=rel)
+                queued.append((name, len(data), hashlib.sha256(data).hexdigest()))
+                shown.append({"name": name, "size": len(data)})
+        finally:
+            shutil.rmtree(d, ignore_errors=True)              # the loose copies are not needed: what waits is sealed in the vault
+        self.index.save()
+        self.audit.log("file.upload", vm=vid, actor=actor, volume=str(volume), folder=folder, replace=bool(replace), count=len(queued), bytes=sum(s for _, s, _ in queued),
+                       files=[{"name": n, "bytes": s, "sha256": h} for n, s, h in queued][:50])
+        return {"files": shown, "folder": folder, "delivery": self._delivery_note(vid)}
 
     @staticmethod
     def _meminfo():
@@ -1249,7 +1291,7 @@ class VMOS:
             checked = bool(self.vuln and self.vuln.db.meta("last_check", 0))
         except Exception:
             checked = False
-        return {"machine": bool(vms), "started": bool(self.index.kv_get("ever_opened")), "helper": bool(self.index.kv_get("agent_seen")), "checked": checked,
+        return {"machine": bool(vms), "started": bool(self.index.kv_get("ever_opened")), "checked": checked,
                 "restore_point": manual, "backup": bool(self.index.kv_get("last_backup"))}
 
     def backups_list(self):
@@ -1261,52 +1303,22 @@ class VMOS:
                     out.append({"name": p.name, "size": size, "mtime": p.stat().st_mtime})
         return out
 
-    # ---- guest agent --------------------------------------------------------------------------------------------
-    def _attach_agent(self, vid):
-        self._detach_agent()
-        sock = self.runtime.connect_agent() if hasattr(self.runtime, "connect_agent") else None
-        if sock:
-            self.agent = AgentLink(sock, _AgentProvider(self, vid), vid).start()
-
-    def _detach_agent(self):
-        if self.agent:
-            self.agent.close()
-            self.agent = None
-
-    def agent_status(self):
-        a = self.agent
-        return {"vm": self.runtime.active, "connected": bool(a and a.connected), **(a.info if a and a.connected else {})}
-
-    def agent_sync(self):
-        """'Retry now' on the Files page: send what waits to the awake machine (when it has the helper), and write what waits for machines that are switched off."""
-        sent, vid = 0, self.runtime.active
-        helper = bool(self.agent and self.agent.connected and vid)
-        if helper:
-            for o in self.index.overlay_latest(vid):             # a manual sync also retries entries that previously failed
+    # ---- files waiting for a machine ----------------------------------------------------------------------------
+    def retry_waiting(self):
+        """'Retry now' on the Files page: tries again whatever failed, and writes what waits for every machine that is switched off."""
+        if not self.maint.available():
+            raise VMOSError("Nothing can be written into a machine right now. " + (self.maint.problem() or ""))
+        sent = 0
+        for v in self.index.vms():
+            for o in self.index.overlay_latest(v["id"]):
                 if o["status"] in ("error", "unmapped", "conflict"):
                     self.index.overlay_status(o["id"], "pending", "retry requested")
-            sent = self.agent.push()
-        if self.maint.available():
-            for v in self.index.vms():
-                if v["id"] == vid and helper:
-                    continue
-                for o in self.index.overlay_latest(v["id"]):
-                    if o["status"] in ("error", "unmapped", "conflict"):
-                        self.index.overlay_status(o["id"], "pending", "retry requested")
-                if self.maint.cold(v["id"]) == "" and any(o["status"] == "pending" for o in self.index.overlay_latest(v["id"])):
-                    sent += self.write_waiting(v["id"])[0]
-            return {"sent": sent}
-        if not helper:
-            raise VMOSError("Nothing can be written into a machine right now. " + (self.maint.problem() or ""))
+            if self.maint.cold(v["id"]) == "" and any(o["status"] == "pending" for o in self.index.overlay_latest(v["id"])):
+                sent += self.write_waiting(v["id"])[0]
         return {"sent": sent}
 
     def pending(self):
         return {"items": self.index.overlay_all_latest()}
-
-    def _install_agent_files(self, inbox):
-        src = Path(__file__).resolve().parent.parent / "agent"
-        if src.is_dir():
-            shutil.copytree(src, inbox / "vmos-agent", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
 
     # ---- snapshots ------------------------------------------------------------------------------------------------
     def _api_snap(self, s):
@@ -1385,9 +1397,9 @@ class VMOS:
         self.admin(admin_pw, "file.commit", vm=b["vm"], path=b["path"])
         vid, path = b["vm"], b["path"]
         fsid, rel = b.get("fsid", ""), b.get("rel", "")
-        if not fsid:                                         # index predates the agent: learn the filesystem id first
+        if not fsid:                                         # indexed before file locations were recorded: learn the filesystem id first
             if self.runtime.active == vid:
-                raise VMOSError("this VM was indexed before the guest agent existed; suspend it and re-index, then edit again")
+                raise VMOSError("this machine was indexed before file locations were recorded; suspend it and re-index, then edit again")
             self.reindex(vid)
             f = self.index.file(vid, path)
             fsid, rel = (f or {}).get("fsid", ""), (f or {}).get("rel", "")
@@ -1402,10 +1414,7 @@ class VMOS:
         self.index.update_file(vid, path, len(data), prefetch.extract_text(path, data), ver)
         self.index.save()
         self.buffers.close(bid)
-        live = bool(self.agent and self.agent.connected and self.runtime.active == vid)
-        if live:
-            self.agent.push()
-        return {"version": ver, "delivery": self._delivery_note(vid, live)}
+        return {"version": ver, "delivery": self._delivery_note(vid)}
 
     def close_buffer(self, bid):
         self.buffers.close(bid)
@@ -1467,12 +1476,10 @@ class VMOS:
                     self.audit.log("maint.error", vm=vid, err=str(e)[:160])
         threading.Thread(target=work, daemon=True).start()
 
-    def _delivery_note(self, vid, live) -> str:
+    def _delivery_note(self, vid) -> str:
         """What the person is told about a file that is on its way to a machine."""
-        if live:
-            return "sent to the running guest"
         if not self.maint.available():
-            return "queued: applies when this VM next starts with the agent installed"
+            return "queued: it is written into the machine's disk once the disk tool works (see System)"
         c = self.maint.cold(vid)
         if c == "awake":
             return "saved: it is written into the machine's disk when the machine is switched off, or before it next starts"
@@ -1491,53 +1498,23 @@ class VMOS:
     def _read_overlay(self, vid, o):
         return unwrap(self._vsub(vid, f"overlay:{vid}"), (self._vmdir(vid) / "overlay" / o["blob"]).read_bytes(), o["path"].encode())
 
-    def _deliver_overlay(self, vid):
-        inbox = self.cfg.ram_dir / vid / "inbox"
-        shutil.rmtree(inbox, ignore_errors=True)
-        inbox.mkdir(parents=True)
-        self._install_agent_files(inbox)
-        for o in self.index.overlay_latest(vid):
-            dest = (inbox / o["path"].lstrip("/")).resolve()
-            if inbox.resolve() not in dest.parents:
-                continue                                   # path traversal guard
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(self._read_overlay(vid, o))
-
-    def outbox(self):
-        vid = self.runtime.active
-        if not vid:
-            return []
-        d = self.cfg.ram_dir / vid / "outbox"
-        return [{"vm": vid, "name": p.name, "size": p.stat().st_size} for p in d.iterdir() if p.is_file()] if d.exists() else []
-
     def transfer(self, src_vm, src_name, dst_vm, admin_pw, from_path=None):
-        """Cross-VM transfer: default-deny, admin-approved, audit-logged. Source is the active VM's outbox or a dormant VM's file."""
+        """Cross-machine transfer: default-deny, admin-approved, audit-logged. The source is a file found under Find files (read from the machine's disk)."""
         for v in (src_vm, dst_vm):
             if self.accounts.keyed(v):
                 raise VMOSError("Moving files to or from a private machine needs its owner's approval, which isn't available yet.")
         self.admin(admin_pw, "transfer", src=src_vm, dst=dst_vm, name=src_name)
-        if from_path:
-            f = self.index.file(src_vm, from_path)
-            if not f:
-                raise VMOSError("source file not indexed")
-            data, name = prefetch.read_file(self._store(src_vm), f["loc"]), from_path.rsplit("/", 1)[-1]
-        else:
-            p = (self.cfg.ram_dir / src_vm / "outbox" / os.path.basename(src_name))
-            if not p.is_file():
-                raise VMOSError("file not in outbox")
-            data, name = p.read_bytes(), p.name
+        if not from_path:
+            raise VMOSError("Choose the file to send from Find files.")
+        f = self.index.file(src_vm, from_path)
+        if not f:
+            raise VMOSError("source file not indexed")
+        data, name = prefetch.read_file(self._store(src_vm), f["loc"]), from_path.rsplit("/", 1)[-1]
         dest_path = f"/vmos-transfers/{src_vm}/{name}"
         ver, _ = self._put_overlay(dst_vm, dest_path, data, kind="inbox", rel=dest_path.lstrip("/"))
-        if self.agent and self.agent.connected and self.runtime.active == dst_vm:
-            self.agent.push()
-        if self.runtime.active == dst_vm:
-            t = self.cfg.ram_dir / dst_vm / "inbox" / dest_path.lstrip("/")
-            t.parent.mkdir(parents=True, exist_ok=True)
-            t.write_bytes(data)
         self.index.save()
         self.audit.log("transfer.done", src=src_vm, dst=dst_vm, name=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
-        live = bool(self.agent and self.agent.connected and self.runtime.active == dst_vm)
-        return {"path": dest_path, "version": ver, "delivery": self._delivery_note(dst_vm, live)}
+        return {"path": dest_path, "version": ver, "delivery": self._delivery_note(dst_vm)}
 
     def port_window(self, dst_ip, port, proto, admin_pw, ttl=None):
         self.admin(admin_pw, "gateway.window", dst=dst_ip, port=port)
@@ -1609,38 +1586,3 @@ class VMOS:
             except Exception as e:
                 if self.audit:
                     self.audit.log("scheduler.error", err=str(e))
-
-
-class _AgentProvider:
-    """What AgentLink may do on the host's behalf. Everything a guest sends passes through accept_file()."""
-    MAX_OUTBOX_FILES, MAX_OUTBOX_BYTES = 200, 1 << 30
-
-    def __init__(self, core, vid):
-        self.c, self.vid = core, vid
-
-    def pending(self):
-        return self.c.index.overlay_pending(self.vid)
-
-    def data(self, row):
-        return self.c._read_overlay(self.vid, row)
-
-    def hello(self, info):
-        self.c.index.kv_set("agent_seen", 1)
-        self.c.index.kv_set(f"agent_seen:{self.vid}", 1)                  # this machine has a helper (VMOS still works without one)
-
-    def mark(self, rid, status, detail, sha):
-        self.c.index.overlay_status(rid, status, detail, sha or None)
-        self.c.audit.log("agent.apply", vm=self.vid, entry=rid, status=status, detail=detail)
-        self.c.index.save()
-
-    def accept_file(self, name, data):
-        d = self.c.cfg.ram_dir / self.vid / "outbox"
-        d.mkdir(parents=True, exist_ok=True)
-        files = [p for p in d.iterdir() if p.is_file()]
-        if len(files) >= self.MAX_OUTBOX_FILES or sum(p.stat().st_size for p in files) + len(data) > self.MAX_OUTBOX_BYTES:
-            return "outbox full"
-        tmp = d / f".{name}.part"
-        tmp.write_bytes(data)
-        os.replace(tmp, d / name)
-        self.c.audit.log("agent.outbox", vm=self.vid, name=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
-        return None

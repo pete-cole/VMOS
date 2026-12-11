@@ -13,7 +13,7 @@ VMOS keeps a list of what is installed on each machine, read straight from its d
 * **When it was last read.**
 * Buttons: **Check now** (reads just this machine), **Patch**, and **Restart** if an update is waiting for one.
 
-A sleeping machine is read **from its disk, without starting it**. Only a machine whose disk cannot be read from outside (an encrypted or unusual disk) has to be started for a moment and asked through the optional helper; VMOS says so before it does that, and the machine that is open is frozen meanwhile and resumed after.
+A sleeping machine is read **from its disk, without starting it**. A machine whose disk cannot be read from outside (an encrypted or unusual disk) is listed as unreadable, with the reason; VMOS never starts a machine or asks anything inside it to read it.
 
 ## Look through the software
 

@@ -6,7 +6,7 @@
 JOBFILE is JSON: {"socket": path of VMOS's disk server, "export": name of the disk on it, "memsize": MB,
                   "items": [{"id", "kind": "edit"|"inbox", "fsid", "rel", "blob": local file holding the new contents, "sha", "base_sha", "version"}]}
 One JSON object per line goes to stdout: progress {"event": ...} and, last, {"event": "done", "results": [{"id", "status", "detail"}]}.
-Status is what the helper used to answer: applied, conflict, unmapped or error.
+Status of each item: applied, conflict, unmapped or error.
 
 The disk is opened through libguestfs, which starts a small throw-away Linux (the "appliance") and uses ITS drivers (ext4, XFS, Btrfs, NTFS...)
 to mount the machine's file systems. The machine itself is not running, so nothing inside it is trusted or needed.

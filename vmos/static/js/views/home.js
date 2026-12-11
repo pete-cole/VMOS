@@ -12,7 +12,7 @@ export function mount() {
   let sig = "", live = null;
   function draw() {
     const vm = active(), j = S.journey || {}, ov = S.overview;
-    const s = JSON.stringify([vm && vm.id, vm && vm.name, S.vms.map((v) => v.id + v.state), j, ov && [ov.disk_free, ov.ram_available, ov.last_backup, ov.pending_edits, ov.kvm], S.agent && S.agent.connected]);
+    const s = JSON.stringify([vm && vm.id, vm && vm.name, S.vms.map((v) => v.id + v.state), j, ov && [ov.disk_free, ov.ram_available, ov.last_backup, ov.pending_edits, ov.kvm]]);
     if (s === sig) return; sig = s;
     if (live) live.stop();
     const steps = [

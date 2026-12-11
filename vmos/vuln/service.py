@@ -2,21 +2,19 @@
 on request and then checks that the patch really worked.
 
 What runs where. Reading and matching never wakes anything: the stored list of what is installed on each machine is matched against the
-advisory database, so a CVE published this morning is found for machines that are switched off. Re-reading a machine's software needs its helper,
-so it happens for the machine that is awake (always), and for the others only when nothing else is in the way (see Rolling scans) or when the
-administrator asks. One job runs at a time because only one machine can be awake at a time.
+advisory database, so a CVE published this morning is found for machines that are switched off. A machine's software is read from its disk, from outside,
+so no machine is started, frozen or touched to be read, and nothing is installed inside it. One job runs at a time because only one machine can be awake at a time.
 """
 from __future__ import annotations
 
 import datetime as dt
-import importlib.util
 import re
 import secrets
 import threading
 import time
 from pathlib import Path
 
-from . import aliases as A, inventory as I, match as M, notify as N, plan as P
+from . import aliases as A, collect, inventory as I, match as M, notify as N, plan as P
 from .db import VulnDB
 from .net import Http
 from .patching import PatchMixin
@@ -40,19 +38,8 @@ class Cancelled(Exception):
 
 
 def default_settings() -> dict:
-    return {"daily": True, "hour": 3, "rolling": True, "restore_point": True, "restart_after": True, "min_notify": "medium", "nvd_key": "", "winjob_launcher": "auto",
+    return {"daily": True, "hour": 3, "restore_point": True, "restart_after": True, "min_notify": "medium", "nvd_key": "", "winjob_launcher": "auto",
             "email": N.clean_email({}), "hook": N.clean_hook({}), "aliases": []}
-
-
-def agent_module():
-    """The guest helper's own collectors, used to read this server's package list the same way (read-only)."""
-    p = Path(__file__).resolve().parents[2] / "agent" / "vmos_agent.py"
-    if not p.is_file():
-        return None
-    spec = importlib.util.spec_from_file_location("vmos_agent_host", p)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
 
 
 def day_start(ts: float) -> float:
@@ -79,7 +66,7 @@ class VulnService(PatchMixin):
         self._active_seen = (None, 0.0)
         self._job_what = ""
         self.host_inventory = host_inventory
-        self.wait = {"boot_first": 120, "boot": 300, "resume": 60, "scan": 600, "patch": 7200, "back": 900, "settle": 90, "stable": 15, "job_start": 900}
+        self.wait = {"patch": 7200, "settle": 90, "job_start": 900}
 
     # ------------------------------------------------------------------------------------------------ lifecycle
     def stop(self):
@@ -117,7 +104,7 @@ class VulnService(PatchMixin):
 
     def public_settings(self) -> dict:
         s = self.settings()
-        return {"daily": s["daily"], "hour": s["hour"], "rolling": s["rolling"], "restore_point": s["restore_point"], "restart_after": s["restart_after"], "min_notify": s["min_notify"], "winjob_launcher": s["winjob_launcher"],
+        return {"daily": s["daily"], "hour": s["hour"], "restore_point": s["restore_point"], "restart_after": s["restart_after"], "min_notify": s["min_notify"], "winjob_launcher": s["winjob_launcher"],
                 "nvd_key_set": bool(s["nvd_key"]), "email": N.public_email(s["email"]), "hook": s["hook"], "aliases": s["aliases"]}
 
     def save_settings(self, admin_pw: str, raw: dict) -> dict:
@@ -130,7 +117,7 @@ class VulnService(PatchMixin):
             if isinstance(raw["hour"], bool) or not isinstance(raw["hour"], int) or not 0 <= raw["hour"] <= 23:
                 raise VulnError("Choose an hour between 0 and 23.")
             s["hour"] = raw["hour"]
-        for k in ("rolling", "restore_point", "restart_after"):
+        for k in ("restore_point", "restart_after"):
             if k in raw:
                 s[k] = bool(raw[k])
         if "min_notify" in raw:
@@ -297,35 +284,6 @@ class VulnService(PatchMixin):
         w = self._job_what
         self.c.bay_hold = {"vid": "", "name": "", "what": w} if w else None
 
-    def _helper(self, t, wait, job=None, step=None):
-        """The helper connection of the machine that is awake, once it has said hello."""
-        end = self.now() + wait
-        while True:
-            if self.c.runtime.active != t["vid"]:
-                raise VulnError(f"“{t['name']}” was switched off or replaced while it was being checked.")
-            a = self.c.agent
-            if a and a.connected:
-                caps = a.info.get("caps") or []
-                if "scan" not in caps:
-                    raise VulnError(f"The helper inside “{t['name']}” is an old version (it can only move files). Install the new one from the Help page, then check again.")
-                return a
-            if self.now() >= end:
-                raise VulnError(f"The helper inside “{t['name']}” did not answer within {int(wait)} seconds. It may not be installed, or the machine may still be starting. The Help page explains how to install it.")
-            self._check_cancel()
-            if job is not None and step is not None:
-                self._say(job, step, f"Waiting for “{t['name']}” to start its helper…")
-            self.sleep(1)
-
-    def _wake(self, t, job, step) -> object:
-        """Bring a machine up (freezing whatever else is awake) and wait for its helper."""
-        vid, name = t["vid"], t["name"]
-        prior = self.c.index.vm(vid)["state"]
-        self._hold(vid, name, "checking")
-        self._say(job, step, f"Starting “{name}”…" if prior == "dormant" else f"Waking “{name}”…")
-        self.c.open_vm(vid, _hold_ok=True)
-        known = bool(self._mdoc(vid).get("report"))
-        return self._helper(t, self.wait["resume"] if prior == "suspended" else self.wait["boot"] if known else self.wait["boot_first"], job, step)
-
     def _settle(self, t, prior, job):
         """Put a machine back as it was: switched off stays switched off, frozen stays frozen."""
         vid = t["vid"]
@@ -359,15 +317,6 @@ class VulnService(PatchMixin):
         self._put("attempts", att)
         self.backoff[t["vid"]] = self.now() + 1800
 
-    def _scan_via(self, t, link, job, step) -> dict:
-        res = link.request("scan", timeout=self.wait["scan"], idle=120, on_progress=lambda s, p: self._say(job, step, s, p))
-        try:
-            rep = I.clean_report(res, now=self.now())
-        except ValueError as e:
-            raise VulnError(f"“{t['name']}” sent a report that could not be understood: {e}")
-        self._store_report(t, rep)
-        return rep
-
     def _read_disk(self, t, job=None, step=None) -> dict:
         """Read what is installed straight from the machine's disk: nothing runs inside it and it is not started, frozen or touched."""
         from . import offline
@@ -384,63 +333,31 @@ class VulnService(PatchMixin):
         self._store_report(t, rep)
         return rep
 
-    def _helper_now(self, t):
-        """The helper of the awake machine if it is there right now (no waiting, nothing to install)."""
-        a = self.c.agent
-        if self.c.runtime.active == t["vid"] and a and a.connected and "scan" in (a.info.get("caps") or []):
-            return a
-        return None
-
     def read_machine(self, t, job=None, step=None, why_not=None) -> dict:
-        """The best list available without disturbing anyone: the helper's, when the awake machine has one (it also knows about waiting updates
-        and the running kernel), otherwise the disk's."""
-        link = self._helper_now(t)
-        if link is not None:
-            return self._scan_via(t, link, job, step)
+        """What is installed on a machine, read from its disk."""
         return self._read_disk(t, job, step)
 
-    def _scan_one(self, t, job, switch_ok: bool) -> str:
-        """Read one machine. Returns '' when read, otherwise why it was not."""
+    def _scan_one(self, t, job) -> str:
+        """Read one machine from its disk. Returns '' when read, otherwise why it was not."""
         step = self._step(job, f"Reading “{t['name']}”")
-        prior = t["state"]
         try:
             if t["private"]:
                 self._end(step, False, "Belongs to one person, so the administrator cannot look inside it.")
                 return "private"
-            link = self._helper_now(t)
-            if link is not None:
-                self._scan_via(t, link, job, step)
-                self._end(step, True, "Done (read by the helper)")
-                return ""
             try:
                 self._read_disk(t, job, step)
-                self._end(step, True, "Done (read from its disk)")
-                return ""
             except VulnError as e:
                 reason = str(e)
-            # The disk could not be read from outside (encrypted, logical volumes, a file system the reader does not know). The helper may still know.
-            if self.c.runtime.active == t["vid"]:
-                link = self._helper(t, 25, job, step)
-                self._scan_via(t, link, job, step)
-            elif switch_ok:
-                try:
-                    link = self._wake(t, job, step)
-                    self._scan_via(t, link, job, step)
-                finally:
-                    self._settle(t, prior, job)
-                    self._release()
-            else:
-                reason += " “Check every machine” starts it and asks the optional helper inside it, if it has one."
                 self._fail(t, reason)
                 self._end(step, False, reason)
                 return reason
-            self._end(step, True, "Done (read by the helper)")
+            self._end(step, True, "Done (read from its disk)")
             return ""
         except Cancelled:
             self._end(step, False, "Cancelled")
             raise
         except Exception as e:
-            why = str(e) if isinstance(e, (VulnError,)) or type(e).__name__ in ("AgentError", "VMOSError", "VMLocked") else f"{type(e).__name__}: {str(e)[:160]}"
+            why = str(e) if isinstance(e, (VulnError,)) or type(e).__name__ in ("VMOSError", "VMLocked") else f"{type(e).__name__}: {str(e)[:160]}"
             self._fail(t, why)
             self._end(step, False, why)
             return why
@@ -450,10 +367,9 @@ class VulnService(PatchMixin):
         try:
             inv = self.host_inventory
             if inv is None:
-                m = agent_module()
-                if m is None or m.IS_WIN:
+                if collect.IS_WIN:
                     raise VulnError("This server's package list could not be read here.")
-                inv = m.linux_inventory
+                inv = collect.linux_inventory
             rep = I.clean_report(inv(), now=self.now())
             self._save_m(HOST, dict(self._mdoc(HOST), vid=HOST, name="This server (VMOS)", host=True, report=rep, scanned=rep["at"], error=""))
             self._end(step, True, f"{len(rep['items'])} packages")
@@ -627,10 +543,9 @@ class VulnService(PatchMixin):
                 cover, why = "stale", "Last read more than a day and a half ago."
             else:
                 cover, why = "ok", ""
-            hv = (rep or {}).get("agent", {}).get("v", 0)
             out.append({"vid": t["vid"], "name": t["name"], "host": t["host"], "template": t["template"], "label": t["label"], "state": t["state"], "private": t["private"], "cover": cover, "why": why,
                         "scanned": rep["at"] if rep else 0, "os": I.os_label(rep["os"]) if rep else "", "items": len(rep["items"]) if rep else 0, "family": rep["os"]["family"] if rep else "",
-                        "sev": sev, "open": sum(sev.values()), "exploited": kevn, "reboot": bool(rep and rep.get("reboot_required")), "reasons": (rep or {}).get("reboot_reasons", []), "helper": hv,
+                        "sev": sev, "open": sum(sev.values()), "exploited": kevn, "reboot": bool(rep and rep.get("reboot_required")), "reasons": (rep or {}).get("reboot_reasons", []),
                         "error": a.get("error", "") if not a.get("ok", True) else "", "pending": len(rep["pending"]) if rep else 0, "dropped": rep["dropped"] if rep else 0})
         return out
 
@@ -698,7 +613,7 @@ class VulnService(PatchMixin):
         return last < sched.timestamp()
 
     def tick(self):
-        """Called by the scheduler every half minute. Starts the daily check when it is due and reads the awake machine now and then; never waits."""
+        """Called by the scheduler every half minute. Starts the daily check when it is due and reads the awake machine's disk now and then; never waits."""
         if self._stopped or not self.c.index or (self.job and self.job["state"] == "running"):
             return
         sj = self.c.selftest_job
@@ -716,9 +631,8 @@ class VulnService(PatchMixin):
                 return
             if self._active_seen[0] != vid:
                 self._active_seen = (vid, self.now())
-            a = self.c.agent
             t = next((x for x in self.targets() if x["vid"] == vid), None)
-            if not (a and a.connected and t) or t["private"] or "scan" not in (a.info.get("caps") or []) or self.now() - self._active_seen[1] < 40:
+            if not t or t["private"] or self.now() - self._active_seen[1] < 40:
                 return
             last = self._mdoc(vid).get("scanned", 0)
             if self.now() - last > RESCAN_H * 3600 and self.now() >= self.backoff.get(vid, 0):
@@ -729,31 +643,15 @@ class VulnService(PatchMixin):
             self._audit("vuln.error", where="tick", error=f"{type(e).__name__}: {str(e)[:150]}")
 
     # ------------------------------------------------------------------------------------------------ checking
-    def _awake_blocker(self):
-        vid = self.c.runtime.active
-        if not vid:
-            return None
-        t = next((x for x in self.targets() if x["vid"] == vid), None)
-        return t
-
-    def check(self, scope="awake", kind="manual", admin_pw=None):
-        """scope: 'awake' reads every machine from its disk (nothing is started, no password) and the awake one through its helper if it has one; 'all' also starts,
-        one at a time, a machine whose disk cannot be read from outside, to ask its helper (needs the admin password);
-        'auto' is the daily run: it does that only when nothing is awake and the administrator allowed rolling checks."""
-        if scope not in ("awake", "all", "auto"):
+    def check(self, scope="awake", kind="manual"):
+        """scope: 'awake' reads every machine from its disk (nothing is started, no password); 'auto' is the daily run, which leaves a machine alone that was read recently."""
+        if scope not in ("awake", "auto"):
             raise VulnError("Unknown kind of check.")
-        if scope == "all":
-            if not admin_pw:
-                raise VulnError("The administrator's password is needed to check every machine, because machines are switched on and off in turn.")
-            self.c.admin(admin_pw, "vuln.check.all")
-            cur = self._awake_blocker()
-            if cur and cur["private"]:
-                raise VulnError(f"“{cur['name']}” belongs to a person who is using it now. Checking the other machines would freeze their session. Try again when they have signed out.")
-        title = {"awake": "Checking the machines and the advisory sources", "all": "Checking every machine", "auto": "Daily vulnerability check"}[scope]
+        title = {"awake": "Checking the machines and the advisory sources", "auto": "Daily vulnerability check"}[scope]
         return self._start("check", title, lambda job: self._check_job(job, scope, kind), {"scope": scope})
 
-    def scan(self, vid, admin_pw=None):
-        """Read one machine now. Its disk is read from outside, so no password is needed and nothing is started; the password only allows the fallback of starting a machine whose disk cannot be read."""
+    def scan(self, vid):
+        """Read one machine now. Its disk is read from outside, so no password is needed and nothing is started."""
         if vid == HOST:
             return self._start("scan", "Reading this server", lambda job: self._after_scan(job, lambda: self._scan_host(job), None, ""), {"vid": vid})
         t = next((x for x in self.targets() if x["vid"] == vid), None)
@@ -761,14 +659,7 @@ class VulnService(PatchMixin):
             raise KeyError(vid)
         if t["private"]:
             raise VulnError("This machine belongs to one person, so the administrator cannot look inside it.")
-        switch_ok = False
-        if self.c.runtime.active != vid and admin_pw:
-            self.c.admin(admin_pw, "vuln.scan", vm=vid)             # only needed for the rare machine whose disk cannot be read from outside: it has to be started
-            cur = self._awake_blocker()
-            if cur and cur["private"]:
-                raise VulnError(f"“{cur['name']}” belongs to a person who is using it now. Try again when they have signed out.")
-            switch_ok = True
-        return self._start("scan", f"Reading “{t['name']}”", lambda job: self._after_scan(job, lambda: self._scan_one(t, job, switch_ok=switch_ok), self.c.runtime.active, f"checking “{t['name']}”"), {"vid": vid})
+        return self._start("scan", f"Reading “{t['name']}”", lambda job: self._after_scan(job, lambda: self._scan_one(t, job), self.c.runtime.active, f"checking “{t['name']}”"), {"vid": vid})
 
     def _after_scan(self, job, read, origin, what=""):
         try:
@@ -796,9 +687,6 @@ class VulnService(PatchMixin):
         awake_id = self.c.runtime.active
         counts = {"read": 0, "skipped": 0, "failed": 0, "asleep": 0}
         self._scan_host(job)
-        rolling = scope == "all" or (scope == "auto" and self.settings()["rolling"] and not awake_id)
-        if rolling:
-            self._hold_job("checking the machines in turn")
         order = sorted(tg, key=lambda t: (t["vid"] != awake_id, self._mdoc(t["vid"]).get("scanned", 0)))
         origin = awake_id
         stale_after = (STALE_H - 16) * 3600 if scope == "auto" else 0
@@ -811,7 +699,7 @@ class VulnService(PatchMixin):
                     continue
                 if not awake and scope == "auto" and self.now() - self._mdoc(t["vid"]).get("scanned", 0) < stale_after:
                     continue                                                   # read recently enough: let it sleep
-                r = self._scan_one(t, job, switch_ok=rolling)
+                r = self._scan_one(t, job)
                 counts["read" if not r else "asleep" if r == "asleep" else "skipped" if r == "private" else "failed"] += 1
                 job["pct"] = max(job["pct"], 5 + int(35 * (order.index(t) + 1) / max(1, len(order))))
         finally:
@@ -823,7 +711,7 @@ class VulnService(PatchMixin):
                 except Exception as e:
                     job["log"].append(f"Could not resume the machine that was open before: {str(e)[:120]}")
         self._check_cancel()
-        feeds = self.refresh_feeds(job, force=(kind == "manual" and scope != "awake"))
+        feeds = self.refresh_feeds(job)
         step = self._step(job, "Matching what is installed against known weaknesses")
         fresh = self.rematch()
         self._end(step, True, "")

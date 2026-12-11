@@ -7,7 +7,7 @@ import secrets
 from . import plan as P
 
 WINDOWS_NOTE = ("Windows installs its own updates (Windows Update). The tools VMOS uses to arrange that from outside are not available on this server, so open the machine and let Windows Update run; "
-                "VMOS reads the result from the disk afterwards. (Or put the optional helper inside it, Help page.)")
+                "VMOS reads the result from the disk afterwards.")
 JOB_MINUTES = "This usually takes 30 to 90 minutes."
 IDLE_BYTES = 4 << 20                                                                                  # a machine that wrote less than this to its disk in 5 minutes is doing nothing
 RECOVER_RETRY = 1800                                                                                  # seconds before a clean-up that failed is tried again
@@ -46,18 +46,14 @@ class PatchMixin:
             rows.append(row)
         work = [r for r in rows if r["plan"] and not r["plan"]["empty"] and r.get("how")]
         return {"machines": rows, "work": len(work), "packages": sum(len(r["plan"]["debs"]) + len(r["plan"]["kbs"]) for r in work),
-                "wakes": sum(1 for r in work if r["how"] == "helper" and not r["awake"]),                                             # started so the helper inside can do it, then put back
                 "shutdowns": sum(1 for r in work if r["how"] in ("disk", "job") and (r["awake"] or r["state"] == "suspended")),        # switched off to be updated from outside
                 "jobs": sum(1 for r in work if r["how"] == "job"),                                                                     # Windows machines: started so Windows installs its own updates
                 "awake": next((r["name"] for r in rows if r["awake"]), ""), "host": self.host_commands() if self._mdoc(HOST).get("report") else None}
 
     def _how(self, t, family) -> tuple[str, str]:
-        """How a machine would be patched: 'helper' (the helper inside it does it), 'disk' (switched off, its own package manager runs on its disk from outside),
-        or '' when it cannot be. The second part is a word of warning, or the reason."""
+        """How a machine would be patched: 'disk' (switched off, its own package manager runs on its disk from outside), 'job' (Windows: started so Windows installs
+        its own updates), or '' when it cannot be. The second part is a word of warning, or the reason."""
         vid = t["vid"]
-        if self._helper_now(t) is not None:
-            return "helper", ""
-        seen = bool(self.c.index.kv_get(f"agent_seen:{vid}"))
         if family == "windows":
             if self.c.maint.available():
                 if vid == self.c.runtime.active:
@@ -65,14 +61,14 @@ class PatchMixin:
                 if t["state"] == "suspended":
                     return "job", f"It is frozen. It will be switched off, started so Windows installs its own updates, and left switched off. {JOB_MINUTES}"
                 return "job", f"It will be started so Windows installs its own updates, and it switches itself off when done. {JOB_MINUTES}"
-            return ("helper", "It will be started so the helper inside it can install the updates.") if seen else ("", WINDOWS_NOTE)
+            return "", WINDOWS_NOTE
         if self.c.maint.available():
             if vid == self.c.runtime.active:
                 return "disk", "It will be shut down, updated from outside and started again."
             if t["state"] == "suspended":
                 return "disk", "It is frozen. It will be switched off to be updated, and stays switched off (starting it afterwards is a fresh start)."
             return "disk", ""
-        return ("helper", "") if seen else ("", self.c.maint.problem())
+        return "", self.c.maint.problem()
 
     def host_commands(self) -> dict:
         """This server is not patched by VMOS (it would be changing the system underneath the control program). The commands are given instead."""
@@ -102,7 +98,7 @@ class PatchMixin:
             blocked = next((r["how_note"] for r in prev["machines"] if r["plan"] and not r["plan"]["empty"] and not r.get("how") and r.get("how_note")), "")
             raise VulnError(blocked or "There is nothing to patch automatically." + (" Some fixes need a manual update; they are listed under each machine." if any(r["plan"] and (r["plan"]["manual_n"]) for r in prev["machines"]) else ""))
         cur = next((t for t in self.targets() if t["vid"] == self.c.runtime.active), None)
-        if cur and cur["private"] and any(not r["awake"] and r["how"] in ("helper", "job") for r in work):
+        if cur and cur["private"] and any(not r["awake"] and r["how"] == "job" for r in work):
             raise VulnError(f"“{cur['name']}” belongs to a person who is using it now. Patching other machines would freeze their session. Try again when they have signed out.")
         s = self.settings()
         opts = {"restart": s["restart_after"] if restart is None else bool(restart), "restore_point": s["restore_point"] if restore_point is None else bool(restore_point), "dry": bool(dry_run)}
@@ -158,41 +154,18 @@ class PatchMixin:
         self._audit("vuln.patch.done", machines=len(results), practice=True, problems=len(bad))
         return {"machines": results, "fixed": 0, "restart": 0, "still": 0, "problems": len(bad), "practice": True}
 
-    def _first_look(self, t, was_awake, job, step):
-        """Choose how this machine is patched and read it first. Returns (how, helper link or None, report).
-        An awake machine whose helper answers is read and patched through it. Anything else is read straight from its disk and, if it is a Linux that keeps its
-        packages in apt, patched from outside while it is switched off. A machine that is known to have the helper but whose disk cannot be read from outside
-        (encrypted, logical volumes, Windows) is started so the helper can do it, as before."""
+    def _first_look(self, t, job, step):
+        """Choose how this machine is patched and read it first. Returns (how, report). The machine is read straight from its disk. A Linux that keeps its
+        packages in apt is patched from outside while it is switched off; a Windows machine is started so that Windows installs its own updates."""
         from .service import VulnError
-        vid = t["vid"]
-        link = self._helper_now(t) if was_awake else None
-        if link is not None:
-            self._say(job, step, "Reading what is installed right now…", 5)
-            return "helper", link, self._scan_via(t, link, job, step)
-        seen = bool(self.c.index.kv_get(f"agent_seen:{vid}"))
-        reason = ""
-        try:
-            rep = self._read_disk(t, job, step)
-        except VulnError as e:
-            reason = str(e)
-        else:
-            if rep["os"]["family"] == "windows":
-                if self.c.maint.available():
-                    return "job", None, rep
-                if not seen:
-                    raise VulnError(WINDOWS_NOTE)
-            elif self.c.maint.available():
-                return "disk", None, rep
-            elif not seen:
-                raise VulnError(self.c.maint.problem())
-        try:
-            link = self._helper(t, 25, job, step) if was_awake else self._wake(t, job, step)
-        except VulnError as e:
-            if reason:
-                raise VulnError(f"{reason} There is no helper inside it to ask instead ({str(e)[:140]})")
-            raise
-        self._say(job, step, "Reading what is installed right now…", 5)
-        return "helper", link, self._scan_via(t, link, job, step)
+        rep = self._read_disk(t, job, step)
+        if rep["os"]["family"] == "windows":
+            if not self.c.maint.available():
+                raise VulnError(WINDOWS_NOTE)
+            return "job", rep
+        if not self.c.maint.available():
+            raise VulnError(self.c.maint.problem())
+        return "disk", rep
 
     def _switch_off(self, t, job, step):
         """Make the machine completely off, the way a person would: a running machine is asked to shut down; a frozen one is resumed and then asked to."""
@@ -225,14 +198,14 @@ class PatchMixin:
     def _install_from_outside(self, t, plan, rep0, opts, rec, job, step, was_awake):
         """Update a switched-off Linux from outside: its own package manager runs on its own disk. Returns (patch_ok, patch_error, report read afterwards)."""
         from .service import VulnError
-        from .offline import agent as agent_mod
+        from . import collect
         vid, name, c = t["vid"], t["name"], self.c
         try:
             self._switch_off(t, job, step)
             self._make_restore_point(t, opts, rec, job, step)
             debs = list(plan["debs"])
             try:
-                debs = agent_mod().with_kernel_meta(debs, rep0["items"], (rep0.get("kernel") or {}).get("running", ""))                  # a kernel update arrives as a NEW package
+                debs = collect.with_kernel_meta(debs, rep0["items"], (rep0.get("kernel") or {}).get("running", ""))                  # a kernel update arrives as a NEW package
             except Exception:
                 pass
             self._say(job, step, f"Installing {len(debs)} package update{'s' if len(debs) != 1 else ''} on the disk of “{name}”…", 15)
@@ -573,7 +546,7 @@ class PatchMixin:
         try:
             if t["private"]:
                 raise VulnError("Belongs to one person; it cannot be patched from here.")
-            how, link, rep0 = self._first_look(t, was_awake, job, step)
+            how, rep0 = self._first_look(t, job, step)
             rec["how"] = how
             self.rematch()
             rules = self._ignores()
@@ -584,37 +557,14 @@ class PatchMixin:
                 rec.update(ok=True, note="Nothing was left to install automatically.")
                 self._end(step, True, rec["note"])
                 return rec
-            if how in ("disk", "job"):
-                if how == "job":
-                    patch_ok, patch_err, rep1 = self._install_via_job(t, plan, rep0, opts, rec, job, step, was_awake)
-                else:
-                    patch_ok, patch_err, rep1 = self._install_from_outside(t, plan, rep0, opts, rec, job, step, was_awake)
-                self.rematch()
-                rows = [] if rec.get("dry") else P.verify(before, self._mdoc(vid).get("findings", []), rep1, plan, patch_ok, patch_err)
-                if prior == "suspended":
-                    rec["note"] = (rec["note"] + " " if rec["note"] else "") + "It was frozen. It is now switched off; opening it starts it fresh from its disk."
+            if how == "job":
+                patch_ok, patch_err, rep1 = self._install_via_job(t, plan, rep0, opts, rec, job, step, was_awake)
             else:
-                if opts["restore_point"]:
-                    self._say(job, step, "Making a restore point…")
-                    try:
-                        rec["restore_point"] = self.c.snapshot(vid, "pre-patch")["id"]
-                    except Exception as e:
-                        raise VulnError(f"A restore point could not be made ({str(e)[:140]}). Nothing was changed in “{name}”. Free a snapshot, or switch off “make a restore point first”, and try again.")
-                self._say(job, step, f"Installing {len(plan['debs']) + len(plan['kbs'])} update{'s' if len(plan['debs']) + len(plan['kbs']) != 1 else ''}…", 15)
-                res = link.request("patch", {"plan": {"debs": plan["debs"], "kbs": plan["kbs"], "restart": False, "refresh": True}}, timeout=self.wait["patch"], idle=300, on_progress=lambda s, p: self._say(job, step, s, p))
-                rec["steps"], rec["installed"] = res.get("steps", [])[:6], res.get("installed", [])[:100]
-                patch_ok, patch_err = bool(res.get("ok")), str(res.get("error") or "")[:300]
-                self._say(job, step, "Checking that it worked…", 60)
-                rep1 = self._scan_via(t, link, job, step)
-                self.rematch()
-                rows = P.verify(before, self._mdoc(vid).get("findings", []), rep1, plan, patch_ok, patch_err)
-                if opts["restart"] and (rep1["reboot_required"] or any(r["status"] == "restart" for r in rows)):
-                    self._say(job, step, f"Restarting “{name}”…", 70)
-                    link = self._restart(t, link, job, step)
-                    rep1 = self._scan_via(t, link, job, step)
-                    self.rematch()
-                    rows = P.verify(before, self._mdoc(vid).get("findings", []), rep1, plan, patch_ok, patch_err)
-                    rec["restarted"] = True
+                patch_ok, patch_err, rep1 = self._install_from_outside(t, plan, rep0, opts, rec, job, step, was_awake)
+            self.rematch()
+            rows = [] if rec.get("dry") else P.verify(before, self._mdoc(vid).get("findings", []), rep1, plan, patch_ok, patch_err)
+            if prior == "suspended":
+                rec["note"] = (rec["note"] + " " if rec["note"] else "") + "It was frozen. It is now switched off; opening it starts it fresh from its disk."
             rec["results"], rec["tally"] = rows, P.tally(rows)
             rec["restart_needed"] = bool(rep1["reboot_required"]) or rec["tally"].get("restart", 0) > 0 or rec["restart_needed"]
             bad = rec["tally"].get("still", 0) + rec["tally"].get("partial", 0)
@@ -626,7 +576,7 @@ class PatchMixin:
             rec["error"] = "Cancelled."
             raise
         except Exception as e:
-            why = str(e) if isinstance(e, VulnError) or type(e).__name__ in ("AgentError", "VMOSError", "VMLocked") else f"{type(e).__name__}: {str(e)[:160]}"
+            why = str(e) if isinstance(e, VulnError) or type(e).__name__ in ("VMOSError", "VMLocked") else f"{type(e).__name__}: {str(e)[:160]}"
             rec["error"] = why
             self._fail(t, why)
             self._end(step, False, why)
@@ -638,30 +588,8 @@ class PatchMixin:
             self._audit("vuln.patch", vm=vid, ok=rec["ok"], how=rec["how"], dry_run=rec["dry"], fixed=rec["tally"].get("fixed", 0), restart=rec["tally"].get("restart", 0), restore_point=rec["restore_point"] or "", error=rec["error"][:120])
         return rec
 
-    def _restart(self, t, link, job, step):
-        """Restart the machine through its helper and wait until the helper comes back (and stays back). Returns the link to use afterwards."""
-        from .service import VulnError
-        old = link.session
-        link.request("restart", timeout=60)
-        end = self.now() + self.wait["back"]
-        seen = None
-        while True:
-            self._check_cancel()
-            a = self.c.agent
-            if self.c.runtime.active != t["vid"]:
-                raise VulnError(f"“{t['name']}” was switched off while it restarted.")
-            if a and a.connected and a.session != old:
-                if seen is None or a.session != seen[0]:
-                    seen = (a.session, self.now())                                 # said hello; wait a little in case it restarts again (Windows often does)
-                elif self.now() - seen[1] >= self.wait["stable"]:
-                    return a
-            if self.now() >= end:
-                raise VulnError(f"“{t['name']}” did not come back within {self.wait['back'] // 60} minutes of restarting. Look at its screen.")
-            self._say(job, step, f"Waiting for “{t['name']}” to start again…")
-            self.sleep(1)
-
     def _restart_outside(self, t, was, job, step):
-        """Restart without any helper: ask the machine to shut down (the way its power button does), read its disk while it is off, and start it again."""
+        """Restart a machine from outside: ask it to shut down (the way its power button does), read its disk while it is off, and start it again."""
         name, vid = t["name"], t["vid"]
         frozen = self.c.maint.cold(vid) == "frozen"
         self._switch_off(t, job, step)
@@ -691,24 +619,13 @@ class PatchMixin:
         def work(job):
             self._hold_job(f"restarting “{t['name']}”")
             step = self._step(job, f"Restarting “{t['name']}”")
-            prior, was = t["state"], self.c.runtime.active == vid
-            seen = bool(self.c.index.kv_get(f"agent_seen:{vid}"))
-            outside = self._helper_now(t) is None and not (seen and not was)             # no helper to ask: shut it down properly and start it again from outside
+            was = self.c.runtime.active == vid
             try:
-                if outside:
-                    self._restart_outside(t, was, job, step)
-                else:
-                    link = self._helper(t, 25, job, step) if was else self._wake(t, job, step)
-                    link = self._restart(t, link, job, step)
-                    self._scan_via(t, link, job, step)
-                    self.rematch()
-                    self._end(step, True, "Restarted and read again.")
+                self._restart_outside(t, was, job, step)
             except Exception as e:
                 self._end(step, False, str(e)[:200])
                 raise
             finally:
-                if not was and not outside:
-                    self._settle(t, prior, job)
                 self._release()
             return {"ok": True}
         return self._start("restart", f"Restarting {t['name']}", work, {"vids": [vid]})

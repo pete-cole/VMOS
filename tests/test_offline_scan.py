@@ -113,7 +113,7 @@ def test_a_windows_report_lists_software_build_updates_and_dotnet_without_anythi
     assert ("dotnet", ".NET Runtime", "8.0.1") in names and ("dotnetfx", ".NET Framework", "4.8.1") in names and any(i["k"] == "feature" for i in rep["items"])
     assert rep["os"]["family"] == "windows" and rep["os"]["name"] == "Windows 11 Pro" and rep["os"]["build"] == 22631 and rep["os"]["ubr"] == 4460
     assert rep["hotfixes"] == ["5034123"]
-    assert rep["source"] == "disk" and rep["agent"]["v"] == 0 and rep["pending_known"] is False and rep["pending"] == [] and rep["note"] == ""
+    assert rep["source"] == "disk" and rep["pending_known"] is False and rep["pending"] == [] and rep["note"] == ""
 
 
 def test_a_windows_registry_with_unwritten_changes_says_so():
@@ -214,7 +214,7 @@ def test_an_ubuntu_disk_is_read_through_its_symbolic_links_without_booting_it(va
                                       "var/lib/dpkg/status": STATUS})
     rep = I.clean_report(offline.read_machine(st), now=1.0)
     assert rep["os"]["id"] == "ubuntu" and rep["os"]["version"] == "22.04" and rep["os"]["codename"] == "jammy" and rep["os"]["name"] == "Ubuntu 22.04.3 LTS"
-    assert rep["source"] == "disk" and rep["agent"]["v"] == 0 and rep["pending_known"] is False
+    assert rep["source"] == "disk" and rep["pending_known"] is False
     by = {i["n"]: i for i in rep["items"]}
     assert by["openssl"]["v"] == "3.0.2-0ubuntu1.10"
     assert by["linux-image-5.15.0-91-generic"].get("i") == 1 and not by["linux-image-5.15.0-97-generic"].get("i")       # the older kernel is listed but flagged

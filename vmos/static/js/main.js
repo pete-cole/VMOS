@@ -11,7 +11,7 @@ import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, 
 
 const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
 /** Screens that are not in the menu: reached from a button in the top bar. */
-const EXTRA = [["app", "Phone app", "phone"]];
+const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"]];
 const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install VMOS on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
 const root = $("#root");
 let cur = null, curId = null;
@@ -72,7 +72,7 @@ async function route() {
   const all = ROUTES.concat(EXTRA), id = all.find((r) => r[0] === here()) ? here() : "home";
   setHowto(ROUTE_GUIDE[id], all.find((r) => r[0] === id)[1]);
   const ab = $("#app-btn"); if (ab) { ab.classList.toggle("on", id === "app"); id === "app" ? ab.setAttribute("aria-current", "page") : ab.removeAttribute("aria-current"); }          // the "How to use this page" link follows the screen (tabs refine it)
-  document.querySelectorAll(".nav").forEach((a) => { const on = a.getAttribute("href") === `#/${id}`; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
+  document.querySelectorAll(".nav").forEach((a) => { const on = a.getAttribute("href") === `#/${id === "transfer" ? "machines" : id}`; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
   if (id === curId && cur) return;
   cur && cur.destroy && cur.destroy();
   const page = $("#page"); if (!page) return; clear(page); curId = id;

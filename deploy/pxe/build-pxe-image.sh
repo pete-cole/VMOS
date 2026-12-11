@@ -8,7 +8,7 @@ apt-get install -y -qq debootstrap squashfs-tools
 debootstrap --variant=minbase --include=linux-image-amd64,live-boot,systemd-sysv,qemu-system-x86,qemu-utils,python3,python3-venv,python3-dev,build-essential,nftables,dnsmasq-base,conntrack,iproute2,e2fsprogs,ca-certificates,openssl,dhcpcd-base \
   "$SUITE" "$ROOT" http://deb.debian.org/debian
 mkdir -p "$ROOT/opt/vmos" "$ROOT/etc/vmos" "$ROOT/mnt/vmos-vault"
-cp -r "$SRC/vmos" "$SRC/deploy" "$SRC/agent" "$SRC/requirements.txt" "$ROOT/opt/vmos/"
+cp -r "$SRC/vmos" "$SRC/deploy" "$SRC/requirements.txt" "$ROOT/opt/vmos/"
 sed 's#^VMOS_VAULT=.*#VMOS_VAULT=/mnt/vmos-vault/vault#; s#^VMOS_BACKUP=.*#VMOS_BACKUP=/mnt/vmos-vault/backups#' "$SRC/deploy/vmos.env" > "$ROOT/etc/vmos/vmos.env"
 cp "$SRC/deploy/vmos.service" "$SRC/deploy/vmos-fw.service" "$SRC/deploy/vmos-fw.path" "$SRC/deploy/vmos-dns.service" "$ROOT/etc/systemd/system/"
 mkdir -p "$ROOT/etc/tmpfiles.d"; cp "$SRC/deploy/vmos-fw.tmpfiles" "$ROOT/etc/tmpfiles.d/vmos-fw.conf"

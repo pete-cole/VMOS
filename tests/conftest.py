@@ -29,7 +29,7 @@ def store(vault, cfg, tmp_path):
 
 @pytest.fixture
 def lab(cfg, tmp_path):
-    """The vulnerability laboratory: a real vault and service, pretend machines that run the real guest helper, and a pretend Internet (see vulnkit.py)."""
+    """The vulnerability laboratory: a real vault and service, pretend machines (their package lists and registries are made up, the readers are real) and a pretend Internet (see vulnkit.py)."""
     import vulnkit
     L = vulnkit.Lab(cfg, tmp_path)
     yield L

@@ -7,9 +7,9 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .blockstore import IntegrityError
@@ -70,8 +70,7 @@ class DownloadIn(BaseModel):
     url: str | None = Field(None, max_length=2000)       # only used for guided entries (Windows) and custom links
     sha256: str = Field("", pattern="^([0-9a-fA-F]{64})?$")
     keep_iso: bool = False
-    windows_helper: bool = False                        # any Windows entry: install Python, the virtio driver and the VMOS helper at first sign-in
-    win11_helper: bool = False                          # Windows 11 only: attach the setup answer file that skips the TPM / Secure Boot checks
+    win11_bypass: bool = False                          # Windows 11 only: attach the setup answer file that skips the TPM / Secure Boot checks
     owner: str | None = None
     recovery: bool = False
 
@@ -154,6 +153,13 @@ class EnterIn(BaseModel):
 
 class DropFinish(BaseModel):
     names: list[str] = Field(min_length=1, max_length=200)
+
+
+class UploadFinish(Pw):
+    volume: str = Field(min_length=1, max_length=24)
+    folder: str = Field(min_length=1, max_length=4096)
+    names: list[str] = Field(min_length=1, max_length=200)
+    replace: bool = False
 
 
 class OwnPwChange(BaseModel):
@@ -513,9 +519,45 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             raise
         return {"size": size}
 
-    @app.post("/api/drop/helper", dependencies=S)
-    def drop_helper():
-        return core.drop_helper_files()
+    # ---- File transfer: browse a machine's disk, upload files into a folder of it, download a file
+    @app.get("/api/vms/{vid}/fs", dependencies=S)
+    def fs_volumes(vid: str):
+        return core.fs_volumes(vid)
+
+    @app.get("/api/vms/{vid}/fs/list", dependencies=S)
+    def fs_list(vid: str, volume: str, path: str = "/"):
+        return core.fs_list(vid, volume, path)
+
+    @app.get("/api/vms/{vid}/fs/download", dependencies=S)
+    def fs_download(vid: str, volume: str, path: str):
+        name, size, chunks = core.fs_open(vid, volume, path)
+        return StreamingResponse(chunks, media_type="application/octet-stream", headers={"Content-Length": str(size), "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name)})
+
+    @app.put("/api/vms/{vid}/fs/upload/{batch}", dependencies=S)
+    async def fs_upload_put(vid: str, batch: str, request: Request):
+        want = int(request.headers.get("content-length") or 0)
+        path, room = core.xfer_path(vid, batch, want)
+        size = 0
+        try:
+            with open(path, "wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > room:
+                        raise VMOSError(f"That is more than the {core.cfg.max_upload_mb} MB VMOS puts into a machine at once. Upload fewer files at a time.")
+                    f.write(chunk)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return {"size": size}
+
+    @app.post("/api/vms/{vid}/fs/upload/{batch}/finish", dependencies=S)
+    def fs_upload_finish(vid: str, batch: str, b: UploadFinish):
+        return core.xfer_finish(vid, batch, b.volume, b.folder, b.names, b.replace, b.admin_password)
+
+    @app.delete("/api/vms/{vid}/fs/upload/{batch}", dependencies=S)
+    def fs_upload_cancel(vid: str, batch: str):
+        core.xfer_cancel(vid, batch)
+        return {}
 
     @app.put("/api/drop/{batch}", dependencies=S)
     async def drop_put(batch: str, name: str, request: Request):
@@ -600,7 +642,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             e = core.catalog.get(b.entry_id)
             if not e:
                 raise VMOSError("That operating system is no longer in the list. Refresh the list and pick it again.")
-        return core.downloads.start(e, b.name, b.size_gb, b.mem_mb, b.cpus, b.profile, url=b.url, sha256=b.sha256, keep_iso=b.keep_iso, win11_helper=b.win11_helper, windows_helper=b.windows_helper,
+        return core.downloads.start(e, b.name, b.size_gb, b.mem_mb, b.cpus, b.profile, url=b.url, sha256=b.sha256, keep_iso=b.keep_iso, win11_bypass=b.win11_bypass,
                                   owner=b.owner, recovery=b.recovery)
 
     @app.get("/api/downloads", dependencies=S)
@@ -754,23 +796,15 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def restore(vid: str, sid: str):
         return core.restore(vid, sid)
 
-    @app.get("/api/agent", dependencies=S)
-    def agent_status():
-        return core.agent_status()
-
-    @app.post("/api/agent/sync", dependencies=S)
-    def agent_sync():
-        return core.agent_sync()
+    @app.post("/api/pending/retry", dependencies=S)
+    def pending_retry():
+        return core.retry_waiting()
 
     @app.get("/api/pending", dependencies=S)
     def pending():
         return core.pending()
 
     # ---- gateway / transfers / audit / backup / credentials
-    @app.get("/api/outbox", dependencies=S)
-    def outbox():
-        return {"files": core.outbox()}
-
     @app.post("/api/transfer", dependencies=S)
     def transfer(b: TransferIn):
         return core.transfer(b.src_vm, b.name, b.dst_vm, b.admin_password, b.from_path)

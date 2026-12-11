@@ -1,12 +1,11 @@
 """Changing a machine that is SWITCHED OFF, from the host, with nothing installed in it.
 
-This is what the helper used to be needed for: installing updates, writing a file you edited, delivering a transferred file. Instead of a program
-running inside the machine, VMOS opens the machine's disk itself, while the machine is off, with libguestfs (the tool the virtualisation world uses
+This is how updates are installed, a file you edited is written and a transferred or uploaded file is delivered. No program runs inside the machine: VMOS opens the machine's disk itself, while the machine is off, with libguestfs (the tool the virtualisation world uses
 for exactly this: virt-customize, virt-v2v). libguestfs starts a small throw-away Linux, hands it the disk over VMOS's own encrypted disk server, and
 that Linux mounts the machine's file systems with its own drivers and does the work:
 
     updates (Debian, Ubuntu...)   the machine's own package manager runs inside the machine's file system (a chroot), exactly as it would at its console
-    files                         copied in, with the same "did the file change meanwhile?" check the helper made
+    files                         copied in, with a "did the file change meanwhile?" check
 
 The disk stays encrypted at rest: libguestfs reads and writes through VMOS's disk server, so what lands on the host's disk is ciphertext. Its small Linux
 lives in memory (a temporary folder on the RAM disk), not on the disk.
@@ -178,7 +177,7 @@ class Maintenance:
                 shutil.rmtree(tmp, ignore_errors=True)
 
     def apt_commands(self, debs: list[str], refresh=True) -> list[str]:
-        """What the machine's package manager is asked to do: the same two steps the helper ran, with names that were checked first."""
+        """What the machine's package manager is asked to do: the same two steps a person would run, with names that were checked first."""
         bad = [d for d in debs if not DEB_NAME.match(d)]
         if bad or not debs:
             raise MaintError("The list of packages to update was not in the expected form.")

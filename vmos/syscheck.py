@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import sys
 
-QEMU_NEEDS = ("virtio-serial-pci", "virtio-vga", "virtio-blk-pci", "qemu-xhci", "ide-cd", "ide-hd", "e1000e", "virtserialport")
+QEMU_NEEDS = ("virtio-vga", "virtio-blk-pci", "qemu-xhci", "ide-cd", "ide-hd", "e1000e")
 
 
 def _on_tmpfs(path):

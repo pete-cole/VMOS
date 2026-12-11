@@ -17,11 +17,6 @@ from .runtime import find_ovmf
 from .catalog import NetError
 
 MAX_ISO = 20 << 30
-# Pieces the Windows helper needs inside the guest. They are fetched by the host (https only, public addresses only), cached, and placed on the helper disc.
-PYTHON_URL = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
-VIRTIO_URL = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win-gt-x64.msi"
-VENDOR = {"python-3.12.10-amd64.exe": PYTHON_URL, "virtio-win-gt-x64.msi": VIRTIO_URL}
-VENDOR_MAX = 120 << 20
 
 
 def _lead(entry) -> str:
@@ -181,7 +176,7 @@ class Downloads:
 
     # ---- public --------------------------------------------------------------------------------------------------------
     def start(self, entry: dict, name: str, size_gb: float, mem_mb: int, cpus: int, profile: str, url: str | None = None,
-              sha256: str = "", keep_iso: bool = False, win11_helper: bool = False, windows_helper: bool = False,
+              sha256: str = "", keep_iso: bool = False, win11_bypass: bool = False,
               owner: str | None = None, recovery: bool = False) -> dict:
         if entry.get("guided"):
             url = self._check_guided(entry, url)
@@ -198,7 +193,7 @@ class Downloads:
             self.cancel[jid] = threading.Event()
         args = dict(url=url, sha256=(sha256 or entry.get("sha256") or "").lower(), sha_url=entry.get("sha_url", ""),
                     size_gb=size_gb, mem_mb=mem_mb, cpus=cpus, profile=profile, family=entry["family"],
-                    bypass=bool(win11_helper and entry.get("win11")), agent=bool(windows_helper and entry.get("family") == "windows"),
+                    bypass=bool(win11_bypass and entry.get("win11")),
                     owner=owner, recovery=bool(recovery))
         threading.Thread(target=self._run, args=(jid, args), daemon=True, name=f"vmos-dl-{jid}").start()
         return dict(job)
@@ -360,15 +355,7 @@ class Downloads:
             self._set(jid, state="sealing", checked=bool(sha), sha256=h.hexdigest())
             if ev.is_set():
                 raise Cancelled()
-            helper = None
-            if a["bypass"] or a["agent"]:
-                self._set(jid, state="helper")
-                files, missing = self._helper_files(ev) if a["agent"] else ({}, [])
-                helper = {"bypass": a["bypass"], "first_logon": a["agent"] and not missing, "files": files}
-                if missing:
-                    self._set(jid, warning="Could not download " + ", ".join(missing) + ", so the helper will not install by itself at first login. The Windows 11 check bypass is still applied. You can install the helper later from the agent folder.")
-                self._set(jid, state="sealing")
-            vm = self.core.create_vm(job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(final), a["profile"], helper=helper,
+            vm = self.core.create_vm(job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(final), a["profile"], bypass=a["bypass"],
                                      owner=a.get("owner"), recovery=a.get("recovery", False))
             self.core.mark_install_disc(vm["id"], job["title"])
             final.unlink(missing_ok=True)                  # the sealed, encrypted copy inside the vault is now the only one
@@ -388,44 +375,3 @@ class Downloads:
             with self.cv:
                 self.reserved.pop(jid, None)
                 self.cv.notify_all()
-
-    def _helper_files(self, ev) -> dict:
-        from pathlib import Path
-        agent = Path(__file__).resolve().parent.parent / "agent"
-        files = {"/agent/vmos_agent.py": agent / "vmos_agent.py", "/agent/install-windows.ps1": agent / "install-windows.ps1",
-                 "/setup/windows-first-logon.ps1": agent / "windows-first-logon.ps1"}
-        for p in files.values():
-            if not p.is_file():
-                raise NetError(f"The helper file {p.name} is missing from this VMOS installation.")
-        cache = self.core.cfg.cache_dir / "vendor"
-        cache.mkdir(parents=True, exist_ok=True)
-        missing = []
-        for name, url in VENDOR.items():
-            dest = cache / name
-            if not dest.is_file() or dest.stat().st_size < 1 << 20:
-                try:
-                    self._fetch_vendor(name, url, dest, ev)
-                except NetError as e:
-                    missing.append(f"{name} ({e})")
-                    continue
-            files["/vendor/" + name] = dest
-        return files, missing
-
-    @staticmethod
-    def _fetch_vendor(name, url, dest, ev):
-        tmp = dest.with_name(f".{name}.part")
-        try:
-            with catalog.open_url(url, timeout=30) as r, open(tmp, "wb") as f:
-                n = 0
-                while chunk := r.read(1 << 20):
-                    if ev.is_set():
-                        raise Cancelled()
-                    n += len(chunk)
-                    if n > VENDOR_MAX:
-                        raise NetError("larger than expected")
-                    f.write(chunk)
-            if n < 1 << 20:
-                raise NetError(f"only {n} bytes")
-            os.replace(tmp, dest)
-        finally:
-            tmp.unlink(missing_ok=True)

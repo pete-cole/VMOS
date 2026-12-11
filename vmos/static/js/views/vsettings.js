@@ -13,7 +13,7 @@ const hours = Array.from({ length: 24 }, (_, i) => [String(i), `${String(i).padS
 
 export function mount(app) {
   const d = app.d, s = d.settings, e = s.email || {}, hk = s.hook || {};
-  const daily = sw(s.daily, "Check every day"), hour = sel(hours, String(s.hour), { "aria-label": "Time of the daily check" }), rolling = sw(s.rolling, "Start sleeping machines for the daily check");
+  const daily = sw(s.daily, "Check every day"), hour = sel(hours, String(s.hour), { "aria-label": "Time of the daily check" });
   const restore = sw(s.restore_point, "Restore point before patching"), restart = sw(s.restart_after, "Restart after patching when needed");
   const launcher = sel([["auto", "Automatic (try one, then the other)"], ["gpo", "Start-up script (no registry change)"], ["service", "One-time service entry"]], s.winjob_launcher || "auto", { "aria-label": "How Windows is told to run its update job" });
   const min = sel([["low", "Everything, even low"], ["medium", "Medium and above"], ["high", "High and critical only"], ["critical", "Critical only"]], s.min_notify, { "aria-label": "Smallest severity to be told about" });
@@ -33,7 +33,7 @@ export function mount(app) {
   const collect = () => {
     const mail = { on: mailOn.on, host: host.value.trim(), port: +port.value || 587, security: secu.value, user: user.value, from: from.value.trim(), to: to.value.split(/[\s,;]+/).filter(Boolean) };
     if (pass.value) mail.password = pass.value;
-    const out = { daily: daily.on, hour: +hour.value, rolling: rolling.on, restore_point: restore.on, restart_after: restart.on, winjob_launcher: launcher.value, min_notify: min.value, email: mail, hook: { on: hookOn.on, url: hookUrl.value.trim() }, aliases: aliases.filter((a) => a.match || a.vendor || a.product) };
+    const out = { daily: daily.on, hour: +hour.value, restore_point: restore.on, restart_after: restart.on, winjob_launcher: launcher.value, min_notify: min.value, email: mail, hook: { on: hookOn.on, url: hookUrl.value.trim() }, aliases: aliases.filter((a) => a.match || a.vendor || a.product) };
     if (nvd.value.trim()) out.nvd_key = nvd.value.trim();
     return out;
   };
@@ -52,8 +52,7 @@ export function mount(app) {
       h("div", { class: "stack", style: { gap: "8px" } }, feeds), d.summary.data_age_h != null ? h("p", { class: "hint", style: { marginTop: "10px" } }, `The oldest of the sources in use was read ${d.summary.data_age_h < 1 ? "less than an hour" : `${Math.round(d.summary.data_age_h)} hours`} ago.`) : null),
     h("div", { class: "card" }, h("h3", {}, "When it checks"), h("div", { class: "stack", style: { gap: "4px", marginTop: "8px" } },
       line("Check every day", d.summary.next_check ? `Next check: ${when(d.summary.next_check)}` : "Switched off: it only checks when you ask it to.", daily.el),
-      line("Time of day", "Pick a time when nobody is working.", h("div", { style: { width: "130px" } }, hour)),
-      line("Also read sleeping machines", "VMOS reads every machine from its disk without starting it. This switch only matters for a machine whose disk cannot be read from outside (an encrypted or unusual disk): if nothing is awake, VMOS starts it for a minute or two, asks the optional helper inside it, and puts it back.", rolling.el)),
+      line("Time of day", "Pick a time when nobody is working.", h("div", { style: { width: "130px" } }, hour))),
       note("info", "Between checks, the stored list of what is installed is compared with every new vulnerability, so a CVE published tonight is flagged tomorrow for machines that were off. The list itself is refreshed whenever a machine is read.")),
     h("div", { class: "card" }, h("h3", {}, "When patching"), h("div", { class: "stack", style: { gap: "4px", marginTop: "8px" } },
       line("Make a restore point first", "You can rewind a machine if an update breaks something. This is the default each time you patch.", restore.el),

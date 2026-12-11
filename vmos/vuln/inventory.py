@@ -102,8 +102,7 @@ def clean_report(raw, now=None) -> dict:
     rep = {"at": float(now if now is not None else time.time()), "os": osd, "items": items, "hotfixes": hot, "pending": pend, "pending_known": bool(raw.get("pending_known")),
            "reboot_required": bool(raw.get("reboot_required")), "reboot_reasons": reasons, "dropped": dropped,
            "kernel": {"running": text(kern.get("running"), 60), "newest": text(kern.get("newest"), 60)},
-           "agent": {"v": _int(raw.get("agent_v"), hi=1000), "os": fam},
-           "source": "disk" if raw.get("source") == "disk" else "helper", "note": text(raw.get("note"), 200)}
+           "source": "disk", "note": text(raw.get("note"), 200)}
     rep["fp"] = fingerprint(rep)
     return rep
 
@@ -154,4 +153,4 @@ def summary(rep: dict | None) -> dict:
     for i in rep["items"]:
         n[i["k"]] = n.get(i["k"], 0) + 1
     return {"scanned": True, "at": rep["at"], "os": os_label(rep["os"]), "family": rep["os"]["family"], "items": len(rep["items"]), "kinds": n, "reboot_required": rep["reboot_required"],
-            "pending": len(rep["pending"]), "dropped": rep["dropped"], "agent_v": rep["agent"]["v"], "source": rep.get("source", "helper")}
+            "pending": len(rep["pending"]), "dropped": rep["dropped"], "source": rep.get("source", "disk")}

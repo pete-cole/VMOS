@@ -335,7 +335,7 @@ def src_alpine():
 
 
 WIN_NOTE_11 = ("Windows 11 normally refuses to install without a TPM chip, which VMOS machines don't have. The option on the last step attaches a small "
-               "helper disc that switches those checks off for you. If you turn it off, at the “This PC can't run Windows 11” screen press Shift+F10, "
+               "setup disc that switches those checks off for you. If you turn it off, at the “This PC can't run Windows 11” screen press Shift+F10, "
                "type regedit, create the key HKEY_LOCAL_MACHINE\\SYSTEM\\Setup\\LabConfig, add DWORD values BypassTPMCheck, BypassSecureBootCheck "
                "and BypassRAMCheck set to 1, close it, then click Back and Next. (Neither route is tested with a real Windows 11 yet.)")
 SERVER_NOTE = ("A free 180-day evaluation from Microsoft. When Setup asks which edition to install, choose one marked “Desktop Experience” for a normal "
