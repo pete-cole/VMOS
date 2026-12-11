@@ -1,7 +1,8 @@
 [Unit]
 Description=VMOS control plane
 After=vmos-fw.service
-Wants=vmos-fw.service           # machines start offline (with a notice) if the private network is down
+# Machines start offline (with a notice) if the private network is down.
+Wants=vmos-fw.service
 [Service]
 User=vmos
 Group=vmos
@@ -10,6 +11,9 @@ EnvironmentFile=/etc/vmos/vmos.env
 WorkingDirectory=/opt/vmos
 ExecStart=/opt/vmos/venv/bin/python -m vmos serve
 Restart=on-failure
+# When the kernel runs out of memory it kills the biggest process, usually a machine's QEMU. The default would then stop this whole service, seal the vault and cut off whatever it was doing;
+# with 'continue' only that machine goes down, and VMOS notices and says so.
+OOMPolicy=continue
 # CAP_NET_ADMIN lets it give each machine its own network port (a tap on its zone's bridge), read the firewall's counters and open timed port windows; nothing else is granted.
 # The firewall itself (bridges, addresses, rules) is applied by the separate root service vmos-fw, from data this service leaves in /run/vmos-fw/in.
 AmbientCapabilities=CAP_NET_ADMIN

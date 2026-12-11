@@ -15,6 +15,10 @@ except ImportError:  # pragma: no cover
 
 TEXT_EXT = {".txt", ".md", ".csv", ".json", ".log", ".py", ".js", ".html", ".xml", ".yml", ".yaml", ".ini", ".conf", ".cfg", ".sh", ".c", ".h", ".rs", ".go", ".java", ".sql", ".tex", ".rtf"}
 MAX_INDEX_READ, MAX_FILES = 1 << 20, 200_000
+MAX_TEXT_FILE, MAX_TEXT_TOTAL = 256 << 10, 128 << 20          # the search index lives in memory: at most this much text per file and per machine
+# A Windows system disk: its own folders hold hundreds of thousands of files nobody searches for (logs, manifests, ...) and made the index several GB. Skipped at the top of the volume.
+WINDOWS_OWN = {"windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information", "perflogs", "recovery", "windows.old", "$windows.~bt", "$windows.~ws"}
+WINDOWS_OWN_LIKE = ("/Windows/%", "/Program Files/%", "/Program Files (x86)/%", "/ProgramData/%", "/$Recycle.Bin/%", "/System Volume Information/%", "/PerfLogs/%", "/Recovery/%", "/Windows.old/%")
 
 
 def available():
@@ -83,17 +87,27 @@ def extract_text(path, data):
     return ""
 
 
+def _windows_root(fs):
+    """Is this volume a Windows system disk (a Windows folder next to Program Files or Users)?"""
+    try:
+        names = {x.info.name.name.decode("utf-8", "replace").lower() for x in fs.open_dir(path="/")}
+    except IOError:
+        return False
+    return "windows" in names and bool(names & {"program files", "users"})
+
+
 def scan(store):
     """Yield (path, size, mtime, loc, text, fsid, fs_relative_path) for every regular file on the disk."""
     if not pytsk3:
         return
     img = _Img(store)
     fss = _filesystems(img)
-    count = 0
+    count = kept = 0
     for idx, (off, fs) in enumerate(fss):
         prefix = f"/p{idx + 1}" if len(fss) > 1 else ""
         fsid = bytes(fs.info.fs_id[:fs.info.fs_id_used]).hex()      # ext*: the UUID; lets the guest agent find the mount point
         seen, stack = set(), [(fs.open_dir(path="/"), prefix)]
+        skip = WINDOWS_OWN if _windows_root(fs) else set()
         while stack:
             d, base = stack.pop()
             for e in d:
@@ -103,6 +117,8 @@ def scan(store):
                     continue
                 full = f"{base}/{name}"
                 if m.type == pytsk3.TSK_FS_META_TYPE_DIR:
+                    if base == prefix and name.lower() in skip:
+                        continue
                     seen.add(m.addr)
                     try:
                         stack.append((e.as_directory(), full))
@@ -110,9 +126,10 @@ def scan(store):
                         pass
                 elif m.type == pytsk3.TSK_FS_META_TYPE_REG and (e.info.name.flags & pytsk3.TSK_FS_NAME_FLAG_ALLOC):
                     text = ""
-                    if m.size and m.size <= MAX_INDEX_READ:
+                    if m.size and m.size <= MAX_INDEX_READ and kept < MAX_TEXT_TOTAL:
                         try:
-                            text = extract_text(full, _read(fs.open_meta(inode=m.addr), m.size, MAX_INDEX_READ))
+                            text = extract_text(full, _read(fs.open_meta(inode=m.addr), m.size, MAX_INDEX_READ))[:MAX_TEXT_FILE]
+                            kept += len(text)
                         except IOError:
                             pass
                     yield full, m.size, float(m.mtime), f"{off}:{m.addr}", text, fsid, full[len(prefix):]

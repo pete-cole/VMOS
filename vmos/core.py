@@ -937,9 +937,12 @@ class VMOS:
                 return None
             dead = self.runtime.exited() if hasattr(self.runtime, "exited") else None
             if dead:
+                code = (getattr(self.runtime, "last_exit", None) or {}).get("code")
                 self._detach_agent()
                 self.runtime.kill()
                 self._after_stop(dead, "dormant")
+                if isinstance(code, int) and code < 0:
+                    self.audit.log("vm.killed", vm=dead, signal=-code)          # not a shut down: the machine was killed from outside (usually the kernel, out of memory)
             for v in self.index.vms():
                 if v["state"] == "active" and self.runtime.active != v["id"]:
                     self.index.set_state(v["id"], "dormant")

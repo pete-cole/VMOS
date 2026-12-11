@@ -17,6 +17,7 @@ from .vault import verify_sig
 
 ZERO = bytes(SECTOR)
 REC = 8 + SECTOR + 32
+PREPATCH_KEEP = 3 * 86400                                  # seconds a restore point made before an update is safe from the automatic saves
 
 
 class RotationBlocked(Exception):
@@ -191,6 +192,8 @@ class DiskStore:
             if len(self.snaps) >= self.max and not overflow:
                 if self.snaps[0].get("sig"):
                     raise RotationBlocked(self.snaps[0]["id"])
+                if kind == "auto" and self.snaps[0].get("kind") == "pre-patch" and time.time() - self.snaps[0]["created"] < PREPATCH_KEEP:
+                    return None                                  # the restore point made before an update is what the person rolls back to: five-minute saves must not push it out
                 self._drop(0)
             self.flush()
             snap = {"id": uuid.uuid4().hex[:12], "created": time.time(), "kind": kind, "sig": None}

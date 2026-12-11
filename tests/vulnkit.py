@@ -282,7 +282,7 @@ class SimRuntime:
     """Fake hypervisor: each machine's 'guest' runs the REAL helper in a thread, over a socketpair, with a pretend operating system under it."""
     def __init__(self, cfg, tmp):
         self.cfg, self.tmp, self.machines, self.vm, self.sock, self.guest, self._down = cfg, tmp, {}, None, None, None, False
-        self.starts = []
+        self.starts, self.exit_code, self.last_exit = [], 0, None
 
     @property
     def active(self):
@@ -336,6 +336,8 @@ class SimRuntime:
         self._down = True
 
     def exited(self):
+        if self._down:
+            self.last_exit = {"vm": self.vm, "code": self.exit_code}
         return self.vm if self._down else None
 
 

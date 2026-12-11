@@ -6,6 +6,9 @@ lead: Search inside every machine at once, even the ones that are switched off, 
 
 VMOS looks inside each machine's disk without starting it. It reads Linux (ext2/3/4), Windows (NTFS) and FAT disks. Text, PDF and Office files are searched by what is written inside them, not only by name.
 
+!!! note "A Windows disk's own folders are left out"
+    On a Windows system disk the folders `Windows`, `Program Files`, `Program Files (x86)` and `ProgramData` (and the recycle bin and recovery folders) are not listed. They hold hundreds of thousands of files nobody searches for, and the search index lives in memory. Your own files, such as those in `Users`, are listed as before. Only the first part of a very long text file is searched.
+
 ## Search
 
 1. Open **Find files**.

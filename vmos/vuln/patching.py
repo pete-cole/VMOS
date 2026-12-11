@@ -428,6 +428,7 @@ class PatchMixin:
         from collections import deque
         c, vid, name = self.c, t["vid"], t["name"]
         self._hold(vid, name, "updating")
+        c.runtime.last_exit = None
         c.open_vm(vid, _hold_ok=True)
         store = c._store(vid)
         t0 = self.now()
@@ -436,6 +437,11 @@ class PatchMixin:
         while True:
             c.reap()
             if c.runtime.active != vid:
+                le = getattr(c.runtime, "last_exit", None) or {}
+                if le.get("vm") == vid and isinstance(le.get("code"), int) and le["code"] < 0:
+                    from .service import VulnError
+                    raise VulnError(f"“{name}” was killed from outside in the middle of the update (signal {-le['code']}); the usual cause is that the server ran out of memory. "
+                                    "Give the server more memory (or free some) and try again. Windows did not get to shut down, so VMOS starts it once and shuts it down properly before the next try.")
                 return "off"
             now = self.now()
             waited = now - t0
@@ -457,6 +463,26 @@ class PatchMixin:
                 self._ask_off(t, job, step)
                 return "late"
             self.sleep(1)
+
+    def _enough_memory(self, t):
+        """A Windows machine that updates uses all of the memory it was given. When the server cannot spare that, Linux stops the machine in the middle of the update. Say so before anything is changed."""
+        from .service import VulnError
+        try:
+            need = int(self.c.index.vm(t["vid"])["mem"]) << 20
+            total, avail = self.c._meminfo()
+        except Exception:
+            return
+        margin = 512 << 20                                                                      # the server's own needs, and a little room
+        if not total or avail >= need + margin:
+            return
+        own = 0
+        try:
+            own = next(int(l.split()[1]) << 10 for l in open("/proc/self/status") if l.startswith("VmRSS:"))
+        except (OSError, StopIteration, ValueError):
+            pass
+        more = f" VMOS itself is using {own / 2 ** 30:.1f} GB of it; restarting the VMOS service gives most of that back." if own > (1 << 30) else ""
+        raise VulnError(f"The server has {avail / 2 ** 30:.1f} GB of free memory, and “{t['name']}” needs {need / 2 ** 30:.1f} GB while Windows updates (plus about half a GB for the server), "
+                        f"so Linux would stop the machine in the middle of the update.{more} Free some memory, give the machine less memory in its settings, or add RAM to the server. Nothing was changed.")
 
     def _ask_off(self, t, job, step):
         from .service import VulnError
@@ -481,6 +507,7 @@ class PatchMixin:
         written, result, log, tried = False, None, "", []
         try:
             self._switch_off(t, job, step)
+            self._enough_memory(t)
             if not dry:
                 self._make_restore_point(t, opts, rec, job, step)
             self._journal_add(jid, t)

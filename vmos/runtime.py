@@ -144,6 +144,7 @@ def kill_stale_qemu(run_dir):
 class Runtime:
     def __init__(self, cfg):
         self.cfg, self.proc, self.vm_id, self.qmp, self.log = cfg, None, None, None, None
+        self.last_exit = None                                # how the last QEMU that ended on its own ended: {"vm": id, "code": n}; n < 0 means a signal (9: the kernel ran out of memory, or someone killed it)
 
     @property
     def active(self):
@@ -245,7 +246,10 @@ class Runtime:
 
     def exited(self):
         """vm id if the QEMU process died on its own (guest powered off or crashed), else None."""
-        return self.vm_id if self.proc is not None and self.proc.poll() is not None else None
+        if self.proc is not None and self.proc.poll() is not None:
+            self.last_exit = {"vm": self.vm_id, "code": self.proc.returncode}
+            return self.vm_id
+        return None
 
     def request_powerdown(self):
         self.qmp.cmd("system_powerdown")                  # ACPI power button: the guest shuts itself down cleanly

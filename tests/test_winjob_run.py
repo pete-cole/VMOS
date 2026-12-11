@@ -6,6 +6,7 @@ import os
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -340,3 +341,38 @@ def test_a_disk_that_is_still_read_only_after_the_settling_start_says_what_to_do
     assert not r["ok"] and "still marked as not shut down completely" in r["error"] and "Start menu" in r["error"] and "Nothing was installed" in r["error"], r
     assert settles == [True]                                                                                                       # one settling start, not a loop
     assert a in box.svc._get("winjobs", {})                                                                                        # what may be on the disk is cleaned up as soon as it can be written
+
+
+def test_a_machine_killed_from_outside_in_the_middle_of_the_job_is_not_taken_for_one_that_finished(wbox):
+    from vmos.vuln.service import VulnError
+    box = wbox
+    a = box.new_win("Web")
+    box.rt.machines[a] = K.SimWindows()
+    t = {"vid": a, "name": "Web"}
+    box.rt.exit_code = -9                                                                                                        # the kernel's out-of-memory killer
+    threading.Timer(0.8, box.rt.request_powerdown).start()
+    with pytest.raises(VulnError) as e:
+        box.svc._run_guest(t, "0a1b2c3d", {"log": [], "pct": 0}, {"text": ""})
+    assert "killed from outside" in str(e.value) and "ran out of memory" in str(e.value) and "signal 9" in str(e.value)
+    assert any(r["event"] == "vm.killed" and r.get("signal") == 9 for r in box.core.audit.read(50))
+    box.rt.exit_code, box.rt._down = 0, False                                                                                    # a normal shut down is still a normal shut down
+    threading.Timer(0.8, box.rt.request_powerdown).start()
+    assert box.svc._run_guest(t, "0a1b2c3d", {"log": [], "pct": 0}, {"text": ""}) == "off"
+
+
+def test_the_service_unit_has_no_comment_on_a_directive_line_and_keeps_running_when_a_machine_is_killed():
+    lines = (Path(__file__).resolve().parent.parent / "deploy" / "vmos.service").read_text().splitlines()
+    assert not [l for l in lines if "#" in l and not l.lstrip().startswith("#")]                                                 # systemd reads such a "comment" as more unit names
+    assert "OOMPolicy=continue" in lines
+
+
+def test_an_update_that_the_servers_memory_cannot_carry_is_refused_before_anything_is_changed(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    ran = []
+    monkeypatch.setattr(box.svc, "_run_guest", lambda *x, **k: ran.append(1) or "off")
+    monkeypatch.setattr(box.core, "_meminfo", lambda: (8 << 30, 1 << 30))                                                         # 8 GB server with 1 GB free; the machine has 2 GB
+    j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=300)
+    r = j["result"]["machines"][0]
+    assert not r["ok"] and "1.0 GB of free memory" in r["error"] and "needs 2.0 GB" in r["error"] and "Nothing was changed" in r["error"], r
+    assert ran == [] and not any(s["kind"] == "pre-patch" for s in box.core.snapshots(a)) and box.svc._get("winjobs", {}) == {} and left_behind(box, a)["ps1"] == []

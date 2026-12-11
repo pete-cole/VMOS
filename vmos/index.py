@@ -31,6 +31,7 @@ class Index:
             self._load(unwrap(key, self.path.read_bytes(), b"index"))
         self.db.executescript(SCHEMA)
         self._migrate()
+        self._trim_system_files()
 
     # sqlite3 serialize()/deserialize() exist only on Python 3.11+. Ubuntu 22.04 ships 3.10, so fall back to the backup API
     # through a scratch file kept in RAM (tmpfs) and removed straight away.
@@ -88,6 +89,29 @@ class Index:
                     self.x(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
                     if table == "overlay" and name == "status":
                         self.x("UPDATE overlay SET status='applied'")    # pre-agent overlays were delivered via the 9p inbox
+
+    def _compact(self, min_free=32 << 20):
+        """The index lives in memory, and SQLite keeps pages it no longer needs. Give them back once there are many."""
+        with self.lock:
+            self.db.commit()
+            ps, free = self.db.execute("PRAGMA page_size").fetchone()[0], self.db.execute("PRAGMA freelist_count").fetchone()[0]
+            if free * ps >= min_free:
+                self.db.execute("INSERT INTO fts(fts) VALUES('optimize')")                          # drop what deleted rows left in the search index too
+                self.db.commit()
+                self.db.execute("VACUUM")
+
+    def _trim_system_files(self):
+        """Earlier versions indexed every file of a Windows disk's own folders (several GB of text, kept in memory). Take those rows out once."""
+        from .prefetch import WINDOWS_OWN_LIKE
+        cond = " OR ".join("rel LIKE ?" for _ in WINDOWS_OWN_LIKE)
+        vids = [r["vm_id"] for r in self.q("SELECT DISTINCT vm_id FROM files WHERE rel LIKE '/Windows/%'")]
+        vids = [v for v in vids if self.q("SELECT 1 FROM files WHERE vm_id=? AND (rel LIKE '/Program Files/%' OR rel LIKE '/Users/%') LIMIT 1", v)]
+        for v in vids:
+            self.x(f"DELETE FROM fts WHERE rowid IN (SELECT fts.rowid FROM fts JOIN files f ON f.vm_id=fts.vm_id AND f.path=fts.path WHERE f.vm_id=? AND ({cond}))", v, *WINDOWS_OWN_LIKE)
+            self.x(f"DELETE FROM files WHERE vm_id=? AND ({cond})", v, *WINDOWS_OWN_LIKE)
+        if vids:
+            self._compact(0)
+            self.save()
 
     def save(self):
         with self.lock:
@@ -158,6 +182,7 @@ class Index:
                 fsid, rel = (e[5], e[6]) if len(e) > 6 else ("", "")
                 self.x("INSERT INTO files(vm_id,path,size,mtime,loc,version,fsid,rel) VALUES(?,?,?,?,?,?,?,?)", vid, p, size, mt, loc, ver.get(p, 1), fsid, rel)
                 self.x("INSERT INTO fts VALUES(?,?,?)", vid, p, text or "")
+            self._compact()
 
     def update_file(self, vid, path, size, text, version):
         with self.lock:
