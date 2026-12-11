@@ -108,8 +108,13 @@ export function mount() {
       const r = await act("Make a QR code that installs the VMOS app on one phone.", (pw) => post("/api/app/invite", pw, { label: label.value, host: host.value }));
       if (r && r.url) { lastMade = r; shown = r; paintQr(); }
     } }, icon("plus", 17), "Make a QR code");
+    const fp = toggle(d.require_auth, (want) => act(want ? "Ask for a fingerprint on every phone you add from now on." : "Stop asking for a fingerprint on phones you add from now on.", (pw) => post("/api/app/security", pw, { require_auth: want }), want ? "Fingerprint lock is on." : "Fingerprint lock is off."), "Fingerprint lock");
     clear(sections.invite).append(h("div", { class: "card" }, h("div", { class: "row", style: { marginBottom: "8px" } }, h("span", { class: "stepno" }, "2"), h("h3", {}, "Add a phone"), h("span", { class: "chip" }, "One QR code, one phone")),
       h("p", { class: "muted", style: { marginBottom: "14px" } }, "The QR code is unique. It installs a copy of the app made for one phone, which stops working if you remove that phone or if the code is not used within 15 minutes."),
+      h("div", { class: "appfp" }, fp, h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "row", style: { gap: "8px" } }, icon("lock", 17), h("b", {}, "Fingerprint lock"), h("span", { class: `chip ${d.require_auth ? "ok" : "warn"}` }, d.require_auth ? "On" : "Off")),
+        h("p", { class: "hint", style: { marginTop: "4px" } }, d.require_auth
+          ? "The app asks for the phone's fingerprint (or its PIN, if the phone offers nothing else) each time it opens, and the key that proves the phone is locked behind it. A phone with no screen lock cannot be paired. This applies to QR codes you make from now on."
+          : "Off. The app opens without asking, so anyone holding the unlocked phone gets in as far as the VMOS sign-in page. This applies to QR codes you make from now on."))),
       h("div", { class: "g2" }, field("Name of the phone", label), field("Address for the first install", host, "The phone must reach this address once, on your home Wi-Fi. After that it uses Tailscale.")),
       h("div", { class: "row" }, make, why ? h("span", { class: "hint" }, why) : null), qrBox,
       d.invites.length ? h("div", { class: "stack", style: { gap: "8px", marginTop: "16px" } }, h("b", { class: "hint" }, "Unused QR codes"), d.invites.map((i) => h("div", { class: "libitem" }, icon("clock", 18, "faint"),
@@ -138,7 +143,8 @@ export function mount() {
       const waiting = p.state === "waiting";
       const pick = waiting && p.choices && p.choices.length ? sel(p.choices.map((c) => [c.ip, `${c.name || c.ip}  ·  ${c.ip}${c.os ? `  ·  ${c.os}` : ""}${c.online ? "" : "  (offline)"}`]), p.choices[0].ip, { "aria-label": "Tailscale device that is this phone" }) : null;
       return h("div", { class: "appphone" }, h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, h("span", { class: "appico sm" }, icon("phone", 20)),
-        h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "row", style: { gap: "8px" } }, h("b", {}, p.name), h("span", { class: `chip ${waiting ? "warn" : "ok"}` }, waiting ? "Looking for it on Tailscale" : "Paired"), !waiting ? h("span", { class: `chip ${p.online ? "lit" : ""}` }, p.online ? "On Tailscale now" : "Not on Tailscale now") : null),
+        h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "row", style: { gap: "8px" } }, h("b", {}, p.name), h("span", { class: `chip ${waiting ? "warn" : "ok"}` }, waiting ? "Looking for it on Tailscale" : "Paired"), !waiting ? h("span", { class: `chip ${p.online ? "lit" : ""}` }, p.online ? "On Tailscale now" : "Not on Tailscale now") : null, h("span", { class: `chip ${p.auth ? "ok" : "warn"}`, title: p.auth ? (p.hw ? "The key is in the phone's secure chip and can only be used after the fingerprint or screen lock." : "The key can only be used after the fingerprint or screen lock.") : "This phone's key is not locked." }, p.auth ? "Fingerprint lock" : "No fingerprint lock")),
+          !p.auth && d.require_auth ? h("div", { class: "hint" }, "This phone was paired without the lock. Remove it and pair it again to lock it.") : null,
           h("div", { class: "hint" }, waiting ? "Open the Tailscale app on the phone and sign in. VMOS finds it by itself." : `Tailscale address ${p.ip}${p.node ? ` (${p.node})` : ""} · last seen ${ago(p.last_seen)}`),
           p.rule ? h("div", { class: "hint apprule" }, icon("shield", 14), p.rule) : null, p.note ? h("div", { class: "err" }, p.note) : null,
           pick ? h("div", { class: "row", style: { marginTop: "8px", flexWrap: "nowrap" } }, pick, h("button", { class: "btn sm", type: "button", onclick: () => act("Tell VMOS which Tailscale device is this phone.", (pw) => post(`/api/app/device/${p.id}/bind`, pw, { ip: pick.value }), "Phone added to the firewall.") }, "This is the phone")) : null),
@@ -166,6 +172,7 @@ export function mount() {
         h("li", {}, "The first install is over your home Wi-Fi. After that the phone uses Tailscale, so it works on 5G with nothing opened in your router."),
         h("li", {}, "Only the paired phone can reach VMOS over Tailscale. Your computer and your other devices on the same Tailscale network are blocked from VMOS's port, by design. Use the home address for them."),
         h("li", {}, "The VMOS app does not hold your Tailscale password. Tailscale does the sign-in, on its own pages and in its own app, where Google and Apple are offered."),
+        h("li", {}, "With the fingerprint lock on, the app asks again whenever it has been out of sight for half a minute. The phone offers its fingerprint where its lock screen does, and otherwise asks for the PIN, pattern or password. The key is locked in the phone itself, so it cannot be used without that, and it is erased by Android if the screen lock is ever removed: the phone then has to be paired again."),
         h("li", {}, "If the phone is lost, remove it here. Its rule and its app stop working at once."),
         h("li", {}, "VMOS has to be unlocked. While it is locked no phone gets in."))));
   }
@@ -173,7 +180,7 @@ export function mount() {
   // ---------------------------------------------------------------- loading and repainting
   const part = { top: paintTop, warn: paintWarn, ts: paintTs, invite: paintInvite, phones: paintPhones, fw: paintFw };
   const key = (n) => JSON.stringify(n === "top" ? [d.enabled, d.devices.length] : n === "warn" ? [d.https, d.listen, d.template, d.firewall.applied.ok, d.firewall.applied.error] : n === "ts" ? [d.tailscale, signing]
-    : n === "invite" ? [d.enabled, d.https.ok, d.template, d.addresses, d.invites.map((i) => [i.id, i.state])] : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
+    : n === "invite" ? [d.enabled, d.require_auth, d.https.ok, d.template, d.addresses, d.invites.map((i) => [i.id, i.state])] : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.auth, p.hw, d.require_auth, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
   function paint(force) {
     for (const n of Object.keys(part)) {
       const k = key(n);

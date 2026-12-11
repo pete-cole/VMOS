@@ -19,12 +19,37 @@ final class Client {
     interface Sig {
         String publicKey() throws Exception;
 
+        /** Throws AuthNeeded when the key is locked behind the fingerprint (or screen lock) and the phone has not just been unlocked, KeyGone when the key was erased. */
+        void ready() throws Exception;
+
         String sign(String message) throws Exception;
+
+        /** True when the key can only be used right after the fingerprint or screen lock. */
+        boolean locked();
+
+        /** True when the key lives in the phone's secure chip. */
+        boolean hardware();
+    }
+
+    /** The key is locked: the person has to confirm with their fingerprint or screen lock first. */
+    static final class AuthNeeded extends Exception {
+        AuthNeeded(String why) {
+            super(why);
+        }
+    }
+
+    /** The key was erased by Android (the screen lock was removed). This phone has to be paired again. */
+    static final class KeyGone extends Exception {
+        KeyGone(String why) {
+            super(why);
+        }
     }
 
     static final class Result {
         boolean ok;
         boolean reached;                                   // some server answered (even with a refusal)
+        boolean needAuth;                                  // not sent: the key wants the fingerprint (or screen lock) first
+        boolean keyGone;                                   // not sent: the key was erased
         String base = "";
         String error = "";
         JSONObject data = new JSONObject();
@@ -76,6 +101,8 @@ final class Client {
             b.put("pub", sig.publicKey());
             b.put("name", name);
             b.put("tailnet", arr(tailnet));
+            b.put("auth", sig.locked());
+            b.put("hw", sig.hardware());
             return call(bases, "/app/api/enroll", b);
         } catch (Exception e) {
             return failed("Could not prepare the pairing request: " + e.getMessage());
@@ -84,6 +111,7 @@ final class Client {
 
     Result session(List<String> bases, String device, List<String> tailnet) {
         try {
+            sig.ready();                                    // before asking the server for anything: a locked key is found out here
             JSONObject c = new JSONObject();
             c.put("device", device);
             Result ch = call(bases, "/app/api/challenge", c);
@@ -98,6 +126,14 @@ final class Client {
             List<String> same = new ArrayList<String>();
             same.add(ch.base);                              // the number is only good at the server that sent it
             return call(same, "/app/api/session", b);
+        } catch (AuthNeeded e) {
+            Result r = failed("Confirm with your fingerprint or screen lock first.");
+            r.needAuth = true;
+            return r;
+        } catch (KeyGone e) {
+            Result r = failed("This phone's key was erased.");
+            r.keyGone = true;
+            return r;
         } catch (JSONException e) {
             return failed("Could not prepare the sign-in request: " + e.getMessage());
         } catch (Exception e) {

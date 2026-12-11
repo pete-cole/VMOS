@@ -24,6 +24,10 @@ class OnIn(Pw):
     on: bool
 
 
+class AuthIn(Pw):
+    require_auth: bool
+
+
 class KeyIn(Pw):
     key: str = Field(min_length=1, max_length=300)
 
@@ -73,6 +77,10 @@ def register(app, core, S):
     def app_enable(b: OnIn):
         return svc().set_enabled(b.on, b.admin_password)
 
+    @app.post("/api/app/security", dependencies=S)
+    def app_security(b: AuthIn):
+        return svc().set_require_auth(b.require_auth, b.admin_password)
+
     @app.post("/api/app/tailscale/login", dependencies=S)
     def app_ts_login(b: Pw):
         return svc().ts_login(b.admin_password)
@@ -117,7 +125,7 @@ def register(app, core, S):
                 "<ol><li>Open the downloaded file. If Android asks, allow your browser to install apps. This is needed once, because the app does not come from the Play Store.</li>"
                 "<li>If Play Protect asks, choose <b>More details</b>, then <b>Install anyway</b>. VMOS signs this app itself, so Google has not seen it.</li>"
                 f"<li>Install <b>Tailscale</b> from the <a href='{PLAY}'>Play Store</a> and sign in with the same Tailscale account as the VMOS server. Tailscale offers Google and Apple sign-in on its own page.</li>"
-                "<li>Open the <b>VMOS</b> app. It pairs this phone with the server by itself.</li></ol>"
+                "<li>Open the <b>VMOS</b> app. It pairs this phone with the server by itself. If it asks you to set a fingerprint or screen lock first, do that in Android Settings: VMOS locks its key behind it.</li></ol>"
                 f"<div class=box><small>This QR code stops working in about {mins} minutes, or as soon as one phone has used it.</small></div>")
         return page(body)
 

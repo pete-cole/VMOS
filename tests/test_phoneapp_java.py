@@ -101,13 +101,17 @@ def test_the_apps_network_code_pairs_and_signs_in_against_a_real_server(live):
     got = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line and not line.startswith("Picked up"))
 
     assert got["wrong_pin_reached"] == "false"                                    # a different certificate: nothing is sent
-    assert got["enroll_ok"] == "true", got.get("enroll_error")
+    assert got["nolock_ok"] == "false" and got["nolock_reached"] == "true" and got["nolock_code"] == "no-lock"   # no screen lock on the phone: refused, with the reason
+    assert "fingerprint" in got["nolock_error"]
+    assert got["enroll_ok"] == "true", got.get("enroll_error")                     # ...and the same code still worked afterwards: it was not used up
     assert got["enroll_base"] == base                                              # the first address (nothing there) was skipped
     assert got["enroll_state"] == "ready"
     assert got["reuse_ok"] == "false" and "already been used" in got["reuse_error"]
     assert got["session_ok"] == "true", got.get("session_error")
     assert got["session_state"] == "ready" and got["token"]
     assert got["thief_ok"] == "false" and "could not prove" in got["thief_error"]
+    assert got["locked_ok"] == "false" and got["locked_need_auth"] == "true" and got["locked_reached"] == "false"   # a locked key: the app asks for the fingerprint, the server hears nothing
+    assert got["unlocked_ok"] == "true"
     assert (got["addr_tailnet"], got["addr_not_tailnet_a"], got["addr_not_tailnet_b"], got["addr_not_tailnet_c"]) == ("true", "false", "false", "false")
     assert got["diag_has_log"] == "true" and got["diag_leaks_key"] == "false"
 

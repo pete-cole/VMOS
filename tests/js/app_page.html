@@ -7,7 +7,7 @@
 const now = () => Math.floor(Date.now() / 1000);
 window.calls = [];
 window.S = {
-  enabled: false, port: 8443, https: { ok: true, fingerprint: "ab".repeat(32), note: "" }, listen: { host: "0.0.0.0", ok: true, note: "" }, template: true, signer: "cd".repeat(32),
+  enabled: false, require_auth: true, port: 8443, https: { ok: true, fingerprint: "ab".repeat(32), note: "" }, listen: { host: "0.0.0.0", ok: true, note: "" }, template: true, signer: "cd".repeat(32),
   tailscale: { installed: true, state: "needs-login", message: "Not signed in to Tailscale yet.", auth_url: "", account: "", tailnet: "", me: null, peer_count: 0, operator_cmd: "sudo tailscale set --operator=vmos", install_cmd: "curl -fsSL https://tailscale.com/install.sh | sh" },
   addresses: [{ ip: "192.168.1.20", iface: "eth0", kind: "lan" }, { ip: "100.64.0.1", iface: "tailscale0", kind: "tailnet" }], servers: [], invites: [], devices: [],
   firewall: { interface: "tailscale0", port: 8443, applied: { ok: true, error: "", at: 0, applying: false }, plan: { if: "tailscale0", port: 8443, devices: [] } },
@@ -21,6 +21,7 @@ window.fetch = async (url, o) => {
   if (url === "/api/app") return json(S);
   if (body && body.admin_password === "wrong") return json({ error: "That is not the admin password." }, 401);
   if (url === "/api/app/enable") { S.enabled = body.on; if (!body.on) S.invites = []; S.firewall.plan.devices = body.on ? S.devices.filter((d) => d.ip).map((d) => ({ id: d.id, ip: d.ip })) : []; return json({ enabled: S.enabled }); }
+  if (url === "/api/app/security") { S.require_auth = body.require_auth; return json({ require_auth: S.require_auth }); }
   if (url === "/api/app/tailscale/login") { setTimeout(() => { S.tailscale.auth_url = "https://login.tailscale.com/a/0123456789ab"; }, 300); return json({ ok: true }); }
   if (url === "/api/app/tailscale/key") return json(body.key.startsWith("tskey-") ? { ok: true } : { ok: false, error: "That is not a Tailscale auth key (it starts with tskey-)." });
   if (url === "/api/app/invite") { const i = { id: "i_" + (S.invites.length + 1), label: body.label, state: "waiting", created: now(), expires: now() + 900 }; S.invites.push(i);

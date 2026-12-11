@@ -101,6 +101,20 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p class="admonition-title">You still sign in on the phone</p>
 <p>The app opens the door. It does not sign you in. On the phone you type your own VMOS password, exactly as at the computer.</p>
 </div>
+<h2>The fingerprint lock</h2>
+<p>The phone app can lock itself behind the phone's own screen lock. It is <strong>on by default</strong>, and the <strong>Fingerprint lock</strong> switch sits in the <em>Add a phone</em> card.</p>
+<ul>
+<li>When the app opens, the phone asks you to confirm. Where the phone offers its fingerprint, you touch the sensor. Otherwise it asks for the PIN, pattern or password you use to unlock the phone.</li>
+<li>The key that proves the phone to VMOS is locked behind that confirmation <strong>inside Android</strong>. Without a confirmation in the last minute, Android refuses to use the key. A mistake in the app cannot get around this, because Android makes the check.</li>
+<li>The app asks again when it has been out of sight for half a minute, and it hides itself from the phone's list of recent apps and from screenshots.</li>
+<li>A phone with <strong>no screen lock at all</strong> cannot be paired while the switch is on. The app says so, and the QR code is not used up: set a fingerprint or PIN in Android Settings, under Security, and open the app again.</li>
+<li>If the screen lock is later removed, Android erases the key. The app says so, and the phone has to be paired again: remove it on this page and scan a new QR code.</li>
+</ul>
+<p>Switching it off, or on, needs your admin password and applies to <strong>QR codes you make from then on</strong>. Each phone's row shows whether its own key is locked. A phone paired without the lock keeps working, and the page tells you to remove it and pair it again if you want it locked.</p>
+<div class="admonition note">
+<p class="admonition-title">What the lock does not do</p>
+<p>It protects against someone who picks up your phone. It is not a second password for VMOS: you still sign in with your VMOS password on the phone.</p>
+</div>
 <h2>The switch at the top</h2>
 <p><strong>Phone access</strong> is on or off. Changing it needs your admin password.</p>
 <ul>
@@ -123,7 +137,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <li>Press <strong>Make a QR code</strong> and approve with your admin password. The code is shown once and works for 15 minutes, for one phone.</li>
 <li>On the phone, install <strong>Tailscale</strong> from the Play Store and sign in with the same Google or Apple account.</li>
 <li>Scan the QR code with the phone's camera and open the link. The browser warns about the certificate, because VMOS makes its own. Continue.</li>
-<li>Download the app and open the file. Android asks to allow installing from the browser once. If Play Protect asks, choose <strong>More details</strong>, then <strong>Install anyway</strong>. Google has not seen this app, because VMOS signs it for you.</li>
+<li>If the phone has no fingerprint or PIN yet, set one now in Android Settings, under Security. Download the app and open the file. Android asks to allow installing from the browser once. If Play Protect asks, choose <strong>More details</strong>, then <strong>Install anyway</strong>. Google has not seen this app, because VMOS signs it for you.</li>
 <li>Open <strong>VMOS</strong> on the phone. It pairs itself with the server and the phone appears on this page within seconds.</li>
 </ol>
 <p>From then on the phone reaches VMOS over Tailscale, on Wi-Fi or on 5G.</p>
@@ -161,6 +175,18 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <tr>
 <td><em>Tailscale is off</em></td>
 <td>Open the Tailscale app and switch it on.</td>
+</tr>
+<tr>
+<td><em>This phone has no fingerprint or screen lock</em></td>
+<td>Set one in Android Settings, under Security, then open the VMOS app again. The same QR code still works.</td>
+</tr>
+<tr>
+<td><em>Android erased this phone's key</em></td>
+<td>The screen lock was removed or reset. Tap <strong>Forget this pairing</strong>, remove the phone here and scan a new QR code.</td>
+</tr>
+<tr>
+<td><em>VMOS is locked. Tap Try again</em></td>
+<td>The confirmation was cancelled. Tap <strong>Try again</strong> and confirm with your fingerprint or screen lock.</td>
 </tr>
 <tr>
 <td><em>This is not your VMOS server</em></td>

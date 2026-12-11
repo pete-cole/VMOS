@@ -145,7 +145,7 @@ class PhoneApp:
         self.store = Store(Path(core.cfg.vault_dir) / "phoneapp", core.vault.subkey("phoneapp"))
         self.mu = threading.RLock()
         doc = self.store.load("phone", None) or {}
-        self.st = {"enabled": bool(doc.get("enabled")), "signer": doc.get("signer") or {}, "invites": doc.get("invites") or {}, "devices": doc.get("devices") or {}}
+        self.st = {"enabled": bool(doc.get("enabled")), "require_auth": bool(doc.get("require_auth", True)), "signer": doc.get("signer") or {}, "invites": doc.get("invites") or {}, "devices": doc.get("devices") or {}}
         self.sessions: dict[str, dict] = {}
         self.nonces: dict[str, dict] = {}
         self.fails: dict[str, list] = {}
@@ -210,7 +210,7 @@ class PhoneApp:
         peer = next((p for p in st.get("peers", []) if d["ip"] and p["ip4"] == d["ip"]), None)
         state = "removed" if d.get("revoked") else "ready" if d["ip"] else "waiting"
         v = {"id": d["id"], "name": d["name"], "created": d["created"], "last_seen": d.get("last_seen", 0), "ip": d["ip"], "node": d.get("node", ""), "state": state, "note": d.get("note", ""),
-             "online": bool(peer and peer["online"]), "account": d.get("account", ""), "install": d["install"][:8],
+             "online": bool(peer and peer["online"]), "account": d.get("account", ""), "install": d["install"][:8], "auth": bool(d.get("auth")), "hw": bool(d.get("hw")),
              "rule": f"Allow {d['ip']} to reach VMOS on port {self.c.cfg.port}, in and out, on {self.ts_if}" if d["ip"] and not d.get("revoked") else ""}
         if state == "waiting":
             taken = {x["ip"] for x in self.st["devices"].values() if x["ip"]}
@@ -222,7 +222,7 @@ class PhoneApp:
             st = self._ts(True)
             self._sweep()
             return {
-                "enabled": self.st["enabled"], "port": self.c.cfg.port, "https": self.https(), "listen": self.listening(), "template": self.template.exists(),
+                "enabled": self.st["enabled"], "require_auth": self.st["require_auth"], "port": self.c.cfg.port, "https": self.https(), "listen": self.listening(), "template": self.template.exists(),
                 "signer": A.cert_sha256(base64.b64decode(self.st["signer"]["cert"])) if self.st["signer"] else "",
                 "tailscale": {k: v for k, v in st.items() if k != "peers"} | {"peer_count": len(st.get("peers", []))},
                 "addresses": local_addresses(), "servers": self.servers(),
@@ -247,6 +247,15 @@ class PhoneApp:
         self._audit("phone.enabled" if on else "phone.disabled")
         self.publish()
         return {"enabled": self.st["enabled"]}
+
+    def set_require_auth(self, on: bool, admin_pw: str = "") -> dict:
+        """Whether a phone must lock its key behind the fingerprint (or screen lock). It goes into each new copy of the app, and an app that says its key is not locked is refused while this is on."""
+        self._admin(admin_pw, "phone.fingerprint.on" if on else "phone.fingerprint.off")
+        with self.mu:
+            self.st["require_auth"] = bool(on)
+            self._save()
+        self._audit("phone.fingerprint", on=bool(on))
+        return {"require_auth": self.st["require_auth"]}
 
     # ------------------------------------------------------------------------------------------------------------------ Tailscale
     def ts_login(self, admin_pw: str = "") -> dict:
@@ -367,7 +376,7 @@ class PhoneApp:
         if not https["ok"]:
             raise PhoneError(https["note"], 409, "no-https")
         key, cert = self._identity()
-        cfg = {"v": 1, "invite": token, "install": i["install"], "fp": https["fingerprint"], "servers": self.servers(i["host"]), "name": "VMOS"}
+        cfg = {"v": 1, "invite": token, "install": i["install"], "fp": https["fingerprint"], "servers": self.servers(i["host"]), "name": "VMOS", "auth": self.st["require_auth"]}
         with self.mu:
             if i["state"] == "waiting":
                 i["state"] = "downloaded"
@@ -404,10 +413,13 @@ class PhoneApp:
         with self.mu:
             if str(body.get("install") or "") != inv["install"]:
                 raise PhoneError("This copy of the app was made for a different QR code.", 403, "wrong-install")
+            locked = body.get("auth") is True
+            if self.st["require_auth"] and not locked:                                   # the QR code is not used up: set a screen lock, open the app again
+                raise PhoneError("This phone has no fingerprint or screen lock set up. In Android Settings, under Security, add a fingerprint or a PIN, then open the VMOS app again.", 403, "no-lock")
             did = "p_" + secrets.token_hex(4)
             name = re.sub(r"[\x00-\x1f\x7f<>]", "", str(body.get("name") or "Phone")).strip()[:40] or "Phone"
             dev = {"id": did, "name": name, "label": inv["label"], "pub": base64.b64encode(pub).decode(), "install": inv["install"], "created": self.now(), "last_seen": self.now(),
-                   "claimed": self._ips(body.get("tailnet")), "ip": "", "node": "", "account": "", "note": "", "revoked": False}
+                   "claimed": self._ips(body.get("tailnet")), "ip": "", "node": "", "account": "", "note": "", "revoked": False, "auth": locked, "hw": body.get("hw") is True}
             self.st["devices"][did] = dev
             inv["state"], inv["device"] = "used", did
             self._save()

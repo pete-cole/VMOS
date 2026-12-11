@@ -9,11 +9,14 @@ import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -37,6 +40,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceError;
@@ -74,6 +78,13 @@ public class MainActivity extends Activity {
     private WebView web;
 
     private volatile boolean busy;
+    private boolean authRequired;                          // the fingerprint lock is on for this copy of the app
+    private final LinkedBlockingQueue<Boolean> authQ = new LinkedBlockingQueue<Boolean>();
+    private volatile boolean authing;                      // the phone's own lock screen is showing
+    private volatile long lastAuth;                        // when the person last confirmed with fingerprint or screen lock
+    private long pausedAt;                                 // when the app went out of sight (0 = in sight)
+    private static final int REQ_AUTH = 41;
+    private static final long AUTH_FRESH = 20000, AWAY_LOCKS = 30000, PASS_STALE = 10L * 3600 * 1000;
     private volatile boolean quiet;                        // a refresh of the pass while the page is showing: no flicker, no panel
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable refresher = new Runnable() {
@@ -93,11 +104,13 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         prefs = getSharedPreferences("vmos", MODE_PRIVATE);
-        keys = new KeystoreSig();
         build();
         try {
             cfg = new JSONObject(readAsset("vmos-enroll.json"));
             pin = cfg.optString("fp", "");
+            authRequired = cfg.optBoolean("auth", false);
+            keys = new KeystoreSig(authRequired);
+            if (authRequired) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);   // keeps VMOS out of the recent-apps picture and out of screenshots
             if (prefs.getString("install", "").length() == 0) prefs.edit().putString("install", cfg.optString("install", "")).apply();
             client = new Client(pin, keys);
             Diag.log("app started; " + (prefs.getString("device", "").length() > 0 ? "paired" : "not paired yet"));
@@ -188,8 +201,9 @@ public class MainActivity extends Activity {
         forget = button("Forget this pairing", new View.OnClickListener() {
             public void onClick(View v) {
                 prefs.edit().remove("device").apply();
+                if (keys != null) keys.erase();
                 Diag.log("pairing forgotten on this phone");
-                say("Forgotten. Scan a new QR code from the APP page in VMOS to pair again.", WARN);
+                say("Forgotten. Remove this phone on the APP page in VMOS if it is still listed, then scan a new QR code and install the app again.", WARN);
                 forget.setVisibility(View.GONE);
             }
         });
@@ -420,8 +434,15 @@ public class MainActivity extends Activity {
             return;
         }
         step(2, "…", WARN, "VMOS: looking for your server");
+        if (authRequired && !deviceSecure()) {
+            step(2, "✗", BAD, "VMOS: no screen lock");
+            quiet = false;
+            fail("VMOS keeps this phone's key behind a fingerprint or screen lock, and this phone has none. In Android Settings, under Security, add a fingerprint or a PIN, then tap Try again.", false);
+            return;
+        }
         String device = prefs.getString("device", "");
         if (device.length() == 0) {
+            keys.matchSetting();
             String name = (Build.MANUFACTURER + " " + Build.MODEL).trim();
             Client.Result e = client.enroll(bases, cfg.optString("invite"), prefs.getString("install", ""), name, tail);
             if (!e.ok) {
@@ -434,7 +455,39 @@ public class MainActivity extends Activity {
             remember(e.data);
             Diag.log("paired as " + device);
         }
+        if (authRequired && !recentAuth() && (!quiet || System.currentTimeMillis() - lastSession > PASS_STALE)) {
+            step(2, "…", WARN, "VMOS: waiting for your fingerprint");
+            if (!authenticate()) {
+                step(2, "✗", BAD, "VMOS: locked");
+                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.", false);
+                return;
+            }
+        }
         Client.Result s = client.session(servers(!tail.isEmpty()), device, tail);
+        if (s.needAuth) {                                                       // the confirmation ran out before the key was used (a slow connection)
+            if (quiet) {
+                Diag.log("the pass was not refreshed: the key is locked");
+                return;
+            }
+            step(2, "…", WARN, "VMOS: waiting for your fingerprint");
+            if (authenticate()) s = client.session(servers(!tail.isEmpty()), device, tail);
+            if (s.needAuth) {
+                step(2, "✗", BAD, "VMOS: locked");
+                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.", false);
+                return;
+            }
+        }
+        if (s.keyGone) {
+            quiet = false;
+            step(2, "✗", BAD, "VMOS: key erased");
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    forget.setVisibility(View.VISIBLE);
+                }
+            });
+            fail("Android erased this phone's key, which happens when the screen lock is removed or reset. Tap Forget this pairing, remove the phone on the APP page in VMOS, then scan a new QR code and install the app again.", false);
+            return;
+        }
         if (!s.ok) {
             step(2, "✗", BAD, "VMOS: could not sign in");
             boolean gone = s.reached && (s.data.optString("code").equals("unknown-device") || s.data.optString("code").equals("revoked"));
@@ -472,6 +525,56 @@ public class MainActivity extends Activity {
         });
     }
 
+    // ------------------------------------------------------------------------------------------------------------------------ the fingerprint lock
+    private boolean deviceSecure() {
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        return km != null && km.isDeviceSecure();
+    }
+
+    private boolean recentAuth() {
+        return System.currentTimeMillis() - lastAuth < AUTH_FRESH;
+    }
+
+    /** Shows the phone's own lock screen (fingerprint where the phone offers it, otherwise PIN, pattern or password) and waits for the answer. Runs on the worker thread, never the screen thread. */
+    private boolean authenticate() {
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        final Intent i = km == null ? null : km.createConfirmDeviceCredentialIntent("VMOS", "Confirm it's you to open VMOS");
+        if (i == null) {
+            Diag.log("no screen lock to confirm with");
+            return false;
+        }
+        authQ.clear();
+        authing = true;
+        boolean ok = false;
+        try {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        startActivityForResult(i, REQ_AUTH);
+                    } catch (Exception e) {
+                        Diag.log("could not show the lock screen: " + e.getMessage());
+                        authQ.offer(Boolean.FALSE);
+                    }
+                }
+            });
+            Boolean r = authQ.poll(120, TimeUnit.SECONDS);
+            ok = r != null && r.booleanValue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            authing = false;
+        }
+        if (ok) lastAuth = System.currentTimeMillis();
+        Diag.log(ok ? "confirmed with the screen lock" : "not confirmed with the screen lock");
+        return ok;
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_AUTH) authQ.offer(res == RESULT_OK ? Boolean.TRUE : Boolean.FALSE);
+    }
+
     private String unreachable(boolean installed, List<String> tail, String detail) {
         if (!installed) return "VMOS can't be reached. Install the Tailscale app (tap the button), sign in with your Google or Apple account, and switch it on. At home you can also join your Wi-Fi. (" + detail + ")";
         if (tail.isEmpty()) return "VMOS can't be reached and Tailscale is off. Open Tailscale, sign in if it asks (Google or Apple), and switch it on, then come back and try again. (" + detail + ")";
@@ -488,14 +591,26 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (client == null) return;
-        long age = System.currentTimeMillis() - lastSession;
-        if (!busy && (!webShown || age > 4 * 60 * 1000)) connect(webShown);   // a fresh pass when coming back; the page keeps what it was showing
+        long now = System.currentTimeMillis();
+        long away = pausedAt == 0 ? 0 : now - pausedAt;
+        pausedAt = 0;
+        if (authRequired && webShown && !busy && away > AWAY_LOCKS) {          // out of sight for a while: cover VMOS and ask again
+            web.setVisibility(View.GONE);
+            panel.setVisibility(View.VISIBLE);
+            say("Locked. Confirm it's you to open VMOS.", DIM);
+            lastAuth = 0;
+            connect(false);
+        } else {
+            long age = now - lastSession;
+            if (!busy && (!webShown || age > 4 * 60 * 1000)) connect(webShown);   // a fresh pass when coming back; the page keeps what it was showing
+        }   // a fresh pass when coming back; the page keeps what it was showing
         ui.removeCallbacks(refresher);
         ui.postDelayed(refresher, 150000);
     }
 
     @Override
     protected void onPause() {
+        if (!authing) pausedAt = System.currentTimeMillis();
         ui.removeCallbacks(refresher);
         super.onPause();
     }

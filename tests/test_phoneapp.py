@@ -74,8 +74,11 @@ class Phone:
     def sign(self, text):
         return base64.b64encode(self.key.sign(text.encode(), ec.ECDSA(hashes.SHA256()))).decode()
 
-    def enroll(self, c, cfg, tailnet=(PHONE_IP,)):
-        return c.post("/app/api/enroll", json={"v": 1, "invite": cfg["invite"], "install": cfg["install"], "pub": self.pub, "name": "Pixel 8", "tailnet": list(tailnet)}, headers=H)
+    def enroll(self, c, cfg, tailnet=(PHONE_IP,), auth=True):
+        body = {"v": 1, "invite": cfg["invite"], "install": cfg["install"], "pub": self.pub, "name": "Pixel 8", "tailnet": list(tailnet), "hw": True}
+        if auth is not None:
+            body["auth"] = auth                                            # the app says whether its key is locked behind the fingerprint / screen lock
+        return c.post("/app/api/enroll", json=body, headers=H)
 
     def login(self, c, tailnet=(PHONE_IP,), sig=None):
         n = c.post("/app/api/challenge", json={"device": self.device}, headers=H)
@@ -159,6 +162,45 @@ def test_qr_needs_https_and_a_safe_address(web):
     core.phone.tls_path = core.phone.tls_path or ""
     r = call(c, "/api/app/invite", label="x", host="evil host/../")
     assert r.status_code in (400, 409)
+
+
+def test_fingerprint_lock_is_on_by_default_and_a_phone_without_one_is_refused(web):
+    c, core, _ = web
+    ok(call(c, "/api/app/enable", on=True))
+    assert ok(c.get("/api/app", headers=H))["require_auth"] is True
+    inv = ok(call(c, "/api/app/invite", label="No lock", host="192.168.1.20"))
+    token = inv["url"].rsplit("/", 1)[1]
+    cfg = json.loads(zipfile.ZipFile(__import__("io").BytesIO(c.get(f"/app/i/{token}/VMOS.apk").content)).read("assets/vmos-enroll.json"))
+    assert cfg["auth"] is True                                                  # this copy of the app will lock its key
+    p = Phone()
+    for auth in (False, None, "yes"):                                          # says no, says nothing, or says something odd: refused each time
+        r = p.enroll(c, cfg, auth=auth)
+        assert r.status_code == 403 and r.json()["code"] == "no-lock", auth
+        assert "fingerprint" in r.json()["error"]
+    assert core.phone.overview()["devices"] == []
+    e = ok(p.enroll(c, cfg, auth=True))                                         # the code was not used up: after setting a lock, the same app pairs
+    dev = core.phone.overview()["devices"][0]
+    assert dev["id"] == e["device"] and dev["auth"] is True and dev["hw"] is True
+
+
+def test_fingerprint_lock_can_be_switched_off_by_an_administrator_only(web):
+    c, core, app = web
+    ok(call(c, "/api/app/enable", on=True))
+    assert TestClient(app).post("/api/app/security", json={"require_auth": False}, headers=H).status_code == 401
+    r = c.post("/api/app/security", json={"require_auth": False, "admin_password": "nope-nope-nope"}, headers=H)
+    assert r.status_code == 401 and core.phone.st["require_auth"] is True
+    assert ok(call(c, "/api/app/security", require_auth=False)) == {"require_auth": False}
+    inv = ok(call(c, "/api/app/invite", label="Plain", host="192.168.1.20"))
+    token = inv["url"].rsplit("/", 1)[1]
+    cfg = json.loads(zipfile.ZipFile(__import__("io").BytesIO(c.get(f"/app/i/{token}/VMOS.apk").content)).read("assets/vmos-enroll.json"))
+    assert cfg["auth"] is False
+    p = Phone()
+    ok(p.enroll(c, cfg, auth=False))
+    assert core.phone.overview()["devices"][0]["auth"] is False                # shown as unlocked on the page
+    assert ok(call(c, "/api/app/security", require_auth=True)) == {"require_auth": True}
+    assert core.phone.overview()["require_auth"] is True
+    ev = [e["event"] for e in core.audit.read(50) if e["event"].startswith("phone.fingerprint")]
+    assert ev.count("phone.fingerprint") == 2                                    # each change is on the record
 
 
 def test_qr_code_is_one_use_and_expires(web):

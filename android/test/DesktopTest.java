@@ -21,11 +21,30 @@ import org.json.JSONObject;
 public class DesktopTest {
     static final class Soft implements Client.Sig {
         final KeyPair kp;
+        final boolean lock;
+        boolean unlocked = true;                                     // false: the person has not confirmed with the fingerprint yet
 
         Soft() throws Exception {
+            this(true);
+        }
+
+        Soft(boolean lock) throws Exception {
+            this.lock = lock;
             KeyPairGenerator g = KeyPairGenerator.getInstance("EC");
             g.initialize(new ECGenParameterSpec("secp256r1"));
             kp = g.generateKeyPair();
+        }
+
+        public void ready() throws Exception {
+            if (lock && !unlocked) throw new Client.AuthNeeded("locked");
+        }
+
+        public boolean locked() {
+            return lock;
+        }
+
+        public boolean hardware() {
+            return false;
         }
 
         public String publicKey() {
@@ -33,6 +52,7 @@ public class DesktopTest {
         }
 
         public String sign(String m) throws Exception {
+            ready();
             Signature s = Signature.getInstance("SHA256withECDSA");
             s.initSign(kp.getPrivate());
             s.update(m.getBytes("UTF-8"));
@@ -60,6 +80,14 @@ public class DesktopTest {
         Client wrong = new Client("00".repeat(32), key);
         Client.Result w = wrong.enroll(bases, cfg.getString("invite"), cfg.getString("install"), "Desktop phone", tail);
         out("wrong_pin_reached", w.reached);
+
+        // 1b. a phone with no fingerprint or screen lock is refused (when the server asks for one) and the code is not used up
+        Client noLock = new Client(pin, new Soft(false));
+        Client.Result nl = noLock.enroll(bases, cfg.getString("invite"), cfg.getString("install"), "Desktop phone", tail);
+        out("nolock_ok", nl.ok);
+        out("nolock_reached", nl.reached);
+        out("nolock_code", nl.data.optString("code", ""));
+        out("nolock_error", nl.error);
 
         // 2. pairing: the first address does not answer, the next does
         List<String> tryOrder = new ArrayList<String>();
@@ -91,6 +119,16 @@ public class DesktopTest {
         Client.Result t = thief.session(bases, device, tail);
         out("thief_ok", t.ok);
         out("thief_error", t.error);
+
+        // 5b. a locked key that was not confirmed is not used, and nothing is sent to the server for it
+        key.unlocked = false;
+        Client.Result locked = client.session(bases, device, tail);
+        out("locked_ok", locked.ok);
+        out("locked_need_auth", locked.needAuth);
+        out("locked_reached", locked.reached);
+        key.unlocked = true;
+        Client.Result unlockedAgain = client.session(bases, device, tail);
+        out("unlocked_ok", unlockedAgain.ok);
 
         // 6. the address helper
         out("addr_tailnet", Addr.isTailnet("100.101.102.103"));

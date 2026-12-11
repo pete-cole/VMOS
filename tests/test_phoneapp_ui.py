@@ -160,7 +160,7 @@ def test_qr_code_for_one_phone_then_the_phone_appears_and_can_be_removed(page):
     assert "Unused QR codes" in page.inner_text("#root")
     shot(page, "3-qr")
     # the phone used it: the code disappears, the phone is listed with its rule
-    page.evaluate("""() => { const S = window.S; S.invites = []; S.devices = [{ id: 'p_0a1b2c3d', name: 'Pixel 8', created: 1, last_seen: Date.now() / 1000, ip: '100.101.102.103', node: 'pixel-8', state: 'ready', note: '', online: true, account: 'pete@example.com', install: 'aaaa',
+    page.evaluate("""() => { const S = window.S; S.invites = []; S.devices = [{ id: 'p_0a1b2c3d', name: 'Pixel 8', created: 1, last_seen: Date.now() / 1000, ip: '100.101.102.103', node: 'pixel-8', state: 'ready', note: '', online: true, account: 'pete@example.com', install: 'aaaa', auth: true, hw: true,
       rule: 'Allow 100.101.102.103 to reach VMOS on port 8443, in and out, on tailscale0' }]; S.firewall.plan.devices = [{ id: 'p_0a1b2c3d', ip: '100.101.102.103' }]; }""")
     page.wait_for_selector(".appphone", timeout=8000)
     assert page.locator(".qrbox").count() == 0
@@ -175,6 +175,47 @@ def test_qr_code_for_one_phone_then_the_phone_appears_and_can_be_removed(page):
     approve(page)
     page.wait_for_selector(".appphone", state="detached", timeout=8000)
     assert calls(page, "/api/app/device/p_0a1b2c3d/remove")[0]["body"]["admin_password"] == "test-admin-pw"
+
+
+def test_fingerprint_lock_is_on_by_default_and_the_administrator_can_change_it(page):
+    page.evaluate("window.S.enabled = true")
+    page.wait_for_selector(".appfp")
+    t = page.inner_text(".appfp")
+    assert "Fingerprint lock" in t and "On" in t and "no screen lock cannot be paired" in t
+    assert page.get_attribute(".appfp .sw", "aria-checked") == "true"
+    page.click(".appfp .sw")
+    page.wait_for_selector("dialog[open]")
+    assert "fingerprint" in page.inner_text("dialog[open]").lower()
+    page.click("dialog[open] button:has-text('Cancel')")
+    page.wait_for_selector("dialog[open]", state="detached")
+    assert calls(page, "/api/app/security") == [] and page.get_attribute(".appfp .sw", "aria-checked") == "true"
+    page.click(".appfp .sw")
+    approve(page, "wrong")
+    page.wait_for_selector(".toast.error")
+    assert page.get_attribute(".appfp .sw", "aria-checked") == "true"
+    page.click(".appfp .sw")
+    approve(page)
+    page.wait_for_function("document.querySelector('.appfp .chip').textContent === 'Off'")
+    assert calls(page, "/api/app/security")[-1]["body"] == {"require_auth": False, "admin_password": "test-admin-pw"}
+    assert "opens without asking" in page.inner_text(".appfp") and page.get_attribute(".appfp .sw", "aria-checked") == "false"
+    shot(page, "5-fingerprint-off")
+
+
+def test_each_phone_says_whether_its_key_is_locked(page):
+    page.evaluate("""() => { const S = window.S; S.enabled = true; S.devices = [
+      { id: 'p_aaaa1111', name: 'Locked phone', created: 1, last_seen: Date.now() / 1000, ip: '100.101.102.103', node: 'a', state: 'ready', note: '', online: true, account: '', install: 'a', rule: '', auth: true, hw: true },
+      { id: 'p_bbbb2222', name: 'Open phone', created: 1, last_seen: Date.now() / 1000, ip: '100.101.102.104', node: 'b', state: 'ready', note: '', online: true, account: '', install: 'b', rule: '', auth: false, hw: false }]; }""")
+    page.wait_for_selector(".appphone")
+    rows = page.locator(".appphone")
+    assert rows.count() == 2
+    a, b = rows.nth(0).inner_text(), rows.nth(1).inner_text()
+    assert "Fingerprint lock" in a and "No fingerprint lock" not in a and "paired without the lock" not in a
+    assert "No fingerprint lock" in b and "Remove it and pair it again to lock it" in b
+    page.click(".appfp .sw")
+    approve(page)
+    page.wait_for_function("document.querySelector('.appfp .chip').textContent === 'Off'")
+    assert "paired without the lock" not in page.inner_text(".appphone >> nth=1")                     # the lock is not asked for any more: nothing to fix
+    shot(page, "6-phone-locks")
 
 
 def test_a_phone_whose_address_is_not_known_asks_the_administrator(page):

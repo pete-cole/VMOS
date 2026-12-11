@@ -13,6 +13,21 @@ The app is a small Android program made by VMOS itself for **one phone**. Each Q
 !!! note "You still sign in on the phone"
     The app opens the door. It does not sign you in. On the phone you type your own VMOS password, exactly as at the computer.
 
+## The fingerprint lock
+
+The phone app can lock itself behind the phone's own screen lock. It is **on by default**, and the **Fingerprint lock** switch sits in the *Add a phone* card.
+
+* When the app opens, the phone asks you to confirm. Where the phone offers its fingerprint, you touch the sensor. Otherwise it asks for the PIN, pattern or password you use to unlock the phone.
+* The key that proves the phone to VMOS is locked behind that confirmation **inside Android**. Without a confirmation in the last minute, Android refuses to use the key. A mistake in the app cannot get around this, because Android makes the check.
+* The app asks again when it has been out of sight for half a minute, and it hides itself from the phone's list of recent apps and from screenshots.
+* A phone with **no screen lock at all** cannot be paired while the switch is on. The app says so, and the QR code is not used up: set a fingerprint or PIN in Android Settings, under Security, and open the app again.
+* If the screen lock is later removed, Android erases the key. The app says so, and the phone has to be paired again: remove it on this page and scan a new QR code.
+
+Switching it off, or on, needs your admin password and applies to **QR codes you make from then on**. Each phone's row shows whether its own key is locked. A phone paired without the lock keeps working, and the page tells you to remove it and pair it again if you want it locked.
+
+!!! note "What the lock does not do"
+    It protects against someone who picks up your phone. It is not a second password for VMOS: you still sign in with your VMOS password on the phone.
+
 ## The switch at the top
 
 **Phone access** is on or off. Changing it needs your admin password.
@@ -37,7 +52,7 @@ VMOS needs Tailscale on the server, signed in to the same account as your phone.
 3. Press **Make a QR code** and approve with your admin password. The code is shown once and works for 15 minutes, for one phone.
 4. On the phone, install **Tailscale** from the Play Store and sign in with the same Google or Apple account.
 5. Scan the QR code with the phone's camera and open the link. The browser warns about the certificate, because VMOS makes its own. Continue.
-6. Download the app and open the file. Android asks to allow installing from the browser once. If Play Protect asks, choose **More details**, then **Install anyway**. Google has not seen this app, because VMOS signs it for you.
+6. If the phone has no fingerprint or PIN yet, set one now in Android Settings, under Security. Download the app and open the file. Android asks to allow installing from the browser once. If Play Protect asks, choose **More details**, then **Install anyway**. Google has not seen this app, because VMOS signs it for you.
 7. Open **VMOS** on the phone. It pairs itself with the server and the phone appears on this page within seconds.
 
 From then on the phone reaches VMOS over Tailscale, on Wi-Fi or on 5G.
@@ -69,6 +84,9 @@ Open the VMOS app and choose **Diagnostics**. It lists the steps in plain words 
 |---|---|
 | *Install the Tailscale app* | Install it from the Play Store, sign in, then press **Try again**. |
 | *Tailscale is off* | Open the Tailscale app and switch it on. |
+| *This phone has no fingerprint or screen lock* | Set one in Android Settings, under Security, then open the VMOS app again. The same QR code still works. |
+| *Android erased this phone's key* | The screen lock was removed or reset. Tap **Forget this pairing**, remove the phone here and scan a new QR code. |
+| *VMOS is locked. Tap Try again* | The confirmation was cancelled. Tap **Try again** and confirm with your fingerprint or screen lock. |
 | *This is not your VMOS server* | The server's certificate changed. Remove the phone here and scan a new QR code. |
 | *This QR code has already been used or has run out* | Make a new one. Each works once. |
 | *This address is not the one paired with this phone* | The phone's Tailscale address changed. Remove it here and pair again. |
