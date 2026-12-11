@@ -1,0 +1,18 @@
+<!doctype html><html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>assign machine test</title>
+<link rel="stylesheet" href="/css/app.css">
+<div id="toasts"></div>
+<main class="page" id="root"></main>
+<script type="module">
+// The server's answers are faked by the test (Playwright routes); the real Machines page code runs.
+import { S } from "/js/store.js";
+const q = new URLSearchParams(location.search);
+const base = { state: "dormant", mem: 2048, cpus: 2, size: 20 << 30, profile: "virtio", has_cdrom: false, template: false, private: false };
+S.vms = [{ ...base, id: "v1", name: "Staged desk" }, { ...base, id: "v2", name: "Alice PC", private: true, owners: ["alice"], recovery: true }, { ...base, id: "v3", name: "Gold image", template: true },
+         { ...base, id: "v4", name: "Frozen box", state: "suspended" }, { ...base, id: "v5", name: "Being sealed", assigning: { to: "bob", pct: 41 } }];
+S.active = q.get("active") || null;
+const mod = await import("/js/views/machines.js");
+window.S = S;
+window.view = mod.mount();
+document.getElementById("root").append(window.view.el);
+window.ready = true;
+</script>

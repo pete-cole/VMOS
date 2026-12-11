@@ -188,7 +188,7 @@ export function createMachineDialog() {
     st.shown = st.step;
     const back = hadId && !arrived ? m.body.querySelector("#" + hadId) : null;
     if (back) { back.focus(); if (sel) try { back.setSelectionRange(sel[0], sel[1]); } catch { /* not a text box */ } }
-    else if (arrived) setTimeout(() => m.body.querySelector("#mname")?.focus(), 30);
+    else if (arrived) setTimeout(() => { if (!/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "")) m.body.querySelector("#mname")?.focus(); }, 30);      // Name gets the cursor only if the person has not already gone to another box
   }
   const actions = (ok) => [st.step > 0 ? { label: "Back", kind: "ghost", close: false, onclick: () => { st.step--; draw(); } } : { label: "Cancel", kind: "ghost" },
     st.step < 2 ? { label: "Continue", kind: "primary", icon: "arrow", disabled: !ok, close: false, onclick: () => { st.step++; draw(); } } : { label: st.source === "online" ? "Download and install" : "Create machine", kind: "primary", icon: st.source === "online" ? "download" : "plus", disabled: !ok, close: false, onclick: create }];

@@ -55,13 +55,15 @@ def page(site):
     assert errors == []
 
 
-def to_the_name_step(pg):
+def to_the_name_step(pg, then=None):
     pg.evaluate("window.open_()")
     pg.get_by_role("radio", name="Download an operating system").click()
     pg.get_by_role("button", name="Something else").click()
     pg.get_by_label("Installer address").fill("https://example.org/installer.iso")
     pg.get_by_role("button", name="Continue").click()
     pg.get_by_role("radio", name="Linux, BSD and most modern systems").click()
+    if then:
+        pg.evaluate(then)
     pg.get_by_role("button", name="Continue").click()
     pg.wait_for_selector("#mname")
 
@@ -98,3 +100,9 @@ def test_who_is_it_for_can_be_chosen_while_the_scan_goes_on_and_keeps_the_focus(
 def test_the_name_box_gets_the_focus_when_the_step_first_appears(page):
     to_the_name_step(page)
     page.wait_for_function("document.activeElement && document.activeElement.id === 'mname'")
+
+
+def test_a_box_chosen_the_moment_the_page_appears_is_not_taken_back_by_the_late_focus_on_name(page):
+    to_the_name_step(page, then="new MutationObserver((_, o) => { const b = document.querySelector('#mowner'); if (b && document.querySelector('#mname')) { b.focus(); o.disconnect(); } }).observe(document.body, { childList: true, subtree: true })")        # goes to the box the instant the page is drawn, before Name's own focus would arrive
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.activeElement && document.activeElement.id") == "mowner"

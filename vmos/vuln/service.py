@@ -186,6 +186,12 @@ class VulnService(PatchMixin):
                 out[n[2:]] = d["report"]
         return out
 
+    def forget(self, vid):
+        """What the last check found inside one machine is dropped (the machine has become a person's private machine)."""
+        n = "m-" + vid
+        self.store.delete(n)
+        self.docs.pop(n, None)
+
     def _forget_gone(self):
         """A machine that no longer exists no longer has weaknesses."""
         live = {t["vid"] for t in self.targets()} | {HOST}

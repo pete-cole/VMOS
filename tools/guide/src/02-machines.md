@@ -63,10 +63,21 @@ Each card is one machine. A green dot means it is **awake**. A snowflake or "Fro
 | **Settings** | Name, memory, CPUs and hardware type. Only the name can be changed while the machine is awake or frozen. |
 | **Restore points** | Opens [Restore points](topic:restore-points) for this machine. |
 | **File transfer** | Browse the machine's disk and send files into a folder you choose: [File transfer](topic:file-transfer). Not shown for a private machine. |
+| **Assign to a person…** | Hands a machine you have set up to a person, so it becomes their private machine: see *Assigning a machine to a person* below. Not shown for a private machine or a template. |
 | **Recover with a code…** | For a private machine whose person forgot their password: gives access to someone you choose, with the recovery code. Needs the admin password. |
 | **Delete…** | Erases the machine, its restore points and its saved memory. Cannot be undone. |
 
 ![Machine settings](shot:25-machine-settings)
+
+## Assigning a machine to a person
+
+Set a machine up first, as you like: install the system, add software, put files in with [File transfer](topic:file-transfer). When it is ready, open its **⋮ menu → Assign to a person…**, choose the person and press **Assign**. VMOS asks for the admin password, then seals the machine's disk, restore points and anything saved for it under a new key that only that person holds. A large disk takes a few minutes: keep the window open, and the machine cannot be started meanwhile. It is copied beside the old one and swapped in at the end, so a power cut never leaves it half done.
+
+* **The machine must be switched off completely.** A frozen machine keeps its memory, which you could still read, so start it and shut it down first.
+* **One person can have several machines.** Each has its own key. They choose between them in the portal, and one machine is awake at a time.
+* **Tick *Also make a one-time recovery code*** if you want a way in when they forget their password. It is shown once, when the sealing finishes.
+* **It cannot be undone from here.** From then on you cannot open, watch, search, copy files to or from, or back up that machine, and you cannot give it to someone else without the person's recovery code. Take any backup you want first.
+* A shared template cannot be assigned: take it off the template list first.
 
 ## The image library
 

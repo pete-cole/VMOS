@@ -3,7 +3,7 @@ import { S, refreshCore } from "../store.js";
 import { toast } from "../dom.js";
 import { downloadsPanel } from "../osPicker.js";
 import { go } from "../nav.js";
-import { thumb, menuButton, stateInfo, emptyState } from "./common.js";
+import { thumb, menuButton, stateInfo, emptyState, recoveryBox } from "./common.js";
 import { api } from "../api.js";
 import { askAdmin } from "../dom.js";
 import { createMachineDialog, libraryDialog, openMachine, suspendActive, deleteMachine, machineSettingsDialog, installDoneDialog, OS_NAME } from "../actions.js";
@@ -20,13 +20,17 @@ export function mount() {
     const t = thumb(vm), state = h("span", { class: "chip state" }), title = h("h3"), specs = h("div", { class: "specs" }), actions = h("div", { class: "row", style: { gap: "8px" } });
     const veil = h("div", { class: "veil" }, h("div", { class: "ring" }, icon("lock", 22)));
     const menu = menuButton([{ icon: "sliders", label: "Settings", onclick: () => machineSettingsDialog(cur) }, { icon: "rewind", label: "Restore points", onclick: () => { S.restoreVm = cur.id; go("restore"); } }, { icon: "folder", label: "File transfer", onclick: () => { S.transferVm = cur.id; go("transfer"); } },
-      { icon: "key", label: "Recover with a code…", onclick: () => recoverDialog(cur) }, { icon: "trash", label: "Delete…", danger: true, onclick: () => deleteMachine(cur) }], "Machine menu");
+      { icon: "user", label: "Assign to a person…", onclick: () => assignDialog(cur) }, { icon: "key", label: "Recover with a code…", onclick: () => recoverDialog(cur) }, { icon: "trash", label: "Delete…", danger: true, onclick: () => deleteMachine(cur) }], "Machine menu");
     const disc = h("div", { class: "discbar" });
     const root = h("div", { class: "mcard" }, h("div", { class: "thumb" }, t.img, veil, h("div", { class: "state" }, state)), h("div", { class: "mbody" }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, title, h("span", { class: "spacer" }), menu), specs, disc, actions));
     let cur = vm;
     function update(v) {
       cur = v; const si = stateInfo(v, S.active);
-      menu.querySelectorAll("[role=menuitem]").forEach((b) => { if (b.textContent === "File transfer") b.style.display = v.private ? "none" : ""; });   // a person's private machine is not browsed by the operator
+      menu.querySelectorAll("[role=menuitem]").forEach((b) => {
+        if (b.textContent === "File transfer") b.style.display = v.private ? "none" : "";
+        if (b.textContent === "Assign to a person…") b.style.display = v.private || v.template ? "none" : "";          // already someone's, or shared on purpose
+        if (b.textContent === "Recover with a code…") b.style.display = v.private ? "" : "none";
+      });   // a person's private machine is not browsed by the operator
       root.classList.toggle("lit", v.id === S.active);
       state.className = `chip ${si.cls}`; clear(state).append(h("span", { class: `dot ${si.dot}` }), si.t);
       title.textContent = v.name; t.img.alt = `Screen of ${v.name}`;
@@ -35,7 +39,10 @@ export function mount() {
       if (v.has_cdrom) disc.append(icon("disc", 15), h("span", { style: { flex: 1 } }, "Install disc attached"), h("button", { class: "btn sm", title: "Press this when the new system has finished installing", onclick: () => installDoneDialog(cur) }, "Installation finished…"));
       disc.style.display = v.has_cdrom ? "" : "none";
       clear(actions);
-      if (v.private) {
+      if (v.assigning) {
+        state.className = "chip ice"; clear(state).append(icon("lock", 13), "Handing over");
+        actions.append(h("span", { class: "hint", style: { display: "flex", gap: "6px", alignItems: "center" } }, icon("lock", 14), `Being sealed for ${v.assigning.to}: ${v.assigning.pct}%. It cannot be started until this finishes.`));
+      } else if (v.private) {
         state.className = `chip ${v.id === S.active ? "lit" : "ice"}`; clear(state).append(icon("lock", 13), v.id === S.active ? "In use" : "Private");
         actions.append(h("span", { class: "hint", style: { display: "flex", gap: "6px", alignItems: "center" } }, icon("lock", 14), `Private to ${v.owners.join(", ")}. They open it by signing in at the portal.`));
       } else if (v.id === S.active) actions.append(h("button", { class: "btn lit", onclick: () => go("console") }, icon("monitor", 17), "Open screen"), h("button", { class: "btn", onclick: suspendActive }, icon("pause", 16), "Suspend"));
@@ -44,6 +51,44 @@ export function mount() {
     }
     update(vm);
     return { root, update, destroy: () => { t.stop(); menu.destroy(); } };
+  }
+  async function assignDialog(vm) {
+    if (vm.private) return toast("This machine already belongs to a person. Only they can open it.", "info", 6000);
+    if (vm.template) return toast("This machine is a template, shared on purpose. Take it off the template list first.", "info", 6000);
+    if (S.active === vm.id) return toast("Switch the machine off first: shut it down from inside, or use Power off. Then assign it.", "error", 8000);
+    if (vm.state === "suspended") return toast("The machine is frozen, and a frozen machine keeps its memory. Start it, shut it down completely, then assign it.", "error", 9000);
+    let people = []; try { people = (await api("/api/users")).users.filter((u) => !u.disabled); } catch (e) { return toast(e.message, "error"); }
+    if (!people.length) return toast("Add a person first (People), then come back and assign the machine to them.", "info", 7000);
+    const who = h("select", { class: "input", id: "assign-who" }, people.map((u) => h("option", { value: u.id }, u.display && u.display !== u.name ? `${u.display} (${u.name})` : u.name)));
+    const rec = h("input", { type: "checkbox", id: "assign-rec", checked: true });
+    const bar = h("div", { class: "meter", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, style: { display: "none", margin: "12px 0" } }, h("i", { style: { width: "0%" } }));
+    const status = h("p", { class: "muted", style: { display: "none" } });
+    const out = h("div");
+    const m = modal({ title: `Assign “${vm.name}” to a person`, kind: "admin", body: [
+      h("p", { class: "muted", style: { marginBottom: "10px" } }, "Set the machine up first, as you like. When you assign it, VMOS seals its disk and restore points under a new key that only this person holds."),
+      h("div", { class: "field" }, h("label", { for: "assign-who" }, "Assign to"), who),
+      h("label", { class: "check", style: { display: "flex", gap: "8px", alignItems: "center", margin: "6px 0 12px" } }, rec, "Also make a one-time recovery code"),
+      h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px", display: "block" } }, icon("alert", 15),
+        " After this you cannot open, watch, search, copy files to or from, or back up the machine, and VMOS cannot take it back. Only the person can open it, by signing in at the portal. Without a recovery code, it is lost for good if they forget their password. Take any backup you want first."),
+      status, bar, out], closable: false, actions: [{ label: "Cancel", kind: "ghost" }, { label: "Assign", kind: "admin", icon: "lock", close: false, onclick: async (e, mm) => {
+        const pw = await askAdmin("Handing a machine to a person needs your admin password."); if (!pw) return false;
+        let j; try { j = await api(`/api/vms/${vm.id}/assign`, { user: who.value, recovery: rec.checked, admin_password: pw }); } catch (er) { toast(er.message, "error", 8000); return false; }
+        const name = who.options[who.selectedIndex].textContent;
+        mm.setActions([]); who.disabled = rec.disabled = true;
+        status.style.display = bar.style.display = ""; status.textContent = `Sealing “${vm.name}” for ${name}. This can take a few minutes for a large disk. Keep this window open.`;
+        for (;;) {
+          await new Promise((r) => setTimeout(r, 1200));
+          try { j = await api(`/api/vms/${vm.id}/assign`); } catch (er) { if (er.status === 401) return; continue; }
+          bar.firstChild.style.width = `${j.pct}%`; bar.setAttribute("aria-valuenow", j.pct);
+          if (j.status !== "copying") break;
+        }
+        bar.style.display = "none";
+        if (j.status === "error") { status.textContent = ""; out.append(h("p", { class: "chip bad", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px" } }, icon("alert", 15), " " + j.error)); mm.setActions([{ label: "Close", kind: "ghost" }]); return false; }
+        status.textContent = `Done. “${vm.name}” now belongs to ${name}. They open it by signing in at the portal.`;
+        if (j.recovery_code) out.append(recoveryBox(j.recovery_code));
+        mm.setActions([{ label: "Done", kind: "primary" }]); await refreshCore().catch(() => {}); return false;
+      } }] });
+    m.done.then(() => { api(`/api/vms/${vm.id}/assign`, undefined, "DELETE").catch(() => {}); refreshCore().catch(() => {}); });
   }
   async function recoverDialog(vm) {
     if (!vm.private) return toast("This machine isn't private, so there is nothing to recover.", "info");

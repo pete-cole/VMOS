@@ -188,6 +188,10 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <td>Browse the machine's disk and send files into a folder you choose: <a href="file-transfer.html">File transfer</a>. Not shown for a private machine.</td>
 </tr>
 <tr>
+<td><strong>Assign to a person…</strong></td>
+<td>Hands a machine you have set up to a person, so it becomes their private machine: see <em>Assigning a machine to a person</em> below. Not shown for a private machine or a template.</td>
+</tr>
+<tr>
 <td><strong>Recover with a code…</strong></td>
 <td>For a private machine whose person forgot their password: gives access to someone you choose, with the recovery code. Needs the admin password.</td>
 </tr>
@@ -198,6 +202,15 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 </tbody>
 </table>
 <figure><img src="img/25-machine-settings.jpg" alt="Machine settings" loading="lazy"><figcaption>Machine settings</figcaption></figure>
+<h2>Assigning a machine to a person</h2>
+<p>Set a machine up first, as you like: install the system, add software, put files in with <a href="file-transfer.html">File transfer</a>. When it is ready, open its <strong>⋮ menu → Assign to a person…</strong>, choose the person and press <strong>Assign</strong>. VMOS asks for the admin password, then seals the machine's disk, restore points and anything saved for it under a new key that only that person holds. A large disk takes a few minutes: keep the window open, and the machine cannot be started meanwhile. It is copied beside the old one and swapped in at the end, so a power cut never leaves it half done.</p>
+<ul>
+<li><strong>The machine must be switched off completely.</strong> A frozen machine keeps its memory, which you could still read, so start it and shut it down first.</li>
+<li><strong>One person can have several machines.</strong> Each has its own key. They choose between them in the portal, and one machine is awake at a time.</li>
+<li><strong>Tick <em>Also make a one-time recovery code</em></strong> if you want a way in when they forget their password. It is shown once, when the sealing finishes.</li>
+<li><strong>It cannot be undone from here.</strong> From then on you cannot open, watch, search, copy files to or from, or back up that machine, and you cannot give it to someone else without the person's recovery code. Take any backup you want first.</li>
+<li>A shared template cannot be assigned: take it off the template list first.</li>
+</ul>
 <h2>The image library</h2>
 <p>Press <strong>Image library</strong> to see installers and disks you have added. You can drop in a file, remove one, or copy a large file straight into the folder shown on the server (for example with <code>scp</code>). The <strong>VMOS Kiosk Browser</strong> disc appears here once built (see <a href="roles.html">Roles</a>).</p>
 <figure><img src="img/24-image-library.jpg" alt="The image library" loading="lazy"><figcaption>The image library</figcaption></figure>

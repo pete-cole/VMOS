@@ -138,6 +138,11 @@ class RecoverIn(Pw):
     user: str
 
 
+class AssignIn(Pw):
+    user: str
+    recovery: bool = False
+
+
 class LoginIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     password: str = Field(min_length=1, max_length=200)
@@ -452,6 +457,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             if v["private"]:
                 v["owners"] = [names.get(u, "?") for u in core.accounts.holders(v["id"])]
                 v["recovery"] = core.accounts.has_recovery(v["id"])
+            job = core._assigning.get(v["id"])
+            if job and job["status"] == "copying":
+                v["assigning"] = {"to": job["to_name"], "pct": job["pct"]}
             out.append(v)
         return {"vms": out, "active": core.runtime.active, "last": core.index.kv_get("last_workspace")}
 
@@ -868,6 +876,22 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def session_end(sid: str, b: Pw):
         core.admin(b.admin_password, "portal.end_session", sid=sid)
         return {"ended": portal.end_by_sid(sid)}
+
+    @app.post("/api/vms/{vid}/assign", dependencies=S)
+    def assign(vid: str, b: AssignIn):
+        return core.assign_vm(vid, b.user, b.recovery, b.admin_password)
+
+    @app.get("/api/vms/{vid}/assign", dependencies=S)
+    def assign_progress(vid: str):
+        r = core.assign_status(vid, take_code=True)
+        if r is None:
+            raise HTTPException(404, "Nothing is being handed over for this machine.")
+        return r
+
+    @app.delete("/api/vms/{vid}/assign", dependencies=S)
+    def assign_done(vid: str):
+        core.assign_clear(vid)
+        return {"ok": True}
 
     @app.post("/api/vms/{vid}/recover", dependencies=S)
     def recover(vid: str, b: RecoverIn):

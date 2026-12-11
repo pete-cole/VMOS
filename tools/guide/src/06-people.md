@@ -42,5 +42,8 @@ Everyone signs in at the same address, `https://<server-ip>:8443/portal`. The ad
 
 The dot beside a name shows who is signed in now and how long they have been idle.
 
+!!! note "A machine you built by hand"
+    Besides the machine built from their role's template, you can set up any machine yourself and give it to a person afterwards: **Machines → ⋮ → Assign to a person…** (see [Machines](topic:machines)). A person can hold several machines.
+
 !!! warning "A forgotten password"
     If a person forgets their password, their private machine cannot be opened, because their password makes its key. Only the recovery code (if one was made) can give access again: see **Recover with a code…** in [Machines](topic:machines).

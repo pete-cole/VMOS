@@ -102,6 +102,7 @@ class Maintenance:
     def exported(self, vid):
         """The machine's disk on VMOS's disk server for the time of one job. Refuses unless the machine is completely off."""
         with self.c.mu:                                  # the lock open_vm holds while it checks: a machine cannot start between "it is off" and "it is being changed"
+            self.c._not_handing_over(vid)
             why = self.cold(vid)
             if why:
                 raise MaintError("The machine has to be switched off completely first." if why == "awake" else "The machine is frozen (its memory is saved). It has to be switched off first, which closes what is open in it.")

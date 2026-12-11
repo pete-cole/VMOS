@@ -101,6 +101,8 @@ Everything is done in the console (sign in at `/portal` as an administrator, or 
 5. **They sign in** at `/portal` with the first password and are asked to **choose their own** straight away. Only then is their key made, so nothing you typed can ever open
    their machine. Their machine is built right after and appears when it is ready. The first password stops working after 7 days (*New first password* makes another).
 
+**Setting a machine up before the person exists.** Build and configure any machine as an ordinary one, then *Machines → ⋮ → Assign to a person…*. The machine must be completely off; VMOS re-seals it under a key only that person holds (a few minutes for a large disk, with a progress bar), and from then on the operator cannot open, watch, search or back it up. Tick *recovery code* in the dialog if you want one: it is shown once at the end. One person can be given several machines.
+
 **About recovery.** A forgotten password cannot be reset: the password protects the machine's key. If you ticked *recovery code* when adding the person, you hold a code that
 opens the machine (it needs your admin password and is logged). If not, a lost password means that machine can never be opened again.
 

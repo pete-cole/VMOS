@@ -44,6 +44,7 @@ class VMOS:
         self.vmkeys: dict[str, bytearray] = {}        # per-machine keys, only while an owner is signed in and the machine is awake
         self.provisions: dict[str, dict] = {}         # person id -> progress of building their machine from a template
         self._cloning: set[str] = set()               # templates being copied right now: they must not start meanwhile
+        self._assigning: dict[str, dict] = {}         # machines handed to a person (running, or just finished: progress, result, the recovery code until it has been read)
         self._prov_mu = threading.Lock()              # one copy at a time: two at once would only make both slower
         self.buffers = prefetch.Buffers()
         self.maint = Maintenance(self)                 # changes to a machine that is switched off (updates, files), made from the host
@@ -87,6 +88,8 @@ class VMOS:
         self.vuln = VulnService(self)
         self.vmkeys = {}
         self.stores = {}
+        self._assigning = {}
+        self._finish_handovers()
         self.nbd = NbdServer(c.run_dir / "nbd.sock")
         self.nbd.start()
         for vm in self.index.vms():                       # a crash may have left 'active' behind: everything starts dormant
@@ -95,6 +98,8 @@ class VMOS:
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     def lock(self):
+        if any(j["status"] == "copying" for j in self._assigning.values()):
+            raise VMOSError("A machine is being handed over to a person right now. Locking now would lose it halfway. Wait for it to finish.")
         if self.maint.busy:
             raise VMOSError("Files are being written into a switched-off machine. Locking now could leave one half written. Try again in a minute.")
         v = self.vuln
@@ -241,6 +246,7 @@ class VMOS:
             vm = self.index.vm(vid)
             if self.accounts.keyed(vid):
                 raise VMOSError("A private machine cannot be a template: its files would be copied to other people.")
+            self._not_busy(vid)
             if self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
                 raise VMOSError("That machine is already a template.")
             if vm["has_cdrom"]:
@@ -542,6 +548,164 @@ class VMOS:
             self.index.save()
             self.audit.log("vm.recovered", vm=vid, to=uid)
 
+    # ---- handing an existing machine to a person ---------------------------------------------------------------------------
+    def assign_vm(self, vid, owner, recovery, admin_pw):
+        """Make a machine the private machine of one person. The operator builds and configures it first, as an ordinary machine; this seals
+        its disk, restore points and waiting files under a brand-new key that only that person holds, and from then on the operator cannot
+        open, watch, search or back it up. It is copied beside the old one and swapped in, so a power cut never leaves it half done.
+        Returns at once; progress is read with assign_status()."""
+        with self.mu:
+            vm = self.index.vm(vid)
+            who = self.accounts.get(owner)
+            if self.accounts.keyed(vid):
+                raise VMOSError("This machine already belongs to a person. Only they can open it, and a machine cannot be moved from one person to another from here.")
+            if self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
+                raise VMOSError("This machine is a template for new people. Take it off the template list first (a template is shared by design).")
+            if self.runtime.active == vid or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
+                raise VMOSError("Switch the machine off completely first. A frozen machine keeps its memory, which the operator could still read.")
+            if vm["name"] == SELFTEST_NAME or self.maint.busy_with(vid) or vid in self._cloning or (self.bay_hold or {}).get("vid") == vid:
+                raise VMOSError("This machine is in use by VMOS right now. Try again in a moment.")
+            if self.vuln and self.vuln.patching():
+                raise VMOSError("Patches are being installed right now. Wait for them to finish, then hand the machine over.")
+            if any(o["status"] in ("pending", "error", "unmapped") for o in self.index.overlay_latest(vid)):
+                raise VMOSError("Files are still waiting to be written into this machine. Let them finish first, or discard them in File transfer.")
+            for k in [k for k, j in self._assigning.items() if j["status"] != "copying" and time.time() - j["started"] > 3600]:
+                self._assigning.pop(k)
+            if sum(1 for j in self._assigning.values() if j["status"] == "copying"):
+                raise VMOSError("Another machine is being handed over. Wait for it to finish; two at once would only make both slower.")
+            need = 0
+            for d in sorted((self._vmdir(vid)).iterdir()):
+                if (d / "disk.xts").exists():
+                    need += self._store(vid, d.name)._extent_bytes()
+            if self._free_bytes() < need + (1 << 30):
+                raise VMOSError("There isn't enough free space on the vault drive to seal a second copy of this machine while the first still exists. Free some space, or remove machines you no longer need.")
+            self.admin(admin_pw, "vm.assign", vm=vid, to=who["name"], recovery=bool(recovery))
+            dek = os.urandom(32)
+            code, rblob = self.accounts.make_recovery(vid, dek) if recovery else (None, None)
+            job = {"status": "copying", "pct": 0, "vm": vid, "to": owner, "to_name": who["name"], "error": "", "recovery_code": code, "started": time.time()}
+            self._assigning[vid] = job
+        threading.Thread(target=self._assign_run, args=(vid, owner, dek, rblob, job), daemon=True, name="vmos-assign").start()
+        return self.assign_status(vid)
+
+    def assign_status(self, vid, take_code=False):
+        """Progress of a hand-over. The recovery code is given out once, to whoever asks for it after it is done."""
+        j = self._assigning.get(vid)
+        if not j:
+            return None
+        out = {k: v for k, v in j.items() if k != "recovery_code"}
+        if j["status"] == "done" and j.get("recovery_code") and take_code:
+            out["recovery_code"] = j.pop("recovery_code")
+        elif j["status"] == "done":
+            out["has_code"] = bool(j.get("recovery_code"))
+        return out
+
+    def assign_clear(self, vid):
+        """Forget a finished (or failed) hand-over's result; a running one stays."""
+        j = self._assigning.get(vid)
+        if j and j["status"] != "copying":
+            self._assigning.pop(vid, None)
+
+    def _assign_run(self, vid, owner, dek, rblob, job):
+        d = self._vmdir(vid)
+        new, old = d.with_name(vid + ".rekey"), d.with_name(vid + ".old")
+        given = False
+        try:
+            shutil.rmtree(new, ignore_errors=True)
+            new.mkdir(parents=True)
+            stores = [self._store(vid, x.name) for x in sorted(d.iterdir()) if (x / "disk.xts").exists()]
+            weight = [max(1, st._extent_bytes()) for st in stores]
+            tot, base = float(sum(weight)), 0.0
+            for st, wt in zip(stores, weight):
+                st.rekey_into(new, hkdf(dek, f"disk:{vid}:{st.name}", 64), hkdf(dek, f"mac:{vid}"), hkdf(dek, f"meta:{vid}"),
+                              progress=lambda f, b=base, w=wt: job.__setitem__("pct", min(97, int((b + f * w) / tot * 100))))
+                base += wt
+            okey, nkey = self._vsub(vid, f"overlay:{vid}"), hkdf(dek, f"overlay:{vid}")
+            if (d / "overlay").is_dir():
+                (new / "overlay").mkdir()
+                for o in self.index.q("SELECT path, blob FROM overlay WHERE vm_id=?", vid):
+                    f = d / "overlay" / o["blob"]
+                    if f.exists():
+                        (new / "overlay" / o["blob"]).write_bytes(wrap(nkey, unwrap(okey, f.read_bytes(), o["path"].encode()), o["path"].encode()))
+            (new / "READY").write_text(vid)
+            with self.mu:
+                if self.runtime.active == vid or (d / "ram.state.enc").exists():
+                    raise VMOSError("The machine was started while it was being sealed. Nothing was changed; switch it off and try again.")
+                self.accounts.give(vid, owner, dek)                # recorded and saved first: from here on a restart finishes the swap instead of undoing it
+                given = True
+                if rblob:
+                    self.index.x("INSERT OR REPLACE INTO keywraps(vm_id,subject,blob,created) VALUES(?,?,?,?)", vid, "recovery", rblob, time.time())
+                self.index.save()
+                for k in [k for k in self.stores if k[0] == vid]:
+                    self.stores.pop(k).close()
+                self._swap_in(vid)
+                given = False                                      # done: nothing below can undo it
+                self._sealed(vid)
+                self.audit.log("vm.assigned", vm=vid, owner=owner, recovery=bool(rblob))
+                self.index.save()
+            job.update(status="done", pct=100)
+        except Exception as e:
+            try:
+                with self.mu:
+                    if given:                                      # sealed copy not in place: take the person's key back, so the machine is as it was
+                        self.accounts.take_back(vid, owner)
+                        self.index.x("DELETE FROM keywraps WHERE vm_id=? AND subject='recovery'", vid)
+                        if not d.exists() and old.exists():
+                            os.replace(old, d)
+                        self.index.save()
+                    if not self.accounts.keyed(vid):
+                        shutil.rmtree(new, ignore_errors=True)
+            except Exception:
+                pass
+            job.update(status="error", recovery_code=None,
+                       error=str(e) if isinstance(e, VMOSError) else "The machine could not be sealed for that person. Nothing was changed. Ask your administrator to try again.")
+            try:
+                self.audit.log("vm.assign_failed", vm=vid, err=str(e)[:200])
+            except Exception:
+                pass
+
+    def _sealed(self, vid):
+        """What the operator's own records hold about a machine that has just become private: nothing."""
+        for step in (lambda: self.index.replace_files(vid, []), lambda: self.index.x("DELETE FROM favorites WHERE vm_id=?", vid),
+                     lambda: self.vuln and self.vuln.forget(vid)):
+            try:
+                step()
+            except Exception:
+                pass
+
+    def _swap_in(self, vid):
+        """The sealed copy replaces the machine's folder. Two renames: after the first, the old folder is parked and a restart finishes the job."""
+        d = self._vmdir(vid)
+        new, old = d.with_name(vid + ".rekey"), d.with_name(vid + ".old")
+        shutil.rmtree(old, ignore_errors=True)
+        if d.exists():
+            os.replace(d, old)
+        os.replace(new, d)
+        (d / "READY").unlink(missing_ok=True)
+        shutil.rmtree(old, ignore_errors=True)
+
+    def _finish_handovers(self):
+        """After a crash or a power cut: a hand-over whose key was saved is completed, one whose key was not is undone. Runs when the vault opens."""
+        vms = self.cfg.vault_dir / "vms"
+        if not vms.is_dir():
+            return
+        for new in sorted(vms.glob("*.rekey")):
+            vid = new.name[:-6]
+            try:
+                if self.accounts.keyed(vid) and (new / "READY").exists():
+                    self._swap_in(vid)                             # the person's key was saved, so the sealed copy is the right one
+                    self._sealed(vid)
+                    self.audit.log("vm.assign_finished_after_restart", vm=vid)
+                else:
+                    shutil.rmtree(new, ignore_errors=True)         # never recorded: the old folder is still the machine
+            except Exception as e:
+                self.audit.log("vm.assign_recovery_failed", vm=vid, err=str(e)[:160])
+        for old in sorted(vms.glob("*.old")):
+            vid = old.name[:-4]
+            if (vms / vid).exists():
+                shutil.rmtree(old, ignore_errors=True)
+            elif not self.accounts.keyed(vid):
+                os.replace(old, vms / vid)                         # parked but never replaced, and not recorded: put it back
+
     def key_is_loaded(self, vid):
         return vid in self.vmkeys or not self.accounts.keyed(vid)
 
@@ -760,6 +924,7 @@ class VMOS:
             vm = self.index.vm(vid)
             if not vm["has_cdrom"]:
                 return False
+            self._not_busy(vid)
             if self.runtime.active == vid or vm["state"] == "suspended":
                 raise VMOSError("Power the machine off first (a suspended machine cannot lose its disc). Use Shut down inside it, or Power off.")
             for disc in ("cdrom", "unattend"):                 # the installer disc and, if there is one, the Windows 11 setup disc
@@ -860,7 +1025,12 @@ class VMOS:
         for k in [k for k in list(self.nbd.exports) if not k.startswith("m-")]:
             self.nbd.exports.pop(k, None)
 
+    def _not_handing_over(self, vid):
+        if (self._assigning.get(vid) or {}).get("status") == "copying":
+            raise VMOSError("This machine is being handed over to a person right now. Try again when that has finished.")
+
     def _not_busy(self, vid):
+        self._not_handing_over(vid)
         if self.maint.busy_with(vid):
             raise VMOSError("Changes are being written into this machine's disk right now. It takes about half a minute. Try again in a moment.")
 
@@ -1489,6 +1659,7 @@ class VMOS:
         return "being written into the machine's disk now (the machine is switched off)"
 
     def _put_overlay(self, vid, path, data, version=None, **meta):
+        self._not_handing_over(vid)
         name = uuid.uuid4().hex
         d = self._vmdir(vid) / "overlay"
         d.mkdir(exist_ok=True)

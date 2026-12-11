@@ -416,13 +416,18 @@ class Accounts:
         except InvalidTag:
             return None
 
+    @staticmethod
+    def make_recovery(vid: str, dek: bytes) -> tuple[str, str]:
+        """(a one-time recovery code, the wrap of the key that the code opens). Nothing is stored yet, and the code itself never is."""
+        secret = os.urandom(20)
+        s = base64.b32encode(secret).decode().rstrip("=")
+        return "-".join(s[i:i + 8] for i in range(0, len(s), 8)), wrap(hkdf(secret, "vmos-recovery:" + vid), dek, vid.encode()).hex()
+
     def add_recovery(self, vid: str, dek: bytes) -> str:
         """Returns a one-time recovery code. Only a wrap of the key is stored, never the code."""
-        secret = os.urandom(20)
-        self.ix.x("INSERT OR REPLACE INTO keywraps(vm_id,subject,blob,created) VALUES(?,?,?,?)", vid, "recovery",
-                  wrap(hkdf(secret, "vmos-recovery:" + vid), dek, vid.encode()).hex(), time.time())
-        s = base64.b32encode(secret).decode().rstrip("=")
-        return "-".join(s[i:i + 8] for i in range(0, len(s), 8))
+        code, blob = self.make_recovery(vid, dek)
+        self.ix.x("INSERT OR REPLACE INTO keywraps(vm_id,subject,blob,created) VALUES(?,?,?,?)", vid, "recovery", blob, time.time())
+        return code
 
     def give_recovery(self, vid: str, pubhex: str, dek: bytes):
         """Seal a machine's key to a recovery key that was made earlier (see new_recovery_key). Only the public half is needed."""

@@ -243,6 +243,62 @@ class DiskStore:
             while len(self.snaps) > self.max and not self.snaps[0].get("sig"):
                 self._drop(0)
 
+    # ---- sealing under other keys ---------------------------------------------------------------------------------
+    def _extent_bytes(self):
+        return sum(b - a for a, b in self.data_extents()) + sum(os.path.getsize(self._lp(s["id"])) for s in self.snaps if self._lp(s["id"]).exists())
+
+    def rekey_into(self, vm_dir, disk_key, mac_key, meta_key, progress=None):
+        """Write a copy of this disk, restore points and all, under three other keys, as <vm_dir>/<name>. This disk is left as it was.
+        Everything is checked on the way: a restore point that fails its authentication stops the copy, so nothing damaged is carried over."""
+        with self.lock:
+            self.flush()
+            dst = DiskStore(vm_dir, self.vm_id, disk_key, mac_key, meta_key, self.pub, max_snaps=self.max, name=self.name)
+            (dst.dir / "snap").mkdir(parents=True, exist_ok=True)
+            total, done = self._extent_bytes() or 1, 0
+
+            def conv(n, ct):
+                if ct == ZERO or len(ct) < SECTOR:
+                    return ZERO
+                plain = xts(self.dk, n, ct, False)
+                return ZERO if plain == ZERO else xts(disk_key, n, plain, True)
+
+            with open(dst.dir / "disk.xts", "wb") as f:
+                f.truncate(self.size)
+            dst.dirty = bytearray((self.size // SECTOR + 7) // 8)
+            out = os.open(dst.dir / "disk.xts", os.O_WRONLY)
+            try:
+                for a, b in self.data_extents():
+                    off, b = a, min(b, self.size)
+                    while off < b:
+                        take = min(1 << 20, b - off)
+                        blob = os.pread(self.fd, take, off)
+                        for i in range(0, len(blob) - SECTOR + 1, SECTOR):
+                            n = (off + i) // SECTOR
+                            ct = conv(n, blob[i:i + SECTOR])
+                            if ct != ZERO:
+                                os.pwrite(out, ct, n * SECTOR)
+                                dst.dirty[n >> 3] |= 1 << (n & 7)
+                        off, done = off + take, done + take
+                        if progress:
+                            progress(min(1.0, done / total))
+                os.fsync(out)
+            finally:
+                os.close(out)
+            for s in self.snaps:                                # each restore point's saved sectors, read with the old keys and written with the new ones
+                with open(dst._lp(s["id"]), "wb") as f:
+                    for n, ct in self._read_log(s["id"]):
+                        rec = struct.pack("<Q", n) + conv(n, ct)
+                        f.write(rec + mac(mac_key, s["id"].encode(), rec))
+                        done += REC
+                    f.flush()
+                    os.fsync(f.fileno())
+                if progress:
+                    progress(min(1.0, done / total))
+            dst.meta = json.loads(json.dumps(self.meta))
+            dst._save()
+            (dst.dir / "dirty.bin").write_bytes(bytes(dst.dirty))   # every sector counts as new for the next backup, which is then complete under the new keys
+            return dst.dir
+
     # ---- differential backup ---------------------------------------------------------------------------------------
     def export_diff(self, out):
         with self.lock:
