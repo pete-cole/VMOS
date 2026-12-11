@@ -138,6 +138,7 @@ def test_page_is_for_a_signed_in_administrator_only(web):
     ov = ok(c.get("/api/app", headers=H))
     assert ov["enabled"] is False and ov["https"]["ok"] and ov["firewall"]["plan"]["devices"] == []
     assert ov["tailscale"]["state"] == "running" and ov["tailscale"]["me"]["ip4"] == SERVER_IP
+    assert "install.sh --lan" in ov["listen"]["note"] and "install.sh --lan" in ov["tailscale"]["installer_cmd"]                 # the installer is the way to fix it, not hand-editing files
     assert ov["listen"]["ok"] is False and "VMOS_HOST=0.0.0.0" in ov["listen"]["note"]             # the tests run on 127.0.0.1: a phone could not arrive
     core.cfg.host = "0.0.0.0"
     assert ok(c.get("/api/app", headers=H))["listen"] == {"host": "0.0.0.0", "ok": True, "note": ""}

@@ -14,6 +14,7 @@ Only one machine is awake at a time; the rest stay sealed. Freeze, resume, rewin
 ```bash
 ./deploy/preflight.sh          # optional: checks this computer, changes nothing
 sudo ./deploy/install.sh       # installs and starts everything; prints the address and a one-time setup code
+sudo ./deploy/install.sh --lan # the same, for other computers and the phone app: HTTPS, and Tailscale installed and set up for you
 ```
 Open the printed address. A wizard checks the server, helps you choose two passwords, and boots a tiny test machine from your new
 vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8 GB RAM, and virtualization switched on for speed.

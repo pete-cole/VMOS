@@ -30,7 +30,7 @@ cd ~/VMOS
 sudo ./deploy/install.sh --lan         # --lan: other computers (your Windows laptop) can open it, over HTTPS
 ```
 
-`--lan` makes a certificate on the server and listens on port 8443 for the network. `--local` (the default) listens only on the server itself.
+`--lan` makes a certificate on the server, listens on port 8443 for the network, and gets the server ready for the phone app: it installs **Tailscale** (if it is not there yet), starts it and lets VMOS control it. `--local` (the default on a first install) listens only on the server itself and touches nothing else. Running the installer again keeps the setup it finds, so an update never switches `--lan` back to local. `--no-tailscale` with `--lan` leaves Tailscale alone.
 The installer prints:
 
 - **the address**, for example `https://192.168.x.y:8443`, and
@@ -221,15 +221,13 @@ against CISA's exploited-vulnerability list, OSV (Ubuntu and Debian), Microsoft'
 
 The **APP** button next to **Guide** opens a page where an administrator installs the VMOS phone app and lets one phone in over **Tailscale**, so a phone on 5G reaches VMOS without a hole in your home router. The page has an on/off switch at the top, a Tailscale card, a one-time QR code per phone, the list of paired phones and the firewall rule. The guide page *Phone app* (APP, then **How to use this page**) walks through it.
 
-One-time preparation on the server:
+Preparation on the server is one command, the same one as for any update, and it needs no editing of files:
 
 ```bash
-curl -fsSL https://tailscale.com/install.sh | sh        # Tailscale on the server (or the same from tailscale.com/download)
-sudo tailscale set --operator=vmos                      # lets VMOS (which runs as user vmos) control it; the page shows this command when it is needed
-sudo nano /etc/vmos/vmos.env                            # VMOS_HOST=0.0.0.0, and VMOS_TLS_CERT / VMOS_TLS_KEY (the app only speaks HTTPS)
-cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan # new code, including the firewall helper (vmos-fw) that adds the phone rule
-sudo systemctl restart vmos vmos-fw                     # then unlock once at /
+cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan     # then unlock VMOS once at /
 ```
+
+With `--lan` the installer does everything the phone app needs from the server: it installs **Tailscale** from Tailscale's own package repository (skipped when it is already installed), enables the `tailscaled` service, runs `tailscale set --operator=vmos` so VMOS (which runs as user `vmos`) may control it, makes the HTTPS certificate, sets `VMOS_HOST=0.0.0.0`, `VMOS_TLS_CERT` and `VMOS_TLS_KEY` in `/etc/vmos/vmos.env`, installs the firewall helper (`vmos-fw`) that adds the phone rule, and restarts the services. If Tailscale cannot be downloaded (no internet, a blocked site) it says so, finishes the rest, and shows the one command to run later; run the installer again when it is fixed. It never signs Tailscale in: that is the **Sign in to Tailscale** button on the page, so Google or Apple sign-in happens on Tailscale's own page.
 
 Then in the console: **APP**, switch **Phone access** on, **Sign in to Tailscale** (Tailscale's own page offers Google, Apple, Microsoft and GitHub; VMOS never sees that password), **Make a QR code**, and scan it with the phone (first install over your home Wi-Fi). Install **Tailscale** on the phone from the Play Store and sign in with the same account.
 
@@ -238,5 +236,5 @@ What is enforced, and where:
 - **Firewall (`vmos-fw`).** A separate nft table `vmos_phone` (priority −10) controls only TCP on the VMOS port, on the Tailscale interface (`tailscale0`, change with `VMOS_TS_IF`): inbound and outbound are accepted only for the Tailscale address of a paired phone, IPv6 on that port is closed, and with the switch off, or no phone paired, the port is closed to everything on Tailscale. Before VMOS is unlocked after a start, the helper applies the same lock-down with no phone. Other things Tailscale carries (SSH, say) are untouched. `sudo nft list table inet vmos_phone` shows it.
 - **Control service.** Anything that arrives from a Tailscale address (100.64.0.0/10) needs a pass that only the paired phone can get: the app signs a one-time number with a key that never leaves the phone, and the pass works only from that phone's address. The pass is checked before any page, API call or machine screen (WebSocket). The home network is not affected.
 - **Fingerprint lock.** On by default (APP page, *Add a phone*, switch *Fingerprint lock*; it needs the admin password and applies to QR codes made afterwards). The app creates its key in the Android Keystore with `setUserAuthenticationRequired(true)` and a 60-second validity, so Android refuses to sign unless the person confirmed with the fingerprint (or PIN, pattern, password) in the last minute; the app asks on opening and again after 30 seconds out of sight, and sets `FLAG_SECURE` (no recents picture, no screenshots). The app reports whether its key is locked when it pairs, and the server refuses a phone that says it is not (code `no-lock`, the QR code is not used up). If the screen lock is removed Android erases the key and the phone must be paired again. The phone side is only built against the Android 6 API, so it uses the phone's lock-screen confirmation (fingerprint where the phone offers it, PIN otherwise) rather than the newer biometric dialog.
-- **Honest limits.** Android does not tell a server which *app* (UID) a connection came from, so the rule names the phone's Tailscale address, and the app proves itself with its own key. Other devices on your Tailscale network are blocked from the VMOS port by design. The app is signed by this VMOS server, not by Google, so Android asks you to allow the install. Each QR code works once and for 15 minutes. To rebuild the app file after changing the Android source: `android/build.sh` (needs `aapt zipalign dalvik-exchange libandroid-23-java default-jdk-headless`).
+- **Honest limits.** Android does not tell a server which *app* (UID) a connection came from, so the rule names the phone's Tailscale address, and the app proves itself with its own key. Other devices on your Tailscale network are blocked from the VMOS port by design. `uninstall.sh` leaves Tailscale installed, because it is yours. The app is signed by this VMOS server, not by Google, so Android asks you to allow the install. Each QR code works once and for 15 minutes. To rebuild the app file after changing the Android source: `android/build.sh` (needs `aapt zipalign dalvik-exchange libandroid-23-java default-jdk-headless`).
 

@@ -1,18 +1,24 @@
 #!/bin/bash
-# VMOS installer for Ubuntu 22.04/24.04 and Debian 12.   sudo ./deploy/install.sh [--local | --lan]
-#   --local  only this computer opens the console (use an SSH tunnel to reach it from elsewhere)   [default when not asked]
-#   --lan    other computers on your network can open it, over HTTPS with a certificate generated here
+# VMOS installer for Ubuntu 22.04/24.04 and Debian 12.   sudo ./deploy/install.sh [--local | --lan] [--no-tailscale]
+#   --local  only this computer opens the console (use an SSH tunnel to reach it from elsewhere)   [default on a first install when not asked; later runs keep what is set]
+#   --lan    other computers on your network, and the VMOS phone app, can open it, over HTTPS with a certificate generated here.
+#            It also installs Tailscale and lets VMOS control it, which is all the phone app needs from this computer.
+#   --no-tailscale   with --lan: leave Tailscale alone (no phone app)
 set -euo pipefail
 if [ -t 1 ]; then B=$'\e[1m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; C=$'\e[36m'; D=$'\e[2m'; N=$'\e[0m'; else B=; G=; Y=; R=; C=; D=; N=; fi
 ok(){ echo "  ${G}✓${N} $*"; }; warn(){ echo "  ${Y}!${N} $*"; }; die(){ echo "  ${R}✗ $*${N}" >&2; exit 1; }; step(){ echo; echo "${B}$*${N}"; }
-MODE=""; for a in "$@"; do case "$a" in --lan) MODE=lan;; --local) MODE=local;; -h|--help) sed -n '2,5p' "$0"; exit 0;; *) die "Unknown option $a";; esac; done
+MODE=""; TAILSCALE=1; for a in "$@"; do case "$a" in --lan) MODE=lan;; --local) MODE=local;; --no-tailscale) TAILSCALE=0;; -h|--help) sed -n '2,7p' "$0"; exit 0;; *) die "Unknown option $a";; esac; done
 [ "$(id -u)" = 0 ] || die "Please run with sudo:  sudo ./deploy/install.sh"
 [ "$(uname -m)" = x86_64 ] || die "VMOS needs an x86-64 computer."
 SRC=$(cd "$(dirname "$0")/.." && pwd); ENVF=/etc/vmos/vmos.env; PORT=8443
+. "$SRC/deploy/tailscale.sh"
 echo "${B}VMOS installer${N}"
+# Running it again (an update) keeps the way VMOS is already set up, instead of quietly switching it back to "only this computer".
+KEEP=""; if [ -f "$ENVF" ] && grep -qE '^VMOS_HOST=(0\.0\.0\.0|::)' "$ENVF" && grep -qE '^VMOS_TLS_CERT=.' "$ENVF"; then KEEP=lan; fi
 if [ -z "$MODE" ]; then
-  if [ -t 0 ]; then
-    echo; echo "Who will open VMOS in a web browser?"; echo "  ${B}1)${N} Only this computer ${D}(or from elsewhere through an SSH tunnel)${N}"; echo "  ${B}2)${N} Other computers on my network ${D}(secure HTTPS)${N}"
+  if [ -n "$KEEP" ]; then MODE=$KEEP; echo "  Keeping the current setup: other computers and the phone app can open VMOS (${B}--lan${N})."
+  elif [ -t 0 ]; then
+    echo; echo "Who will open VMOS in a web browser?"; echo "  ${B}1)${N} Only this computer ${D}(or from elsewhere through an SSH tunnel)${N}"; echo "  ${B}2)${N} Other computers on my network, and my phone ${D}(secure HTTPS; also sets up Tailscale for the phone app)${N}"
     read -rp "Choose 1 or 2 [1]: " c; [ "${c:-1}" = 2 ] && MODE=lan || MODE=local
   else MODE=local; fi
 fi
@@ -38,7 +44,7 @@ PY
   fi
   die "apt could not refresh its package lists (the message above says why). Check this computer's internet connection and run this again."
 fi
-apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base conntrack iproute2 wireguard-tools e2fsprogs openssl curl >/dev/null
+apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base conntrack iproute2 wireguard-tools e2fsprogs openssl curl ca-certificates >/dev/null
 ok "QEMU, Python, firewall tools"
 # Updating and editing a machine that is switched off, from outside, with nothing installed in it (libguestfs). Optional: VMOS runs without it and says what is missing.
 if apt-get install -y -qq libguestfs-tools python3-guestfs ntfs-3g >/dev/null 2>&1; then
@@ -90,9 +96,12 @@ if [ "$MODE" = lan ]; then
   setenv VMOS_HOST 0.0.0.0; setenv VMOS_TLS_CERT /etc/vmos/tls/cert.pem; setenv VMOS_TLS_KEY /etc/vmos/tls/key.pem
   ok "HTTPS certificate created for ${HOST} (${IP:-?})"; SCHEME=https; SHOW="${IP:-$HOST}"
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow ${PORT}/tcp >/dev/null && ok "Firewall (ufw): opened port ${PORT}"; fi
+  # The phone app: Tailscale on this server, running, and allowed to be controlled by VMOS. (Signing in to Tailscale is done on VMOS's APP page.)
+  if [ "$TAILSCALE" = 1 ]; then setup_tailscale; else warn "Tailscale left alone (--no-tailscale): the phone app will not work."; fi
 else
   setenv VMOS_HOST 127.0.0.1; sed -i -E '/^VMOS_TLS_(CERT|KEY)=/d' "$ENVF"; SCHEME=http; SHOW=127.0.0.1
   ok "Local only: reachable from this computer (and through an SSH tunnel)"
+  [ "$TAILSCALE" = 1 ] && echo "  ${D}The phone app needs  sudo ./deploy/install.sh --lan  (it opens VMOS to your network over HTTPS and sets up Tailscale).${N}"
 fi
 CODE=""
 if [ ! -f /var/lib/vmos/vault/header.json ]; then
@@ -135,6 +144,7 @@ echo "      ${C}${B}${SCHEME}://${SHOW}:${PORT}${N}"
 echo
 if [ "$MODE" = lan ]; then echo "  ${D}Your browser will warn that the certificate is not from a known authority. That is expected:${N}"; echo "  ${D}the certificate was created on this server. Choose Advanced, then Continue (details in docs/START-HERE.html).${N}"; echo; fi
 [ "$MODE" = local ] && echo "  ${D}From another computer, first run:  ssh -L ${PORT}:127.0.0.1:${PORT} you@this-server   then open  http://127.0.0.1:${PORT}${N}" && echo
+if [ "$MODE" = lan ] && [ "$TAILSCALE" = 1 ] && command -v tailscale >/dev/null 2>&1; then echo "  ${B}Phone app:${N} sign in, then open ${B}APP${N} at the top of the console (next to Guide). Switch it on, press Sign in to Tailscale and make a QR code."; echo; fi
 if [ -n "$CODE" ]; then echo "  ${B}Setup code (the page asks for it once):${N}   ${Y}${B}${CODE}${N}"; echo; fi
 echo "  The page guides you through the rest: a check of this computer, two passwords, and a quick test."
 echo "  ${D}Everyone signs in at  ${SCHEME}://${SHOW}:${PORT}/portal   (after a restart, unlock once at the address above).${N}"

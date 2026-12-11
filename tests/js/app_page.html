@@ -8,7 +8,7 @@ const now = () => Math.floor(Date.now() / 1000);
 window.calls = [];
 window.S = {
   enabled: false, require_auth: true, port: 8443, https: { ok: true, fingerprint: "ab".repeat(32), note: "" }, listen: { host: "0.0.0.0", ok: true, note: "" }, template: true, signer: "cd".repeat(32),
-  tailscale: { installed: true, state: "needs-login", message: "Not signed in to Tailscale yet.", auth_url: "", account: "", tailnet: "", me: null, peer_count: 0, operator_cmd: "sudo tailscale set --operator=vmos", install_cmd: "curl -fsSL https://tailscale.com/install.sh | sh" },
+  tailscale: { installed: true, state: "needs-login", message: "Not signed in to Tailscale yet.", auth_url: "", account: "", tailnet: "", me: null, peer_count: 0, operator_cmd: "sudo tailscale set --operator=vmos", install_cmd: "curl -fsSL https://tailscale.com/install.sh | sh", installer_cmd: "sudo ./deploy/install.sh --lan" },
   addresses: [{ ip: "192.168.1.20", iface: "eth0", kind: "lan" }, { ip: "100.64.0.1", iface: "tailscale0", kind: "tailnet" }], servers: [], invites: [], devices: [],
   firewall: { interface: "tailscale0", port: 8443, applied: { ok: true, error: "", at: 0, applying: false }, plan: { if: "tailscale0", port: 8443, devices: [] } },
 };

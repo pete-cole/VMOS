@@ -25,6 +25,7 @@ def _me() -> str:
 
 
 INSTALL_CMD = "curl -fsSL https://tailscale.com/install.sh | sh"
+INSTALLER_CMD = "sudo ./deploy/install.sh --lan"          # the VMOS installer, run in the VMOS folder: installs Tailscale, lets VMOS control it, sets up HTTPS and the listening address
 URL_RE = re.compile(r"https://[^\s\"'<>]{8,300}")
 KEY_RE = re.compile(r"^tskey-[A-Za-z0-9_-]{8,200}\Z")
 HOST_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}\Z")
@@ -72,7 +73,7 @@ class Tailscale:
 
     def status(self) -> dict:
         """What the page shows. state: missing | stopped | needs-login | needs-approval | running | no-access | error."""
-        out = {"installed": self.installed(), "state": "missing", "message": "", "auth_url": "", "account": "", "tailnet": "", "me": None, "peers": [], "operator_cmd": self.operator_cmd, "install_cmd": INSTALL_CMD}
+        out = {"installed": self.installed(), "state": "missing", "message": "", "auth_url": "", "account": "", "tailnet": "", "me": None, "peers": [], "operator_cmd": self.operator_cmd, "install_cmd": INSTALL_CMD, "installer_cmd": INSTALLER_CMD}
         if not out["installed"]:
             out["message"] = "Tailscale is not installed on this server."
             return out

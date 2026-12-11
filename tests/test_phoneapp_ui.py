@@ -139,6 +139,7 @@ def test_auth_key_is_sent_once_and_the_field_is_emptied(page):
 def test_tailscale_missing_and_refused_show_the_one_command_to_run(page):
     page.evaluate("window.S.tailscale = { ...window.S.tailscale, state: 'missing', message: 'Tailscale is not installed on this server.' }")
     page.wait_for_selector("text=curl -fsSL https://tailscale.com/install.sh | sh", timeout=8000)
+    assert "The VMOS installer adds it" in page.inner_text("#root") and "sudo ./deploy/install.sh --lan" in page.inner_text("#root")     # the installer is the first answer, the two commands are the fallback
     page.evaluate("window.S.tailscale = { ...window.S.tailscale, state: 'no-access' }")
     page.wait_for_selector("text=Tailscale is installed. VMOS runs without special rights", timeout=8000)
     assert "sudo tailscale set --operator=vmos" in page.inner_text("#root")

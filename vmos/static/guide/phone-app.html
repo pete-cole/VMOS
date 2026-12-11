@@ -124,8 +124,8 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <h2>1. Tailscale on this server</h2>
 <p>VMOS needs Tailscale on the server, signed in to the same account as your phone. This card shows where you are:</p>
 <ul>
-<li><strong>Not installed.</strong> Run the command shown, in the server's terminal.</li>
-<li><strong>Needs one command.</strong> VMOS runs without special rights, so Tailscale must be told once that VMOS may control it. Run the command shown (<code>sudo tailscale set --operator=vmos</code>) and come back. The page notices on its own.</li>
+<li><strong>Not installed.</strong> The VMOS installer adds it: in the VMOS folder on the server run <code>sudo ./deploy/install.sh --lan</code>. The page shows the two commands for doing it by hand as well.</li>
+<li><strong>Needs one command.</strong> VMOS runs without special rights, so Tailscale must be told once that VMOS may control it. The installer does this too. Running it again fixes it, or run the command shown (<code>sudo tailscale set --operator=vmos</code>). The page notices on its own.</li>
 <li><strong>Not signed in.</strong> Press <strong>Sign in to Tailscale</strong>, approve with your admin password, then press <strong>Open Tailscale sign-in</strong>. That page belongs to Tailscale, and it offers <strong>Google, Apple, Microsoft and GitHub</strong>. Sign in with the same account you use on your phone. VMOS never sees your password. The page changes to <strong>Connected</strong> by itself.</li>
 <li><strong>Sign in with an auth key instead.</strong> For when the sign-in page is awkward: make an auth key in your Tailscale account (Settings, Keys) and paste it. VMOS uses it once and does not keep it.</li>
 <li><strong>Connected.</strong> Shows your account, your network and this server's Tailscale address. <strong>Sign out of Tailscale</strong> closes the way in until you sign in again.</li>
@@ -142,8 +142,8 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 </ol>
 <p>From then on the phone reaches VMOS over Tailscale, on Wi-Fi or on 5G.</p>
 <div class="admonition tip">
-<p class="admonition-title">Use HTTPS</p>
-<p>The app only talks to VMOS over HTTPS. If VMOS is not set up for it, the page says so, and no QR code can be made. See the deploy notes: set <code>VMOS_TLS_CERT</code> and <code>VMOS_TLS_KEY</code>, and <code>VMOS_HOST=0.0.0.0</code> so that VMOS listens on the Tailscale address too.</p>
+<p class="admonition-title">Set up by the installer</p>
+<p>The app only talks to VMOS over HTTPS, and VMOS has to listen on the Tailscale address too. Installing VMOS with <code>sudo ./deploy/install.sh --lan</code> does all of that for you: the certificate, the listening address, Tailscale itself and its permission for VMOS. If the page says one of them is missing, run that same command again in the VMOS folder (it keeps your vault and settings), then unlock VMOS.</p>
 </div>
 <h2>3. Paired phones</h2>
 <p>Each phone shows its Tailscale address, whether it is on Tailscale now, when it was last seen and the exact firewall rule it has. If VMOS could not tell which Tailscale device is the phone, the phone says <strong>Looking for it on Tailscale</strong>: open the Tailscale app on the phone, or pick the right device from the list and press <strong>This is the phone</strong>. VMOS only accepts devices that belong to the same Tailscale account as the server.</p>

@@ -55,7 +55,7 @@ Ready to install. Run:  sudo ./deploy/install.sh</pre></div>
 
 <section id="s2"><h2><span class="num">2</span>Install</h2><p>One command does everything: it installs the needed programs, creates a private user for VMOS, and starts it.</p><div class="code"><button class="copy" onclick="cp(this)" aria-label="Copy">Copy</button><pre>sudo ./deploy/install.sh</pre></div>
 <p>It asks one question: <b>who will open VMOS in a browser?</b></p>
-<div class="two"><div class="card"><span class="tag">Choose 1</span><h3>Only this computer</h3><p>Safest. Use it on the same machine, or from elsewhere through a secure “tunnel” (step 3).</p></div><div class="card"><span class="tag ok">Choose 2</span><h3>Other computers on my network</h3><p>Opens it on your home or office network over encrypted HTTPS, so you can use it from your laptop.</p></div></div>
+<div class="two"><div class="card"><span class="tag">Choose 1</span><h3>Only this computer</h3><p>Safest. Use it on the same machine, or from elsewhere through a secure “tunnel” (step 3).</p></div><div class="card"><span class="tag ok">Choose 2</span><h3>Other computers on my network</h3><p>Opens it on your home or office network over encrypted HTTPS, so you can use it from your laptop. It also sets up Tailscale for the phone app, so there is nothing more to install on the server.</p></div></div>
 <p>When it finishes you'll see something like this (an example: your address and setup code will differ):</p><div class="term"><div class="bar"><i></i><i></i><i></i></div><pre>VMOS installer
 
 1/6  Installing required programs

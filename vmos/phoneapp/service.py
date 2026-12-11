@@ -182,13 +182,13 @@ class PhoneApp:
     def https(self) -> dict:
         fp = tls_fingerprint(self.tls_path) if self.tls_path else ""
         return {"ok": bool(fp), "fingerprint": fp,
-                "note": "" if fp else "The phone app needs VMOS to use HTTPS. Set VMOS_TLS_CERT and VMOS_TLS_KEY in /etc/vmos/vmos.env (see the deploy notes), restart VMOS, then come back."}
+                "note": "" if fp else "The phone app needs VMOS to use HTTPS. In the VMOS folder on the server run  sudo ./deploy/install.sh --lan  : it makes the certificate and sets VMOS_TLS_CERT and VMOS_TLS_KEY in /etc/vmos/vmos.env for you. Then unlock VMOS again and come back."}
 
     def listening(self) -> dict:
         """A phone arrives on the server's Tailscale address, so VMOS has to listen on every address, not only on one of the home network's."""
         host = (self.c.cfg.host or "").strip()
         ok = host in ("0.0.0.0", "::", "")
-        return {"host": host, "ok": ok, "note": "" if ok else f"VMOS only listens on {host}, so a phone cannot reach it over Tailscale. In /etc/vmos/vmos.env set VMOS_HOST=0.0.0.0, then restart VMOS (sudo systemctl restart vmos) and unlock it again."}
+        return {"host": host, "ok": ok, "note": "" if ok else f"VMOS only listens on {host}, so a phone cannot reach it over Tailscale. In the VMOS folder on the server run  sudo ./deploy/install.sh --lan  : it sets VMOS_HOST=0.0.0.0 in /etc/vmos/vmos.env for you and restarts VMOS. Then unlock VMOS again and come back."}
 
     def servers(self, prefer: str = "") -> list[dict]:
         """Where a phone should look for VMOS, best first: the Tailscale address, then the addresses on the home network."""

@@ -65,10 +65,10 @@ export function mount() {
   function paintTs() {
     const t = d.tailscale, [cls, label] = TS_CHIP[t.state] || ["", t.state], body = [];
     if (t.state === "missing") {
-      body.push(h("p", {}, "Tailscale is not on this server yet. Install it with this one command, run in the server's terminal:"), code(t.install_cmd),
-        h("p", { class: "hint" }, "Then run the second command below, and come back: this page notices by itself."), code(t.operator_cmd));
+      body.push(h("p", {}, "Tailscale is not on this server yet. The VMOS installer adds it and lets VMOS control it. In the VMOS folder, in the server's terminal, run:"), code(t.installer_cmd || "sudo ./deploy/install.sh --lan"),
+        h("p", { class: "hint" }, "This page notices by itself when it is done. To do it by hand instead, run these two commands:"), code(t.install_cmd), code(t.operator_cmd));
     } else if (t.state === "no-access") {
-      body.push(h("p", {}, "Tailscale is installed. VMOS runs without special rights, so Tailscale has to be told once that VMOS may control it. Run this in the server's terminal, then come back:"), code(t.operator_cmd));
+      body.push(h("p", {}, "Tailscale is installed. VMOS runs without special rights, so Tailscale has to be told once that VMOS may control it. Running the installer again does it (", h("code", {}, t.installer_cmd || "sudo ./deploy/install.sh --lan"), " in the VMOS folder), or run this in the server's terminal, then come back:"), code(t.operator_cmd));
     } else if (t.state === "running") {
       const me = t.me || {};
       body.push(h("div", { class: "appkv" }, h("span", {}, "Account"), h("b", {}, t.account || "unknown"), h("span", {}, "Network"), h("b", {}, t.tailnet || "–"), h("span", {}, "This server"), h("b", {}, `${me.dns || me.name || "this server"}  ·  ${me.ip4 || "no address yet"}`),
