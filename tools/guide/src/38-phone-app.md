@@ -19,11 +19,15 @@ The phone app can lock itself behind the phone's own screen lock. It is **on by 
 
 * When the app opens, the phone asks you to confirm. Where the phone offers its fingerprint, you touch the sensor. Otherwise it asks for the PIN, pattern or password you use to unlock the phone.
 * The key that proves the phone to VMOS is locked behind that confirmation **inside Android**. Without a confirmation in the last minute, Android refuses to use the key. A mistake in the app cannot get around this, because Android makes the check.
-* The app asks again when it has been out of sight for half a minute, and it hides itself from the phone's list of recent apps and from screenshots.
+* The app asks again when it has been out of sight for half a minute.
 * A phone with **no screen lock at all** cannot be paired while the switch is on. The app says so, and the QR code is not used up: set a fingerprint or PIN in Android Settings, under Security, and open the app again.
 * If the screen lock is later removed, Android erases the key. The app says so, and the phone has to be paired again: remove it on this page and scan a new QR code.
 
 Switching it off, or on, needs your admin password and applies to **QR codes you make from then on**. Each phone's row shows whether its own key is locked. A phone paired without the lock keeps working, and the page tells you to remove it and pair it again if you want it locked.
+
+## Screenshots
+
+You can take screenshots and record the screen in the app. That is the default. The **Block screenshots** switch in the *Add a phone* card turns it the other way: Android then refuses screenshots and screen recording in the app (the phone says that the app does not allow it) and shows a blank picture of the app in its list of recent apps. Without the block, that list can show what was on the screen when you left the app. Changing the switch needs your admin password and reaches every paired phone the next time its app signs in, which happens when it opens, so nothing has to be installed again.
 
 !!! note "What the lock does not do"
     It protects against someone who picks up your phone. It is not a second password for VMOS: you still sign in with your VMOS password on the phone.

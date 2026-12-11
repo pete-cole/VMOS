@@ -145,7 +145,7 @@ class PhoneApp:
         self.store = Store(Path(core.cfg.vault_dir) / "phoneapp", core.vault.subkey("phoneapp"))
         self.mu = threading.RLock()
         doc = self.store.load("phone", None) or {}
-        self.st = {"enabled": bool(doc.get("enabled")), "require_auth": bool(doc.get("require_auth", True)), "signer": doc.get("signer") or {}, "invites": doc.get("invites") or {}, "devices": doc.get("devices") or {}}
+        self.st = {"enabled": bool(doc.get("enabled")), "require_auth": bool(doc.get("require_auth", True)), "block_screenshots": bool(doc.get("block_screenshots", False)), "signer": doc.get("signer") or {}, "invites": doc.get("invites") or {}, "devices": doc.get("devices") or {}}
         self.sessions: dict[str, dict] = {}
         self.nonces: dict[str, dict] = {}
         self.fails: dict[str, list] = {}
@@ -225,7 +225,7 @@ class PhoneApp:
             st = self._ts(True)
             self._sweep()
             return {
-                "enabled": self.st["enabled"], "require_auth": self.st["require_auth"], "port": self.c.cfg.port, "https": self.https(), "listen": self.listening(), "template": self.template.exists(),
+                "enabled": self.st["enabled"], "require_auth": self.st["require_auth"], "block_screenshots": self.st["block_screenshots"], "port": self.c.cfg.port, "https": self.https(), "listen": self.listening(), "template": self.template.exists(),
                 "signer": A.cert_sha256(base64.b64decode(self.st["signer"]["cert"])) if self.st["signer"] else "",
                 "tailscale": {k: v for k, v in st.items() if k != "peers"} | {"peer_count": len(st.get("peers", []))},
                 "addresses": local_addresses(), "servers": self.servers(), "enrolling": self.enrolling(),
@@ -259,6 +259,15 @@ class PhoneApp:
             self._save()
         self._audit("phone.fingerprint", on=bool(on))
         return {"require_auth": self.st["require_auth"]}
+
+    def set_block_screenshots(self, on: bool, admin_pw: str = "") -> dict:
+        """Whether the phone app hides itself from screenshots, screen recording and the recent-apps picture. Off by default. The app learns it each time it signs in."""
+        self._admin(admin_pw, "phone.screenshots.block" if on else "phone.screenshots.allow")
+        with self.mu:
+            self.st["block_screenshots"] = bool(on)
+            self._save()
+        self._audit("phone.screenshots", blocked=bool(on))
+        return {"block_screenshots": self.st["block_screenshots"]}
 
     # ------------------------------------------------------------------------------------------------------------------ Tailscale
     def ts_login(self, admin_pw: str = "") -> dict:
@@ -384,7 +393,7 @@ class PhoneApp:
         if not https["ok"]:
             raise PhoneError(https["note"], 409, "no-https")
         key, cert = self._identity()
-        cfg = {"v": 1, "invite": token, "install": i["install"], "fp": https["fingerprint"], "servers": self.servers(i["host"]), "name": "VMOS", "auth": self.st["require_auth"]}
+        cfg = {"v": 1, "invite": token, "install": i["install"], "fp": https["fingerprint"], "servers": self.servers(i["host"]), "name": "VMOS", "auth": self.st["require_auth"], "secure": self.st["block_screenshots"]}
         with self.mu:
             if i["state"] == "waiting":
                 i["state"] = "downloaded"
@@ -437,7 +446,7 @@ class PhoneApp:
         self._audit("phone.enrolled", device=did, name=name)
         bound = self._try_bind(dev)
         self.publish()
-        return {"ok": True, "device": did, "bound": bound, "servers": self.servers(inv["host"]), "state": "ready" if bound else "waiting-tailnet"}
+        return {"ok": True, "device": did, "bound": bound, "servers": self.servers(inv["host"]), "state": "ready" if bound else "waiting-tailnet", "secure": self.st["block_screenshots"]}
 
     def challenge(self, body: dict, ip: str) -> dict:
         ip = norm_ip(ip)
@@ -493,7 +502,7 @@ class PhoneApp:
             dev["last_seen"] = now
             self._dirty = True
         self.publish() if bound and not self.fw_state["at"] else None
-        return {"ok": True, "token": token, "state": "ready" if bound else "waiting-tailnet", "servers": self.servers(), "device": dev["id"], "expires_in": SESSION_TTL}
+        return {"ok": True, "token": token, "state": "ready" if bound else "waiting-tailnet", "servers": self.servers(), "device": dev["id"], "expires_in": SESSION_TTL, "secure": self.st["block_screenshots"]}
 
     # ------------------------------------------------------------------------------------------------------------------ finding the phone on Tailscale
     def _try_bind(self, dev: dict, st: dict | None = None, choose: str = "") -> bool:

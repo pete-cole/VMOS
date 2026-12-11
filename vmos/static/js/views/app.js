@@ -111,12 +111,17 @@ export function mount() {
       if (r && r.url) { lastMade = r; shown = r; paintQr(); }
     } }, icon("plus", 17), "Make a QR code");
     const fp = toggle(d.require_auth, (want) => act(want ? "Ask for a fingerprint on every phone you add from now on." : "Stop asking for a fingerprint on phones you add from now on.", (pw) => post("/api/app/security", pw, { require_auth: want }), want ? "Fingerprint lock is on." : "Fingerprint lock is off."), "Fingerprint lock");
+    const shots = toggle(d.block_screenshots, (want) => act(want ? "Block screenshots in the phone app." : "Allow screenshots in the phone app.", (pw) => post("/api/app/screenshots", pw, { block: want }), want ? "Screenshots are blocked in the app." : "Screenshots are allowed in the app."), "Block screenshots");
     clear(sections.invite).append(h("div", { class: "card" }, h("div", { class: "row", style: { marginBottom: "8px" } }, h("span", { class: "stepno" }, "2"), h("h3", {}, "Add a phone"), h("span", { class: "chip" }, "One QR code, one phone")),
       h("p", { class: "muted", style: { marginBottom: "14px" } }, "The QR code is unique. It installs a copy of the app made for one phone, which stops working if you remove that phone or if the code is not used within 15 minutes."),
       h("div", { class: "appfp" }, fp, h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "row", style: { gap: "8px" } }, icon("lock", 17), h("b", {}, "Fingerprint lock"), h("span", { class: `chip ${d.require_auth ? "ok" : "warn"}` }, d.require_auth ? "On" : "Off")),
         h("p", { class: "hint", style: { marginTop: "4px" } }, d.require_auth
           ? "The app asks for the phone's fingerprint (or its PIN, if the phone offers nothing else) each time it opens, and the key that proves the phone is locked behind it. A phone with no screen lock cannot be paired. This applies to QR codes you make from now on."
           : "Off. The app opens without asking, so anyone holding the unlocked phone gets in as far as the VMOS sign-in page. This applies to QR codes you make from now on."))),
+      h("div", { class: "appfp" }, shots, h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "row", style: { gap: "8px" } }, icon("eye", 17), h("b", {}, "Block screenshots"), h("span", { class: `chip ${d.block_screenshots ? "ok" : ""}` }, d.block_screenshots ? "On" : "Off")),
+        h("p", { class: "hint", style: { marginTop: "4px" } }, d.block_screenshots
+          ? "On. Android refuses screenshots and screen recording in the app, and shows a blank picture of it in the list of recent apps. Phones pick this up the next time the app signs in."
+          : "Off. You can take screenshots and record the screen in the app. The list of recent apps can then show what was on the screen. Phones pick this up the next time the app signs in."))),
       h("div", { class: "g2" }, field("Name of the phone", label), field("Address the phone downloads the app from", host, tsA.length ? "Keep the Tailscale address. The phone needs Tailscale switched on, and then the QR code works at home and on 5G." : "This server has no Tailscale address yet (step 1), so the phone could only use it on your home Wi-Fi.")),
       h("div", { class: "row" }, make, why ? h("span", { class: "hint" }, why) : null), qrBox,
       d.invites.length ? h("div", { class: "stack", style: { gap: "8px", marginTop: "16px" } }, h("b", { class: "hint" }, "Unused QR codes"), d.invites.map((i) => h("div", { class: "libitem" }, icon("clock", 18, "faint"),
@@ -186,7 +191,7 @@ export function mount() {
   // ---------------------------------------------------------------- loading and repainting
   const part = { top: paintTop, warn: paintWarn, ts: paintTs, invite: paintInvite, phones: paintPhones, fw: paintFw };
   const key = (n) => JSON.stringify(n === "top" ? [d.enabled, d.devices.length] : n === "warn" ? [d.https, d.listen, d.template, d.firewall.applied.ok, d.firewall.applied.error] : n === "ts" ? [d.tailscale, signing]
-    : n === "invite" ? [d.enabled, d.require_auth, d.enrolling, d.https.ok, d.template, d.addresses, d.invites.map((i) => [i.id, i.state])] : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.auth, p.hw, d.require_auth, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
+    : n === "invite" ? [d.enabled, d.require_auth, d.block_screenshots, d.enrolling, d.https.ok, d.template, d.addresses, d.invites.map((i) => [i.id, i.state])] : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.auth, p.hw, d.require_auth, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
   function paint(force) {
     for (const n of Object.keys(part)) {
       const k = key(n);

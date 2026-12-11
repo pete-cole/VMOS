@@ -28,6 +28,10 @@ class AuthIn(Pw):
     require_auth: bool
 
 
+class ScreenIn(Pw):
+    block: bool
+
+
 class KeyIn(Pw):
     key: str = Field(min_length=1, max_length=300)
 
@@ -80,6 +84,10 @@ def register(app, core, S):
     @app.post("/api/app/security", dependencies=S)
     def app_security(b: AuthIn):
         return svc().set_require_auth(b.require_auth, b.admin_password)
+
+    @app.post("/api/app/screenshots", dependencies=S)
+    def app_screenshots(b: ScreenIn):
+        return svc().set_block_screenshots(b.block, b.admin_password)
 
     @app.post("/api/app/tailscale/login", dependencies=S)
     def app_ts_login(b: Pw):

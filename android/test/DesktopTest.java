@@ -112,6 +112,7 @@ public class DesktopTest {
         out("session_error", s.error);
         out("token", s.data.optString("token", ""));
         out("session_state", s.data.optString("state", ""));
+        out("session_secure", s.data.has("secure") ? String.valueOf(s.data.optBoolean("secure")) : "missing");
         out("session_base", s.base);
 
         // 5. another phone's key cannot sign in as this one

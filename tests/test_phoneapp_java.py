@@ -109,6 +109,7 @@ def test_the_apps_network_code_pairs_and_signs_in_against_a_real_server(live):
     assert got["reuse_ok"] == "false" and "already been used" in got["reuse_error"]
     assert got["session_ok"] == "true", got.get("session_error")
     assert got["session_state"] == "ready" and got["token"]
+    assert got["session_secure"] == "false"                                       # the sign-in carries the screenshot setting, off unless the administrator turned it on
     assert got["thief_ok"] == "false" and "could not prove" in got["thief_error"]
     assert got["locked_ok"] == "false" and got["locked_need_auth"] == "true" and got["locked_reached"] == "false"   # a locked key: the app asks for the fingerprint, the server hears nothing
     assert got["unlocked_ok"] == "true"

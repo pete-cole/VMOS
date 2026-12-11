@@ -202,6 +202,25 @@ def test_fingerprint_lock_is_on_by_default_and_the_administrator_can_change_it(p
     shot(page, "5-fingerprint-off")
 
 
+def test_screenshots_are_allowed_by_default_and_the_switch_blocks_them(page):
+    page.evaluate("window.S.enabled = true")
+    page.wait_for_selector(".appfp >> nth=1")
+    box = page.locator(".appfp").nth(1)
+    assert "Block screenshots" in box.inner_text() and box.locator(".chip").inner_text() == "Off" and "You can take screenshots" in box.inner_text()
+    assert box.locator(".sw").get_attribute("aria-checked") == "false"
+    box.locator(".sw").click()
+    approve(page)
+    page.wait_for_function("document.querySelectorAll('.appfp')[1].querySelector('.chip').textContent === 'On'")
+    assert calls(page, "/api/app/screenshots")[-1]["body"] == {"block": True, "admin_password": "test-admin-pw"}
+    assert "refuses screenshots" in page.locator(".appfp").nth(1).inner_text()
+    page.locator(".appfp").nth(1).locator(".sw").click()
+    approve(page)
+    page.wait_for_function("document.querySelectorAll('.appfp')[1].querySelector('.chip').textContent === 'Off'")
+    assert calls(page, "/api/app/screenshots")[-1]["body"]["block"] is False
+    assert page.locator(".appfp").nth(0).locator(".chip").inner_text() == "On"                       # the fingerprint lock is untouched
+    shot(page, "9-screenshots")
+
+
 def test_each_phone_says_whether_its_key_is_locked(page):
     page.evaluate("""() => { const S = window.S; S.enabled = true; S.devices = [
       { id: 'p_aaaa1111', name: 'Locked phone', created: 1, last_seen: Date.now() / 1000, ip: '100.101.102.103', node: 'a', state: 'ready', note: '', online: true, account: '', install: 'a', rule: '', auth: true, hw: true },

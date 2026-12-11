@@ -204,6 +204,28 @@ def test_fingerprint_lock_can_be_switched_off_by_an_administrator_only(web):
     assert ev.count("phone.fingerprint") == 2                                    # each change is on the record
 
 
+def test_screenshots_are_allowed_by_default_and_the_administrator_can_block_them(web):
+    c, core, app = web
+    ok(call(c, "/api/app/enable", on=True))
+    assert ok(c.get("/api/app", headers=H))["block_screenshots"] is False        # the app does not hide itself unless asked to
+    inv = ok(call(c, "/api/app/invite", label="a", host="192.168.1.20"))
+    cfg = json.loads(zipfile.ZipFile(__import__("io").BytesIO(c.get(f"/app/i/{inv['url'].rsplit('/', 1)[1]}/VMOS.apk").content)).read("assets/vmos-enroll.json"))
+    assert cfg["secure"] is False and cfg["auth"] is True                        # the fingerprint lock and the screenshot block are separate things
+    p = Phone()
+    e = ok(p.enroll(c, cfg))
+    p.device = e["device"]
+    assert e["secure"] is False and ok(p.login(c))["secure"] is False
+    assert TestClient(app).post("/api/app/screenshots", json={"block": True}, headers=H).status_code == 401
+    assert c.post("/api/app/screenshots", json={"block": True, "admin_password": "nope-nope-nope"}, headers=H).status_code == 401 and core.phone.st["block_screenshots"] is False
+    assert ok(call(c, "/api/app/screenshots", block=True)) == {"block_screenshots": True}
+    assert ok(p.login(c))["secure"] is True                                      # an installed app hears it at its next sign-in, with no new install
+    inv2 = ok(call(c, "/api/app/invite", label="b", host="192.168.1.20"))
+    cfg2 = json.loads(zipfile.ZipFile(__import__("io").BytesIO(c.get(f"/app/i/{inv2['url'].rsplit('/', 1)[1]}/VMOS.apk").content)).read("assets/vmos-enroll.json"))
+    assert cfg2["secure"] is True
+    assert ok(call(c, "/api/app/screenshots", block=False)) == {"block_screenshots": False} and ok(p.login(c))["secure"] is False
+    assert [e["event"] for e in core.audit.read(80) if e["event"] == "phone.screenshots"] == ["phone.screenshots", "phone.screenshots"]
+
+
 def test_qr_code_is_one_use_and_expires(web):
     c, core, _ = web
     p, cfg, token, e = pair(c, core)

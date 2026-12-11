@@ -110,7 +110,7 @@ public class MainActivity extends Activity {
             pin = cfg.optString("fp", "");
             authRequired = cfg.optBoolean("auth", false);
             keys = new KeystoreSig(authRequired);
-            if (authRequired) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);   // keeps VMOS out of the recent-apps picture and out of screenshots
+            applySecure(prefs.contains("secure") ? prefs.getBoolean("secure", false) : cfg.optBoolean("secure", false));
             if (prefs.getString("install", "").length() == 0) prefs.edit().putString("install", cfg.optString("install", "")).apply();
             client = new Client(pin, keys);
             Diag.log("app started; " + (prefs.getString("device", "").length() > 0 ? "paired" : "not paired yet"));
@@ -120,6 +120,12 @@ public class MainActivity extends Activity {
             return;
         }
         connect(false);
+    }
+
+    /** Screenshots, screen recording and the recent-apps picture are blocked only when the administrator asked for it in VMOS (APP page). The server says so at every sign-in. */
+    private void applySecure(boolean on) {
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
     private int dp(int v) {
@@ -501,6 +507,15 @@ public class MainActivity extends Activity {
             return;
         }
         remember(s.data);
+        if (s.data.has("secure")) {
+            final boolean sec = s.data.optBoolean("secure", false);
+            prefs.edit().putBoolean("secure", sec).apply();
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    applySecure(sec);
+                }
+            });
+        }
         final String token = s.data.optString("token");
         final String where = s.base;
         final String state = s.data.optString("state");
