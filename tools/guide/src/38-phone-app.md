@@ -48,11 +48,11 @@ VMOS needs Tailscale on the server, signed in to the same account as your phone.
 ## 2. Add a phone
 
 1. Switch **Phone access** on, and make sure the Tailscale card says **Connected**.
-2. Give the phone a name. Choose the address the phone will use **the first time**, on your home Wi-Fi.
-3. Press **Make a QR code** and approve with your admin password. The code is shown once and works for 15 minutes, for one phone.
-4. On the phone, install **Tailscale** from the Play Store and sign in with the same Google or Apple account.
-5. Scan the QR code with the phone's camera and open the link. The browser warns about the certificate, because VMOS makes its own. Continue.
-6. If the phone has no fingerprint or PIN yet, set one now in Android Settings, under Security. Download the app and open the file. Android asks to allow installing from the browser once. If Play Protect asks, choose **More details**, then **Install anyway**. Google has not seen this app, because VMOS signs it for you.
+2. On the phone, install **Tailscale** from the Play Store, sign in with the same Google or Apple account as the server, and check it says it is connected.
+3. Give the phone a name and leave the address on the **Tailscale** one. The QR code is the download link of the app on that address, so it works wherever the phone has Tailscale on, at home or on 5G. A home-network address in the list works only on your home Wi-Fi.
+4. Press **Make a QR code** and approve with your admin password. The code is shown once and works for 15 minutes, for one phone. Under the picture the page lists the Tailscale devices that can open it right now. Your phone must be in that list. If it says *No Android phone is on your Tailscale network yet*, the phone is not connected to Tailscale, or it is signed in with another account.
+5. Scan the QR code with the phone's camera and open the link. The phone downloads the VMOS app. The browser warns about the certificate, because VMOS makes its own. Continue, and keep the file if it asks.
+6. If the phone has no fingerprint or PIN yet, set one now in Android Settings, under Security. Open the downloaded file. Android asks to allow installing from the browser once. If Play Protect asks, choose **More details**, then **Install anyway**. Google has not seen this app, because VMOS signs it for you.
 7. Open **VMOS** on the phone. It pairs itself with the server and the phone appears on this page within seconds.
 
 From then on the phone reaches VMOS over Tailscale, on Wi-Fi or on 5G.
@@ -68,7 +68,7 @@ Each phone shows its Tailscale address, whether it is on Tailscale now, when it 
 
 ## The firewall rule
 
-VMOS keeps one small firewall table for this. On the Tailscale connection, a connection to the VMOS web port is accepted only from the addresses of paired phones, in both directions. IPv6 on that port is closed. Everything else Tailscale carries (for example SSH) is left as it is. With the switch off, or with no phone paired, the port is closed to everything on Tailscale.
+VMOS keeps one small firewall table for this. On the Tailscale connection, a connection to the VMOS web port is accepted only from the addresses of paired phones, in both directions. While a QR code is waiting, your own Android phones on Tailscale that are not paired yet may also reach that port, so that they can download the app and pair. The page lists them under the QR code and in the firewall card, and the window closes as soon as the code is used, cancelled or has run out. IPv6 on that port is closed. Everything else Tailscale carries (for example SSH) is left as it is. With the switch off, or with no phone paired, the port is closed to everything on Tailscale.
 
 !!! warning "Your other devices are shut out on purpose"
     A computer on the same Tailscale network cannot open VMOS through Tailscale. Use the server's home address for it. This is what keeps a stolen Tailscale login on another device from being enough.
@@ -82,6 +82,7 @@ Open the VMOS app and choose **Diagnostics**. It lists the steps in plain words 
 
 | You see | What to do |
 |---|---|
+| The link from the QR code does not open on the phone | Check that Tailscale is switched on in the phone and signed in with the same account as the server. The list under the QR code must show the phone. Then make sure the address you chose is the Tailscale one, and that the QR code has not run out (15 minutes). |
 | *Install the Tailscale app* | Install it from the Play Store, sign in, then press **Try again**. |
 | *Tailscale is off* | Open the Tailscale app and switch it on. |
 | *This phone has no fingerprint or screen lock* | Set one in Android Settings, under Security, then open the VMOS app again. The same QR code still works. |

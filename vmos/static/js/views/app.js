@@ -99,11 +99,13 @@ export function mount() {
   // ---------------------------------------------------------------- the QR code
   let label, host, qrBox = h("div"), lastMade = null;
   function paintInvite() {
-    const can = d.enabled && d.https.ok && d.template, lan = d.addresses.filter((a) => a.kind === "lan");
+    const can = d.enabled && d.https.ok && d.template, lan = d.addresses.filter((a) => a.kind === "lan"), tsA = d.addresses.filter((a) => a.kind === "tailnet");
     const why = !d.enabled ? "Switch phone access on first." : !d.https.ok ? "VMOS needs HTTPS first." : !d.template ? "The app file is missing." : "";
     const keepL = label ? label.value : "My phone", keepH = host ? host.value : "";
     label = input({ "aria-label": "A name for this phone", maxlength: 40, placeholder: "My phone" }, keepL || "My phone");
-    host = sel([...lan.map((a) => [a.ip, `${a.ip}  (${a.iface})`]), ["", lan.length ? "Let VMOS choose" : "No address found"]], keepH || (lan[0] ? lan[0].ip : ""), { "aria-label": "Address the phone uses the first time" });
+    const opts = [...tsA.map((a) => [a.ip, `${a.ip}  ·  Tailscale (at home and on 5G)`]), ...lan.map((a) => [a.ip, `${a.ip}  ·  ${a.iface}, home network only`])];
+    if (!opts.length) opts.push(["", "No address found"]);
+    host = sel(opts, keepH && opts.some((o) => o[0] === keepH) ? keepH : opts[0][0], { "aria-label": "Address the phone uses to download the app" });
     const make = h("button", { class: "btn primary", type: "button", disabled: !can, title: why, onclick: async () => {
       const r = await act("Make a QR code that installs the VMOS app on one phone.", (pw) => post("/api/app/invite", pw, { label: label.value, host: host.value }));
       if (r && r.url) { lastMade = r; shown = r; paintQr(); }
@@ -115,7 +117,7 @@ export function mount() {
         h("p", { class: "hint", style: { marginTop: "4px" } }, d.require_auth
           ? "The app asks for the phone's fingerprint (or its PIN, if the phone offers nothing else) each time it opens, and the key that proves the phone is locked behind it. A phone with no screen lock cannot be paired. This applies to QR codes you make from now on."
           : "Off. The app opens without asking, so anyone holding the unlocked phone gets in as far as the VMOS sign-in page. This applies to QR codes you make from now on."))),
-      h("div", { class: "g2" }, field("Name of the phone", label), field("Address for the first install", host, "The phone must reach this address once, on your home Wi-Fi. After that it uses Tailscale.")),
+      h("div", { class: "g2" }, field("Name of the phone", label), field("Address the phone downloads the app from", host, tsA.length ? "Keep the Tailscale address. The phone needs Tailscale switched on, and then the QR code works at home and on 5G." : "This server has no Tailscale address yet (step 1), so the phone could only use it on your home Wi-Fi.")),
       h("div", { class: "row" }, make, why ? h("span", { class: "hint" }, why) : null), qrBox,
       d.invites.length ? h("div", { class: "stack", style: { gap: "8px", marginTop: "16px" } }, h("b", { class: "hint" }, "Unused QR codes"), d.invites.map((i) => h("div", { class: "libitem" }, icon("clock", 18, "faint"),
         h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, i.label), h("div", { class: "hint" }, `${i.state === "downloaded" ? "App downloaded, not yet opened" : "Waiting to be scanned"} · good until ${new Date(i.expires * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`)),
@@ -129,12 +131,14 @@ export function mount() {
     const r = shown;
     qrBox.append(h("div", { class: "qrbox" }, h("div", { class: "qrimg" }, r.qr ? h("img", { src: r.qr, alt: `QR code that installs the VMOS app for ${r.label}`, width: 280, height: 280 }) : h("p", { class: "hint" }, "The QR picture library (segno) is not installed on the server. Open the link on the phone instead.")),
       h("div", { style: { flex: 1, minWidth: 220 } }, h("h3", {}, `For ${r.label}`), h("p", { class: "hint", style: { margin: "4px 0 10px" } }, "Shown once. It stops working in ", h("b", { class: "qrleft" }, mmss(r.expires - Date.now() / 1000)), "."),
+        r.tailscale ? (d.enrolling.length ? h("p", { class: "hint appopen" }, icon("check", 15, "ok"), `Can open this code now: ${d.enrolling.map((x) => `${x.name || x.ip}${x.online ? "" : " (offline)"}`).join(", ")}.`)
+          : note("warn", h("b", {}, "No Android phone is on your Tailscale network yet. "), "Open the Tailscale app on the phone and sign in with the same account as this server (Google or Apple). The code starts working a few seconds after the phone is connected.")) : null,
         h("ol", { class: "appsteps" },
-          h("li", {}, "On the phone, install ", h("b", {}, "Tailscale"), " from the Play Store and sign in with the same account (Google or Apple) as the server."),
-          h("li", {}, "Scan this code with the phone's camera and open the link. The browser warns about the certificate, because VMOS makes its own: choose to continue."),
-          h("li", {}, "Download the app, open it and allow the install. If Play Protect asks, choose ", h("b", {}, "More details, Install anyway"), "."),
+          h("li", {}, "On the phone, open ", h("b", {}, "Tailscale"), " and check it is connected, signed in with the same account as the server. If it is not on the phone yet, install it from the Play Store first."),
+          h("li", {}, "Scan this code with the phone's camera and open the link. The phone downloads the VMOS app. The browser warns about the certificate, because VMOS makes its own: choose to continue, and keep the file if it asks."),
+          h("li", {}, "Open the downloaded file and allow the install. If Play Protect asks, choose ", h("b", {}, "More details, Install anyway"), "."),
           h("li", {}, "Open ", h("b", {}, "VMOS"), " on the phone. It pairs itself, and the phone appears below within seconds.")),
-        h("details", { class: "appkey" }, h("summary", {}, "Link instead of the picture"), code(r.url)))));
+        h("details", { class: "appkey" }, h("summary", {}, "Link instead of the picture"), code(r.apk_url || r.url), r.apk_url ? h("p", { class: "hint", style: { margin: "8px 0 4px" } }, "The same, with instructions on the page:") : null, r.apk_url ? code(r.url) : null))));
   }
 
   // ---------------------------------------------------------------- phones
@@ -164,6 +168,8 @@ export function mount() {
       h("p", { class: "muted", style: { marginBottom: "10px" } }, `VMOS owns one small firewall table for this. On the Tailscale connection (${f.interface}), only TCP port ${f.port}, the VMOS web port, is controlled: a connection is accepted from one of the addresses below and from no other, in both directions. IPv6 on that port is closed. Everything else Tailscale carries is left alone.`),
       plan.devices.length ? h("div", { class: "stack", style: { gap: "6px" } }, plan.devices.map((x) => { const p = d.devices.find((q) => q.id === x.id); return h("div", { class: "appfwrow" }, icon("check", 15, "ok"), h("code", {}, x.ip), h("span", { class: "hint" }, p ? p.name : x.id)); }))
         : h("p", { class: "hint" }, d.enabled ? "No phone has an address yet, so Tailscale is closed to VMOS completely." : "Phone access is off, so Tailscale is closed to VMOS completely."),
+      (plan.enrolling || []).length ? h("div", { class: "stack", style: { gap: "4px", marginTop: "10px" } }, h("p", { class: "hint" }, "While a QR code is waiting, your own Android phones on Tailscale may also reach the same port, so that a phone that is not paired yet can download the app and pair. This closes when the code is used, cancelled or has run out:"),
+        (plan.enrolling || []).map((ip) => h("div", { class: "appfwrow" }, icon("clock", 15, "faint"), h("code", {}, ip), h("span", { class: "hint" }, (d.enrolling.find((x) => x.ip === ip) || {}).name || "")))) : null,
       h("p", { class: "hint", style: { marginTop: "10px" } }, "A phone must also sign in with its own key each time it opens the app. Even then you still type your own VMOS password on the phone: the app opens the door, it does not sign you in.")));
   }
   function paintHow() {
@@ -180,7 +186,7 @@ export function mount() {
   // ---------------------------------------------------------------- loading and repainting
   const part = { top: paintTop, warn: paintWarn, ts: paintTs, invite: paintInvite, phones: paintPhones, fw: paintFw };
   const key = (n) => JSON.stringify(n === "top" ? [d.enabled, d.devices.length] : n === "warn" ? [d.https, d.listen, d.template, d.firewall.applied.ok, d.firewall.applied.error] : n === "ts" ? [d.tailscale, signing]
-    : n === "invite" ? [d.enabled, d.require_auth, d.https.ok, d.template, d.addresses, d.invites.map((i) => [i.id, i.state])] : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.auth, p.hw, d.require_auth, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
+    : n === "invite" ? [d.enabled, d.require_auth, d.enrolling, d.https.ok, d.template, d.addresses, d.invites.map((i) => [i.id, i.state])] : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.auth, p.hw, d.require_auth, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
   function paint(force) {
     for (const n of Object.keys(part)) {
       const k = key(n);

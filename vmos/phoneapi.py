@@ -124,7 +124,7 @@ def register(app, core, S):
                 f"<a class=btn href='/app/i/{html.escape(token)}/VMOS.apk' download='VMOS.apk'>Download the VMOS app</a>"
                 "<ol><li>Open the downloaded file. If Android asks, allow your browser to install apps. This is needed once, because the app does not come from the Play Store.</li>"
                 "<li>If Play Protect asks, choose <b>More details</b>, then <b>Install anyway</b>. VMOS signs this app itself, so Google has not seen it.</li>"
-                f"<li>Install <b>Tailscale</b> from the <a href='{PLAY}'>Play Store</a> and sign in with the same Tailscale account as the VMOS server. Tailscale offers Google and Apple sign-in on its own page.</li>"
+                f"<li>Keep <b>Tailscale</b> switched on (from the <a href='{PLAY}'>Play Store</a>, signed in with the same Tailscale account as the VMOS server). Tailscale offers Google and Apple sign-in on its own page.</li>"
                 "<li>Open the <b>VMOS</b> app. It pairs this phone with the server by itself. If it asks you to set a fingerprint or screen lock first, do that in Android Settings: VMOS locks its key behind it.</li></ol>"
                 f"<div class=box><small>This QR code stops working in about {mins} minutes, or as soon as one phone has used it.</small></div>")
         return page(body)

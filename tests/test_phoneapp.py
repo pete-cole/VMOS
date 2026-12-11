@@ -261,7 +261,7 @@ def test_enrol_binds_the_phone_to_its_tailscale_address_and_the_firewall_follows
     ov = ok(c.get("/api/app", headers=H))
     d = ov["devices"][0]
     assert d["ip"] == PHONE_IP and d["state"] == "ready" and "inbound and outbound" not in d["rule"] and PHONE_IP in d["rule"] and "8443" in d["rule"]
-    assert ov["firewall"]["plan"] == {"if": "tailscale0", "port": 8443, "devices": [{"id": p.device, "ip": PHONE_IP}]}
+    assert ov["firewall"]["plan"] == {"if": "tailscale0", "port": 8443, "devices": [{"id": p.device, "ip": PHONE_IP}], "enrolling": []}
     assert core.fw.state()["phone"]["devices"][0]["ip"] == PHONE_IP
 
 
@@ -344,7 +344,7 @@ def test_switching_off_cuts_everyone_and_empties_the_firewall(web):
     tok = ok(p.login(ts_phone))["token"]
     assert ts_phone.get("/api/system/info", cookies={"vmos_dev": tok}).status_code == 200
     ok(call(c, "/api/app/enable", on=False))
-    assert core.fw.state()["phone"] == {"if": "tailscale0", "port": 8443, "devices": []}
+    assert core.fw.state()["phone"] == {"if": "tailscale0", "port": 8443, "devices": [], "enrolling": []}
     assert ts_phone.get("/api/system/info", cookies={"vmos_dev": tok}).status_code == 403
     assert p.login(ts_phone).status_code == 403
     ok(call(c, "/api/app/enable", on=True))
@@ -489,6 +489,112 @@ def test_no_phone_service_means_a_closed_door_not_an_absent_one(web):
     pair(c, core)
     phone, core.phone = core.phone, None
     try:
-        assert core.fw.state()["phone"] == {"if": "tailscale0", "port": 8443, "devices": []}
+        assert core.fw.state()["phone"] == {"if": "tailscale0", "port": 8443, "devices": [], "enrolling": []}
     finally:
         core.phone = phone
+
+
+# ---- the QR code: scan it with Tailscale on, and the phone downloads the app ------------------------------------------------------------------
+def peers_json(*extra):
+    base = {"DNSName": "x.tail1234.ts.net.", "Online": True, "UserID": 7}
+    return [{**base, "HostName": n, "TailscaleIPs": [ip], "OS": os_, **({"UserID": u} if u else {})} for n, ip, os_, u in extra]
+
+
+def test_qr_code_is_the_download_itself_and_uses_the_tailscale_address(web, monkeypatch):
+    c, core, _ = web
+    seen = []
+    monkeypatch.setattr("vmos.fw.vpn.qr_data_uri", lambda t: seen.append(t) or "data:image/png;base64,QR")
+    ok(call(c, "/api/app/enable", on=True))
+    inv = ok(call(c, "/api/app/invite", label="Pete's phone"))                    # no address chosen
+    token = inv["url"].rsplit("/", 1)[1]
+    assert inv["tailscale"] is True and inv["host"] == SERVER_IP
+    assert inv["apk_url"] == f"https://{SERVER_IP}:8443/app/i/{token}/VMOS.apk" and seen == [inv["apk_url"]]      # what the camera reads is the app file, not a page about it
+    assert inv["url"] == f"https://{SERVER_IP}:8443/app/i/{token}"               # the page with instructions is still there, as a link
+    lan = ok(call(c, "/api/app/invite", label="At home", host="192.168.1.20"))   # a home address can still be chosen
+    assert lan["tailscale"] is False and lan["apk_url"].startswith("https://192.168.1.20:8443/app/i/")
+    own = ok(call(c, "/api/app/invite", label="Typed", host=SERVER_IP))          # the Tailscale address typed in by hand is the same thing
+    assert own["tailscale"] is True
+
+
+def test_the_app_built_for_a_tailscale_qr_code_looks_for_the_server_on_tailscale_first():
+    from vmos.phoneapp.service import PhoneApp
+    svc = PhoneApp.__new__(PhoneApp)
+    svc.c = type("C", (), {"cfg": type("G", (), {"port": 8443})()})()
+    svc._ts = lambda fresh=False: {"state": "running", "me": {"ip4": SERVER_IP}}
+    got = svc.servers(SERVER_IP)
+    assert got[0] == {"url": f"https://{SERVER_IP}:8443", "kind": "tailnet"}
+    assert sum(1 for x in got if SERVER_IP in x["url"]) == 1                      # not listed again as a home address
+
+
+def test_while_a_qr_code_waits_only_the_administrators_own_android_phones_may_reach_the_install_page(web):
+    c, core, app = web
+    core.phone.ts = FakeTs(peers=peers_json(("pixel", PHONE_IP, "android", None), ("iphone", "100.101.102.110", "iOS", None), ("stranger", "100.101.102.111", "android", 9), ("laptop", "100.101.102.112", "linux", None)))
+    ok(call(c, "/api/app/enable", on=True))
+    assert core.fw.state()["phone"]["enrolling"] == []                           # no QR code yet: the door stays shut
+    inv = ok(call(c, "/api/app/invite", label="Pete's phone"))
+    assert core.fw.state()["phone"]["enrolling"] == [PHONE_IP]                   # the phone on the same Tailscale account, and only it
+    ov = ok(c.get("/api/app", headers=H))
+    assert ov["enrolling"] == [{"ip": PHONE_IP, "name": "pixel", "online": True}]
+    from vmos.fw import phone as P
+    text = P.ruleset(core.fw.state()["phone"])
+    assert f"elements = {{ {PHONE_IP} }}" in text and "100.101.102.110" not in text and "100.101.102.111" not in text
+    ok(call(c, f"/api/app/invite/{inv['id']}/cancel"))
+    assert core.fw.state()["phone"]["enrolling"] == [] and "elements" not in P.ruleset(core.fw.state()["phone"])        # cancelled: shut again
+
+
+def test_the_install_window_closes_when_the_code_is_used_expires_or_the_switch_goes_off(web):
+    c, core, _ = web
+    ok(call(c, "/api/app/enable", on=True))
+    ok(call(c, "/api/app/invite", label="a", host="192.168.1.20"))
+    assert core.fw.state()["phone"]["enrolling"] == [PHONE_IP]
+    core.phone.now = lambda: __import__("time").time() + 16 * 60                  # the code ran out
+    assert core.fw.state()["phone"]["enrolling"] == []
+    core.phone.now = __import__("time").time
+    p, cfg, token, e = pair(c, core, "b")                                          # used: the phone is paired, so it has its own rule and the window is not needed
+    plan = core.fw.state()["phone"]
+    assert plan["enrolling"] == [] and plan["devices"] == [{"id": p.device, "ip": PHONE_IP}]
+    ok(call(c, "/api/app/invite", label="c", host="192.168.1.20"))
+    assert core.fw.state()["phone"]["enrolling"] == []                             # the paired phone is not listed twice
+    ok(call(c, "/api/app/enable", on=False))
+    assert core.fw.state()["phone"] == {"if": "tailscale0", "port": 8443, "devices": [], "enrolling": []}
+
+
+def test_a_phone_that_joins_tailscale_after_the_qr_code_was_made_is_let_in_within_seconds(web):
+    c, core, _ = web
+    core.phone.ts = FakeTs(peers=[])
+    ok(call(c, "/api/app/enable", on=True))
+    ok(call(c, "/api/app/invite", label="a"))
+    assert core.fw.state()["phone"]["enrolling"] == []
+    core.phone.ts = FakeTs()                                                      # the phone switches Tailscale on
+    core.phone._tsc = (0, None)
+    core.phone.tick()
+    assert core.fw.state()["phone"]["enrolling"] == [PHONE_IP]
+    core.phone.ts = FakeTs(peers=[])
+    core.phone._tsc = (0, None)
+    core.phone.tick()
+    assert core.fw.state()["phone"]["enrolling"] == []
+
+
+def test_the_whole_install_over_tailscale_download_then_pair_then_sign_in(web):
+    c, core, app = web
+    ok(call(c, "/api/app/enable", on=True))
+    inv = ok(call(c, "/api/app/invite", label="Pete's phone"))
+    ts_phone = TestClient(app, client=(PHONE_IP, 40000))
+    other = TestClient(app, client=("100.100.100.100", 40000))
+    r = ts_phone.get(urlpath(inv["apk_url"]))                                     # the phone's browser, over Tailscale, with no pass
+    assert r.status_code == 200 and r.headers["content-type"] == "application/vnd.android.package-archive" and "attachment" in r.headers["content-disposition"]
+    cfg = json.loads(zipfile.ZipFile(__import__("io").BytesIO(r.content)).read("assets/vmos-enroll.json"))
+    assert cfg["servers"][0] == {"url": f"https://{SERVER_IP}:8443", "kind": "tailnet"}
+    assert ts_phone.get("/api/system/info").status_code == 403                    # but the console itself is still shut
+    p = Phone()
+    e = ok(p.enroll(ts_phone, cfg, tailnet=()))                                   # even when the app could not read its own address, the address it arrived from is enough
+    p.device = e["device"]
+    assert e["bound"] is True and e["state"] == "ready"
+    assert core.fw.state()["phone"]["devices"] == [{"id": p.device, "ip": PHONE_IP}]
+    tok = ok(p.login(ts_phone))["token"]
+    assert ts_phone.get("/api/system/info", cookies={"vmos_dev": tok}).status_code == 200
+    assert other.get("/api/system/info", cookies={"vmos_dev": tok}).status_code == 403
+
+
+def urlpath(u):
+    return "/" + u.split("/", 3)[3]

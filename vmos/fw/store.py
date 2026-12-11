@@ -216,7 +216,7 @@ class Firewall:
                 d["enabled"] = False
         return {"policy": pol, "machines": self.machines(pol), "roles": self.role_profiles(pol), "fqdn": self.resolve_names(pol, refresh_names), "safe": self.resolve_safe(pol, refresh_names),
                 "uplink": {"egress_if": cfg.egress_if, "vpn_if": cfg.vpn_if, "web_port": cfg.port}, "now": dt.datetime.now().isoformat(timespec="seconds"),
-                "phone": (self.c.phone.firewall_plan() if getattr(self.c, "phone", None) else {"if": os.environ.get("VMOS_TS_IF", "tailscale0"), "port": cfg.port, "devices": []})}      # who may reach VMOS over Tailscale (fw/phone.py); part of every push so no other change undoes it. No phone service (locked): nobody.
+                "phone": (self.c.phone.firewall_plan() if getattr(self.c, "phone", None) else {"if": os.environ.get("VMOS_TS_IF", "tailscale0"), "port": cfg.port, "devices": [], "enrolling": []})}      # who may reach VMOS over Tailscale (fw/phone.py); part of every push so no other change undoes it. No phone service (locked): nobody.
 
     def republish(self) -> dict:
         """The list of phones changed: give the helper the whole state again."""

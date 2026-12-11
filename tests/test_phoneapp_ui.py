@@ -153,10 +153,10 @@ def test_qr_code_for_one_phone_then_the_phone_appears_and_can_be_removed(page):
     page.click("button:has-text('Make a QR code')")
     approve(page)
     page.wait_for_selector(".qrimg img")
-    assert calls(page, "/api/app/invite")[0]["body"] == {"label": "Pete's Pixel", "host": "192.168.1.20", "admin_password": "test-admin-pw"}
+    assert calls(page, "/api/app/invite")[0]["body"] == {"label": "Pete's Pixel", "host": "100.64.0.1", "admin_password": "test-admin-pw"}
     assert page.get_attribute(".qrimg img", "alt") == "QR code that installs the VMOS app for Pete's Pixel"
     t = page.inner_text(".qrbox")
-    assert "For Pete's Pixel" in t and "Shown once" in t and "Install Tailscale".lower() in t.lower() and "Install anyway" in t
+    assert "For Pete's Pixel" in t and "Shown once" in t and "check it is connected" in t and "Install anyway" in t and "downloads the VMOS app" in t
     assert page.locator(".qrleft").inner_text().startswith("14:") or page.locator(".qrleft").inner_text().startswith("15:")
     assert "Unused QR codes" in page.inner_text("#root")
     shot(page, "3-qr")
@@ -217,6 +217,47 @@ def test_each_phone_says_whether_its_key_is_locked(page):
     page.wait_for_function("document.querySelector('.appfp .chip').textContent === 'Off'")
     assert "paired without the lock" not in page.inner_text(".appphone >> nth=1")                     # the lock is not asked for any more: nothing to fix
     shot(page, "6-phone-locks")
+
+
+def test_the_qr_code_defaults_to_the_tailscale_address_and_says_who_can_open_it(page):
+    page.evaluate("window.S.enabled = true")
+    page.wait_for_selector("select[aria-label='Address the phone uses to download the app']")
+    opts = page.eval_on_selector_all("select[aria-label='Address the phone uses to download the app'] option", "os => os.map(o => [o.value, o.textContent])")
+    assert opts[0][0] == "100.64.0.1" and "Tailscale" in opts[0][1] and opts[1][0] == "192.168.1.20" and "home network only" in opts[1][1]      # Tailscale first, and chosen
+    assert page.input_value("select[aria-label='Address the phone uses to download the app']") == "100.64.0.1"
+    assert "Keep the Tailscale address" in page.inner_text("#root")
+    page.click("button:has-text('Make a QR code')")
+    approve(page)
+    page.wait_for_selector(".qrimg img")
+    assert calls(page, "/api/app/invite")[0]["body"]["host"] == "100.64.0.1"
+    # no Android phone on Tailscale yet: the page says what to do instead of leaving a code that cannot open
+    assert "No Android phone is on your Tailscale network yet" in page.inner_text(".qrbox")
+    shot(page, "7-qr-no-phone")
+    page.evaluate("""() => { const S = window.S; S.enrolling = [{ ip: '100.101.102.103', name: 'pixel-8', online: true }]; S.firewall.plan.enrolling = ['100.101.102.103']; }""")
+    page.wait_for_selector(".appopen", timeout=8000)
+    assert "Can open this code now: pixel-8" in page.inner_text(".qrbox") and "No Android phone" not in page.inner_text(".qrbox")
+    assert "may also reach the same port" in page.inner_text("#root") and "100.101.102.103" in page.inner_text("#root")
+    page.click(".qrbox summary:has-text('Link instead of the picture')")
+    links = page.eval_on_selector_all(".qrbox .appcode code", "es => es.map(e => e.textContent)")
+    assert links[0].endswith("/VMOS.apk") and links[0].startswith("https://100.64.0.1:8443/app/i/") and not links[1].endswith("/VMOS.apk")          # the picture and the first link are the file itself
+    shot(page, "8-qr-phone-seen")
+
+
+def test_a_home_network_address_can_still_be_chosen_and_then_says_nothing_about_tailscale(page):
+    page.evaluate("window.S.enabled = true")
+    page.wait_for_selector("select[aria-label='Address the phone uses to download the app']")
+    page.select_option("select[aria-label='Address the phone uses to download the app']", "192.168.1.20")
+    page.click("button:has-text('Make a QR code')")
+    approve(page)
+    page.wait_for_selector(".qrimg img")
+    assert calls(page, "/api/app/invite")[0]["body"]["host"] == "192.168.1.20"
+    assert "No Android phone" not in page.inner_text(".qrbox") and "Can open this code now" not in page.inner_text(".qrbox")
+
+
+def test_without_a_tailscale_address_the_page_says_the_code_works_only_at_home(page):
+    page.evaluate("window.S.enabled = true; window.S.addresses = window.S.addresses.filter(a => a.kind === 'lan')")
+    page.wait_for_selector("text=has no Tailscale address yet", timeout=8000)
+    assert "could only use it on your home Wi-Fi" in page.inner_text("#root")
 
 
 def test_a_phone_whose_address_is_not_known_asks_the_administrator(page):

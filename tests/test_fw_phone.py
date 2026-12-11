@@ -44,7 +44,7 @@ def test_plan_is_checked_like_any_other_input():
 
 @pytest.mark.skipif(not shutil.which("nft"), reason="needs nft")
 def test_nft_accepts_the_text():
-    for p in (plan(), plan("100.101.102.103"), plan("100.64.0.1", "100.127.255.254", port=443, **{"if": "ts0"})):
+    for p in (plan(), plan("100.101.102.103"), plan("100.64.0.1", "100.127.255.254", port=443, **{"if": "ts0"}), {**plan("100.101.102.103"), "enrolling": ["100.101.102.104", "100.101.102.105"]}, {**plan(), "enrolling": ["100.101.102.104"]}):
         r = subprocess.run(["nft", "-c", "-f", "-"], input=P.ruleset(p), text=True, capture_output=True)
         if r.returncode and re.search(r"not permitted|permission denied|netlink", r.stderr, re.I):
             pytest.skip("no permission to check rules here")
@@ -86,4 +86,18 @@ def test_helper_without_any_wishes_locks_the_door(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "phone", lambda p, port: seen.setdefault("plan", p) and orig(p, port))
     r = a.apply()
     assert r["ok"], r
-    assert seen["plan"] == {"if": "tailscale0", "port": 8443, "devices": []}
+    assert seen["plan"] == {"if": "tailscale0", "port": 8443, "devices": [], "enrolling": []}
+
+
+def test_install_window_addresses_are_checked_and_join_the_same_set():
+    from vmos.fw import phone as P
+    ok_ = P.check({"if": "tailscale0", "port": 8443, "devices": [{"id": "p_1", "ip": "100.100.0.1"}], "enrolling": ["100.100.0.2", "100.100.0.1", "100.100.0.2"]})
+    assert ok_["enrolling"] == ["100.100.0.2"]                                       # an address that already has its own rule, or is listed twice, is not repeated
+    assert P.check({"devices": []})["enrolling"] == []
+    for bad in (["192.168.1.5"], ["not-an-ip"], ["100.100.0.1; drop"], ["fd7a:115c:a1e0::1"]):
+        with pytest.raises(PolicyError):
+            P.check({"devices": [], "enrolling": bad})
+    with pytest.raises(PolicyError):
+        P.check({"devices": [], "enrolling": [f"100.100.1.{i}" for i in range(1, 30)]})
+    text = P.ruleset({"devices": [{"id": "p_1", "ip": "100.100.0.1"}], "enrolling": ["100.100.0.2"]})
+    assert "elements = { 100.100.0.1, 100.100.0.2 }" in text

@@ -154,6 +154,7 @@ class PhoneApp:
         self._dirty = False
         self._saved = 0.0
         self._bound_at = 0.0
+        self._enrolling_ips: list[str] = []                           # who the install window was last opened for
         self._tsc = (0.0, None)
         self._pub_lock = threading.Lock()
         self._pub_again = False
@@ -198,7 +199,9 @@ class PhoneApp:
         if st.get("state") == "running" and ip4:
             out.append({"url": f"https://{ip4}:{port}", "kind": "tailnet"})
         lan = [a["ip"] for a in local_addresses() if a["kind"] == "lan"]
-        if prefer and prefer not in lan and HOST_RE.match(prefer):
+        if prefer and prefer == ip4:
+            pass                                                                    # the Tailscale address is already first
+        elif prefer and prefer not in lan and HOST_RE.match(prefer):
             lan.insert(0, prefer)
         elif prefer in lan:
             lan.remove(prefer)
@@ -225,7 +228,7 @@ class PhoneApp:
                 "enabled": self.st["enabled"], "require_auth": self.st["require_auth"], "port": self.c.cfg.port, "https": self.https(), "listen": self.listening(), "template": self.template.exists(),
                 "signer": A.cert_sha256(base64.b64decode(self.st["signer"]["cert"])) if self.st["signer"] else "",
                 "tailscale": {k: v for k, v in st.items() if k != "peers"} | {"peer_count": len(st.get("peers", []))},
-                "addresses": local_addresses(), "servers": self.servers(),
+                "addresses": local_addresses(), "servers": self.servers(), "enrolling": self.enrolling(),
                 "invites": [{"id": i["id"], "label": i["label"], "state": i["state"], "created": i["created"], "expires": i["expires"]} for i in sorted(self.st["invites"].values(), key=lambda x: -x["created"])
                             if i["state"] in ("waiting", "downloaded")],
                 "devices": [self._dev_view(d, st) for d in sorted(self.st["devices"].values(), key=lambda x: x["created"]) if not d.get("revoked")],
@@ -324,7 +327,9 @@ class PhoneApp:
             if host and not HOST_RE.match(host):
                 raise PhoneError("That address is not valid.", 400, "bad-host")
             lan = [a["ip"] for a in local_addresses() if a["kind"] == "lan"]
-            host = host or (lan[0] if lan else "")
+            ts = self._ts(True)
+            ts_ip = (ts.get("me") or {}).get("ip4") if ts.get("state") == "running" else ""
+            host = host or ts_ip or (lan[0] if lan else "")                      # the Tailscale address by default: it works at home and on 5G, a home address only at home
             if not host:
                 raise PhoneError("VMOS could not find an address on your network to put in the QR code. Type one in.", 409, "no-address")
             token = secrets.token_urlsafe(24)
@@ -334,9 +339,11 @@ class PhoneApp:
             self.st["invites"][iid] = inv
             self._save()
         url = f"https://{host}:{self.c.cfg.port}/app/i/{token}"
+        apk_url = url + "/VMOS.apk"                                               # the QR code is the download itself: scan, and the phone fetches the app
         self._audit("phone.invite", id=iid, label=inv["label"])
+        self.publish()                                                            # opens the install window in the firewall for the administrator's own Android phones
         from ..fw.vpn import qr_data_uri
-        return {"id": iid, "url": url, "qr": qr_data_uri(url), "expires": inv["expires"], "label": inv["label"]}
+        return {"id": iid, "url": url, "apk_url": apk_url, "qr": qr_data_uri(apk_url), "expires": inv["expires"], "label": inv["label"], "host": host, "tailscale": bool(ts_ip and host == ts_ip)}
 
     def revoke_invite(self, iid: str, admin_pw: str = "") -> dict:
         self._admin(admin_pw, "phone.invite.cancel", id=iid)
@@ -347,6 +354,7 @@ class PhoneApp:
             if i["state"] in ("waiting", "downloaded"):
                 i["state"] = "revoked"
             self._save()
+        self.publish()
         return {"ok": True}
 
     def _invite(self, token: str, states=("waiting", "downloaded")) -> dict:
@@ -417,9 +425,12 @@ class PhoneApp:
             if self.st["require_auth"] and not locked:                                   # the QR code is not used up: set a screen lock, open the app again
                 raise PhoneError("This phone has no fingerprint or screen lock set up. In Android Settings, under Security, add a fingerprint or a PIN, then open the VMOS app again.", 403, "no-lock")
             did = "p_" + secrets.token_hex(4)
+            claimed = self._ips(body.get("tailnet"))
+            if is_tailnet(ip) and ip not in claimed:
+                claimed.insert(0, ip)                                              # it arrived over Tailscale: the address it came from is the one Tailscale vouches for
             name = re.sub(r"[\x00-\x1f\x7f<>]", "", str(body.get("name") or "Phone")).strip()[:40] or "Phone"
             dev = {"id": did, "name": name, "label": inv["label"], "pub": base64.b64encode(pub).decode(), "install": inv["install"], "created": self.now(), "last_seen": self.now(),
-                   "claimed": self._ips(body.get("tailnet")), "ip": "", "node": "", "account": "", "note": "", "revoked": False, "auth": locked, "hw": body.get("hw") is True}
+                   "claimed": claimed, "ip": "", "node": "", "account": "", "note": "", "revoked": False, "auth": locked, "hw": body.get("hw") is True}
             self.st["devices"][did] = dev
             inv["state"], inv["device"] = "used", did
             self._save()
@@ -557,9 +568,28 @@ class PhoneApp:
         self._dirty = True
         return None
 
+    def enrolling(self) -> list[dict]:
+        """While a QR code is waiting to be scanned: the Android phones on this server's own Tailscale account that are not paired yet. They may open the install page and pair, and nothing else."""
+        now = self.now()
+        if not self.st["enabled"] or not any(i["state"] in ("waiting", "downloaded") and i["expires"] >= now for i in list(self.st["invites"].values())):
+            return []
+        st = self._ts()
+        if st.get("state") != "running":
+            return []
+        me_user = (st.get("me") or {}).get("user", "")
+        taken = {d["ip"] for d in list(self.st["devices"].values()) if d["ip"] and not d.get("revoked")}
+        out = []
+        for p in st.get("peers", []):
+            if not p["ip4"] or p["ip4"] in taken or p["os"].lower() != "android":
+                continue
+            if me_user and p["user"] and p["user"] != me_user:
+                continue
+            out.append({"ip": p["ip4"], "name": p["name"], "online": p["online"]})
+        return out[:20]
+
     def firewall_plan(self) -> dict:
         devs = [] if not self.st["enabled"] else [{"id": d["id"], "ip": d["ip"]} for d in self.st["devices"].values() if d["ip"] and not d.get("revoked")]
-        return {"if": self.ts_if, "port": self.c.cfg.port, "devices": devs}
+        return {"if": self.ts_if, "port": self.c.cfg.port, "devices": devs, "enrolling": [x["ip"] for x in self.enrolling()]}
 
     def publish(self):
         """Give the firewall the new list of phones. The root helper may take a few seconds, so it happens in the background."""
@@ -599,6 +629,11 @@ class PhoneApp:
             for d in waiting:
                 changed = self._try_bind(d, st) or changed
             if changed:
+                self.publish()
+        if self.st["enabled"] or self._enrolling_ips:                              # the install window follows the phones on Tailscale: a phone that joins after the QR code was made is let in within seconds
+            now_ips = sorted(x["ip"] for x in self.enrolling())
+            if now_ips != self._enrolling_ips:
+                self._enrolling_ips = now_ips
                 self.publish()
         if self._dirty and now - self._saved > 60:
             self._save()

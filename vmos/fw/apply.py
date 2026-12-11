@@ -415,7 +415,7 @@ class Applier:
                 from . import model
                 pol = model.default_policy(os.environ.get("VMOS_SUBNET", "10.77.0.0/24"))
                 d = {"version": 0, "state": {"policy": pol, "machines": [], "roles": [], "fqdn": {}, "uplink": {},
-                                             "phone": {"if": os.environ.get("VMOS_TS_IF", "tailscale0"), "port": int(os.environ.get("VMOS_PORT", 8443)), "devices": []}},      # before VMOS has been unlocked no phone may reach it
+                                             "phone": {"if": os.environ.get("VMOS_TS_IF", "tailscale0"), "port": int(os.environ.get("VMOS_PORT", 8443)), "devices": [], "enrolling": []}},      # before VMOS has been unlocked no phone may reach it
                      "dns": os.environ.get("VMOS_DNS", "")}
             res["version"] = int(d.get("version", 0))
             built = C.build(d["state"])

@@ -9,8 +9,8 @@ window.calls = [];
 window.S = {
   enabled: false, require_auth: true, port: 8443, https: { ok: true, fingerprint: "ab".repeat(32), note: "" }, listen: { host: "0.0.0.0", ok: true, note: "" }, template: true, signer: "cd".repeat(32),
   tailscale: { installed: true, state: "needs-login", message: "Not signed in to Tailscale yet.", auth_url: "", account: "", tailnet: "", me: null, peer_count: 0, operator_cmd: "sudo tailscale set --operator=vmos", install_cmd: "curl -fsSL https://tailscale.com/install.sh | sh", installer_cmd: "sudo ./deploy/install.sh --lan" },
-  addresses: [{ ip: "192.168.1.20", iface: "eth0", kind: "lan" }, { ip: "100.64.0.1", iface: "tailscale0", kind: "tailnet" }], servers: [], invites: [], devices: [],
-  firewall: { interface: "tailscale0", port: 8443, applied: { ok: true, error: "", at: 0, applying: false }, plan: { if: "tailscale0", port: 8443, devices: [] } },
+  addresses: [{ ip: "192.168.1.20", iface: "eth0", kind: "lan" }, { ip: "100.64.0.1", iface: "tailscale0", kind: "tailnet" }], servers: [], invites: [], devices: [], enrolling: [],
+  firewall: { interface: "tailscale0", port: 8443, applied: { ok: true, error: "", at: 0, applying: false }, plan: { if: "tailscale0", port: 8443, devices: [], enrolling: [] } },
 };
 const QR = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#fff"/><rect x="20" y="20" width="60" height="60"/><rect x="120" y="20" width="60" height="60"/><rect x="20" y="120" width="60" height="60"/></svg>');
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
@@ -25,7 +25,8 @@ window.fetch = async (url, o) => {
   if (url === "/api/app/tailscale/login") { setTimeout(() => { S.tailscale.auth_url = "https://login.tailscale.com/a/0123456789ab"; }, 300); return json({ ok: true }); }
   if (url === "/api/app/tailscale/key") return json(body.key.startsWith("tskey-") ? { ok: true } : { ok: false, error: "That is not a Tailscale auth key (it starts with tskey-)." });
   if (url === "/api/app/invite") { const i = { id: "i_" + (S.invites.length + 1), label: body.label, state: "waiting", created: now(), expires: now() + 900 }; S.invites.push(i);
-    return json({ id: i.id, url: "https://192.168.1.20:8443/app/i/TOKEN" + i.id, qr: QR, expires: i.expires, label: i.label }); }
+    const via = body.host || "100.64.0.1", ts = via.startsWith("100.");
+    return json({ id: i.id, url: `https://${via}:8443/app/i/TOKEN` + i.id, apk_url: `https://${via}:8443/app/i/TOKEN${i.id}/VMOS.apk`, qr: QR, expires: i.expires, label: i.label, host: via, tailscale: ts }); }
   if (url.startsWith("/api/app/invite/") && url.endsWith("/cancel")) { S.invites = S.invites.filter((i) => i.id !== url.split("/")[4]); return json({ ok: true }); }
   if (url.endsWith("/remove")) { const id = url.split("/")[4]; S.devices = S.devices.filter((d) => d.id !== id); S.firewall.plan.devices = S.firewall.plan.devices.filter((d) => d.id !== id); return json({ ok: true }); }
   if (url.endsWith("/bind")) { const id = url.split("/")[4], d = S.devices.find((x) => x.id === id); d.ip = body.ip; d.state = "ready"; d.rule = `Allow ${d.ip} to reach VMOS on port 8443, in and out, on tailscale0`; S.firewall.plan.devices.push({ id, ip: d.ip }); return json({ ok: true }); }
