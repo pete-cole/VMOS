@@ -610,6 +610,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def overview():
         return core.overview()
 
+    @app.get("/api/performance", dependencies=S)
+    def performance(since: float = 0.0):
+        return core.performance(since)
+
     @app.get("/api/journey", dependencies=S)
     def journey():
         return core.journey()

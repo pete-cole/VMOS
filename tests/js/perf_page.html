@@ -1,0 +1,28 @@
+<!doctype html><html data-theme="dark"><meta charset="utf-8"><title>performance test</title>
+<link rel="stylesheet" href="/css/app.css">
+<div id="toasts"></div>
+<div id="root" style="width:1100px;padding:20px"></div>
+<script type="module">
+// The server's answer is made up here, so the page can be checked to the pixel: 16 cores, a machine that is awake and 20 minutes of memory readings.
+const GB = 1 << 30, now = Math.floor(Date.now() / 1000), total = Math.round(7.8 * GB);
+window.calls = [];
+window.cores = [100, 0, 12, 31, 55, 3, 80, 25, 0, 0, 64, 99, 7, 1, 45, 18];
+const hist = [];
+for (let i = 0; i < 400; i++) { const used = Math.round((3.0 + 1.5 * i / 400) * GB); hist.push([now - (399 - i) * 3, 20, used, total - used]); }
+window.fetch = async (url) => {
+  url = String(url); window.calls.push(url);
+  const since = +(url.split("since=")[1] || 0), last = hist[hist.length - 1];
+  const used = last[2];
+  const body = { time: last[0], interval: 1.9, cpu: { cores: window.cores, busy: 40, load: [1.5, 1.2, 0.9], model: "Test CPU", count: window.cores.length },
+    memory: { total, used, available: total - used, free: GB, cache: 2 * GB, swap_total: 0, swap_used: 0 },
+    uses: [{ key: "vm:1", label: "Windows Server", kind: "machine", bytes: 3.5 * GB, count: 1, given: 4 * GB }, { key: "vmos", label: "VMOS", kind: "vmos", bytes: 0.4 * GB, count: 1 },
+      { key: "p:firefox", label: "firefox", kind: "program", bytes: 0.3 * GB, count: 4 }, { key: "system", label: "System and drivers", kind: "system", bytes: 0.2 * GB, count: 0 }],
+    history: hist.filter((p) => p[0] > since) };
+  return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+};
+const mod = await import("/js/views/performance.js");
+window.mod = mod;
+window.view = mod.mount();
+document.getElementById("root").append(window.view.el);
+window.ready = true;
+</script>

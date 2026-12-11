@@ -32,7 +32,7 @@ const P = {
   home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10", cube: "M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12v10M12 12L3 7",
   monitor: "M3 4h18v12H3zM8 20h8M12 16v4", search: "M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-4.3-4.3",
   rewind: "M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8M3 3v5h5M12 7v5l3 2", share: "M4 12v7h16v-7M12 3v12M8 7l4-4 4 4",
-  shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4", pulse: "M3 12h4l3-8 4 16 3-8h4",
+  shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4", pulse: "M3 12h4l3-8 4 16 3-8h4", chip: "M7 7h10v10H7zM10 10h4v4h-4zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4",
   help: "M12 22a10 10 0 100-20 10 10 0 000 20zM9.5 9a2.5 2.5 0 115 0c0 2-2.5 2-2.5 4M12 17h.01",
   lock: "M6 10V7a6 6 0 1112 0v3M5 10h14v11H5z", unlock: "M6 10V7a6 6 0 0111-3M5 10h14v11H5z", play: "M7 4l13 8-13 8z",
   pause: "M7 4h3v16H7zM14 4h3v16h-3z", power: "M12 2v10M6.3 6.3a8 8 0 1011.4 0", plus: "M12 5v14M5 12h14",

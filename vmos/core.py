@@ -19,6 +19,7 @@ from .crypto import hkdf, unwrap, wrap
 from .index import Index
 from .maint import MaintError, Maintenance
 from .nbd import Export, NbdServer
+from .perf import Perf
 from .selftest import NAME as SELFTEST_NAME
 from .runtime import Runtime, find_ovmf
 from .vault import AuthError, Vault
@@ -47,6 +48,7 @@ class VMOS:
         self._prov_mu = threading.Lock()              # one copy at a time: two at once would only make both slower
         self.buffers = prefetch.Buffers()
         self.maint = Maintenance(self)                 # changes to a machine that is switched off (updates, files), made from the host
+        self.perf = Perf()                             # how busy the processor cores and the memory are, and a short history of both (the Performance page)
         self._waiting_mu = threading.Lock()            # one write of waiting files at a time
         self.agent = None
         self.console = None
@@ -1079,6 +1081,22 @@ class VMOS:
                 "pending_edits": len([o for o in self.index.overlay_all_latest() if o["status"] in ("pending", "conflict", "unmapped", "error")]),
                 "kvm": os.path.exists("/dev/kvm"), "cpus": os.cpu_count() or 2}
 
+    def _perf_machines(self):
+        """The awake machine as the Performance page names it: {pid of its QEMU: {name, given, cpus}}."""
+        vid, proc = self.runtime.active, getattr(self.runtime, "proc", None)
+        pid = getattr(proc, "pid", None)
+        if not vid or not pid or not self.index:
+            return {}
+        try:
+            v = self.index.vm(vid)
+        except KeyError:
+            return {}
+        return {pid: {"name": v["name"], "given": int(v["mem"]) << 20, "cpus": v["cpus"]}}
+
+    def performance(self, since=0.0):
+        """How busy the server is: each core, the memory and who holds it, and the readings since `since` (see perf.py)."""
+        return self.perf.view(os.getpid(), self._perf_machines(), since)
+
     def journey(self):
         vms = self.index.vms()
         manual = False
@@ -1428,6 +1446,10 @@ class VMOS:
                 if self.fw and time.time() - last_fw >= 30:               # schedules, changed web names, a restarted firewall service
                     last_fw = time.time()
                     self.fw.tick()
+                try:
+                    self.perf.sample()                                        # the Performance page already has a past when it is opened
+                except Exception:
+                    pass
                 self.reap()
                 with self.mu:
                     if not self.index:
