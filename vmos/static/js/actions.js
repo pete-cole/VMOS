@@ -179,10 +179,16 @@ export function createMachineDialog() {
       ok = st.name.trim().length > 0;
     }
     const refresh = () => { ok = st.step < 2 ? ok : st.name.trim().length > 0; m.setActions(actions(ok)); };
+    const had = m.body.contains(document.activeElement) ? document.activeElement : null;        // a repaint must not move what the person is using
+    const hadId = had?.id || "", sel = had && typeof had.selectionStart === "number" ? [had.selectionStart, had.selectionEnd] : null;
     clear(m.body).append(stepsBar(), ...content);
     m.body.scrollTop = keepScroll;
     m.setActions(actions(ok));
-    setTimeout(() => m.body.querySelector("#mname")?.focus(), 30);
+    const arrived = st.shown !== st.step;                                                       // the Name box is only picked when the step first appears
+    st.shown = st.step;
+    const back = hadId && !arrived ? m.body.querySelector("#" + hadId) : null;
+    if (back) { back.focus(); if (sel) try { back.setSelectionRange(sel[0], sel[1]); } catch { /* not a text box */ } }
+    else if (arrived) setTimeout(() => m.body.querySelector("#mname")?.focus(), 30);
   }
   const actions = (ok) => [st.step > 0 ? { label: "Back", kind: "ghost", close: false, onclick: () => { st.step--; draw(); } } : { label: "Cancel", kind: "ghost" },
     st.step < 2 ? { label: "Continue", kind: "primary", icon: "arrow", disabled: !ok, close: false, onclick: () => { st.step++; draw(); } } : { label: st.source === "online" ? "Download and install" : "Create machine", kind: "primary", icon: st.source === "online" ? "download" : "plus", disabled: !ok, close: false, onclick: create }];

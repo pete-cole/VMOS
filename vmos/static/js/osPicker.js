@@ -15,7 +15,7 @@ export function osPicker(st, { redraw, refresh, alive }) {
     catch (e) { o.err = e.message; }
     clearTimeout(o.timer); o.timer = null;
     if (alive() && st.source === "online" && o.cat && o.cat.scanning) o.timer = setTimeout(() => { o.timer = null; load(); }, POLL_MS);
-    if (alive()) redraw();
+    if (alive() && st.step === 0) redraw();                    // the list of systems is only on the first step: a repaint of a later step would rebuild the form under the person's hands
   }
 
   const cat = o.cat, fams = cat ? cat.families : [];

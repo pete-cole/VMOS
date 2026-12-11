@@ -1,0 +1,21 @@
+<!doctype html><html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>new machine dialog test</title>
+<link rel="stylesheet" href="/css/app.css">
+<div id="toasts"></div>
+<main class="page" id="root"></main>
+<script type="module">
+// The server's answers are made up here. The list of systems on the internet is still "scanning" for ever, as it is for the first minute after a start.
+window.calls = [];
+const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
+window.fetch = async (url) => {
+  url = String(url); window.calls.push(url);
+  if (url.startsWith("/api/users")) return json({ users: [{ id: "u1", name: "Bob", disabled: false }, { id: "u2", name: "Ann", disabled: false }] });
+  if (url.startsWith("/api/catalog")) return json({ families: [{ id: "debian", label: "Debian", blurb: "Stable and plain", status: "loading", count: 0 }], entries: {}, scanning: true });
+  if (url === "/api/images") return json({ images: [] });
+  return json({ error: "not faked" }, 404);
+};
+const { S } = await import("/js/store.js");
+S.overview = { ram_total: 16 * 1024 ** 3, ram_available: 8 * 1024 ** 3, cpus: 8 };
+const { createMachineDialog } = await import("/js/actions.js");
+window.open_ = createMachineDialog;
+window.ready = true;
+</script>
