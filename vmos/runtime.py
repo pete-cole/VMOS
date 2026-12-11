@@ -144,7 +144,7 @@ def kill_stale_qemu(run_dir):
 class Runtime:
     def __init__(self, cfg):
         self.cfg, self.proc, self.vm_id, self.qmp, self.log = cfg, None, None, None, None
-        self._drop = None                                    # the block node of the file-drop disc that is plugged in, if any
+        self._drop = None                                    # the drive of the file-drop disc that is plugged in, if any
         self.last_exit = None                                # how the last QEMU that ended on its own ended: {"vm": id, "code": n}; n < 0 means a signal (9: the kernel ran out of memory, or someone killed it)
 
     @property
@@ -294,41 +294,48 @@ class Runtime:
         t.join(5)
         self.qmp.cmd("cont")
 
+    def _hmp(self, line):
+        """A command of QEMU's text monitor (some things, like marking a drive as a CD, can only be asked for there). Returns what it printed."""
+        return str(self.qmp.cmd("human-monitor-command", **{"command-line": line}) or "").strip()
+
     def drop_attach(self, iso_path):
-        """Plug a disc of the person's files into the running machine as a USB CD drive (read-only for the machine), taking out the one that was there."""
+        """Plug a disc of the person's files into the running machine as a USB CD drive (read-only for the machine), taking out the one that was there.
+
+        It has to be the "usb-storage" device: that is the one that runs at USB 3 speed. The simpler "usb-bot" runs at the old full speed, which the
+        machine's USB 3 controller never reports to the operating system: Windows and Linux alike never see the drive, though QEMU lists it. Only a
+        legacy drive made with media=cdrom is shown to the machine as a CD drive rather than a flash drive, which is why the text monitor is used."""
         if not self.qmp:
             raise RuntimeError_("The machine is not running.")
         self.drop_eject()
-        node = "vmosdrop" + os.urandom(3).hex()
-        self.qmp.cmd("blockdev-add", driver="file", **{"node-name": node, "filename": str(iso_path), "read-only": True})
+        drv = "vmosdrop" + os.urandom(3).hex()
+        path = str(iso_path).replace(",", ",,")
+        out = self._hmp(f"drive_add 0 if=none,id={drv},file={path},format=raw,media=cdrom,readonly=on")
+        if out != "OK":
+            raise RuntimeError_(out or "QEMU did not take the disc.")
+        self._drop = drv
         try:
-            self.qmp.cmd("device_add", driver="usb-bot", id="vmosdropbot", bus="usb-bus.0")
-            self.qmp.cmd("device_add", driver="scsi-cd", id="vmosdropcd", drive=node, bus="vmosdropbot.0")
+            self.qmp.cmd("device_add", driver="usb-storage", id="vmosdropusb", drive=drv, bus="usb-bus.0", removable=True)
         except RuntimeError_:
-            self._drop = node
             self.drop_eject()
             raise
-        self._drop = node
 
     def drop_eject(self):
         """Take the file-drop disc out, if one is plugged in. A frozen machine cannot be resumed with it plugged in, so this is done before freezing."""
-        node, self._drop = self._drop, None
-        if not node or not self.qmp:
+        drv, self._drop = self._drop, None
+        if not drv or not self.qmp:
             return
-        for dev in ("vmosdropcd", "vmosdropbot"):
-            try:
-                self.qmp.cmd("device_del", id=dev)
-            except RuntimeError_:
-                pass                                           # already gone
+        try:
+            self.qmp.cmd("device_del", id="vmosdropusb")
+        except RuntimeError_:
+            pass                                               # already gone
         end = time.time() + 5
-        while True:                                            # the block node can only be removed once the machine has really let go of it
-            try:
-                self.qmp.cmd("blockdev-del", **{"node-name": node})
+        while True:                                            # the drive can only be removed once the machine has really let go of it
+            out = self._hmp(f"drive_del {drv}")
+            if not out or "not found" in out:
                 return
-            except RuntimeError_:
-                if time.time() > end:
-                    raise
-                time.sleep(0.1)
+            if time.time() > end:
+                raise RuntimeError_(out)
+            time.sleep(0.1)
 
     def freeze(self, out_path, key):
         """Stop the guest, stream its RAM+device state through AES-GCM into the vault, then quit QEMU."""
