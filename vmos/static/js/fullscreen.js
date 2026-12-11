@@ -6,7 +6,7 @@ const nativeEl = () => document.fullscreenElement || document.webkitFullscreenEl
 const nativeOk = (el) => !!(el.requestFullscreen || el.webkitRequestFullscreen) && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 
 /** box: the element that holds the screen. Returns { toggle, on, destroy }. */
-export function fullScreen(box) {
+export function fullScreen(box, { extra = () => [] } = {}) {
   let page = false, bar = null, pushed = false;
   const tell = () => { dispatchEvent(new Event("resize")); };            // the screen fits itself to its box when the window changes size
 
@@ -15,7 +15,7 @@ export function fullScreen(box) {
     page = true;
     box.classList.add("pagefull");
     document.documentElement.classList.add("hasfull");
-    bar = h("button", { class: "btn sm exitfull", title: "Leave full screen", onclick: () => leavePage() }, icon("x", 16), "Exit full screen");
+    bar = h("span", { class: "fullbar" }, ...extra(), h("button", { class: "btn sm exitfull", title: "Leave full screen", onclick: () => leavePage() }, icon("x", 16), "Exit full screen"));
     box.append(bar);
     try { history.pushState({ vmosFull: 1 }, ""); pushed = true; } catch { pushed = false; }
     tell();

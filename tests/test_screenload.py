@@ -343,4 +343,76 @@ def test_both_screens_use_the_full_screen_helper_not_the_bare_browser_call():
     for name in ("views/console.js", "portal.js"):
         src = (STATIC / "js" / name).read_text()
         assert "box.requestFullscreen" not in src, name
-        assert "fullScreen(box)" in src and "full.toggle()" in src and "full.destroy()" in src, name
+        assert "fullScreen(box" in src and "full.toggle()" in src and "full.destroy()" in src, name
+
+
+# ---- the keyboard button on the real screens ------------------------------------------------------------------------------------
+def touch_console(browser, csite, init=""):
+    pg = browser.new_context(has_touch=True, viewport=PHONE).new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    if init:
+        pg.add_init_script(init)
+    pg.goto(csite + "/test/console.html")
+    pg.wait_for_function("window.ready === true")
+    pg.evaluate("window.mountConsole()")
+    pg.wait_for_selector("button:has-text('Full screen')")
+    return pg, errors
+
+
+def test_on_a_phone_the_console_has_a_keyboard_button_that_opens_the_phones_own_keyboard(browser, csite):
+    pg, errors = touch_console(browser, csite)
+    assert pg.locator(".ctool button:has-text('Keyboard')").is_visible()
+    pg.click(".ctool button:has-text('Keyboard')")
+    pg.wait_for_selector(".softkeys")
+    assert pg.evaluate("document.activeElement.className") == "softbox"
+    pg.click(".softkeys button[title='Hide the keyboard keys']")
+    assert pg.locator(".softkeys").is_hidden()
+    assert errors == []
+
+
+def test_on_a_computer_there_is_no_keyboard_button(browser, csite):
+    pg, errors = open_console(browser, csite, "silent")
+    pg.evaluate("window.mountConsole()")
+    pg.wait_for_selector("button:has-text('Full screen')")
+    assert pg.locator(".ctool button:has-text('Keyboard')").is_hidden()
+    assert errors == []
+
+
+def test_the_keyboard_can_be_opened_from_inside_full_screen_too(browser, csite):
+    pg, errors = touch_console(browser, csite, NO_FULLSCREEN)
+    pg.click("button:has-text('Full screen')")
+    pg.wait_for_selector(".screenbox.pagefull .fullbar")
+    pg.click(".fullbar button:has-text('Keyboard')")
+    pg.wait_for_selector(".screenbox.pagefull .softkeys")
+    assert pg.evaluate("document.activeElement.className") == "softbox"
+    assert box_is_the_whole_window(pg)
+    pg.click(".fullbar .exitfull")
+    pg.wait_for_function("!document.querySelector('.screenbox').classList.contains('pagefull')")
+    assert errors == []
+
+
+def test_leaving_the_machine_puts_the_keys_away(browser, csite):
+    pg, errors = touch_console(browser, csite)
+    pg.click(".ctool button:has-text('Keyboard')")
+    pg.wait_for_selector(".softkeys")
+    pg.evaluate("window.view.destroy()")
+    assert pg.locator(".softkeys").count() == 0
+    assert errors == []
+
+
+def test_the_portal_screen_has_the_keyboard_button_on_a_phone(browser, psite):
+    pg = browser.new_context(has_touch=True, viewport=PHONE).new_page()
+    import json as _json
+    me = {"user": {"name": "Pete", "kind": "user"}, "idle_left": 600, "idle_s": 600, "awake": "m1", "machines": [{"id": "m1", "name": "Server 2025"}], "waiting": None, "note": "", "pool": None, "provision": None, "locked": False}
+    answers = {"/api/portal/info": {"open": True, "secure": True}, "/api/portal/me": me, "/api/portal/console": {"vm": "m1", "password": "secret"}}
+    pg.route("**/api/portal/**", lambda route: route.fulfill(status=200, content_type="application/json", body=_json.dumps(answers.get(route.request.url.split(psite)[1].split("?")[0], {}))))
+    pg.add_init_script(SILENT_SOCKET)
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.goto(psite + "/portal")
+    pg.wait_for_selector(".ctool button:has-text('Keyboard')")
+    pg.click(".ctool button:has-text('Keyboard')")
+    pg.wait_for_selector(".softkeys")
+    assert pg.evaluate("document.activeElement.className") == "softbox"
+    assert errors == []

@@ -1,0 +1,17 @@
+<!doctype html><html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>soft keys test</title>
+<link rel="stylesheet" href="/css/app.css">
+<div id="toasts"></div>
+<div id="bar"></div>
+<div id="box" class="screenbox" style="width:390px;height:300px"><div id="screen"><canvas id="cv" tabindex="-1" width="300" height="100"></canvas></div></div>
+<script type="module">
+// A stand-in for the connected screen: it records the keys it is sent as [keysym, code, down].
+import { attachSoftKeys } from "/js/softkeys.js";
+window.sent = [];
+let up = true;
+const rfb = { focusOnClick: true, focus() { document.getElementById("cv").focus(); }, sendKey(sym, code, down) { if (down === undefined) { this.sendKey(sym, code, true); this.sendKey(sym, code, false); } else window.sent.push([sym, code, down]); } };
+window.rfb = rfb;
+window.up = (v) => { up = v; };
+window.soft = attachSoftKeys({ host: document.getElementById("box"), getRfb: () => (up ? rfb : null) });
+document.getElementById("bar").append(window.soft.el);
+window.ready = true;
+</script>
