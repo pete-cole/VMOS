@@ -1,6 +1,7 @@
 import { $, h, icon, mark, clear, toast, modal, confirmDialog } from "./dom.js";
 import { api } from "./api.js";
 import { attachPaste } from "./clip.js";
+import { loadViewer, stageWriter, watchStall, facts } from "./screenload.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guide.js";
 
 const root = $("#root");
@@ -13,7 +14,8 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 /* ---------- plumbing ---------- */
 function stopAll() { clearInterval(timer); clearInterval(tick); timer = tick = null; teardown(); }
-function teardown() { gen++; if (paste) { paste.destroy(); paste = null; } if (rfb && up) { try { rfb.disconnect(); } catch { /* closed */ } } rfb = null; up = false; shown = null; }
+let stopWatch = null;
+function teardown() { gen++; if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* closed */ } } rfb = null; up = false; shown = null; }
 
 async function boot() {
   stopAll(); view = "";
@@ -203,6 +205,7 @@ async function console_(st) {
   if (shown === st.awake) return;
   teardown(); shown = st.awake; ui.key = ""; const my = gen;
   const cover = h("div", { class: "cover" }, h("div", {}, h("div", { class: "spin" }), h("p", { style: { marginTop: "12px" } }, "Connecting to your screen…")));
+  const say = stageWriter(cover); let stage = "starting";
   const screen = h("div", { "aria-label": `${m ? m.name : "Your machine"} screen` });
   const box = h("div", { class: "screenbox" }, screen, cover);
   paste = attachPaste({ host: box, getRfb: () => (rfb && up ? rfb : null) });
@@ -214,16 +217,19 @@ async function console_(st) {
   clear(ui.main).append(h("div", { class: "cwrap pcon" }, tool, box));
   const cov = (title, text, ...btns) => { clear(cover).append(h("div", {}, h("h3", {}, title), h("p", { style: { margin: "6px 0 14px", opacity: 0.8 } }, text), h("div", { class: "row", style: { justifyContent: "center" } }, btns))); cover.style.display = ""; };
   try {
-    const [{ default: RFB }, con] = await Promise.all([import("/static/vendor/novnc/core/rfb.js"), api("/api/portal/console")]);
+    say("Loading the screen viewer…"); stage = "loading the screen viewer";
+    const [{ default: RFB }, con] = await Promise.all([loadViewer(), api("/api/portal/console")]);
     if (my !== gen) return;
     if (!con.vm) throw new Error("Your machine is no longer awake.");
+    say("Opening the link to your machine's display…"); stage = "opening the link to your machine's display";
+    stopWatch = watchStall(25000, () => up, () => { if (my === gen) cov("The screen is not answering", `It stopped while ${stage}. (${facts()})`, h("button", { class: "btn primary", onclick: () => { shown = null; poll(); } }, icon("refresh", 16), "Try again")); });
     rfb = new RFB(screen, `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/portal/console/ws`, { credentials: { password: con.password }, wsProtocols: ["binary"] });
     rfb.scaleViewport = true; rfb.resizeSession = false; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 7; rfb.compressionLevel = 2;
-    rfb.addEventListener("connect", () => { up = true; cover.style.display = "none"; rfb.focus(); });
-    rfb.addEventListener("credentialsrequired", () => rfb.sendCredentials({ password: con.password }));
+    rfb.addEventListener("connect", () => { up = true; if (stopWatch) stopWatch(); cover.style.display = "none"; rfb.focus(); });
+    rfb.addEventListener("credentialsrequired", () => { stage = "signing in to your machine's display"; say("Signing in to your machine's display…"); rfb.sendCredentials({ password: con.password }); });
     rfb.addEventListener("securityfailure", (e) => cov("The screen refused the connection", e.detail.reason || "Authentication failed.", h("button", { class: "btn primary", onclick: () => { shown = null; poll(); } }, "Try again")));
-    rfb.addEventListener("disconnect", (e) => { up = false; if (my !== gen) return; cov(e.detail.clean ? "The screen was closed" : "The screen connection dropped", e.detail.clean ? "Your machine may have been frozen." : "The link to your machine's display was lost.", h("button", { class: "btn primary", onclick: () => { shown = null; poll(); } }, icon("refresh", 16), "Reconnect")); });
-  } catch (e) { cov("Can't show the screen", e.message, h("button", { class: "btn primary", onclick: () => { shown = null; poll(); } }, "Try again")); }
+    rfb.addEventListener("disconnect", (e) => { up = false; if (stopWatch) stopWatch(); if (my !== gen) return; cov(e.detail.clean ? "The screen was closed" : "The screen connection dropped", e.detail.clean ? "Your machine may have been frozen." : `The link to your machine's display was lost. It stopped while ${stage}. (${facts()})`, h("button", { class: "btn primary", onclick: () => { shown = null; poll(); } }, icon("refresh", 16), "Reconnect")); });
+  } catch (e) { cov("Can't show the screen", `${e.message} (${facts()})`, h("button", { class: "btn primary", onclick: () => { shown = null; poll(); } }, "Try again")); }
 }
 
 boot();

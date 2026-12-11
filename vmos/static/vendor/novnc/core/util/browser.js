@@ -149,7 +149,12 @@ async function _checkWebCodecsH264DecodeSupport() {
 
     return true;
 }
-supportsWebCodecsH264Decode = await _checkWebCodecsH264DecodeSupport();
+// VMOS change: this check must never hold up the viewer. On some Android browser engines the decoder never answers, and because this is a top-level await the whole viewer
+// then never loads (the screen sits on "Connecting"). After 1.5 seconds without an answer H.264 is treated as not supported, which is also what VMOS's machines need (QEMU does not offer H.264).
+supportsWebCodecsH264Decode = await Promise.race([
+    _checkWebCodecsH264DecodeSupport().catch(() => false),
+    new Promise((resolve) => setTimeout(() => resolve(false), 1500)),
+]);
 
 /*
  * The functions for detection of platforms and browsers below are exported

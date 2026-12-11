@@ -4,14 +4,15 @@ import { S, active } from "../store.js";
 import { go } from "../nav.js";
 import { emptyState, stateInfo } from "./common.js";
 import { attachPaste } from "../clip.js";
+import { loadViewer, stageWriter, watchStall, facts } from "../screenload.js";
 import { openMachine, suspendActive, shutdownActive, forceOff, helperDialog } from "../actions.js";
 
 export function mount() {
   const el = h("div", { class: "cwrap" });
   let rfb = null, current = null, fit = true, token = 0, paste = null;
 
-  let up = false;
-  function teardown() { token++; if (paste) { paste.destroy(); paste = null; } if (rfb && up) { try { rfb.disconnect(); } catch { /* already closed */ } } rfb = null; up = false; }
+  let up = false, stopWatch = null;
+  function teardown() { token++; if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* already closed */ } } rfb = null; up = false; }
 
   function empty() {
     teardown(); current = null;
@@ -22,6 +23,7 @@ export function mount() {
   async function connect(vm) {
     teardown(); current = vm.id; const my = token;
     const cover = h("div", { class: "cover" }, h("div", {}, h("div", { class: "spin" }), h("p", { style: { marginTop: "12px" } }, "Connecting to the screen…")));
+    const say = stageWriter(cover); let stage = "starting";
     const screen = h("div", { "aria-label": `${vm.name} screen` });
     const box = h("div", { class: "screenbox" }, screen, cover);
     const helper = h("span", { class: "chip" });
@@ -40,16 +42,19 @@ export function mount() {
     const cov = (title, text, ...btns) => { clear(cover).append(h("div", {}, h("h3", {}, title), h("p", { style: { margin: "6px 0 14px", opacity: 0.8 } }, text), h("div", { class: "row", style: { justifyContent: "center" } }, btns))); cover.style.display = ""; };
     if (vm.private) return cov("This machine is private", `“${vm.name}” belongs to ${(vm.owners || []).join(", ") || "a person"}. Its screen is shown only to them, at the portal. You can still freeze it or switch it off with the buttons above.`);
     try {
-      const [{ default: RFB }, con] = await Promise.all([import("/static/vendor/novnc/core/rfb.js"), api("/api/console")]);
+      say("Loading the screen viewer…"); stage = "loading the screen viewer";
+      const [{ default: RFB }, con] = await Promise.all([loadViewer(), api("/api/console")]);
       if (my !== token) return;
       if (!con.vm) throw new Error("The machine is no longer running.");
+      say("Opening the link to the machine's display…"); stage = "opening the link to the machine's display";
+      stopWatch = watchStall(25000, () => up, () => { if (my === token) cov("The screen is not answering", `It stopped while ${stage}. (${facts()})`, h("button", { class: "btn primary", onclick: () => connect(vm) }, icon("refresh", 16), "Try again")); });
       rfb = new RFB(screen, `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/console/ws`, { credentials: { password: con.password }, wsProtocols: ["binary"] });
       rfb.scaleViewport = true; rfb.resizeSession = false; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 7; rfb.compressionLevel = 2;
-      rfb.addEventListener("connect", () => { up = true; cover.style.display = "none"; rfb.focus(); });
-      rfb.addEventListener("credentialsrequired", () => rfb.sendCredentials({ password: con.password }));
+      rfb.addEventListener("connect", () => { up = true; if (stopWatch) stopWatch(); cover.style.display = "none"; rfb.focus(); });
+      rfb.addEventListener("credentialsrequired", () => { stage = "signing in to the machine's display"; say("Signing in to the machine's display…"); rfb.sendCredentials({ password: con.password }); });
       rfb.addEventListener("securityfailure", (e) => cov("The screen refused the connection", e.detail.reason || "Authentication failed.", h("button", { class: "btn primary", onclick: () => connect(vm) }, "Try again")));
-      rfb.addEventListener("disconnect", (e) => { up = false; if (my !== token) return; cov(e.detail.clean ? "The screen was closed" : "The screen connection dropped", e.detail.clean ? "The machine may have been suspended or shut down." : "VMOS could not keep the link to the machine's display.", h("button", { class: "btn primary", onclick: () => connect(vm) }, icon("refresh", 16), "Reconnect"), h("button", { class: "btn", onclick: () => go("machines") }, "Back to machines")); });
-    } catch (e) { cov("Can't show the screen", e.message, h("button", { class: "btn primary", onclick: () => connect(vm) }, "Try again")); }
+      rfb.addEventListener("disconnect", (e) => { up = false; if (stopWatch) stopWatch(); if (my !== token) return; cov(e.detail.clean ? "The screen was closed" : "The screen connection dropped", e.detail.clean ? "The machine may have been suspended or shut down." : `VMOS could not keep the link to the machine's display. It stopped while ${stage}. (${facts()})`, h("button", { class: "btn primary", onclick: () => connect(vm) }, icon("refresh", 16), "Reconnect"), h("button", { class: "btn", onclick: () => go("machines") }, "Back to machines")); });
+    } catch (e) { cov("Can't show the screen", `${e.message} (${facts()})`, h("button", { class: "btn primary", onclick: () => connect(vm) }, "Try again")); }
   }
 
   function update() {

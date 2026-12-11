@@ -74,7 +74,7 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
   on their own in the kernel remain. **Network services:** chosen machine addresses, local names and per-domain DNS forwarding, download/upload speed limits per machine, role, zone or everyone, and
   **web filtering** by category (open-source Block List Project lists, your own allow/block lists, safe search, schedules; DNS-level, so it filters names, not page contents; see its limits in `docs/FIREWALL.md`). **Threat blocking:** public lists of known attackers, country blocking (or "only these countries"), flood (DoS) protection with automatic quarantine, and a never-block list (limits in `docs/FIREWALL.md`). **VPN:** WireGuard remote access (one QR code per device, what a person reaches follows their role, switched off with the person) and site-to-site tunnels, each a zone for the rules (WireGuard only; see the limits in `docs/FIREWALL.md`).
   If the network is down, machines still start (offline, with a notice). See `docs/FIREWALL.md`.
-- **Browser screen.** noVNC in the page, relayed over an authenticated, origin-checked WebSocket to QEMU's VNC server.
+- **Browser screen.** noVNC in the page, relayed over an authenticated, origin-checked WebSocket to QEMU's VNC server. The bundled noVNC has one change: its start-up check for H.264 decoding gives up after 1.5 seconds (`core/util/browser.js`), because on some phone browsers that check never answers and the screen would otherwise never load. If the screen stalls, the message now says which step it stopped at.
 
 ## Settings
 
