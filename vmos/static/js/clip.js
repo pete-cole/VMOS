@@ -4,13 +4,17 @@
 // text is TYPED into the machine, key by key, exactly as if it were typed on its keyboard. That needs nothing installed in the machine
 // and works on a login screen, in a Linux terminal, in Windows and in the installer.
 //
-//   Ctrl+V (Cmd+V, Ctrl+Shift+V, Shift+Insert)  types what is on your computer's clipboard
-//   the Paste button                            the same, for a click instead of a key
+//   Ctrl+V (Cmd+V)                  types what is on your computer's clipboard, unless you copied inside the machine since you were last on this page: then the key goes to
+//                                   the machine, so copying and pasting inside it works as it would on a real one
+//   Ctrl+Shift+V, Shift+Insert      always types what is on your computer's clipboard
+//   Ctrl+Alt+V                      always sends a real Ctrl+V to the machine
+//   Ctrl+Alt+Shift+V                a box to paste into first, with a slower speed for a machine that drops letters
+// There are no buttons for this on a computer. On a phone the key strip has a Paste key (hold it for the box) and Ctrl then V does the same as Ctrl+V.
 //
 // The keyboard is assumed to be a US keyboard (that is what the machine's virtual keyboard is). Characters that are not on one are
 // sent as they are and a machine set to another layout may show them differently; typographic quotes and dashes are straightened first.
-import { h, icon, toast, modal, confirmDialog } from "./dom.js";
-import { MAX_CHARS, ASK_ABOVE, SPEEDS, plan, typeSteps } from "./typing.js";
+import { h, toast, modal, confirmDialog } from "./dom.js";
+import { MAX_CHARS, ASK_ABOVE, SPEEDS, plan, typeSteps, releaseModifiers } from "./typing.js";
 
 const store = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
@@ -19,22 +23,12 @@ const store = {
 
 /**
  * Wires paste into one screen. `host` is the element that holds the screen, `getRfb()` returns the connected screen or null.
- * Returns { el, destroy }: el is the toolbar control to place beside the other screen buttons.
+ * Returns { send, stop, destroy, fromClipboard, openBox, guestFirst, noteGuestCopy }.
  */
 export function attachPaste({ host, getRfb }) {
-  let busy = null, mode = store.get("vmos.paste.mode", "mine") === "guest" ? "guest" : "mine", pending = 0;
+  let busy = null, pending = 0, guestCopied = false, held = null;
   const label = h("span", {}), pill = h("aside", { class: "typing", hidden: true }, h("span", { class: "spin" }), label, h("button", { class: "btn sm", onclick: () => stop() }, "Stop (Esc)"));
   host.append(pill);
-
-  const modeBtn = h("button", { class: "btn sm", onclick: () => { mode = mode === "mine" ? "guest" : "mine"; store.set("vmos.paste.mode", mode); draw(); toast(mode === "mine" ? "Ctrl+V now types the text from your computer's clipboard." : "Ctrl+V now goes to the machine. Use Ctrl+Shift+V to paste from your computer.", "ok"); } });
-  const pasteBtn = h("button", { class: "btn sm", title: "Type the text on your computer's clipboard into the machine (Ctrl+V does the same)", onclick: () => fromClipboard(true) }, icon("clip", 16), "Paste");
-  const moreBtn = h("button", { class: "btn sm", title: "Type or paste text into a box first, then send it", onclick: dialog }, "Paste from a box…");
-  const el = h("span", { class: "pastebar" }, pasteBtn, moreBtn, modeBtn);
-  function draw() {
-    modeBtn.replaceChildren(h("span", { class: "kbd" }, "Ctrl+V"), mode === "mine" ? " → my computer" : " → the machine");
-    modeBtn.title = mode === "mine" ? "Ctrl+V types the text from your computer's clipboard. Click to make Ctrl+V go to the machine instead." : "Ctrl+V goes to the machine, as it would on a real one. Ctrl+Shift+V still pastes from your computer. Click to switch.";
-  }
-  draw();
 
   function status(done, total) { pill.hidden = false; label.textContent = `Typing ${done.toLocaleString()} of ${total.toLocaleString()}…`; }
   function stop() { if (busy) busy.stopped = true; }
@@ -62,10 +56,16 @@ export function attachPaste({ host, getRfb }) {
     } finally { busy = null; pill.hidden = true; try { rfb.focus(); } catch { /* the screen closed */ } }
   }
 
+  // The phone app can hand over the phone's clipboard itself (a web view will not); anywhere else the browser is asked.
+  async function readClipboard() {
+    try { if (window.VMOSPhone && typeof window.VMOSPhone.clipboard === "function") return String(window.VMOSPhone.clipboard() || ""); } catch { /* fall through to the browser */ }
+    return navigator.clipboard.readText();
+  }
   async function fromClipboard(ask) {
     let text = "";
-    try { text = await navigator.clipboard.readText(); }
-    catch { if (ask) return dialog("Your browser would not hand over the clipboard, so paste it into the box (Ctrl+V works there) and send it from here."); return; }
+    try { text = await readClipboard(); }
+    catch { if (ask) return dialog("Your browser would not hand over the clipboard, so paste it into the box (long-press, then Paste) and send it from here."); return; }
+    guestCopied = false;
     if (text) send(text); else if (ask) toast("Your clipboard has no text on it.", "info");
   }
 
@@ -81,20 +81,38 @@ export function attachPaste({ host, getRfb }) {
 
   // The screen swallows every key it sees, so a capture listener on the box (it runs first) sees Ctrl+V before the screen does. The key is
   // stopped before it reaches the screen but NOT cancelled, so the browser goes on to raise its own paste event, which carries the clipboard.
-  const isPaste = (e) => !e.altKey && ((((e.ctrlKey || e.metaKey) && (e.code === "KeyV" || (e.key || "").toLowerCase() === "v")) || (e.shiftKey && !e.ctrlKey && e.key === "Insert")));
-  const wants = (e) => mode === "mine" || (e.shiftKey && (e.key || "").toLowerCase() === "v") || (e.shiftKey && e.key === "Insert");
+  const isV = (e) => e.code === "KeyV" || (e.key || "").toLowerCase() === "v";
+  const isPaste = (e) => !e.altKey && (((e.ctrlKey || e.metaKey) && isV(e)) || (e.shiftKey && !e.ctrlKey && e.key === "Insert"));
+  const always = (e) => (e.shiftKey && isV(e)) || (e.shiftKey && e.key === "Insert");                // Ctrl+Shift+V and Shift+Insert: always your computer's clipboard
+  const wants = (e) => always(e) || !guestCopied;
+  const k = (e) => (e.key || "").toLowerCase();
+  const copying = (e) => (e.ctrlKey && !e.altKey && !e.metaKey && (k(e) === "c" || k(e) === "x" || e.key === "Insert")) || (e.shiftKey && !e.ctrlKey && e.key === "Delete");
+  const forget = () => { guestCopied = false; };
+  const sendPaste = (rfb, ctrl) => { if (!ctrl) rfb.sendKey(0xffe3, "ControlLeft", true); rfb.sendKey(0x76, "KeyV"); if (!ctrl) rfb.sendKey(0xffe3, "ControlLeft", false); };
+  let swallowUp = "";
   function onKeyDown(e) {
     if (busy) {                                                        // someone typing on top of a paste in progress would jumble both
       e.stopPropagation(); e.preventDefault();
       if (e.key === "Escape") stop();
       return;
     }
-    if (!getRfb() || !isPaste(e) || !wants(e)) return;
+    const rfb = getRfb();
+    if (!rfb) return;
+    if (e.ctrlKey && e.altKey && isV(e)) {                             // Ctrl+Alt+V, and Ctrl+Alt+Shift+V for the box
+      e.stopPropagation(); e.preventDefault(); swallowUp = e.code;
+      releaseModifiers(rfb);                                           // the machine has already seen Ctrl and Alt go down
+      if (e.shiftKey) dialog(); else sendPaste(rfb, false);
+      return;
+    }
+    if (!isPaste(e)) { if (copying(e)) guestCopied = true; return; }
+    if (!wants(e)) return;
+    if (always(e)) guestCopied = false;
     e.stopPropagation();
+    held = { ctrl: e.ctrlKey };
     clearTimeout(pending);
     pending = setTimeout(() => fromClipboard(false), 300);             // no paste event arrived (some browsers): ask for the clipboard directly
   }
-  function onKeyUp(e) { if (busy || (getRfb() && isPaste(e) && wants(e))) e.stopPropagation(); }
+  function onKeyUp(e) { if (busy || (getRfb() && (e.code === swallowUp || (isPaste(e) && wants(e))))) { e.stopPropagation(); if (e.code === swallowUp) swallowUp = ""; } }
   function onPaste(e) {
     if (!getRfb() || !host.contains(document.activeElement)) return;
     const tag = (e.target && e.target.tagName) || "";
@@ -102,12 +120,18 @@ export function attachPaste({ host, getRfb }) {
     clearTimeout(pending);
     e.preventDefault();
     const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
-    if (text) send(text);
-    else toast("Your clipboard has no text on it, so nothing was typed. Copy some text first.", "info");
+    if (text) { guestCopied = false; send(text); }
+    else { const rfb = getRfb(); if (rfb) sendPaste(rfb, !!(held && held.ctrl)); }          // nothing to type from your computer (a file, a picture): the machine gets the key, so pasting inside it still works
   }
   host.addEventListener("keydown", onKeyDown, true);
   host.addEventListener("keyup", onKeyUp, true);
   document.addEventListener("paste", onPaste);
+  addEventListener("focus", forget);                                   // coming back to this page: the clipboard may have been changed elsewhere meanwhile
+  const visible = () => { if (!document.hidden) forget(); };
+  document.addEventListener("visibilitychange", visible);
 
-  return { el, send, stop, destroy() { stop(); clearTimeout(pending); host.removeEventListener("keydown", onKeyDown, true); host.removeEventListener("keyup", onKeyUp, true); document.removeEventListener("paste", onPaste); pill.remove(); } };
+  return {
+    send, stop, fromClipboard, openBox: () => dialog(), guestFirst: () => guestCopied, noteGuestCopy: () => { guestCopied = true; },
+    destroy() { stop(); clearTimeout(pending); host.removeEventListener("keydown", onKeyDown, true); host.removeEventListener("keyup", onKeyUp, true); document.removeEventListener("paste", onPaste); removeEventListener("focus", forget); document.removeEventListener("visibilitychange", visible); pill.remove(); },
+  };
 }

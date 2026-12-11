@@ -371,11 +371,13 @@ def test_on_a_phone_the_console_has_a_keyboard_button_that_opens_the_phones_own_
     assert errors == []
 
 
-def test_on_a_computer_there_is_no_keyboard_button(browser, csite):
+def test_on_a_computer_there_is_no_keyboard_button_and_no_paste_buttons(browser, csite):
     pg, errors = open_console(browser, csite, "silent")
     pg.evaluate("window.mountConsole()")
     pg.wait_for_selector("button:has-text('Full screen')")
     assert pg.locator(".ctool button:has-text('Keyboard')").is_hidden()
+    for name in ("Paste", "Paste from a box", "Ctrl+V"):
+        assert pg.locator(f".ctool button:has-text('{name}')").count() == 0, name
     assert errors == []
 
 

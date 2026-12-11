@@ -31,7 +31,7 @@ You can take screenshots and record the screen in the app. That is the default. 
 
 ## Typing
 
-Tap **Keyboard** above the machine's screen. Your phone's own keyboard opens, and what you type goes into the machine, for Windows and Linux alike. A thin strip of keys appears above the picture for the keys a phone keyboard does not have: Esc, Tab, Ctrl, Alt, Win, Shift, the arrows, Home, End, Page Up and Down, Delete, Enter and F1 to F12. Tap Ctrl (or Alt, Shift, Win) once and then a letter for a shortcut such as Ctrl+C. Tapping the picture to move the mouse keeps the keyboard open. The **×** at the left of the strip closes it. This works in the app you already have; nothing has to be installed again.
+Tap **Keyboard** above the machine's screen. Your phone's own keyboard opens, and what you type goes into the machine, for Windows and Linux alike. A thin strip of keys appears above the picture for the keys a phone keyboard does not have: Esc, Tab, Ctrl, Alt, Win, Shift, the arrows, Home, End, Page Up and Down, Delete, Enter and F1 to F12. Tap Ctrl (or Alt, Shift, Win) once and then a letter for a shortcut such as Ctrl+C. Tapping the picture to move the mouse keeps the keyboard open. To paste, use the **Paste** key in the strip (or tap Ctrl and then V): it types what is on the phone's clipboard into the machine. Hold the key for a box to paste into instead. From app version 1.3 the app hands the clipboard over itself; an older app asks the phone, and opens the box if the phone refuses. The **×** at the left of the strip closes it. This works in the app you already have; nothing has to be installed again.
 
 ## Full screen
 

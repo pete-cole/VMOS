@@ -22,10 +22,11 @@ export function wantsSoftKeys() {
 }
 
 /**
- * host: the element that holds the screen. getRfb(): the connected screen, or null. Returns { el, toggle, open, close, destroy, isOpen }.
+ * host: the element that holds the screen. getRfb(): the connected screen, or null. paste: what attachPaste returned (for the Paste key and for Ctrl then V), or null.
+ * Returns { el, toggle, open, close, destroy, isOpen }.
  * el is the toolbar button (hidden where there is no touch screen).
  */
-export function attachSoftKeys({ host, getRfb, onChange = () => {} }) {
+export function attachSoftKeys({ host, getRfb, paste = null, onChange = () => {} }) {
   let isOpen = false, composing = false, last = "", closing = false;
   const state = { Ctrl: 0, Alt: 0, Shift: 0, Win: 0 };       // 0 off, 1 for the next key, 2 held until tapped again
   const btns = {};
@@ -36,7 +37,11 @@ export function attachSoftKeys({ host, getRfb, onChange = () => {} }) {
   });
   const press = (name, repeat) => {
     const b = h("button", { type: "button", class: "btn sm sk", title: name === "Win" ? "Tap, then a key (Win+R, say). Tap again for the Windows key on its own." : name === "Ctrl" || name === "Alt" || name === "Shift" ? "Tap for the next key only. Tap twice to keep it held." : null }, name === "Left" ? "←" : name === "Up" ? "↑" : name === "Right" ? "→" : name === "Down" ? "↓" : name);
-    wire(b, repeat, () => (KEYS[name] ? tapKey(...KEYS[name]) : modifier(name)));
+    wire(b, repeat, () => (name === "Paste" ? (paste && paste.fromClipboard(true)) : KEYS[name] ? tapKey(...KEYS[name]) : modifier(name)));
+    if (name === "Paste") {
+      b.title = "Type what is on this phone's clipboard into the machine. Hold for a box to paste into.";
+      b.addEventListener("contextmenu", (e) => { e.preventDefault(); if (paste) paste.openBox(); });          // a long press
+    }
     return b;
   };
   function wire(b, repeat, fire) {
@@ -61,6 +66,14 @@ export function attachSoftKeys({ host, getRfb, onChange = () => {} }) {
   /** One key (or one letter) with whatever Ctrl, Alt, Win and Shift are waiting. */
   function tapKey(sym, code, shift = false) {
     const rfb = getRfb(); if (!rfb) return;
+    if (paste && state.Ctrl > 0 && !state.Alt && !state.Win) {
+      const l = String.fromCharCode(sym).toLowerCase();
+      if (l === "v" && !(paste.guestFirst() && !shift)) {                  // Ctrl then V: the phone's clipboard, as on a computer (unless something was copied inside the machine)
+        for (const n of Object.keys(state)) if (state[n] === 1) state[n] = 0;
+        drawMods(); paste.fromClipboard(true); return;
+      }
+      if (l === "c" || l === "x") paste.noteGuestCopy();
+    }
     const mods = Object.keys(state).filter((n) => state[n] > 0).map((n) => MODS[n]);
     const own = shift && !state.Shift;
     for (const m of mods) rfb.sendKey(m[0], m[1], true);
@@ -99,7 +112,7 @@ export function attachSoftKeys({ host, getRfb, onChange = () => {} }) {
   const hide = h("button", { type: "button", class: "btn sm sk", title: "Hide the keyboard keys" }, icon("x", 16));
   wire(hide, false, () => close());
   const strip = h("aside", { class: "softkeys", "aria-label": "Keys for the machine" },
-    hide, press("Esc"), press("Tab"), mod("Ctrl"), mod("Alt"), mod("Win"), mod("Shift"),
+    hide, press("Paste"), press("Esc"), press("Tab"), mod("Ctrl"), mod("Alt"), mod("Win"), mod("Shift"),
     press("Left", true), press("Up", true), press("Down", true), press("Right", true), press("Home", true), press("End", true), press("PgUp", true), press("PgDn", true), press("Delete", true), press("Enter"),
     ...Array.from({ length: 12 }, (_, i) => press("F" + (i + 1))), ta);
   strip.hidden = true;

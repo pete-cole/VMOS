@@ -42,6 +42,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -97,6 +98,7 @@ public class MainActivity extends Activity {
     private long lastSession, lastAuto;
     private String base = "";
     private boolean webShown;
+    private volatile long lastTouch;                       // when a finger last touched the page: the clipboard is only handed over just after one
     private View fullView;                                  // the page's own full-screen view (the machine's screen), while it is shown
     private WebChromeClient.CustomViewCallback fullBack;
     private int barsBefore;
@@ -245,6 +247,30 @@ public class MainActivity extends Activity {
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         ws.setSaveFormData(false);
         ws.setUserAgentString(ws.getUserAgentString() + " VMOSApp/1");
+        web.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, android.view.MotionEvent ev) {
+                lastTouch = System.currentTimeMillis();
+                return false;
+            }
+        });
+        // The page's Paste key asks for the phone's clipboard, which a web view cannot read by itself. Only VMOS is ever shown in this web view, and the clipboard is handed
+        // over only within a few seconds of a touch, so a page cannot read it in the background.
+        web.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public String clipboard() {
+                if (System.currentTimeMillis() - lastTouch > 4000) return "";
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    ClipData d = cm == null ? null : cm.getPrimaryClip();
+                    if (d == null || d.getItemCount() == 0) return "";
+                    CharSequence t = d.getItemAt(0).coerceToText(MainActivity.this);
+                    return t == null ? "" : t.toString();
+                } catch (Exception e) {
+                    return "";
+                }
+            }
+        }, "VMOSPhone");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new WebViewClient() {

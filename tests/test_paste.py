@@ -150,25 +150,78 @@ def test_ctrl_v_with_a_modifier_still_held_does_not_turn_the_text_into_shortcuts
     page.keyboard.up("Control")
 
 
-def test_the_paste_button_types_the_clipboard_too(page):
-    put_on_clipboard(page, "from the button")
-    page.click("button:has-text('Paste')")
+def test_the_phones_paste_key_types_the_clipboard(page):
+    put_on_clipboard(page, "from the key")
+    page.evaluate("window.paste.fromClipboard(true)")                  # what the Paste key in the phone's strip does
     page.wait_for_function("window.sent.length > 5")
     wait_idle(page)
-    assert chars(page) == "from the button"
+    assert chars(page) == "from the key"
 
 
-def test_in_machine_mode_ctrl_v_goes_to_the_machine_and_ctrl_shift_v_pastes_from_your_computer(page):
-    put_on_clipboard(page, "mine")
-    page.click(".pastebar button:has-text('Ctrl+V')")                  # switch: Ctrl+V now belongs to the machine
+def test_the_phone_app_hands_over_the_phones_clipboard_itself(page):
+    page.evaluate("window.VMOSPhone = { clipboard: () => 'from the phone' }")
+    page.evaluate("window.paste.fromClipboard(true)")
+    page.wait_for_function("window.sent.length > 5")
+    wait_idle(page)
+    assert chars(page) == "from the phone"
+
+
+def test_there_are_no_paste_buttons_in_the_page(page):
+    assert page.locator("button:visible").count() == 0
+
+
+def test_after_copying_inside_the_machine_ctrl_v_goes_to_the_machine_so_pasting_inside_it_works(page):
+    put_on_clipboard(page, "from my computer")
     page.focus("#cv")
+    page.keyboard.press("Control+C")                                    # copied inside the machine
     page.keyboard.press("Control+V")
     page.wait_for_timeout(500)
-    assert page.evaluate("window.sent") == [] and "keydown:V" in page.evaluate("window.seen")
+    assert page.evaluate("window.sent") == [] and "keydown:V" in page.evaluate("window.seen")       # the key reached the machine, nothing was typed
+
+
+def test_ctrl_shift_v_always_pastes_from_your_computer_and_then_ctrl_v_does_too(page):
+    put_on_clipboard(page, "mine")
+    page.focus("#cv")
+    page.keyboard.press("Control+C")
     page.keyboard.press("Control+Shift+V")
     page.wait_for_function("window.sent.length > 3")
     wait_idle(page)
     assert chars(page) == "mine"
+    page.evaluate("window.sent.length = 0")
+    page.keyboard.press("Control+V")                                    # the flag was cleared by choosing your computer's clipboard
+    page.wait_for_function("window.sent.length > 3")
+    wait_idle(page)
+    assert chars(page) == "mine"
+
+
+def test_coming_back_to_the_page_makes_ctrl_v_use_your_computer_again(page):
+    put_on_clipboard(page, "copied elsewhere")
+    page.focus("#cv")
+    page.keyboard.press("Control+C")
+    page.evaluate("dispatchEvent(new Event('focus'))")                  # you went to another window, copied something and came back
+    page.keyboard.press("Control+V")
+    page.wait_for_function("window.sent.length > 5")
+    wait_idle(page)
+    assert chars(page) == "copied elsewhere"
+
+
+def test_ctrl_alt_v_always_sends_a_real_ctrl_v_to_the_machine(page):
+    put_on_clipboard(page, "should not be typed")
+    page.focus("#cv")
+    page.keyboard.press("Control+Alt+V")
+    page.wait_for_timeout(400)
+    sent = [(s, d) for s, c, d in page.evaluate("window.sent")]
+    assert sent[-4:] == [(0xFFE3, True), (ord("v"), True), (ord("v"), False), (0xFFE3, False)]
+    assert "should not be typed" not in chars(page)
+
+
+def test_when_there_is_no_text_on_your_computer_ctrl_v_goes_to_the_machine(page):
+    put_on_clipboard(page, "")
+    page.focus("#cv")
+    page.keyboard.press("Control+V")
+    page.wait_for_timeout(500)
+    sent = [(s, d) for s, c, d in page.evaluate("window.sent")]
+    assert (ord("v"), True) in sent and (ord("v"), False) in sent
 
 
 def test_escape_stops_a_paste_and_keys_pressed_meanwhile_do_not_get_mixed_in(page):
@@ -212,10 +265,13 @@ def test_pasting_before_the_screen_is_connected_says_so_and_types_nothing(page):
     assert page.evaluate("window.sent") == []
 
 
-def test_the_box_lets_you_type_or_paste_and_send(page):
-    page.click("button:has-text('Paste from a box')")
+def test_ctrl_alt_shift_v_opens_a_box_to_type_or_paste_into_and_send(page):
+    page.focus("#cv")
+    page.keyboard.press("Control+Alt+Shift+V")
+    page.wait_for_selector("dialog.modal")
     page.fill("dialog.modal textarea", "typed from the box")
     page.click("dialog.modal button:has-text('Type it in')")
     page.wait_for_function("window.sent.length > 10")
     wait_idle(page)
     assert chars(page) == "typed from the box"
+

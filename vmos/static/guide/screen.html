@@ -120,23 +120,11 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 </tr>
 <tr>
 <td><strong>Keyboard</strong></td>
-<td>On a phone or tablet: opens the phone's own keyboard so you can type into the machine, and a thin strip of keys above the picture that phone keyboards lack (Esc, Tab, Ctrl, Alt, Win, Shift, the arrows, Home, End, Page Up and Down, Delete, Enter and F1 to F12). Tap Ctrl, Alt, Shift or Win once for the next key only (Ctrl and C for copy), twice to keep it held, a third time to let go. Tap Win twice for the Windows key on its own. The <strong>×</strong> at the left of the strip hides it. Not shown on a computer.</td>
+<td>On a phone or tablet: opens the phone's own keyboard so you can type into the machine, and a thin strip of keys above the picture that phone keyboards lack (Esc, Tab, Ctrl, Alt, Win, Shift, the arrows, Home, End, Page Up and Down, Delete, Enter and F1 to F12). Tap Ctrl, Alt, Shift or Win once for the next key only (Ctrl and C for copy), twice to keep it held, a third time to let go. Tap Win twice for the Windows key on its own. The <strong>Paste</strong> key types what is on the phone's clipboard into the machine (hold it for a box to paste into), and Ctrl then V does the same. The <strong>×</strong> at the left of the strip hides it. Not shown on a computer.</td>
 </tr>
 <tr>
 <td><strong>Full screen</strong></td>
 <td>Fills your whole screen. Press Esc to leave. Where the browser cannot do that (the phone app, for example), the machine fills the whole window instead, with an <strong>Exit full screen</strong> button at the top right; the phone's back button leaves it too.</td>
-</tr>
-<tr>
-<td><strong>Paste</strong></td>
-<td>Types what is on your own computer's clipboard into the machine, as if you had typed it. You can also just press <strong>Ctrl+V</strong> (⌘V on a Mac) while the screen is selected. See <em>Pasting from your computer</em> below.</td>
-</tr>
-<tr>
-<td><strong>Paste from a box…</strong></td>
-<td>Opens a box where you type or paste text, choose the speed, and press <strong>Type it in</strong>. Use it when the browser will not let VMOS read your clipboard.</td>
-</tr>
-<tr>
-<td><strong>Ctrl+V → my computer / the machine</strong></td>
-<td>Chooses what Ctrl+V does over the screen: paste from your computer (the default), or send the key to the machine itself. <strong>Ctrl+Shift+V</strong> always pastes from your computer.</td>
 </tr>
 <tr>
 <td><strong>Suspend</strong></td>
@@ -157,13 +145,16 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 </tbody>
 </table>
 <h2>Pasting from your computer</h2>
-<p>Copy something on your own computer, click the machine's screen and press <strong>Ctrl+V</strong> (⌘V on a Mac), or press <strong>Paste</strong>. VMOS <strong>types</strong> the text into the machine, key by key. That works in any machine, in any program, and even at a login screen, and nothing has to be installed in the machine.</p>
+<p>Copy something on your own computer, click the machine's screen and press <strong>Ctrl+V</strong> (⌘V on a Mac). VMOS <strong>types</strong> the text into the machine, key by key. That works in any machine, in any program, and even at a login screen, and nothing has to be installed in the machine. There is no button for it on a computer.</p>
 <ul>
+<li><strong>Copying inside the machine still works.</strong> If you press Ctrl+C (or Ctrl+X) inside the machine, the next Ctrl+V goes to the machine, so pasting there works as on a real computer. Coming back to this page from another window puts Ctrl+V back to pasting from your computer.</li>
+<li><strong>Nothing to type?</strong> If your computer's clipboard holds no text (a file or a picture, say), Ctrl+V goes to the machine.</li>
+<li><strong>Choosing for yourself.</strong> <strong>Ctrl+Shift+V</strong> (or Shift+Insert) always types your computer's clipboard. <strong>Ctrl+Alt+V</strong> always sends a real Ctrl+V to the machine.</li>
 <li><strong>It is typing.</strong> The machine sees keystrokes, so it needs to be ready for text (a text box has the cursor in it). A small box over the screen shows the progress, with <strong>Stop</strong> (or press <strong>Esc</strong>).</li>
 <li><strong>Long text.</strong> More than 3,000 characters asks you to confirm first; more than 100,000 is refused.</li>
-<li><strong>Speed.</strong> Normal is fast. If a program drops letters, use <strong>Paste from a box…</strong> and choose <strong>Slow</strong>.</li>
+<li><strong>Speed.</strong> Normal is fast. If a program drops letters, press <strong>Ctrl+Alt+Shift+V</strong>: it opens a box to paste or type into, where you can choose <strong>Slow</strong>.</li>
 <li><strong>Keyboard layout.</strong> VMOS assumes the machine uses a US keyboard layout. Curly quotes and long dashes are typed as plain ones. Letters that are not on a US keyboard are sent as Unicode where the machine understands it, and VMOS tells you how many there were.</li>
-<li><strong>Your browser decides about the clipboard.</strong> Reading it needs your click or keypress, and the browser may ask permission the first time. If it will not allow it, use <strong>Paste from a box…</strong>.</li>
+<li><strong>On a phone</strong> there is no Ctrl+V key: open <strong>Keyboard</strong> and use the <strong>Paste</strong> key in the strip, or tap Ctrl and then V. The box opens by itself if the phone will not hand over its clipboard.</li>
 <li><strong>Caps Lock</strong> is handled for you.</li>
 </ul>
 <h2>The optional helper</h2>

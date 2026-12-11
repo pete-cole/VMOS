@@ -84,7 +84,7 @@ def test_the_keyboard_button_opens_the_strip_and_the_phones_keyboard(pg):
     assert pg.evaluate("document.getElementById('box').classList.contains('kbd')")
     assert pg.evaluate("window.rfb.focusOnClick") is False                    # tapping the picture must not hand the focus back to it
     keys = pg.locator(".softkeys button").all_inner_texts()
-    for k in ("Esc", "Tab", "Ctrl", "Alt", "Win", "Shift", "←", "↑", "↓", "→", "Home", "End", "PgUp", "PgDn", "Enter", "F1", "F12"):
+    for k in ("Paste", "Esc", "Tab", "Ctrl", "Alt", "Win", "Shift", "←", "↑", "↓", "→", "Home", "End", "PgUp", "PgDn", "Enter", "F1", "F12"):
         assert k in keys, k
 
 
@@ -213,4 +213,32 @@ def test_characters_that_are_not_on_a_us_keyboard_are_sent_as_they_are(pg):
 def test_the_keyboard_button_is_not_shown_on_a_computer_without_a_touch_screen(browser, site):
     page, errors = phone(browser, site, touch=False)
     assert page.locator("button:has-text('Keyboard')").is_hidden()
+    assert errors == []
+
+
+def test_the_paste_key_types_the_phones_clipboard_and_ctrl_then_v_does_the_same(browser, site):
+    page, errors = phone(browser, site)
+    page.evaluate("""() => { window.typed = []; window.copied = false;
+      window.softPaste = { fromClipboard: (ask) => { window.typed.push(ask); }, openBox: () => { window.typed.push('box'); }, guestFirst: () => window.copied, noteGuestCopy: () => { window.copied = true; } }; }""")
+    page.evaluate("""async () => { const m = await import('/js/softkeys.js'); window.s2 = m.attachSoftKeys({ host: document.getElementById('box'), getRfb: () => window.rfb, paste: window.softPaste }); document.getElementById('bar').append(window.s2.el); }""")
+    page.locator("button:has-text('Keyboard')").nth(1).click()
+    page.wait_for_selector(".softkeys:visible")
+    keys = page.locator(".softkeys:visible")
+    keys.locator("button:has-text('Paste')").click()
+    assert page.evaluate("window.typed") == [True]
+    keys.locator("button:has-text('Paste')").dispatch_event("contextmenu")          # a long press
+    assert page.evaluate("window.typed") == [True, "box"]
+    page.evaluate("window.typed.length = 0; window.sent.length = 0")
+    keys.locator("button:has-text('Ctrl')").click()
+    page.keyboard.type("v")
+    assert page.evaluate("window.typed") == [True] and page.evaluate("window.sent") == []        # asked for the clipboard, did not send a Ctrl+V
+    page.keyboard.type("c")
+    keys.locator("button:has-text('Ctrl')").click()
+    page.keyboard.type("c")                                                                       # Ctrl+C inside the machine ...
+    assert page.evaluate("window.copied") is True
+    page.evaluate("window.typed.length = 0; window.sent.length = 0")
+    keys.locator("button:has-text('Ctrl')").click()
+    page.keyboard.type("v")
+    assert page.evaluate("window.typed") == []                                                    # ... so the next Ctrl+V goes to the machine
+    assert [(s, d) for s, c, d in page.evaluate("window.sent")] == [(CTRL, True), (ord("v"), True), (ord("v"), False), (CTRL, False)]
     assert errors == []

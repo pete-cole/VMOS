@@ -13,6 +13,5 @@ let up = true;
 const rfb = { _remoteCapsLock: null, focus() { cv.focus(); }, sendKey(sym, code, down) { if (down === undefined) { this.sendKey(sym, code, true); this.sendKey(sym, code, false); } else window.sent.push([sym, code, down]); } };
 window.up = (v) => { up = v; };
 window.paste = attachPaste({ host: document.getElementById("box"), getRfb: () => (up ? rfb : null) });
-document.body.append(window.paste.el);
 window.ready = true;
 </script>
