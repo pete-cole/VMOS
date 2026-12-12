@@ -1,0 +1,17 @@
+{
+ "id": "c-20261212-151908",
+ "title": "Machine menu no longer cut off",
+ "summary": "On the Machines page, the three-dots menu on a machine now opens on top of everything, so every item (including Assign to a person and Delete) can be seen and pressed.",
+ "changes": [
+  "The menu opens above the machine cards instead of being cut off by the card",
+  "It opens upwards when there is more room above, and always stays inside the window",
+  "Escape, a click elsewhere or opening another machine's menu closes it"
+ ],
+ "pages": [
+  {
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
+  }
+ ]
+}
