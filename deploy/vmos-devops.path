@@ -1,0 +1,7 @@
+[Unit]
+Description=Start the VMOS update helper when the Developers page leaves a request
+[Path]
+PathExists=/var/lib/vmos-devops/request/req.json
+Unit=vmos-devops.service
+[Install]
+WantedBy=multi-user.target

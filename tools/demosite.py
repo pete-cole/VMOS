@@ -1,0 +1,105 @@
+"""A real VMOS program on a throw-away vault, with a pretend hypervisor, served on a local port. Used to take the pictures of pages that travel with a preview (tools/stage.py)
+and by the browser tests. Nothing here starts a virtual machine or touches the network; the screens, the people, the machines and the settings are real."""
+from __future__ import annotations
+
+import dataclasses
+import os
+import shutil
+import socket
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+VOL, ADM = "Demo-Volume-Pass-2026!x", "Demo-Admin-Pass-2026!y"
+
+
+class DemoRuntime:
+    """Stands in for QEMU: one machine at a time, same interface."""
+
+    def __init__(self, cfg):
+        self.cfg, self.vm = cfg, None
+
+    @property
+    def active(self):
+        return self.vm
+
+    def start(self, vm, sock, ram_state=None, key=None, vnc_display=0):
+        (self.cfg.ram_dir / vm["id"] / "outbox").mkdir(parents=True, exist_ok=True)
+        self.vm = vm["id"]
+        return {"vnc": "127.0.0.1:5900", "vnc_password": "x", "resumed": bool(ram_state)}
+
+    def freeze(self, out, key):
+        from vmos.crypto import StreamEnc
+        out.write_bytes(b"VMOSRAM1" + StreamEnc(key).seal(b"ram"))
+        self.stop()
+
+    def stop(self):
+        shutil.rmtree(self.cfg.ram_dir / self.vm, ignore_errors=True)
+        self.vm = None
+
+
+def free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class Site:
+    def __init__(self, root: Path | None = None, *, staging=False, seed=True, **over):
+        import sys
+        sys.path.insert(0, str(ROOT))
+        os.environ.setdefault("VMOS_MAINT", "0")
+        from vmos.api import create_app
+        from vmos.config import Config
+        from vmos.core import VMOS
+        self.root = Path(root or tempfile.mkdtemp(prefix="vmos-demo-"))
+        self.port = free_port()
+        c = Config(vault_dir=self.root / "vault", run_dir=self.root / "run", ram_dir=self.root / "ram", backup_dir=self.root / "bk", images_dir=self.root / "images", cache_dir=self.root / "cache",
+                   catalog_extra=self.root / "none.json", net_mode="none", kdf_t=1, kdf_m=1024, kdf_p=1, vuln_auto=False, port=self.port, staging=staging,
+                   dev_dir=self.root / "dev", devops_dir=self.root / "ops", live_app=self.root / "live-app", staging_app=self.root / "staging-app")
+        self.cfg = dataclasses.replace(c, **over) if over else c
+        self.core = VMOS(self.cfg, runtime=DemoRuntime(self.cfg))
+        self.core.init(VOL, ADM)
+        if seed:
+            self.seed()
+        self.app = create_app(self.cfg, self.core)
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.server = None
+
+    def seed(self):
+        """A few people and machines, so the screens have something on them."""
+        c = self.core
+        for name, pw in (("alice", "Alice-Pass-2026!x"), ("bob", "Bobby-Pass-2026!x")):
+            c.create_user(name, pw, "user", ADM)
+        for name, mem, cpus in (("Accounts desk", 2048, 2), ("Design studio", 4096, 4), ("Test server", 1024, 1)):
+            c.create_vm(name, 0.01, mem, cpus)
+
+    def start(self):
+        import uvicorn
+        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="warning", lifespan="off"))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        for _ in range(200):
+            if self.server.started:
+                return self
+            time.sleep(0.05)
+        raise RuntimeError("the demo site did not start")
+
+    def stop(self):
+        if self.server:
+            self.server.should_exit = True
+            self.thread.join(5)
+        try:
+            self.core.lock()
+        except Exception:
+            pass
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *a):
+        self.stop()

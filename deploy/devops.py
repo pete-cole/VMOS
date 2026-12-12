@@ -1,0 +1,599 @@
+#!/usr/bin/env python3
+"""VMOS update helper. Runs as root, as its own systemd service (vmos-devops.service), never inside the web program.
+
+The web program (which is not root and cannot see your home folder) never installs anything. When you approve a change on the Developers page it pushes the approved commit
+to GitHub and leaves one small request file in /var/lib/vmos-devops/request/. systemd notices the file and starts this program, which does what you would do by hand:
+
+    cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan
+
+then writes down what changed (the Developers page's list of versions to go back to) and says how it went in /var/lib/vmos-devops/status.json for the page to show.
+
+What a request may ask for is fixed here: "deploy" (update the checkout to GitHub's main, optionally insisting on one exact commit, and install it), "clone" (copy the live site's
+people, roles and settings into the Hot Staging Zone) and "restart-staging". Nothing in a request is ever run as a command: its fields are checked against strict patterns and
+used only as data. The folders it works in come from the installer's own conf.json, which only root can write.
+
+Also used by the installer:  devops.py install-record --src DIR   and   devops.py stage-build --src DIR
+
+Standard library only, so it keeps working while VMOS itself is being replaced.
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import pwd
+import re
+import shutil
+import ssl
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+E = os.environ.get
+DEVOPS = Path(E("VMOS_DEVOPS", "/var/lib/vmos-devops"))
+LIVE_APP = Path(E("VMOS_LIVE_APP", "/opt/vmos"))
+STAGING_APP = Path(E("VMOS_STAGING_APP", "/opt/vmos-staging"))
+LIVE_VAULT = Path(E("VMOS_LIVE_VAULT", "/var/lib/vmos/vault"))
+STAGING_DATA = Path(E("VMOS_STAGING_DATA", "/var/lib/vmos-staging"))
+STAGING_USER = E("VMOS_STAGING_USER", "vmos-staging")
+STAGING_UNIT = E("VMOS_STAGING_UNIT", "vmos-staging")
+SYSTEMCTL = E("VMOS_SYSTEMCTL", "systemctl")
+INSTALL_ARGS = E("VMOS_INSTALL_ARGS", "")
+BASELINE = "a6a5d9a4d634a8b0bc79515b7fdc574771ba027a"          # the last version before the Developers page: where the list of versions begins
+KEEP = 6                                                         # versions kept: the live one, four to go back to, and one spare
+SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
+ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
+SHOT_RE = re.compile(r"^deploy/previews/[A-Za-z0-9._-]{1,80}\.png\Z")
+ROUTE_RE = re.compile(r"^[a-z0-9/_-]{0,40}\Z")
+PNG = b"\x89PNG\r\n\x1a\n"
+SHOT_MAX = 900 * 1024
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def now() -> int:
+    return int(time.time())
+
+
+# ---- small files -----------------------------------------------------------------------------------------------------------------------------------
+def jload(path: Path, default):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def jwrite(path: Path, obj, mode=0o644):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(obj, indent=1))
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def clean(x, n) -> str:
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(x if x is not None else "")).strip()[:n]
+
+
+class Failure(Exception):
+    """A step that did not work, in words for the administrator."""
+
+
+class Status:
+    """What the page shows while this runs: the steps, which one is going, and how it ended."""
+
+    def __init__(self, job, action, expect="", steps=()):
+        self.d = {"job": job, "action": action, "expect": expect, "state": "running", "step": "", "message": "", "started": now(), "updated": now(), "finished": None,
+                  "steps": [{"title": t, "state": "pending"} for t in steps]}
+        self.write()
+
+    def write(self):
+        self.d["updated"] = now()
+        jwrite(DEVOPS / "status.json", self.d)
+
+    def step(self, i, title=None, state="running"):
+        for j, s in enumerate(self.d["steps"]):
+            if j < i and s["state"] in ("pending", "running"):
+                s["state"] = "done"
+        if i < len(self.d["steps"]):
+            if title:
+                self.d["steps"][i]["title"] = title
+            self.d["steps"][i]["state"] = state
+            self.d["step"] = self.d["steps"][i]["title"]
+        self.write()
+
+    def note(self, message):
+        self.d["message"] = clean(message, 400)
+        self.write()
+
+    def finish(self, ok, message):
+        for s in self.d["steps"]:
+            if s["state"] in ("pending", "running"):
+                s["state"] = "done" if ok else ("failed" if s["state"] == "running" else "pending")
+        self.d.update(state="done" if ok else "failed", message=clean(message, 400), finished=now())
+        self.write()
+
+
+class Log:
+    def __init__(self, job):
+        (DEVOPS / "log").mkdir(parents=True, exist_ok=True)
+        self.path = DEVOPS / "log" / f"{job}.log"
+        self.f = open(self.path, "a")
+        os.chmod(self.path, 0o644)
+        logs = sorted((DEVOPS / "log").glob("*.log"), key=lambda p: p.stat().st_mtime)
+        for p in logs[:-20]:
+            p.unlink(missing_ok=True)
+
+    def __call__(self, text):
+        self.f.write(ANSI.sub("", str(text)).rstrip("\n") + "\n")
+        self.f.flush()
+
+
+# ---- git, as the person who owns the checkout (root would leave root-owned files in it) -----------------------------------------------------------------------
+class Checkout:
+    def __init__(self, conf):
+        self.dir, self.owner = conf["checkout"], conf.get("owner") or "root"
+        if not (Path(self.dir) / ".git").exists():
+            raise Failure("The folder VMOS was installed from is not there any more. Run the installer again from your VMOS folder.")
+
+    def _argv(self, argv):
+        if os.geteuid() == 0 and self.owner != "root":
+            return ["runuser", "-u", self.owner, "--", *argv]
+        return list(argv)
+
+    def git(self, *args, check=True, timeout=180, binary=False):
+        try:
+            home = pwd.getpwnam(self.owner).pw_dir
+        except KeyError:
+            home = "/root"
+        env = {"PATH": E("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": home, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1"}
+        try:
+            r = subprocess.run(self._argv(["git", "-C", self.dir, "-c", "core.hooksPath=/dev/null", *args]), capture_output=True, text=not binary, timeout=timeout, env=env)
+        except subprocess.TimeoutExpired:
+            raise Failure("GitHub did not answer in time.") from None
+        if check and r.returncode != 0:
+            err = (r.stderr if not binary else r.stderr.decode("utf-8", "replace")).strip().splitlines()
+            raise Failure(" ".join(err[-3:])[:300] or "git failed")
+        return r
+
+    def out(self, *args, **kw) -> str:
+        return (self.git(*args, **kw).stdout or "").strip()
+
+    def rev(self, ref) -> str:
+        r = self.git("rev-parse", "--verify", "--quiet", ref + "^{commit}", check=False)
+        o = (r.stdout or "").strip()
+        return o if SHA_RE.match(o) else ""
+
+    def info(self, sha) -> dict:
+        raw = self.out("show", "-s", "--format=%T%x1f%ct%x1f%s", sha)
+        t, ct, subj = (raw.split("\x1f") + ["", "", ""])[:3]
+        return {"tree": t, "at": int(ct or 0), "subject": subj[:200]}
+
+    def show(self, sha, path, binary=False):
+        r = self.git("show", f"{sha}:{path}", check=False, binary=binary)
+        return r.stdout if r.returncode == 0 else None
+
+
+def read_conf() -> dict:
+    c = jload(DEVOPS / "conf.json", {})
+    if not isinstance(c, dict) or not c.get("checkout"):
+        raise Failure("The update helper has not been set up. Run:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan")
+    return c
+
+
+def strip_creds(url: str) -> str:
+    return re.sub(r"(//)[^@/\s]+@", r"\1", url or "")
+
+
+# ---- the description that travels with a change -----------------------------------------------------------------------------------------------------------------
+def parse_manifest(raw):
+    try:
+        d = json.loads(raw if isinstance(raw, str) else bytes(raw).decode("utf-8", "replace"))
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(d, dict) or not ID_RE.match(clean(d.get("id"), 60)):
+        return None
+    pages = []
+    for p in (d.get("pages") or [])[:4]:
+        if isinstance(p, dict):
+            shot, route = str(p.get("shot") or ""), clean(p.get("route"), 40)
+            if shot and not SHOT_RE.match(shot):
+                continue
+            pages.append({"title": clean(p.get("title"), 60) or "Page", "route": route if ROUTE_RE.match(route) else "", "shot": shot})
+    return {"id": clean(d["id"], 60), "title": clean(d.get("title"), 120) or "Changes", "summary": clean(d.get("summary"), 600),
+            "changes": [clean(c, 300) for c in (d.get("changes") or []) if isinstance(c, str) and clean(c, 300)][:30], "pages": pages}
+
+
+# ---- the list of versions ---------------------------------------------------------------------------------------------------------------------------------
+def history() -> list[dict]:
+    raw = jload(DEVOPS / "history.json", {})
+    return [e for e in (raw.get("entries") if isinstance(raw, dict) else None) or [] if isinstance(e, dict) and ID_RE.match(str(e.get("id", "")))]
+
+
+def save_history(entries):
+    entries = entries[-KEEP:]
+    keep = {e["id"] for e in entries}
+    base = DEVOPS / "history"
+    if base.is_dir():
+        for d in base.iterdir():
+            if d.name not in keep:
+                shutil.rmtree(d, ignore_errors=True)
+    jwrite(DEVOPS / "history.json", {"entries": entries})
+
+
+def _entry_id(commit):
+    return time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + commit[:7]
+
+
+def add_history(co: Checkout, commit, kind, restored_from="", before=""):
+    """Write down the version that is now live: what it added or changed, and the pictures of the pages it touched. Does nothing if this commit is already the newest entry."""
+    ent = history()
+    if ent and ent[-1].get("commit") == commit:
+        return ent[-1]
+    inf = co.info(commit)
+    man = None
+    raw = co.show(commit, "deploy/change.json")
+    if raw is not None:
+        man = parse_manifest(raw)
+    eid = _entry_id(commit)
+    out_dir = DEVOPS / "history" / eid
+    shots, title, summary, changes = [], inf["subject"] or "Update", "", []
+    if kind == "rollback":
+        tgt = next((e for e in ent if e.get("id") == restored_from), None)
+        if tgt:
+            when = time.strftime("%d %b %Y %H:%M", time.localtime(float(tgt.get("at") or 0)))
+            title = clean(f"Rolled back to {when}: {tgt.get('title', '')}", 120)
+            summary = clean(f"The program is exactly as it was in the version of {when}. Everything deployed after that is undone; it stays available in the list.", 600)
+            changes = [clean(c, 300) for c in (tgt.get("changes") or [])][:30]
+            src = DEVOPS / "history" / tgt["id"]
+            for n, s in enumerate((tgt.get("shots") or [])[:4]):
+                f = src / f"shot-{n}.png"
+                if f.is_file() and f.stat().st_size <= SHOT_MAX:
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(f, out_dir / f"shot-{n}.png")
+                    shots.append({"title": clean(s.get("title"), 60), "route": clean(s.get("route"), 40)})
+    elif man:
+        title, summary, changes = man["title"], man["summary"], man["changes"]
+        for n, p in enumerate(man["pages"]):
+            if not p["shot"]:
+                continue
+            data = co.show(commit, p["shot"], binary=True)
+            if data and data.startswith(PNG) and len(data) <= SHOT_MAX:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / f"shot-{len(shots)}.png").write_bytes(data)
+                shots.append({"title": p["title"], "route": p["route"]})
+    else:
+        prev = before if SHA_RE.match(before or "") else (ent[-1]["commit"] if ent else "")
+        if prev:
+            lines = co.out("log", f"{prev}..{commit}", "--format=%s", "-n", "30", check=False).splitlines()
+            changes = [clean(x, 300) for x in lines if x.strip()]
+    if out_dir.is_dir():
+        os.chmod(out_dir, 0o755)
+        for f in out_dir.iterdir():
+            os.chmod(f, 0o644)
+    entry = {"id": eid, "at": now(), "kind": kind, "commit": commit, "tree": inf["tree"], "title": title, "summary": summary, "changes": changes, "shots": shots[:4],
+             "restored_from": restored_from, "baseline": False}
+    ent.append(entry)
+    save_history(ent)
+    return entry
+
+
+def seed_baseline(co: Checkout, head):
+    """The very first time: put the version before the Developers page at the start of the list (it cannot be rolled back to, but it shows where the list began)."""
+    if history() or head == BASELINE or not co.rev(BASELINE):
+        return
+    if co.git("merge-base", "--is-ancestor", BASELINE, head, check=False).returncode != 0:
+        return
+    inf = co.info(BASELINE)
+    save_history([{"id": time.strftime("%Y%m%d-%H%M%S", time.gmtime(inf["at"])) + "-" + BASELINE[:7], "at": inf["at"], "kind": "install", "commit": BASELINE, "tree": inf["tree"], "title": "VMOS before the Developers page",
+                   "summary": "Where this list begins. It is not offered for going back to, because going back to it would remove the Developers page itself.", "changes": [], "shots": [], "restored_from": "", "baseline": True}])
+
+
+# ---- version stamps and the preview's program ------------------------------------------------------------------------------------------------------------------
+def write_version(app_dir: Path, co: Checkout, commit, branch, pending=False, dirty=False):
+    inf = co.info(commit)
+    jwrite(Path(app_dir) / "VERSION.json", {"commit": commit, "subject": inf["subject"], "at": inf["at"], "branch": branch, "pending": bool(pending), "dirty": bool(dirty), "installed": now()})
+
+
+def cmd_install_record(src: Path):
+    """Called by the installer once it has installed the live program from src: remember where the checkout is, stamp the live version, and (when this was a hand-run update) add it to the list."""
+    src = Path(src).resolve()
+    try:
+        owner = pwd.getpwuid(src.stat().st_uid).pw_name
+    except KeyError:
+        owner = "root"
+    co = Checkout({"checkout": str(src), "owner": owner})
+    origin = strip_creds(co.out("remote", "get-url", "origin", check=False))
+    conf = jload(DEVOPS / "conf.json", {})
+    conf.update({"checkout": str(src), "owner": owner, "origin": origin, "staging_port": int(E("VMOS_STAGING_PORT", "8444"))})
+    jwrite(DEVOPS / "conf.json", conf)
+    head = co.rev("HEAD")
+    if not head:
+        raise Failure("The folder VMOS is installed from has no commits.")
+    dirty = bool(co.out("status", "--porcelain", "--untracked-files=no", check=False))
+    write_version(LIVE_APP, co, head, co.out("rev-parse", "--abbrev-ref", "HEAD", check=False) or "main", dirty=dirty)
+    seed_baseline(co, head)
+    if not E("VMOS_DEVOPS_JOB"):
+        add_history(co, head, "update")
+    return head
+
+
+def cmd_stage_build(src: Path) -> dict:
+    """Make the Hot Staging Zone's program: the preview branch on GitHub if it carries on from the version installed live, otherwise the same version as the live site."""
+    src = Path(src).resolve()
+    conf = read_conf() if (DEVOPS / "conf.json").exists() else {"checkout": str(src), "owner": pwd.getpwuid(src.stat().st_uid).pw_name}
+    co = Checkout({"checkout": str(src), "owner": conf.get("owner", "root")})
+    co.git("fetch", "--quiet", "origin", check=False, timeout=90)
+    head = co.rev("HEAD")
+    cand = co.rev("origin/staging")
+    use, pending = head, False
+    if cand and cand != head and co.git("merge-base", "--is-ancestor", head, cand, check=False).returncode == 0:
+        use, pending = cand, True
+    new = STAGING_APP.with_name(STAGING_APP.name + ".new")
+    shutil.rmtree(new, ignore_errors=True)
+    new.mkdir(parents=True)
+    arch = subprocess.Popen(co._argv(["git", "-C", co.dir, "archive", "--format=tar", use, "vmos", "deploy", "requirements.txt"]), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    tar = subprocess.run(["tar", "-x", "--no-same-owner", "-C", str(new)], stdin=arch.stdout, capture_output=True)
+    arch.stdout.close()
+    err = arch.stderr.read().decode("utf-8", "replace")
+    if arch.wait() != 0 or tar.returncode != 0:
+        shutil.rmtree(new, ignore_errors=True)
+        raise Failure("Could not unpack the preview's files: " + (err or tar.stderr.decode("utf-8", "replace"))[-200:])
+    write_version(new, co, use, "staging" if pending else "main", pending=pending)
+    same_req = (new / "requirements.txt").is_file() and (LIVE_APP / "requirements.txt").is_file() and (new / "requirements.txt").read_bytes() == (LIVE_APP / "requirements.txt").read_bytes()
+    old_venv = STAGING_APP / "venv"
+    if old_venv.is_dir() and not same_req:
+        os.rename(old_venv, new / "venv")                                                         # kept: its packages are the ones the preview needs
+    if STAGING_APP.exists():
+        old = STAGING_APP.with_name(STAGING_APP.name + ".old")
+        shutil.rmtree(old, ignore_errors=True)
+        os.rename(STAGING_APP, old)
+        os.rename(new, STAGING_APP)
+        shutil.rmtree(old, ignore_errors=True)
+    else:
+        os.rename(new, STAGING_APP)
+    for p in [STAGING_APP, *STAGING_APP.rglob("*")]:
+        if not p.is_symlink() and not (STAGING_APP / "venv") in p.parents and p != STAGING_APP / "venv":
+            try:
+                os.chmod(p, 0o755 if p.is_dir() else (0o755 if os.access(p, os.X_OK) else 0o644))
+            except OSError:
+                pass
+    return {"commit": use, "pending": pending, "own_venv": not same_req}
+
+
+# ---- requests ------------------------------------------------------------------------------------------------------------------------------------------------------
+def read_request() -> dict | None:
+    f = DEVOPS / "request" / "req.json"
+    try:
+        if f.stat().st_size > 4096:
+            f.unlink(missing_ok=True)
+            return {"bad": "too big"}
+        raw = f.read_text()
+    except OSError:
+        return None
+    f.unlink(missing_ok=True)
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return {"bad": "not JSON"}
+    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging"):
+        return {"bad": "not understood"}
+    expect = str(d.get("expect") or "")
+    if expect and not SHA_RE.match(expect):
+        return {"bad": "bad commit"}
+    kind = str(d.get("kind") or "publish")
+    if kind not in ("publish", "rollback"):
+        return {"bad": "bad kind"}
+    rf = str(d.get("restored_from") or "")
+    if rf and not ID_RE.match(rf):
+        return {"bad": "bad id"}
+    return {"id": d["id"], "action": d["action"], "expect": expect, "kind": kind, "restored_from": rf}
+
+
+def systemctl(*args, check=False, log=None):
+    r = subprocess.run([SYSTEMCTL, *args], capture_output=True, text=True, timeout=120)
+    if log and (r.stdout or r.stderr):
+        log(f"systemctl {' '.join(args)}: {(r.stdout + r.stderr).strip()[:300]}")
+    if check and r.returncode != 0:
+        raise Failure(f"systemctl {' '.join(args)} failed: {(r.stderr or r.stdout).strip()[:200]}")
+    return r
+
+
+def answers(port, want) -> bool:
+    """Is the live site answering, and is it the version we just installed?"""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    for scheme in ("https", "http"):
+        try:
+            with urllib.request.urlopen(f"{scheme}://127.0.0.1:{port}/api/system/info", timeout=4, context=ctx if scheme == "https" else None) as r:
+                d = json.loads(r.read().decode())
+            return (d.get("build") or {}).get("commit") == want if want else True
+        except Exception:
+            continue
+    return False
+
+
+def do_deploy(req, st: Status, log: Log, conf):
+    co = Checkout(conf)
+    st.step(0, "Getting the latest version from GitHub")
+    co.git("fetch", "--quiet", "origin", timeout=180)
+    target = co.rev("origin/main")
+    if not target:
+        raise Failure("GitHub has no main branch to update from.")
+    st.step(1, "Checking it is the version you approved")
+    if req["expect"] and target != req["expect"]:
+        raise Failure("GitHub's main branch is not the version you approved (it has changed since). Nothing was installed.")
+    branch = co.out("rev-parse", "--abbrev-ref", "HEAD")
+    if branch != "main":
+        raise Failure(f"The VMOS folder is on the branch “{branch}”, not “main”, so it cannot be updated automatically.")
+    before = co.rev("HEAD")
+    st.step(2, "Updating the VMOS folder (git pull)")
+    r = co.git("merge", "--ff-only", "origin/main", check=False)
+    log(r.stdout + r.stderr)
+    if r.returncode != 0:
+        raise Failure("The VMOS folder cannot be brought up to date automatically (" + clean((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "it has changes of its own", 160) + "). Run the update command by hand to see why.")
+    head = co.rev("HEAD")
+    if req["expect"] and head != req["expect"]:
+        raise Failure("The VMOS folder did not end up on the approved version. Nothing was installed.")
+    st.step(3, "Saving a copy of your settings first")
+    save_data(log)
+    st.step(4, "Installing (the same as the update command)")
+    install = Path(conf["checkout"]) / "deploy" / "install.sh"
+    if not install.is_file():
+        raise Failure("deploy/install.sh is missing from the VMOS folder.")
+    env = {**os.environ, "VMOS_DEVOPS_JOB": req["id"], "HOME": "/root", "PATH": E("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")}
+    p = subprocess.Popen(["bash", str(install), *INSTALL_ARGS.split()], cwd=conf["checkout"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", stdin=subprocess.DEVNULL)
+    tail = []
+    for line in p.stdout:
+        line = ANSI.sub("", line).rstrip("\n")
+        log(line)
+        tail = (tail + [line])[-12:]
+        m = re.match(r"^\s*(\d)/(\d)\s+(.{3,70})$", line)
+        if m:
+            st.d["steps"][4]["title"] = f"Installing: {m.group(3).strip()}"
+            st.step(4, st.d["steps"][4]["title"])
+    if p.wait() != 0:
+        raise Failure("The installer stopped with an error: " + " ".join(x.strip() for x in tail[-3:] if x.strip())[:300])
+    st.step(5, "Checking the site is back")
+    port = int(E("VMOS_PORT", "8443"))
+    for _ in range(40):
+        if answers(port, head):
+            break
+        time.sleep(1.5)
+    else:
+        raise Failure("The installer finished, but the site is not answering with the new version yet. Look at: journalctl -u vmos -n 40")
+    st.step(6, "Writing down what changed")
+    add_history(co, head, req["kind"], req["restored_from"], before)
+    return "The new version is live. Unlock the site with the volume password."
+
+
+def save_data(log):
+    """The live site's own settings (a few KB, encrypted) are copied aside before every update: a cheap way back if an update ever damaged them."""
+    try:
+        stamp, n = time.strftime("%Y%m%d-%H%M%S", time.gmtime()), 1
+        dst = DEVOPS / "data-backup" / stamp
+        while dst.exists():                                                                       # two updates in the same second must not share a folder
+            n += 1
+            dst = DEVOPS / "data-backup" / f"{stamp}-{n}"
+        dst.mkdir(parents=True, mode=0o700)
+        for n in ("header.json", "index.enc"):
+            if (LIVE_VAULT / n).is_file():
+                shutil.copy2(LIVE_VAULT / n, dst / n)
+        keep = sorted(p for p in (DEVOPS / "data-backup").iterdir() if p.is_dir())
+        for old in keep[:-5]:
+            shutil.rmtree(old, ignore_errors=True)
+    except OSError as e:
+        log(f"could not copy the settings aside: {e}")
+
+
+def chown_tree(path: Path, user):
+    try:
+        u = pwd.getpwnam(user)
+    except KeyError:
+        return
+    for p in [path, *path.rglob("*")]:
+        try:
+            os.chown(p, u.pw_uid, u.pw_gid)
+        except OSError:
+            pass
+
+
+def do_clone(req, st: Status, log: Log, conf):
+    st.step(0, "Checking the live site")
+    if not (LIVE_VAULT / "header.json").is_file() or not (LIVE_VAULT / "index.enc").is_file():
+        raise Failure("The live site has nothing to copy yet (it has not been set up, or its settings have not been saved).")
+    st.step(1, "Stopping the Hot Staging Zone")
+    systemctl("stop", STAGING_UNIT, log=log)
+    st.step(2, "Copying the live site's people, roles and settings")
+    vault = STAGING_DATA / "vault"
+    shutil.rmtree(vault, ignore_errors=True)
+    for sub in ("backups", "cache", "filter", "fw-in", "fw-run"):
+        shutil.rmtree(STAGING_DATA / sub, ignore_errors=True)
+    for sub in ("vault", "backups", "cache", "images", "filter", "fw-in", "fw-run"):
+        (STAGING_DATA / sub).mkdir(parents=True, exist_ok=True)
+    os.chmod(vault, 0o700)
+    for n in ("header.json", "index.enc"):
+        shutil.copyfile(LIVE_VAULT / n, vault / n)
+        os.chmod(vault / n, 0o600)
+    live = jload(LIVE_APP / "VERSION.json", {})
+    jwrite(vault / ".cloned", {"at": now(), "from_commit": live.get("commit", "")}, 0o600)
+    chown_tree(STAGING_DATA, STAGING_USER)
+    shutil.rmtree(Path(E("VMOS_STAGING_RAM", "/dev/shm/vmos-staging")), ignore_errors=True)
+    jwrite(DEVOPS / "staging.json", {"cloned_at": now(), "from_commit": live.get("commit", "")})
+    st.step(3, "Starting the Hot Staging Zone")
+    systemctl("reset-failed", STAGING_UNIT, log=log)
+    systemctl("start", STAGING_UNIT, check=True, log=log)
+    return "The Hot Staging Zone now has a copy of the live site. Open it and unlock it with the same volume password: its machines start empty (their contents are never copied)."
+
+
+def do_restart_staging(req, st: Status, log: Log, conf):
+    st.step(0, "Restarting the Hot Staging Zone")
+    systemctl("reset-failed", STAGING_UNIT, log=log)
+    systemctl("restart", STAGING_UNIT, check=True, log=log)
+    return "The Hot Staging Zone was restarted."
+
+
+STEPS = {"deploy": ["Getting the latest version from GitHub", "Checking it is the version you approved", "Updating the VMOS folder (git pull)", "Saving a copy of your settings first",
+                    "Installing (the same as the update command)", "Checking the site is back", "Writing down what changed"],
+         "clone": ["Checking the live site", "Stopping the Hot Staging Zone", "Copying the live site's people, roles and settings", "Starting the Hot Staging Zone"],
+         "restart-staging": ["Restarting the Hot Staging Zone"]}
+
+
+def cmd_run() -> int:
+    DEVOPS.mkdir(parents=True, exist_ok=True)
+    lock = open(DEVOPS / ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0                                               # another run is going; it will pick up the request when it loops
+    code = 0
+    for _ in range(4):
+        req = read_request()
+        if req is None:
+            break
+        if "bad" in req:
+            st = Status("none", "unknown")
+            st.finish(False, f"The request was not understood ({req['bad']}) and was ignored.")
+            code = 1
+            continue
+        st = Status(req["id"], req["action"], req["expect"], STEPS[req["action"]])
+        log = Log(req["id"])
+        log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {req['action']} expect={req['expect'] or '-'} kind={req['kind']}")
+        try:
+            conf = read_conf()
+            msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging}[req["action"]](req, st, log, conf)
+            st.finish(True, msg)
+        except Failure as e:
+            log(f"FAILED: {e}")
+            st.finish(False, str(e))
+            code = 1
+        except Exception as e:                                 # a bug here must still end in a status the page can show
+            log(f"ERROR: {type(e).__name__}: {e}")
+            st.finish(False, f"The helper hit an unexpected error ({type(e).__name__}). The log is in {DEVOPS}/log/{req['id']}.log")
+            code = 1
+    return code
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else ""
+    try:
+        if cmd == "run":
+            return cmd_run()
+        if cmd in ("install-record", "stage-build"):
+            if len(argv) < 4 or argv[2] != "--src":
+                print("usage: devops.py install-record|stage-build --src DIR", file=sys.stderr)
+                return 2
+            out = cmd_install_record(Path(argv[3])) if cmd == "install-record" else cmd_stage_build(Path(argv[3]))
+            print(json.dumps(out) if isinstance(out, dict) else out)
+            return 0
+    except Failure as e:
+        print(f"devops: {e}", file=sys.stderr)
+        return 1
+    print("usage: devops.py run | install-record --src DIR | stage-build --src DIR", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

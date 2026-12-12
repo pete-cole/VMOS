@@ -11,8 +11,9 @@ import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, 
 
 const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
 /** Screens that are not in the menu: reached from a button in the top bar. */
-const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"]];
+const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"], ["developers", "Developers", "terminal"]];
 const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install VMOS on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
+const devButton = () => h("a", { class: "btn sm appbtn", id: "dev-btn", href: "#/developers", title: "Developers: try changes in the Hot Staging Zone, publish them, or go back to an earlier version (admin password)", "aria-label": "Developers" }, icon("terminal", 16), h("span", { class: "gl" }, "DEV"));
 const root = $("#root");
 let cur = null, curId = null;
 
@@ -53,7 +54,7 @@ function shell() {
     h("button", { class: "btn sm", onclick: async () => { try { await api("/api/portal/logout", {}); } catch { /* already out */ } location.href = "/portal"; } }, icon("user", 15), `Sign out ${who.name}`)] : [];
   clear(root).append(h("div", { class: "shell" },
     h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand" }, mark(30, 4), h("span", {}, "VMOS")), ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, windowButton(), lock, guideLinks("", appButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, windowButton(), lock, guideLinks("", devButton(), appButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   paintChrome();
 }
@@ -71,7 +72,7 @@ function paintBadge() {
 async function route() {
   const all = ROUTES.concat(EXTRA), id = all.find((r) => r[0] === here()) ? here() : "home";
   setHowto(ROUTE_GUIDE[id], all.find((r) => r[0] === id)[1]);
-  const ab = $("#app-btn"); if (ab) { ab.classList.toggle("on", id === "app"); id === "app" ? ab.setAttribute("aria-current", "page") : ab.removeAttribute("aria-current"); }          // the "How to use this page" link follows the screen (tabs refine it)
+  for (const [bid, rid] of [["app-btn", "app"], ["dev-btn", "developers"]]) { const b = document.getElementById(bid); if (b) { b.classList.toggle("on", id === rid); id === rid ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); } }          // the "How to use this page" link follows the screen (tabs refine it)
   document.querySelectorAll(".nav").forEach((a) => { const on = a.getAttribute("href") === `#/${id === "transfer" ? "machines" : id}`; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
   if (id === curId && cur) return;
   cur && cur.destroy && cur.destroy();

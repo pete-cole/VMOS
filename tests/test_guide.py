@@ -110,7 +110,7 @@ def test_the_pages_outside_the_console_have_guide_pages():
 def test_the_console_top_bar_the_portal_and_the_sign_in_pages_carry_the_links():
     main, portal, g = js("main.js"), js("portal.js"), js("guide.js")
     assert re.search(r'h\("header", \{ class: "top" \}.*?guideLinks\(""', main, re.S), "console top bar"
-    assert 'guideLinks("", appButton())' in main                                      # the APP button sits right of the Guide button
+    assert 'guideLinks("", devButton(), appButton())' in main                         # the DEV and APP buttons sit right of the Guide button
     assert re.search(r'class: "ptop" \}.*?guideLinks\(\)\)', portal, re.S), "portal top bar"
     assert "floatingGuide(PAGE_GUIDE.setup" in main and "floatingGuide(PAGE_GUIDE.unlock" in main and "floatingGuide(\"index\"" in main
     assert "floatingGuide(" in portal and "setHowto(" in portal and "removeFloatingGuide()" in portal

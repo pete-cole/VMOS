@@ -81,7 +81,7 @@ class VMOS:
         self.audit = Audit(c.vault_dir / "audit.log", v.subkey("audit"))
         self.accounts = Accounts(self.index, c)
         from .phoneapp.service import PhoneApp
-        self.phone = PhoneApp(self)                        # before the firewall, so that its very first plan already includes the paired phones
+        self.phone = None if c.staging else PhoneApp(self)    # before the firewall, so that its very first plan already includes the paired phones (the Hot Staging Zone never talks to Tailscale)
         from .fw.store import Firewall
         self.fw = Firewall(self)
         from .vuln.service import VulnService
@@ -90,6 +90,9 @@ class VMOS:
         self.stores = {}
         self._assigning = {}
         self._finish_handovers()
+        if c.staging:
+            from . import stagemode
+            stagemode.after_open(self)                     # the first time after the live site was copied in: empty disks, nothing private, nothing that belongs to the live site only
         self.nbd = NbdServer(c.run_dir / "nbd.sock")
         self.nbd.start()
         for vm in self.index.vms():                       # a crash may have left 'active' behind: everything starts dormant

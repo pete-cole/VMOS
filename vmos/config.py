@@ -42,6 +42,12 @@ class Config:
     vuln_auto: bool = os.environ.get("VMOS_VULN_AUTO", "1") != "0"                  # the daily vulnerability check and reading the awake machine now and then
     maint: bool = os.environ.get("VMOS_MAINT", "1") != "0"                          # change a switched-off machine from the host (updates, files) with libguestfs
     guestfs_dir: Path = _p("VMOS_GUESTFS", "/var/lib/vmos/guestfs-appliance")           # the small Linux libguestfs starts to open a switched-off machine's disk; made once by the installer
+    staging: bool = os.environ.get("VMOS_STAGING", "0") == "1"                        # this is the Hot Staging Zone: a preview copy that never touches the live firewall, network, phone app or GitHub
+    dev_dir: Path = _p("VMOS_DEV", "/var/lib/vmos/dev")                              # the Developers page: its copy of the GitHub repository (no secrets) lives here
+    devops_dir: Path = _p("VMOS_DEVOPS", "/var/lib/vmos-devops")                     # what the root helper leaves for the app to read, and where the app leaves its requests (see deploy/devops.py)
+    live_app: Path = _p("VMOS_LIVE_APP", "/opt/vmos")                                # where the live program is installed
+    staging_app: Path = _p("VMOS_STAGING_APP", "/opt/vmos-staging")                  # where the Hot Staging Zone's program is installed
+    staging_port: int = int(os.environ.get("VMOS_STAGING_PORT", 8444))
     max_snapshots: int = 4
     port_window_s: int = 10
     backup_interval_days: int = int(os.environ.get("VMOS_BACKUP_DAYS", 7))

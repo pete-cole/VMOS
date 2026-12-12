@@ -1,0 +1,329 @@
+"""The Developers page in a real browser, against the real program: the top-bar button, the admin-password gate, what is waiting, the Publish box with its tick, the progress while the
+site updates, the list of earlier versions with pictures, and going back. The program is real (a real vault and server on a local port); the only pretend parts are the hypervisor and the
+root helper, which the test plays by writing the same status file the real helper writes. GitHub is a local bare repository."""
+import io
+import json
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+from demosite import ADM, VOL, Site                                   # noqa: E402
+from test_dev import Repo, git, manifest                              # noqa: E402
+
+PIL = pytest.importorskip("PIL.Image")
+
+
+def png(color, size=(640, 400)):
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", size, color)
+    d = ImageDraw.Draw(im)
+    d.rectangle((20, 20, size[0] - 20, 60), fill=(255, 255, 255))
+    d.text((30, 30), "Home page", fill=(0, 0, 0))
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return b.getvalue()
+
+
+@pytest.fixture
+def world(tmp_path):
+    repo = Repo(tmp_path / "gh")
+    repo.staging = repo.make_staging(man=manifest(pages=[{"title": "Home", "route": "home", "shot": "deploy/previews/home.png"}]), shot=png((40, 90, 160)))
+    site = Site(tmp_path / "site", seed=True)
+    ops = Path(site.cfg.devops_dir)
+    (ops / "request").mkdir(parents=True)
+    (ops / "conf.json").write_text(json.dumps({"checkout": str(repo.work), "owner": "root", "origin": "https://github.com/pete-cole/vmos.git", "fetch_url": str(repo.origin), "push_url": str(repo.origin)}))
+    for d, sha in ((site.cfg.live_app, repo.main[4]), (site.cfg.staging_app, repo.staging)):
+        Path(d).mkdir(parents=True, exist_ok=True)
+        (Path(d) / "VERSION.json").write_text(json.dumps({"commit": sha, "subject": "x", "at": 1, "branch": "main"}))
+    ents = []
+    for i, sha in enumerate(repo.main):
+        ents.append({"id": f"2026010{i}-120000-{sha[:7]}", "at": 1_767_225_600 + i * 86400, "kind": "install" if i == 0 else "publish", "commit": sha, "tree": repo.tree(sha), "title": f"Version {i}: " + ("start" if i == 0 else f"feature {i}"),
+                     "summary": f"What version {i} brought.", "changes": [f"Added thing {i}a", f"Fixed thing {i}b"], "shots": [] if i == 0 else [{"title": "Home", "route": "home"}], "baseline": i == 0})
+    (ops / "history.json").write_text(json.dumps({"entries": ents}))
+    for e in ents[1:]:
+        d = ops / "history" / e["id"]
+        d.mkdir(parents=True)
+        (d / "shot-0.png").write_bytes(png((20 + 30 * int(e["id"][7]), 120, 90)))
+    site.repo, site.ents, site.ops = repo, ents, ops
+    site.start()
+    yield site
+    site.stop()
+
+
+@pytest.fixture
+def browser():
+    pw = pytest.importorskip("playwright.sync_api")
+    p = pw.sync_playwright().start()
+    try:
+        b = p.chromium.launch()
+    except Exception as e:                                                   # pragma: no cover
+        p.stop()
+        pytest.skip(f"no browser: {e}")
+    yield b
+    b.close()
+    p.stop()
+
+
+def open_console(browser, site, width=1200, height=1000, route="developers"):
+    ctx = browser.new_context(viewport={"width": width, "height": height}, ignore_https_errors=True)
+    ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'done'); } catch (e) {}")                  # no welcome tour in the way
+    r = ctx.request.post(site.url + "/api/unlock", data=json.dumps({"volume_password": VOL}), headers={"X-VMOS": "1", "Content-Type": "application/json"})
+    assert r.status == 200, r.text()
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.goto(f"{site.url}/#/{route}")
+    pg.errors = errors
+    return pg
+
+
+def enter(pg, pw=ADM):
+    pg.wait_for_selector("input[aria-label='Admin password']")
+    pg.fill("input[aria-label='Admin password']", pw)
+    pg.click("button:has-text('Open the Developers page')")
+
+
+def request_file(site):
+    return site.ops / "request" / "req.json"
+
+
+def play_helper(site, steps_seconds=1.2, ok=True, message="The new version is live. Unlock the site with the volume password."):
+    """What the root helper does: take the request, report progress, and (here) say it is done. Returns the thread."""
+    def go():
+        for _ in range(200):
+            if request_file(site).exists():
+                break
+            time.sleep(0.05)
+        req = json.loads(request_file(site).read_text())
+        request_file(site).unlink()
+        steps = ["Getting the latest version from GitHub", "Checking it is the version you approved", "Updating the VMOS folder (git pull)", "Installing"]
+        st = {"job": req["id"], "action": req["action"], "expect": req["expect"], "state": "running", "message": "", "started": int(time.time()), "updated": int(time.time()), "finished": None,
+              "steps": [{"title": t, "state": "pending"} for t in steps]}
+        st["steps"][0]["state"] = "running"
+        (site.ops / "status.json").write_text(json.dumps(st))
+        time.sleep(steps_seconds)
+        st["steps"][0]["state"], st["steps"][1]["state"] = "done", "running"
+        st["updated"] = int(time.time())
+        (site.ops / "status.json").write_text(json.dumps(st))
+        time.sleep(steps_seconds)
+        for s in st["steps"]:
+            s["state"] = "done" if ok else s["state"]
+        st.update(state="done" if ok else "failed", message=message, finished=int(time.time()), updated=int(time.time()))
+        if not ok:
+            st["steps"][2]["state"] = "failed"
+        (site.ops / "status.json").write_text(json.dumps(st))
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    return t
+
+
+# ---- getting in ------------------------------------------------------------------------------------------------------------------------------------------------
+def test_the_top_bar_has_a_developers_button_and_the_page_asks_for_the_admin_password(browser, world):
+    pg = open_console(browser, world, route="home")
+    pg.click("#dev-btn")
+    enter_box = "input[aria-label='Admin password']"
+    pg.wait_for_selector(enter_box)
+    assert pg.url.endswith("#/developers") and "Administrator only" in pg.inner_text("main")
+    assert pg.get_attribute("#dev-btn", "aria-current") == "page"
+    assert not pg.query_selector("text=Push to GitHub")                                                # nothing about the changes is shown before the password
+    enter(pg, "not-the-admin-password")
+    pg.wait_for_selector("[role=alert]:not(:empty)")
+    assert pg.query_selector(enter_box) and not pg.query_selector("text=Waiting for your approval")
+    pg.fill(enter_box, VOL)                                                                              # the volume password is not the admin password
+    pg.click("button:has-text('Open the Developers page')")
+    pg.wait_for_function("() => { const a = document.querySelector('[role=alert]'); return !!a && a.textContent.length > 0; }")
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    assert "Better Home page" in pg.inner_text("main") and pg.errors == []
+    assert pg.get_attribute("a:has-text('How to use this page')", "href") == "/guide/developers.html"
+
+
+def test_it_locks_again_when_the_time_runs_out_or_when_asked(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    world.app.state.dev.gate.clear()                                                                    # twenty idle minutes later
+    pg.click("button:has-text('Refresh')")
+    pg.wait_for_selector("text=Administrator only")
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    pg.click("button:has-text('Lock this page')")
+    pg.wait_for_selector("text=Administrator only")
+    assert "locked again" in pg.inner_text("main")
+    assert pg.errors == []
+
+
+# ---- reviewing -------------------------------------------------------------------------------------------------------------------------------------------------
+def test_what_is_waiting_is_shown_with_its_description_pictures_and_the_zone(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    t = pg.inner_text("main")
+    assert "Better Home page" in t and "The Home page now shows what to do next." in t and "A new card on Home" in t and "A clearer heading" in t and "1 change · 3 files" in t
+    pg.wait_for_function("() => { const l = [...document.querySelectorAll('.dv-shot img')]; return l.length >= 1 && l.every(i => i.complete && i.naturalWidth > 0); }")
+    assert pg.is_enabled("button:has-text('Push to GitHub')")
+    assert "Hot Staging Zone" in t and "Copy the live site into it" in t and "PREVIEW" not in pg.title()
+    href = pg.get_attribute("a:has-text('Open the Hot Staging Zone')", "href")
+    assert href == f"http://127.0.0.1:{world.cfg.staging_port}/"                                         # the same computer's name, the zone's own port
+    pg.click("text=Commits and files")
+    assert "Preview: better Home page" in pg.inner_text("main") and "vmos/app.txt" in pg.inner_text("main")
+    pg.click(".dv-shot")
+    pg.wait_for_selector("dialog[open] img.dv-big")
+    pg.click("dialog[open] button:has-text('Close')")
+
+
+def test_publishing_needs_the_tick_then_pushes_exactly_what_was_reviewed_and_follows_the_update(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.click("button:has-text('Push to GitHub')")
+    pg.wait_for_selector("dialog[open]")
+    d = pg.inner_text("dialog[open]")
+    assert "Do you approve of and agree to publish all changes" in d and "everyone is signed out" in d and "Better Home page" in d
+    assert pg.is_disabled("dialog[open] button:has-text('Publish')")                                     # not before the box is ticked
+    assert not request_file(world).exists() and world.repo.rev("main") == world.repo.main[4]
+    pg.check("dialog[open] #dv-approve")
+    assert pg.is_enabled("dialog[open] button:has-text('Publish')")
+    pg.uncheck("dialog[open] #dv-approve")
+    assert pg.is_disabled("dialog[open] button:has-text('Publish')")
+    pg.check("dialog[open] #dv-approve")
+    helper = play_helper(world)
+    pg.click("dialog[open] button:has-text('Publish')")
+    pg.wait_for_selector("text=Updating the live site")
+    pg.wait_for_selector(".dv-progress .chip:has-text('Working')")
+    assert world.repo.rev("main") == world.repo.staging                                                  # GitHub has exactly the reviewed commit
+    pg.wait_for_selector(".dv-steps2 li.running, .dv-steps2 li.done")
+    pg.wait_for_selector(".toast:has-text('The live site was updated')", timeout=20000)
+    helper.join(5)
+    assert "Done" in pg.inner_text(".dv-progress")
+    assert pg.errors == []
+
+
+def test_a_refused_publish_is_explained_and_nothing_moves(browser, world):
+    world.core.runtime.vm = world.core.index.vms()[0]["id"]                                              # a machine is awake
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    assert pg.is_disabled("button:has-text('Push to GitHub')") and "is running" in pg.inner_text("main") and "Shut it down first" in pg.inner_text("main")
+    world.core.runtime.vm = None
+    pg.click("button:has-text('Refresh')")
+    pg.wait_for_selector("button:has-text('Push to GitHub'):not([disabled])")
+    git(world.repo.work, "checkout", "-q", "main")
+    (world.repo.work / "vmos" / "late.txt").write_text("late\n")
+    git(world.repo.work, "add", "-A")
+    git(world.repo.work, "commit", "-q", "-m", "Pushed to main from elsewhere")
+    git(world.repo.work, "push", "-q", "origin", "main")                                                 # main moved after the page was opened
+    pg.click("button:has-text('Push to GitHub')")
+    pg.check("dialog[open] #dv-approve")
+    pg.click("dialog[open] button:has-text('Publish')")
+    pg.wait_for_selector(".toast.error")
+    assert "Publish" in pg.inner_text("dialog[open]")                                                    # the box stays open, nothing was sent
+    assert not request_file(world).exists() and world.repo.rev("main") != world.repo.staging
+
+
+# ---- going back -------------------------------------------------------------------------------------------------------------------------------------------------
+def test_the_list_shows_the_live_version_and_earlier_ones_with_when_what_and_a_picture(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Versions you can go back to")
+    rows = pg.query_selector_all(".dv-ver")
+    assert len(rows) == 4                                                                                 # live + three earlier (the first is where the list began: not offered)
+    first = rows[0].inner_text()
+    assert "Version 4: feature 4" in first and "Live now" in first and "Added thing 4a" in first
+    assert "Version 3: feature 3" in rows[1].inner_text() and "Version 1: feature 1" in rows[3].inner_text() and "Version 0" not in pg.inner_text(".dv-ver:last-of-type")
+    for r in rows[1:]:
+        assert "2026" in r.inner_text() and "Go back to this" in r.inner_text()                          # a date and time on each
+    pg.wait_for_function("() => [...document.querySelectorAll('.dv-ver img')].every(i => i.complete && i.naturalWidth > 0)")
+    assert pg.query_selector_all(".dv-ver img").__len__() == 4
+    big = pg.evaluate("document.querySelector('.dv-ver img').getBoundingClientRect().width")
+    assert big <= 230                                                                                      # small windows, not the whole screenshot
+    assert pg.errors == []
+
+
+def test_going_back_shows_what_will_be_undone_needs_a_tick_and_makes_the_old_files_live_again(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector(".dv-ver")
+    tip = world.repo.rev("main")
+    row = pg.locator(".dv-ver", has_text="Version 2: feature 2")
+    row.locator("button:has-text('Go back to this')").click()
+    pg.wait_for_selector("dialog[open]")
+    d = pg.inner_text("dialog[open]")
+    assert "Version 2: feature 2" in d and "Going back will undo" in d and "Version 4: feature 4 (live now)" in d and "Version 3: feature 3" in d and "Version 2: feature 2" in d.split("Going back will undo")[0]
+    assert "Nothing is deleted" in d and pg.is_disabled("dialog[open] button:has-text('Go back to this version')")
+    assert world.repo.rev("main") == tip
+    pg.check("dialog[open] #dv-undo")
+    helper = play_helper(world)
+    pg.click("dialog[open] button:has-text('Go back to this version')")
+    pg.wait_for_selector("text=Updating the live site")
+    new = world.repo.rev("main")
+    assert new != tip and world.repo.tree(new) == world.repo.tree(world.repo.main[2]) and world.repo.file("main", "vmos/app.txt") == "v2"
+    assert git(world.repo.origin, "rev-parse", f"{new}^") == tip                                         # on top of what was live: nothing erased
+    q = json.loads(request_file(world).read_text()) if request_file(world).exists() else None
+    helper.join(10)
+    assert q is None or (q["kind"] == "rollback" and q["expect"] == new)
+    pg.wait_for_selector(".toast:has-text('The live site was updated')", timeout=20000)
+    assert pg.errors == []
+
+
+def test_a_failed_update_is_reported_with_the_reason_and_a_way_to_see_the_details(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    pg.click("button:has-text('Push to GitHub')")
+    pg.check("dialog[open] #dv-approve")
+    helper = play_helper(world, 0.6, ok=False, message="The installer stopped with an error: apt said no")
+    (world.ops / "log").mkdir(exist_ok=True)
+    pg.click("dialog[open] button:has-text('Publish')")
+    pg.wait_for_selector(".dv-progress .chip:has-text('Did not finish')", timeout=20000)
+    helper.join(5)
+    assert "apt said no" in pg.inner_text(".dv-progress") and pg.query_selector(".dv-progress button:has-text('Show the details')")
+    assert pg.errors == []
+
+
+# ---- the GitHub key ---------------------------------------------------------------------------------------------------------------------------------------------
+def test_the_github_key_is_made_in_the_page_its_public_half_is_shown_and_the_private_half_never_is(browser, world):
+    (world.ops / "conf.json").write_text(json.dumps({"checkout": str(world.repo.work), "owner": "root", "origin": "https://github.com/pete-cole/vmos.git"}))          # a real GitHub address
+    subprocess.run(["git", "init", "--bare", "-q", str(Path(world.cfg.dev_dir) / "mirror.git")], check=True)                                                              # (so opening the page does not go to the Internet)
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=GitHub connection")
+    pg.click("button:has-text('Make the GitHub key')")
+    pg.wait_for_selector("text=Allow write access")
+    t = pg.inner_text("main")
+    pub = world.app.state.dev.key_info()["public"]
+    assert pub in t and "github.com/pete-cole/vmos/settings/keys/new" in t and "SHA256:" in t
+    private = world.app.state.dev._key()["private"]
+    assert "PRIVATE KEY" not in pg.content() and private.splitlines()[1] not in pg.content()
+    pg.click("button:has-text('Remove the key')")
+    pg.wait_for_selector("button:has-text('Make the GitHub key')")
+    assert world.app.state.dev.key_info() is None and pg.errors == []
+
+
+# ---- the Hot Staging Zone itself ----------------------------------------------------------------------------------------------------------------------------------
+def test_the_zone_is_marked_preview_on_every_page_and_cannot_publish(browser, tmp_path):
+    with Site(tmp_path / "zone", staging=True) as zone:
+        pg = open_console(browser, zone, route="home")
+        pg.wait_for_selector("#vmos-preview-mark", state="attached")
+        assert pg.title().startswith("PREVIEW")
+        assert pg.evaluate("getComputedStyle(document.getElementById('vmos-preview-mark')).pointerEvents") == "none"
+        assert pg.evaluate("document.getElementById('vmos-preview-badge').textContent") == "Hot Staging Zone · Preview"
+        pg.click("#dev-btn")
+        enter(pg)
+        pg.wait_for_selector("text=You are looking at the Hot Staging Zone")
+        assert not pg.query_selector("button:has-text('Push to GitHub')") or pg.is_disabled("button:has-text('Push to GitHub')")
+        assert not pg.query_selector("text=GitHub connection")
+        assert pg.errors == []
+
+
+def test_nothing_overflows_on_a_phone(browser, world):
+    pg = open_console(browser, world, width=390, height=844)
+    enter(pg)
+    pg.wait_for_selector("text=Versions you can go back to")
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("document.documentElement.scrollWidth") <= 392
+    assert pg.errors == []

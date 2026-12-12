@@ -1,0 +1,29 @@
+[Unit]
+Description=VMOS Hot Staging Zone (a preview copy of VMOS: never the live site)
+After=network.target
+# Only runs once the live site has been copied into it (Developers page, "Copy the live site"): before that there is nothing to open, and the port stays closed.
+ConditionPathExists=/var/lib/vmos-staging/vault/header.json
+[Service]
+User=vmos-staging
+Group=vmos-staging
+SupplementaryGroups=kvm
+EnvironmentFile=/etc/vmos/staging.env
+Environment=PYTHONPATH=/opt/vmos-staging
+WorkingDirectory=/opt/vmos-staging
+ExecStart=/opt/vmos-staging/run.sh
+Restart=on-failure
+OOMPolicy=continue
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/vmos-staging /dev/shm
+# The live site's folders are not there at all for this program, so even a fault in a preview cannot reach them. The small Linux that opens switched-off machines is the one thing let through.
+TemporaryFileSystem=/var/lib/vmos:ro
+BindReadOnlyPaths=-/var/lib/vmos/guestfs-appliance
+InaccessiblePaths=-/var/lib/vmos-devops/request -/etc/vmos/tls
+RuntimeDirectory=vmos-staging
+RuntimeDirectoryMode=0700
+LimitMEMLOCK=infinity
+[Install]
+WantedBy=multi-user.target

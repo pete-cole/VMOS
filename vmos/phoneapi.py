@@ -65,6 +65,8 @@ def register(app, core, S):
         return JSONResponse({"error": str(e), "code": e.code}, e.status)
 
     def svc():
+        if core.cfg.staging:
+            raise PhoneError("The phone app is not part of the Hot Staging Zone: it never talks to Tailscale. Open this page on the live site.", 400, "staging")
         if not core.phone:
             raise PhoneError("VMOS is locked. Unlock it at the computer first.", 423, "locked")
         return core.phone

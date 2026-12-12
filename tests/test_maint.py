@@ -43,6 +43,9 @@ class FakeCore:
     def _store(self, vid):
         return self.stores[vid]
 
+    def _not_handing_over(self, vid):                  # nobody is being assigned this machine in these tests
+        return None
+
     def add(self, vid, img, size):
         st = DiskStore.create(self._vmdir(vid), vid, size, self.vault.subkey(f"disk:{vid}", 64), self.vault.subkey(f"mac:{vid}"), self.vault.subkey(f"meta:{vid}"), self.vault.admin_pub)
         with open(img, "rb") as f:

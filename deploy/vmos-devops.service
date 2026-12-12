@@ -1,0 +1,8 @@
+[Unit]
+Description=VMOS update helper (installs the changes you approve on the Developers page)
+Documentation=file:///opt/vmos/docs/DEPLOY.md
+[Service]
+Type=oneshot
+# Runs as root on purpose: it does what "cd ~/VMOS && git pull && sudo ./deploy/install.sh" does. It is started only by vmos-devops.path when the web program leaves a request.
+ExecStart=/usr/bin/python3 /usr/local/lib/vmos/devops.py run
+TimeoutStartSec=3600

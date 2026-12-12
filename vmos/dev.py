@@ -1,0 +1,634 @@
+"""The Developers page: review what is waiting in the Hot Staging Zone, publish it to GitHub, and roll the live site back.
+
+How a change travels. Claude never pushes to the live branch ("main"). It pushes a preview to a branch called "staging". Running the usual update command on the server
+(cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan) installs the live site from "main" and the Hot Staging Zone from "staging", on a port of its own, with a PREVIEW
+layer over every page (see stagemode.py). You use the preview, and when you are happy you press Push to GitHub on the Developers page: this module moves "main" forward to the
+exact commit you reviewed, and asks the root helper (deploy/devops.py, a separate systemd service) to run the same update command on this server. The helper is the only
+part that ever runs as root; this program only leaves it a small request file. Rolling back works the same way: it makes a new commit on "main" that has exactly the files of an
+earlier deployment (nothing is erased from history, and the next update command stays a simple fast-forward) and asks the helper to install it.
+
+Secrets: the one secret here is the GitHub deploy key (a key that can write to this one repository and nothing else). It is made inside VMOS, kept in the encrypted index, put in
+a private file in RAM only for the few seconds a git command needs it, and never shown again; only its public half is. Nothing here ever holds a GitHub password or token.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from .stagemode import build_info
+
+UPDATE_COMMAND = "cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan"
+GITHUB_HOSTKEY = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"       # from docs.github.com ("GitHub's SSH key fingerprints")
+GITHUB_HOSTKEY_FPR = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
+GATE_S = 1200                       # the Developers page stays open this long after the last thing you did there
+STALE_JOB_S = 1800                  # a helper that has said "running" for this long without a word is treated as gone
+SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
+ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
+SHOT_RE = re.compile(r"^deploy/previews/[A-Za-z0-9._-]{1,80}\.png\Z")
+ROUTE_RE = re.compile(r"^[a-z0-9/_-]{0,40}\Z")
+PNG = b"\x89PNG\r\n\x1a\n"
+SHOT_MAX = 900 * 1024
+NOT_INSTALLED = ("The update helper is not installed on this server yet. Run this once, and then come back:  " + UPDATE_COMMAND)
+
+
+class DevError(Exception):
+    """Something to say to the administrator as it stands. code: dev-locked asks the page to show its password box again."""
+
+    def __init__(self, message, code="error"):
+        super().__init__(message)
+        self.code = code
+
+
+# ---- the description that travels with a change (deploy/change.json) -----------------------------------------------------------------------------------
+def _txt(x, n) -> str:
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(x if x is not None else "")).strip()[:n]
+
+
+def parse_manifest(text) -> tuple[dict | None, str]:
+    """(manifest, '') or (None, why). Every field is cut to a safe length; screenshot paths must be PNG files under deploy/previews/."""
+    try:
+        d = json.loads(text if isinstance(text, str) else bytes(text).decode("utf-8", "replace"))
+    except (ValueError, TypeError):
+        return None, "deploy/change.json is not valid JSON."
+    if not isinstance(d, dict):
+        return None, "deploy/change.json should hold one object."
+    cid = _txt(d.get("id"), 60)
+    if not ID_RE.match(cid):
+        return None, "deploy/change.json needs an id (letters, digits, . _ -)."
+    changes = [_txt(c, 300) for c in (d.get("changes") or []) if isinstance(c, str) and _txt(c, 300)][:30]
+    pages = []
+    for p in (d.get("pages") or [])[:4]:
+        if not isinstance(p, dict):
+            continue
+        shot = str(p.get("shot") or "")
+        route = _txt(p.get("route"), 40)
+        if shot and not SHOT_RE.match(shot):
+            continue
+        pages.append({"title": _txt(p.get("title"), 60) or "Page", "route": route if ROUTE_RE.match(route) else "", "shot": shot})
+    return {"id": cid, "title": _txt(d.get("title"), 120) or "Changes", "summary": _txt(d.get("summary"), 600), "changes": changes, "pages": pages}, ""
+
+
+def parse_remote(url: str) -> tuple[str, str] | None:
+    m = re.match(r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", (url or "").strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
+def _fingerprint(public_line: str) -> str:
+    try:
+        blob = base64.b64decode(public_line.split()[1])
+        return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+    except Exception:
+        return ""
+
+
+class Dev:
+    def __init__(self, core, run=subprocess.run, now=time.time):
+        self.c, self.run, self.now = core, run, now
+        self.mu = threading.RLock()
+        self.gate: dict[str, float] = {}               # console cookie -> when the Developers page closes again
+        self.last_sync = {"at": 0, "error": ""}
+        self.busy = False                              # a publish or a rollback is being started
+
+    # ---- places -------------------------------------------------------------------------------------------------------------------
+    @property
+    def cfg(self):
+        return self.c.cfg
+
+    @property
+    def mirror(self) -> Path:
+        return Path(self.cfg.dev_dir) / "mirror.git"
+
+    @property
+    def ops(self) -> Path:
+        return Path(self.cfg.devops_dir)
+
+    def conf(self) -> dict:
+        try:
+            d = json.loads((self.ops / "conf.json").read_text())
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def helper_ready(self) -> bool:
+        return bool(self.conf()) and (self.ops / "request").is_dir()
+
+    def remote(self) -> dict:
+        """Where the code is fetched from and pushed to. Normally both come from the checkout's own "origin" (a GitHub address); a test or a different host can name them in conf.json."""
+        c = self.conf()
+        slug = parse_remote(c.get("origin", ""))
+        fetch = c.get("fetch_url") or (f"https://github.com/{slug[0]}/{slug[1]}.git" if slug else "")
+        push = c.get("push_url") or (f"git@github.com:{slug[0]}/{slug[1]}.git" if slug else "")
+        return {"fetch": fetch, "push": push, "slug": f"{slug[0]}/{slug[1]}" if slug else "", "ssh": push.startswith(("git@", "ssh://"))}
+
+    # ---- the gate ----------------------------------------------------------------------------------------------------------------
+    def enter(self, tok, admin_pw):
+        self.c.admin(admin_pw, "dev.enter", strict=True)
+        with self.mu:
+            self.gate[tok] = self.now() + GATE_S
+            for t in [t for t, e in self.gate.items() if e < self.now()]:
+                self.gate.pop(t, None)
+
+    def ok(self, tok) -> bool:
+        with self.mu:
+            e = self.gate.get(tok or "")
+            if not e or e < self.now():
+                self.gate.pop(tok or "", None)
+                return False
+            self.gate[tok] = self.now() + GATE_S
+            return True
+
+    def leave(self, tok):
+        with self.mu:
+            self.gate.pop(tok or "", None)
+
+    def need_live(self, what):
+        if self.cfg.staging:
+            raise DevError(f"{what} only works on the live site. This is the Hot Staging Zone: it is a preview, and it has no connection to GitHub.")
+
+    # ---- the deploy key ---------------------------------------------------------------------------------------------------------------
+    def _key(self) -> dict | None:
+        raw = self.c.index.kv_get("dev:key") if self.c.index else None
+        try:
+            d = json.loads(raw) if raw else None
+        except ValueError:
+            return None
+        return d if isinstance(d, dict) and d.get("private") and d.get("public") else None
+
+    def key_info(self) -> dict | None:
+        k = self._key()
+        return {"public": k["public"], "fingerprint": _fingerprint(k["public"]), "created": k.get("created")} if k else None
+
+    def make_key(self) -> dict:
+        self.need_live("Making the GitHub key")
+        from cryptography.hazmat.primitives import serialization as S
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        k = Ed25519PrivateKey.generate()
+        pem = k.private_bytes(S.Encoding.PEM, S.PrivateFormat.OpenSSH, S.NoEncryption()).decode()
+        pub = k.public_key().public_bytes(S.Encoding.OpenSSH, S.PublicFormat.OpenSSH).decode() + " vmos-hot-staging"
+        with self.mu:
+            self.c.index.kv_set("dev:key", json.dumps({"private": pem, "public": pub, "created": int(self.now())}))
+            self.c.index.save()
+        self.c.audit.log("dev.key.created", fingerprint=_fingerprint(pub))
+        return self.key_info()
+
+    def forget_key(self):
+        self.need_live("Removing the GitHub key")
+        self.c.index.kv_del("dev:key")
+        self.c.index.save()
+        self.c.audit.log("dev.key.removed")
+
+    # ---- git ------------------------------------------------------------------------------------------------------------------------
+    def _env(self, extra=None) -> dict:
+        home = Path(self.cfg.dev_dir)
+        home.mkdir(parents=True, exist_ok=True)
+        return {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": str(home), "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "VMOS Developers page", "GIT_AUTHOR_EMAIL": "developers@vmos.invalid",
+                "GIT_COMMITTER_NAME": "VMOS Developers page", "GIT_COMMITTER_EMAIL": "developers@vmos.invalid", **(extra or {})}
+
+    def _git(self, *args, env=None, timeout=60, check=True, binary=False, cwd=None):
+        cmd = ["git"] + ([] if cwd else ["--git-dir", str(self.mirror)]) + ["-c", "core.hooksPath=/dev/null", *args]
+        try:
+            r = self.run(cmd, capture_output=True, text=not binary, timeout=timeout, env=self._env(env), cwd=cwd)
+        except FileNotFoundError:
+            raise DevError("Git is not installed on this server. Run the installer again:  " + UPDATE_COMMAND) from None
+        except subprocess.TimeoutExpired:
+            raise DevError("GitHub did not answer in time. Check this server's internet connection and try again.") from None
+        if check and r.returncode != 0:
+            raise DevError(self._explain((r.stderr if not binary else r.stderr.decode("utf-8", "replace")).strip()) or "Git could not do that.")
+        return r
+
+    @staticmethod
+    def _explain(msg: str) -> str:
+        m = msg or ""
+        if re.search(r"Permission denied \(publickey\)|Could not read from remote|deploy key|read-only", m, re.I):
+            return "GitHub did not accept the key. Check the key is added under the repository's Settings, Deploy keys, with \"Allow write access\" ticked, then try again."
+        if re.search(r"non-fast-forward|fetch first|rejected", m, re.I):
+            return "GitHub's main branch has moved on since you reviewed. Press Refresh, and review what is waiting again."
+        if re.search(r"Could not resolve host|Connection timed out|Network is unreachable|Connection refused", m, re.I):
+            return "This server could not reach GitHub. Check its internet connection and try again."
+        if re.search(r"Host key verification failed|REMOTE HOST IDENTIFICATION", m, re.I):
+            return "The computer that answered is not GitHub (its identity did not match). Nothing was sent."
+        lines = [ln for ln in m.splitlines() if ln.strip() and not ln.lstrip().startswith("hint:")]                    # git's own advice ("use git pull") is about a checkout, not this page
+        return re.sub(r"\s+", " ", " ".join(lines[-3:])).strip()[:300]
+
+    def _ensure_mirror(self):
+        if not (self.mirror / "HEAD").exists():
+            self.mirror.parent.mkdir(parents=True, exist_ok=True)
+            self._git("init", "--bare", "--quiet", str(self.mirror), cwd=str(self.mirror.parent), check=True)
+
+    @contextmanager
+    def _ssh(self):
+        """The environment for a command that talks to GitHub over SSH: the deploy key in a private file in RAM (removed straight after) and GitHub's published host key, pinned."""
+        key = self._key()
+        if not key:
+            yield {}
+            return
+        base = Path(self.cfg.ram_dir) / "dev"
+        base.mkdir(parents=True, exist_ok=True)
+        os.chmod(base, 0o700)
+        d = Path(tempfile.mkdtemp(prefix="k-", dir=base))
+        try:
+            kf, kh = d / "key", d / "known_hosts"
+            fd = os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(key["private"] if key["private"].endswith("\n") else key["private"] + "\n")
+            kh.write_text(GITHUB_HOSTKEY + "\n")
+            yield {"GIT_SSH_COMMAND": f"ssh -i {kf} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={kh} -o GlobalKnownHostsFile=/dev/null "
+                                      f"-o HostKeyAlgorithms=ssh-ed25519 -o PasswordAuthentication=no -o ConnectTimeout=15 -o LogLevel=ERROR"}
+        finally:
+            try:
+                (d / "key").write_bytes(b"\0" * 512)
+            except OSError:
+                pass
+            shutil.rmtree(d, ignore_errors=True)
+
+    def _rev(self, ref) -> str:
+        r = self._git("rev-parse", "--verify", "--quiet", ref + "^{commit}", check=False)
+        out = (r.stdout or "").strip()
+        return out if SHA_RE.match(out) else ""
+
+    def sync(self) -> dict:
+        """Bring this server's copy of the GitHub repository up to date (main and staging). Never raises for a network problem: it records it, and the page says so."""
+        with self.mu:
+            rm = self.remote()
+            if not rm["fetch"]:
+                self.last_sync = {"at": self.now(), "error": "The address of the GitHub repository is not known yet. Run the update command once:  " + UPDATE_COMMAND}
+                return self.last_sync
+            try:
+                self._ensure_mirror()
+                with self._ssh() as env:
+                    urls = [(rm["push"], env)] if (env and rm["ssh"]) else []                      # with the key, read over SSH too (works for a private repository); public HTTPS is the fallback
+                    urls.append((rm["fetch"], None))
+                    err = ""
+                    for u, e in urls:
+                        r = self._git("fetch", "--quiet", "--no-tags", u, "+refs/heads/main:refs/remotes/origin/main", env=e, timeout=120, check=False)
+                        if r.returncode != 0:
+                            err = self._explain((r.stderr or "").strip()) or "GitHub did not answer."
+                            continue
+                        err = ""
+                        ls = self._git("ls-remote", "--heads", u, "refs/heads/staging", env=e, timeout=60, check=False)
+                        if ls.returncode == 0 and (ls.stdout or "").strip():
+                            self._git("fetch", "--quiet", "--no-tags", u, "+refs/heads/staging:refs/remotes/origin/staging", env=e, timeout=120, check=False)
+                        elif ls.returncode == 0:
+                            self._git("update-ref", "-d", "refs/remotes/origin/staging", check=False)          # there is no staging branch on GitHub (any more)
+                        break
+                    self.last_sync = {"at": self.now(), "error": err}
+            except DevError as e:
+                self.last_sync = {"at": self.now(), "error": str(e)}
+            return self.last_sync
+
+    # ---- what is waiting ---------------------------------------------------------------------------------------------------------------
+    def _show(self, sha, path, binary=False):
+        r = self._git("show", f"{sha}:{path}", check=False, binary=binary)
+        return r.stdout if r.returncode == 0 else None
+
+    def pending(self) -> dict:
+        main, stg = self._rev("refs/remotes/origin/main"), self._rev("refs/remotes/origin/staging")
+        out = {"state": "none", "main": main, "sha": stg, "short": stg[:7]}
+        if not main or not stg or main == stg:
+            return out
+        ahead = int((self._git("rev-list", "--count", f"{main}..{stg}", check=False).stdout or "0").strip() or 0)
+        behind = int((self._git("rev-list", "--count", f"{stg}..{main}", check=False).stdout or "0").strip() or 0)
+        if ahead == 0:
+            return out                                                                       # staging is old news: everything in it is already live
+        if behind:
+            return {**out, "state": "stale", "message": "The preview on GitHub was built on an older version of the live site. Ask Claude to rebuild the preview on top of the current one."}
+        commits = []
+        for ln in (self._git("log", f"{main}..{stg}", "--format=%H%x1f%an%x1f%at%x1f%s", "-n", "60", check=False).stdout or "").splitlines():
+            p = ln.split("\x1f")
+            if len(p) == 4 and SHA_RE.match(p[0]):
+                commits.append({"sha": p[0], "short": p[0][:7], "who": p[1][:60], "at": int(p[2] or 0), "subject": p[3][:200]})
+        files = []
+        for ln in (self._git("diff", "--numstat", main, stg, check=False).stdout or "").splitlines()[:300]:
+            p = ln.split("\t", 2)
+            if len(p) == 3:
+                files.append({"path": p[2][:200], "added": int(p[0]) if p[0].isdigit() else None, "removed": int(p[1]) if p[1].isdigit() else None})
+        man, why = (None, "")
+        raw = self._show(stg, "deploy/change.json")
+        if raw is not None:
+            man, why = parse_manifest(raw)
+        title = (man or {}).get("title") or (commits[0]["subject"] if commits else "Changes")
+        out.update({"state": "ready", "title": title, "summary": (man or {}).get("summary", ""),
+                    "changes": (man or {}).get("changes") or [c["subject"] for c in commits][:30], "pages": [], "commits": commits, "files": files,
+                    "added": sum(f["added"] or 0 for f in files), "removed": sum(f["removed"] or 0 for f in files), "manifest_error": why if raw is not None else ""})
+        for i, p in enumerate((man or {}).get("pages") or []):
+            out["pages"].append({"title": p["title"], "route": p["route"], "shot": bool(p["shot"]), "n": i})
+        return out
+
+    def pending_shot(self, n: int, sha: str) -> bytes:
+        if not SHA_RE.match(sha or ""):
+            raise DevError("Not a known preview.")
+        raw = self._show(sha, "deploy/change.json")
+        man, _ = parse_manifest(raw) if raw is not None else (None, "")
+        pages = (man or {}).get("pages") or []
+        if not 0 <= n < len(pages) or not pages[n]["shot"]:
+            raise DevError("There is no picture for that page.")
+        data = self._show(sha, pages[n]["shot"], binary=True)
+        if not data or not data.startswith(PNG) or len(data) > SHOT_MAX:
+            raise DevError("There is no picture for that page.")
+        return data
+
+    # ---- the helper ------------------------------------------------------------------------------------------------------------------
+    def deploy_status(self) -> dict:
+        try:
+            st = json.loads((self.ops / "status.json").read_text())
+        except (OSError, ValueError):
+            st = {}
+        if not isinstance(st, dict):
+            st = {}
+        out = {"state": str(st.get("state") or "idle"), "action": str(st.get("action") or ""), "job": str(st.get("job") or ""), "step": _txt(st.get("step"), 120),
+               "message": _txt(st.get("message"), 400), "started": st.get("started"), "updated": st.get("updated"), "finished": st.get("finished"),
+               "expect": str(st.get("expect") or ""), "steps": [{"title": _txt(s.get("title"), 80), "state": str(s.get("state") or "")[:12]} for s in (st.get("steps") or []) if isinstance(s, dict)][:12]}
+        if out["state"] == "running" and (self.now() - float(out["updated"] or 0)) > STALE_JOB_S:
+            out.update(state="failed", message="The update helper stopped answering. Check it with:  systemctl status vmos-devops")
+        return out
+
+    def deploy_log(self, job: str) -> str:
+        if not ID_RE.match(job or ""):
+            return ""
+        try:
+            return (self.ops / "log" / f"{job}.log").read_text(errors="replace")[-6000:]
+        except OSError:
+            return ""
+
+    def _request(self, action, **fields):
+        d = self.ops / "request"
+        if not self.helper_ready():
+            raise DevError(NOT_INSTALLED)
+        if self.deploy_status()["state"] == "running":
+            raise DevError("An update is already running. Wait for it to finish.")
+        payload = {"id": secrets.token_hex(6), "action": action, "at": int(self.now()), **fields}
+        tmp = d / ".req.tmp"
+        tmp.write_text(json.dumps(payload))
+        os.replace(tmp, d / "req.json")
+        return payload["id"]
+
+    # ---- history ------------------------------------------------------------------------------------------------------------------------
+    def _entries(self) -> list[dict]:
+        try:
+            raw = json.loads((self.ops / "history.json").read_text())
+        except (OSError, ValueError):
+            return []
+        out = []
+        for e in (raw.get("entries") if isinstance(raw, dict) else None) or []:
+            if not isinstance(e, dict) or not ID_RE.match(str(e.get("id", ""))) or not SHA_RE.match(str(e.get("commit", ""))):
+                continue
+            out.append({"id": e["id"], "at": e.get("at"), "kind": str(e.get("kind") or "publish")[:12], "commit": e["commit"], "short": e["commit"][:7],
+                        "tree": str(e.get("tree") or "") if SHA_RE.match(str(e.get("tree") or "")) else "", "title": _txt(e.get("title"), 120), "summary": _txt(e.get("summary"), 600),
+                        "changes": [_txt(c, 300) for c in (e.get("changes") or []) if isinstance(c, str)][:30], "restored_from": _txt(e.get("restored_from"), 60),
+                        "baseline": bool(e.get("baseline")), "shots": [{"title": _txt(s.get("title"), 60), "route": _txt(s.get("route"), 40)} for s in (e.get("shots") or []) if isinstance(s, dict)][:4]})
+        return out
+
+    def history(self) -> dict:
+        ent = self._entries()
+        cur = ent[-1] if ent else None
+        older = [e for e in reversed(ent[:-1])]
+        targets = []
+        for e in older:
+            e = dict(e)
+            e["can_roll_back"] = bool(cur and e["tree"] and e["tree"] != cur["tree"] and not e["baseline"])
+            e["why_not"] = "" if e["can_roll_back"] else ("This is where the Developers page began; going back to it would remove the Developers page itself." if e["baseline"] else "This is the same program as the live one.")
+            targets.append(e)
+        targets = [t for t in targets if t["can_roll_back"] or not t["baseline"]][:4]
+        return {"current": cur, "rollbacks": targets}
+
+    def history_shot(self, eid: str, n: int) -> bytes:
+        if not ID_RE.match(eid or "") or not 0 <= n < 4:
+            raise DevError("There is no picture for that.")
+        try:
+            data = (self.ops / "history" / eid / f"shot-{n}.png").read_bytes()
+        except OSError:
+            raise DevError("There is no picture for that.") from None
+        if not data.startswith(PNG) or len(data) > SHOT_MAX:
+            raise DevError("There is no picture for that.")
+        return data
+
+    # ---- what stops a restart --------------------------------------------------------------------------------------------------------
+    def blockers(self) -> list[str]:
+        c, out = self.c, []
+        if c.runtime.active:
+            try:
+                nm = c.index.vm(c.runtime.active)["name"]
+            except KeyError:
+                nm = "A machine"
+            out.append(f"“{nm}” is running. Shut it down first: restarting the site would switch it off with no warning.")
+        if any(j.get("status") == "copying" for j in c._assigning.values()):
+            out.append("A machine is being handed to a person. Wait for it to finish.")
+        if c.maint.busy:
+            out.append("Files are being written into a switched-off machine. Wait for it to finish.")
+        v = c.vuln
+        if v and v.patching():
+            out.append("Patches are being installed in a machine. Wait for them to finish.")
+        return out
+
+    def frozen(self) -> int:
+        return sum(1 for v in self.c.index.vms() if v["state"] == "suspended")
+
+    # ---- staging --------------------------------------------------------------------------------------------------------------------------
+    def _staging_json(self) -> dict:
+        try:
+            d = json.loads((self.ops / "staging.json").read_text())
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def staging_running(self) -> bool:
+        try:
+            with socket.create_connection(("127.0.0.1", self.cfg.staging_port), timeout=0.6):
+                return True
+        except OSError:
+            return False
+
+    def clone_staging(self):
+        self.need_live("Copying the live site into the Hot Staging Zone")
+        b = self.blockers()
+        if b:
+            raise DevError(b[0])
+        with self.mu:
+            self.c.index.save()                                  # so that what the helper copies is the site as it is right now
+            jid = self._request("clone")
+        self.c.audit.log("dev.clone", job=jid)
+        return {"job": jid}
+
+    def restart_staging(self):
+        self.need_live("Restarting the Hot Staging Zone")
+        jid = self._request("restart-staging")
+        self.c.audit.log("dev.staging.restart", job=jid)
+        return {"job": jid}
+
+    # ---- everything the page shows -------------------------------------------------------------------------------------------------
+    def state(self) -> dict:
+        cfg, rm = self.cfg, self.remote()
+        live, stg = build_info(cfg.live_app), build_info(cfg.staging_app)
+        hist = self.history()
+        sj = self._staging_json()
+        out = {"staging_mode": bool(cfg.staging), "command": UPDATE_COMMAND, "helper": self.helper_ready(), "repo": {"slug": rm["slug"], "ssh": rm["ssh"], "key": self.key_info() if self.c.index else None,
+               "tools": {"git": bool(shutil.which("git")), "ssh": bool(shutil.which("ssh"))}},
+               "live": live, "staging": {"installed": stg, "running": self.staging_running() if not cfg.staging else True, "port": cfg.staging_port, "cloned_at": sj.get("cloned_at"), "cloned_from": sj.get("from_commit")},
+               "history": hist, "deploy": self.deploy_status(), "blockers": [] if cfg.staging else self.blockers(), "frozen": 0 if cfg.staging else self.frozen(),
+               "github": {**self.last_sync, "main": "", "staging": ""}, "pending": {"state": "none"}, "can_publish": False, "why_not": ""}
+        if cfg.staging:
+            out["why_not"] = "This is the Hot Staging Zone: publishing and rolling back only work on the live site."
+            return out
+        if not (self.mirror / "HEAD").exists() and rm["fetch"]:
+            self.sync()
+            out["github"].update(self.last_sync)
+        if (self.mirror / "HEAD").exists():
+            p = self.pending()
+            out["pending"] = p
+            out["github"].update({"main": p.get("main", ""), "staging": p.get("sha", "")})
+            if p["state"] == "ready":
+                p["installed_matches"] = bool(stg and stg["commit"] == p["sha"])
+                p["main_installed"] = bool(live and live["commit"] == p["main"])
+        why = ""
+        if not out["helper"]:
+            why = NOT_INSTALLED
+        elif not rm["ssh"] and not self.conf().get("push_url"):
+            why = "This repository is not on GitHub, so the Developers page cannot publish to it."
+        elif rm["ssh"] and not out["repo"]["key"]:
+            why = "Make the GitHub key first (below), and add it to the repository, so this page may publish."
+        elif out["pending"]["state"] != "ready":
+            why = "Nothing is waiting for approval."
+        elif not out["pending"].get("installed_matches"):
+            why = "The Hot Staging Zone is not showing these changes yet. Run the update command on the server, then review them there."
+        elif out["pending"].get("main_installed") is False:
+            why = "The live site is not on the latest version of GitHub's main branch. Run the update command first."
+        elif out["deploy"]["state"] == "running":
+            why = "An update is running."
+        out["can_publish"] = not why
+        out["why_not"] = why
+        return out
+
+    # ---- publish ---------------------------------------------------------------------------------------------------------------------
+    def _push(self, sha: str, branch: str = "main") -> None:
+        rm = self.remote()
+        if not rm["push"]:
+            raise DevError("The address of the GitHub repository is not known.")
+        with self._ssh() as env:
+            if rm["ssh"] and not env:
+                raise DevError("Make the GitHub key first, and add it to the repository with write access.")
+            self._git("push", "--quiet", rm["push"], f"{sha}:refs/heads/{branch}", env=env, timeout=120)
+
+    def publish(self, sha: str, approved: bool) -> dict:
+        """Move main forward to exactly the commit that was reviewed (never a force), then have the server update itself."""
+        self.need_live("Publishing")
+        if not approved:
+            raise DevError("Tick the box to say you approve of all these changes.")
+        if not SHA_RE.match(sha or ""):
+            raise DevError("Not a known preview. Press Refresh and try again.")
+        with self.mu:
+            if self.busy:
+                raise DevError("A publish is already starting.")
+            self.busy = True
+            try:
+                b = self.blockers()
+                if b:
+                    raise DevError(b[0])
+                if not self.helper_ready():
+                    raise DevError(NOT_INSTALLED)
+                if self.deploy_status()["state"] == "running":
+                    raise DevError("An update is already running. Wait for it to finish.")
+                st = self.sync()
+                if st["error"]:
+                    raise DevError(st["error"])
+                p = self.pending()
+                if p["state"] != "ready" or p["sha"] != sha:
+                    raise DevError("The preview on GitHub is not the one you reviewed. Press Refresh, and review what is waiting again.")
+                stg = build_info(self.cfg.staging_app)
+                if not stg or stg["commit"] != sha:
+                    raise DevError("The Hot Staging Zone is not showing these changes. Run the update command on the server, review them there, then publish.")
+                live = build_info(self.cfg.live_app)
+                if live and live["commit"] != p["main"]:
+                    raise DevError("The live site is not on the latest version of GitHub's main branch. Run the update command first.")
+                self.c.index.save()
+                self.c.audit.log("dev.publish", sha=sha, title=p.get("title", "")[:120], commits=len(p.get("commits", [])))
+                self._push(sha)
+                jid = self._request("deploy", expect=sha, kind="publish")
+                return {"job": jid, "sha": sha}
+            finally:
+                self.busy = False
+
+    def rollback(self, eid: str, approved: bool) -> dict:
+        self.need_live("Rolling back")
+        if not approved:
+            raise DevError("Tick the box to say you understand what will be undone.")
+        with self.mu:
+            if self.busy:
+                raise DevError("A rollback is already starting.")
+            self.busy = True
+            try:
+                b = self.blockers()
+                if b:
+                    raise DevError(b[0])
+                if not self.helper_ready():
+                    raise DevError(NOT_INSTALLED)
+                if self.deploy_status()["state"] == "running":
+                    raise DevError("An update is already running. Wait for it to finish.")
+                h = self.history()
+                target = next((t for t in h["rollbacks"] if t["id"] == eid), None)
+                if not target:
+                    raise DevError("That version is no longer in the list. Press Refresh.")
+                if not target["can_roll_back"]:
+                    raise DevError(target["why_not"] or "That version cannot be restored.")
+                cur = h["current"]
+                st = self.sync()
+                if st["error"]:
+                    raise DevError(st["error"])
+                tip = self._rev("refs/remotes/origin/main")
+                if not tip or tip != cur["commit"]:
+                    raise DevError("GitHub's main branch is not what the live site is running. Run the update command first, then roll back.")
+                if not self._rev(target["commit"]):
+                    raise DevError("This server does not have that version's files any more. Press Refresh and try again.")
+                when = time.strftime("%d %b %Y %H:%M", time.localtime(float(target["at"] or 0)))
+                msg = (f"Roll back to {when}: {target['title']}\n\nMade by the VMOS Developers page. The files are exactly those of {target['short']} "
+                       f"(deployed {when}). Nothing was erased: the later versions stay in the history.")
+                tree = target["tree"] if self._git("cat-file", "-e", target["tree"] + "^{tree}", check=False).returncode == 0 else ""
+                if not tree:
+                    tree = (self._git("rev-parse", target["commit"] + "^{tree}").stdout or "").strip()
+                new = (self._git("commit-tree", tree, "-p", tip, "-m", msg).stdout or "").strip()
+                if not SHA_RE.match(new):
+                    raise DevError("The restore commit could not be made.")
+                self.c.index.save()
+                self.c.audit.log("dev.rollback", to=target["id"], to_commit=target["short"], new=new[:12])
+                self._push(new)
+                jid = self._request("deploy", expect=new, kind="rollback", restored_from=target["id"])
+                return {"job": jid, "sha": new}
+            finally:
+                self.busy = False
+
+    def test_connection(self) -> dict:
+        """Can this server read the repository with its key, and would GitHub let it write? (A push that changes nothing, asked not to change anything.)"""
+        self.need_live("Testing the GitHub connection")
+        rm = self.remote()
+        if not rm["push"]:
+            raise DevError("The address of the GitHub repository is not known yet. Run the update command once:  " + UPDATE_COMMAND)
+        with self.mu:
+            self._ensure_mirror()
+            with self._ssh() as env:
+                if rm["ssh"] and not env:
+                    raise DevError("Make the GitHub key first.")
+                r = self._git("ls-remote", "--heads", rm["push"], "refs/heads/main", env=env, timeout=60, check=False)
+                if r.returncode != 0:
+                    return {"ok": False, "read": False, "write": False, "message": self._explain((r.stderr or "").strip()) or "GitHub did not answer."}
+                tip = self._rev("refs/remotes/origin/main") or ""
+                if not tip:
+                    self.sync()
+                    tip = self._rev("refs/remotes/origin/main") or ""
+                if not tip:
+                    return {"ok": True, "read": True, "write": False, "message": "GitHub answered, but this server has no copy of the main branch yet. Press Refresh."}
+                w = self._git("push", "--dry-run", "--quiet", rm["push"], f"{tip}:refs/heads/main", env=env, timeout=60, check=False)
+                if w.returncode != 0:
+                    return {"ok": False, "read": True, "write": False, "message": self._explain((w.stderr or "").strip()) or "GitHub did not allow writing."}
+        return {"ok": True, "read": True, "write": True, "message": "The key works: this server can read the repository and GitHub accepted a (test) write."}

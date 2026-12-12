@@ -1,0 +1,43 @@
+# VMOS: how changes reach the live site
+
+VMOS has a **Developers** page (admin password) and a **Hot Staging Zone**: a second copy of the program, on its own port with PREVIEW across every page, that runs the changes waiting for the administrator's approval. The point is that the administrator tries a change before it is live, reports bugs, and only then publishes it. Rolling back is on the same page (the last four versions, each with its date, what it changed and a picture).
+
+## The rule
+
+**Never push to `main`.** The administrator publishes with the **Push to GitHub** button on the Developers page, which pushes the exact commit they reviewed to `main` and then runs the update command on the server by itself.
+
+At the end of a piece of work:
+
+1. Run the tests that cover it (the relevant `tests/test_*.py`; `python3 -m pyflakes` on what changed; `node --check` on changed JS).
+2. Commit with explicit paths (never `git add -A`). Every commit message ends with the two trailer lines from the session's attribution reminder.
+3. Preview it:
+
+       python3 tools/stage.py --title "Short name" --summary "What is different for the person using VMOS." \
+           --change "One thing added or changed" --change "Another" --page home:"Home" --page machines:"Machines"
+
+   This takes a picture of each `--page` from a real copy of the program on made-up data, writes `deploy/change.json`, commits it, and pushes to the **`staging`** branch only (the tool refuses anything else). `--no-push` and `--dry-run` let you look first. Use plain words in `--title`, `--summary` and `--change`: the administrator reads them on the page, and they are what the Rollback list shows later.
+4. Tell the administrator, briefly, to run
+
+       cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan
+
+   so the preview applies, then to look at it in the Hot Staging Zone (Developers page, **Open the Hot Staging Zone**) and press **Push to GitHub** when satisfied.
+5. If they come back with a bug: fix it, commit, and run `tools/stage.py` again. Only `staging` moves; it is replaced with the corrected preview (built on the same live `main`).
+
+If `git fetch` shows `origin/main` has moved (they published, or rolled back), bring your work up to date with `git merge origin/main` before the next preview. `tools/stage.py` stops and says so if it is needed.
+
+## What not to do
+
+* Do not push to `main`, merge `staging` into `main`, force-push anything, or cut a GitHub release unless the administrator asks for that specifically (for example when the Developers page itself is broken or not installed yet, so it cannot publish).
+* Do not put ISO files, passwords, keys or tokens in the repository. The GitHub key the Developers page uses is made inside VMOS and kept in the encrypted vault; nothing here ever needs a GitHub password or token.
+* Do not describe a change as tested on a real Windows, systemd or GitHub setup unless it was. The sandbox has none of them; say what was and was not exercised.
+
+## Where things are
+
+| Part | Files |
+|---|---|
+| The page | `vmos/static/js/views/developers.js`, `vmos/dev.py` (logic), `vmos/devapi.py` (web API) |
+| The Hot Staging Zone | `vmos/stagemode.py` (PREVIEW layer, copy of the live site), `deploy/vmos-staging.service`, `deploy/staging.sh` |
+| The root helper (applies approved changes) | `deploy/devops.py`, `deploy/vmos-devops.service`, `deploy/vmos-devops.path` |
+| Preview tooling | `tools/stage.py`, `tools/demosite.py` |
+| Tests | `tests/test_dev.py`, `test_devops.py`, `test_staging.py`, `test_install_staging.py`, `test_dev_ui.py` |
+| Guide page | `tools/guide/src/*-developers.md` (rebuild with `python3 tools/build_guide.py`) |

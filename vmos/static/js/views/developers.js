@@ -1,0 +1,282 @@
+// Developers: look at the changes waiting in the Hot Staging Zone, publish them to GitHub (which also updates this server), and go back to an earlier version.
+import { h, icon, clear, toast, copyText, modal } from "../dom.js";
+import { api } from "../api.js";
+
+const fmtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "unknown time");
+const KIND = { publish: "Published", rollback: "Went back", update: "Updated by hand", install: "Installed" };
+const when = (e) => fmtDate(e.at);
+
+/** A small list of what changed: the first few lines, the rest behind a button. */
+function bullets(items, max = 4) {
+  if (!items || !items.length) return null;
+  const ul = h("ul", { class: "dv-list" }, items.slice(0, max).map((t) => h("li", {}, t)));
+  if (items.length > max) {
+    const more = h("button", { class: "btn sm ghost", onclick: () => { ul.append(items.slice(max).map((t) => h("li", {}, t))); more.remove(); } }, `Show ${items.length - max} more`);
+    return h("div", {}, ul, more);
+  }
+  return ul;
+}
+
+function bigPicture(src, title, link) {
+  const m = modal({ title, wide: true, body: [h("img", { src, alt: title, class: "dv-big" }), link ? h("p", { class: "hint", style: { marginTop: "10px" } }, link) : null], actions: [{ label: "Close", kind: "primary", value: "ok" }] });
+  return m;
+}
+
+function shotButton(src, title, sub, link) {
+  return h("button", { class: "dv-shot", type: "button", title: "Click to see it larger", onclick: () => bigPicture(src, title, link) }, h("img", { src, alt: `Picture of ${title}`, loading: "lazy" }), h("span", {}, sub || title));
+}
+
+export function mount() {
+  const el = h("div", { class: "stack dv", style: { gap: "22px" } });
+  let st = null, timer = null, watch = null, dead = false, refreshing = false, testResult = null;
+
+  const stagingUrl = () => `${location.protocol}//${location.hostname}:${(st && st.staging.port) || 8444}/`;
+  const err = (e) => toast(e.message, "error");
+
+  // ---- the password gate ---------------------------------------------------------------------------------------------------------------
+  function gate(note) {
+    const inp = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", placeholder: "Admin password", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } } });
+    const msg = h("div", { class: "err", role: "alert" });
+    async function go() {
+      if (!inp.value) return;
+      btn.disabled = true; clear(msg);
+      try { await api("/api/dev/enter", { admin_password: inp.value }); inp.value = ""; await load(); } catch (e) { msg.textContent = e.message; btn.disabled = false; inp.select(); }
+    }
+    const btn = h("button", { class: "btn admin", onclick: go }, icon("key", 17), "Open the Developers page");
+    clear(el).append(h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Developers"), h("p", {}, "Where changes are tried out before they go live, and where you can go back to an earlier version."))),
+      h("div", { class: "card dv-gate" }, h("div", { class: "row", style: { gap: "10px", marginBottom: "6px" } }, icon("lock", 22), h("h3", { style: { margin: 0 } }, "Administrator only")),
+        h("p", { class: "muted", style: { margin: "6px 0 14px" } }, note || "This page can change the live site, so it asks for the admin password (the second one you chose, not the one that unlocks your vault). It stays open for 20 minutes after you last used it."),
+        inp, msg, h("div", { style: { marginTop: "14px" } }, btn)));
+    setTimeout(() => inp.focus(), 50);
+  }
+
+  // ---- loading ---------------------------------------------------------------------------------------------------------------------------
+  async function load(fetchNow = false, quiet = false) {
+    if (dead) return;
+    const before = quiet && st ? JSON.stringify(st) : "";
+    let now;
+    try {
+      now = await api(fetchNow ? "/api/dev/refresh" : "/api/dev/state", fetchNow ? {} : undefined);
+    } catch (e) {
+      refreshing = false;
+      if (e.code === "dev-locked") return gate();
+      if (watch || quiet) return;                              // the site is restarting (the progress watcher carries on), or this was only the background check
+      draw();
+      return err(e);
+    }
+    refreshing = false;
+    if (dead) return;
+    const same = quiet && JSON.stringify(now) === before;
+    st = now;
+    if (!same) draw();
+    if (st.deploy.state === "running" && !watch) follow(st.deploy.expect, st.deploy.job, st.deploy.action);
+  }
+
+  // ---- the parts ---------------------------------------------------------------------------------------------------------------------------
+  function stagingCard() {
+    const s = st.staging, inst = s.installed, ro = st.staging_mode;
+    const pend = st.pending;
+    const behind = pend.state === "ready" && !pend.installed_matches;
+    const chip = ro ? h("span", { class: "chip warn" }, "You are in it") : s.running ? h("span", { class: "chip ok" }, h("span", { class: "dot lit" }), "Running") : h("span", { class: "chip" }, "Not started");
+    return h("div", { class: "card" },
+      h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Hot Staging Zone"), chip),
+      h("p", { class: "lead", style: { marginTop: "6px" } }, "A separate copy of VMOS that runs the changes waiting for you, on its own address, with PREVIEW across every page. It starts with a copy of your live people, roles and settings (never what is inside your machines), and nothing you do there reaches the live site, your network or your phone app."),
+      inst ? h("p", { class: "muted" }, `It is showing: ${inst.short} · ${inst.subject || "—"} ${inst.pending ? "(changes waiting for you)" : "(same as the live site)"}`) : h("p", { class: "muted" }, "It has not been built yet. Run the update command on the server (below)."),
+      s.cloned_at ? h("p", { class: "hint" }, `Live site copied in: ${fmtDate(s.cloned_at)}.`) : null,
+      behind ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, h("b", {}, "GitHub has newer changes than the Hot Staging Zone is showing. "), "On the server, run this, then press Refresh:", cmdBox())) : null,
+      !ro ? h("div", { class: "row", style: { gap: "10px", marginTop: "14px", flexWrap: "wrap" } },
+        h("a", { class: `btn primary ${s.running ? "" : "disabled"}`, href: stagingUrl(), target: "_blank", rel: "noopener", "aria-disabled": s.running ? null : "true", onclick: (e) => { if (!s.running) { e.preventDefault(); toast("It is not running yet. Press “Copy the live site into it” first.", "info"); } } }, icon("share", 17), "Open the Hot Staging Zone"),
+        h("button", { class: "btn", onclick: cloneDialog }, icon("copy", 17), s.cloned_at ? "Copy the live site into it again" : "Copy the live site into it"),
+        s.running ? h("button", { class: "btn ghost", onclick: async () => { try { const r = await api("/api/dev/staging/restart", {}); follow("", r.job, "restart-staging"); } catch (e) { err(e); } } }, icon("refresh", 17), "Restart it") : null,
+        h("span", { class: "hint", style: { alignSelf: "center" } }, "The first time, your browser warns about the certificate for this address, as it did for the live one. Choose Advanced, then Continue.")) : null);
+  }
+
+  function cmdBox() {
+    return h("div", { class: "codebox", style: { marginTop: "8px" } }, st.command, h("button", { class: "btn sm ghost", "aria-label": "Copy the update command", onclick: () => copyText(st.command) }, icon("copy", 15)));
+  }
+
+  function cloneDialog() {
+    const m = modal({ title: "Copy the live site into the Hot Staging Zone?", body: [
+      h("p", { class: "muted" }, "This replaces everything in the Hot Staging Zone with a fresh copy of the live site as it is now:"),
+      h("ul", { class: "dv-list" }, h("li", {}, "Copied: your people, roles, templates, settings and the list of machines."), h("li", {}, "Not copied: anything inside a machine. Each machine starts empty, with a disk of the same size."), h("li", {}, "Left out: machines that belong to a person (only they can open those)."),
+        h("li", {}, "The Hot Staging Zone restarts. Open it and unlock it with the same volume password as the live site.")),
+      h("p", { class: "hint", style: { marginTop: "10px" } }, "The live site is not touched and keeps running.")], actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Copy the live site", kind: "primary", value: "yes", close: false, onclick: async () => {
+      try { const r = await api("/api/dev/staging/clone", {}); m.close("yes"); follow("", r.job, "clone"); } catch (e) { err(e); }
+    } }] });
+  }
+
+  function changesCard() {
+    const p = st.pending, ro = st.staging_mode;
+    const body = [h("h3", {}, "Waiting for your approval")];
+    if (p.state === "none") body.push(h("p", { class: "lead" }, "Nothing is waiting. When Claude has changes for you to try, they appear here after you run the update command on the server, and you can look at them in the Hot Staging Zone before anything goes live."));
+    else if (p.state === "stale") body.push(h("p", { class: "lead" }, p.message));
+    else {
+      body.push(h("div", { class: "dv-head" }, h("h2", { style: { margin: 0, flex: 1, fontSize: "19px" } }, p.title), h("span", { class: "chip" }, `${p.commits.length} change${p.commits.length === 1 ? "" : "s"} · ${p.files.length} file${p.files.length === 1 ? "" : "s"}`), h("span", { class: "chip ok" }, `+${p.added}`), h("span", { class: "chip bad" }, `−${p.removed}`)),
+        p.summary ? h("p", { class: "muted", style: { margin: "8px 0" } }, p.summary) : null, bullets(p.changes, 8),
+        p.pages.length ? h("div", { style: { marginTop: "14px" } }, h("div", { class: "lbl", style: { marginBottom: "6px" } }, "Pages to look at in the Hot Staging Zone"), h("div", { class: "dv-shots" },
+          p.pages.map((pg) => (pg.shot ? shotButton(`/api/dev/pending/shot/${pg.n}?sha=${p.sha}`, pg.title, pg.title, h("span", {}, "Open ", h("a", { href: `${stagingUrl()}#/${pg.route}`, target: "_blank", rel: "noopener" }, "this page in the Hot Staging Zone"), " to try it.")) : h("a", { class: "chip", href: `${stagingUrl()}#/${pg.route}`, target: "_blank", rel: "noopener" }, pg.title))))) : null,
+        p.manifest_error ? h("p", { class: "hint" }, `The description file was not used: ${p.manifest_error}`) : null,
+        h("details", { class: "dv-more" }, h("summary", {}, "Commits and files"), h("div", { class: "grid g2", style: { marginTop: "10px" } },
+          h("div", {}, h("div", { class: "lbl" }, "Commits"), h("ul", { class: "dv-list" }, p.commits.map((c) => h("li", {}, h("code", {}, c.short), " ", c.subject)))),
+          h("div", {}, h("div", { class: "lbl" }, "Files"), h("ul", { class: "dv-list dv-files" }, p.files.slice(0, 80).map((f) => h("li", {}, h("code", {}, f.path), f.added == null ? " (binary)" : ` +${f.added} −${f.removed}`)), p.files.length > 80 ? h("li", {}, `…and ${p.files.length - 80} more`) : null)))));
+      const why = st.why_not;
+      body.push(h("div", { class: "row", style: { gap: "12px", marginTop: "16px", alignItems: "center", flexWrap: "wrap" } },
+        h("button", { class: "btn primary", disabled: !st.can_publish || ro || st.blockers.length > 0, onclick: publishDialog }, icon("upload", 17), "Push to GitHub"),
+        why ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, why) : null));
+      if (!p.installed_matches && !ro) body.push(h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, "To look at these changes, run this on the server, then press Refresh:", cmdBox())));
+    }
+    return h("div", { class: "card" }, body);
+  }
+
+  function publishDialog() {
+    const p = st.pending;
+    const box = h("input", { type: "checkbox", id: "dv-approve", onchange: sync });
+    const warn = [];
+    if (st.frozen) warn.push(`${st.frozen} machine${st.frozen === 1 ? " is" : "s are"} frozen. If one does not wake up after the update, start it fresh.`);
+    const m = modal({ title: "Publish these changes to the live site?", wide: true, body: [
+      h("p", {}, h("b", {}, p.title)), p.summary ? h("p", { class: "muted" }, p.summary) : null, bullets(p.changes, 6),
+      h("div", { class: "dv-note", style: { marginTop: "14px" } }, icon("alert", 16), h("div", {}, h("b", {}, "What happens when you press Publish. "), "The change is pushed to GitHub (main), then this server installs it, as if you had run the update command. The site restarts: everyone is signed out and the vault locks, so you unlock it again with the volume password. Machines that are switched off or frozen are not touched.", ...warn.map((w) => h("div", { class: "hint", style: { marginTop: "4px" } }, w)))),
+      h("label", { class: "dv-approve", for: "dv-approve" }, box, h("span", {}, "Do you approve of and agree to publish all changes"))],
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Publish", kind: "primary", icon: "upload", disabled: true, close: false, onclick: go }] });
+    function sync() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Publish", kind: "primary", icon: "upload", disabled: !box.checked, close: false, onclick: go }]); }
+    async function go() {
+      if (!box.checked) return false;
+      try { const r = await api("/api/dev/publish", { sha: p.sha, approved: true }); m.close("yes"); follow(r.sha, r.job, "deploy"); } catch (e) { err(e); }
+    }
+  }
+
+  function historyCard() {
+    const hist = st.history, cur = hist.current, ro = st.staging_mode;
+    const rows = [];
+    if (cur) rows.push(version(cur, true));
+    for (const e of hist.rollbacks) rows.push(version(e, false));
+    return h("div", { class: "card" }, h("h3", {}, "Versions you can go back to"),
+      h("p", { class: "lead" }, "Each time a change goes live, the version before it is kept here, up to four. Going back puts the program on this server exactly as it was; your machines, people and settings are not touched."),
+      cur ? rows : h("p", { class: "muted" }, "Nothing is recorded yet. It starts with the next update."),
+      cur && !hist.rollbacks.length ? h("p", { class: "hint", style: { marginTop: "10px" } }, "There is nothing to go back to yet: after the next change goes live, the version before it will be listed here.") : null);
+
+    function version(e, live) {
+      const thumb = e.shots.length ? shotButton(`/api/dev/history/${e.id}/shot/0`, e.shots[0].title, e.shots[0].title, null) : h("div", { class: "dv-noshot" }, "No picture");
+      return h("div", { class: `dv-ver ${live ? "live" : ""}` }, thumb,
+        h("div", {}, h("div", { class: "dv-head" }, h("b", {}, e.title), live ? h("span", { class: "chip ok" }, "Live now") : null, h("span", { class: "chip" }, KIND[e.kind] || e.kind)),
+          h("div", { class: "hint" }, `${when(e)} · ${e.short}`), e.summary ? h("p", { class: "muted", style: { margin: "6px 0" } }, e.summary) : null, bullets(e.changes, 4)),
+        live ? h("div") : h("div", {}, h("button", { class: "btn", disabled: !e.can_roll_back || ro, title: e.why_not || "", onclick: () => rollbackDialog(e) }, icon("rewind", 17), "Go back to this"), e.why_not ? h("div", { class: "hint", style: { maxWidth: "190px", marginTop: "6px" } }, e.why_not) : null));
+    }
+  }
+
+  function rollbackDialog(e) {
+    const hist = st.history, newer = [hist.current, ...hist.rollbacks.filter((x) => (x.at || 0) > (e.at || 0))].filter(Boolean).sort((a, b) => (b.at || 0) - (a.at || 0));
+    const box = h("input", { type: "checkbox", id: "dv-undo", onchange: sync });
+    const m = modal({ title: `Go back to ${when(e)}?`, wide: true, body: [
+      h("p", {}, h("b", {}, e.title)), e.shots.length ? h("img", { src: `/api/dev/history/${e.id}/shot/0`, alt: `What ${e.title} looked like`, class: "dv-big", style: { maxHeight: "260px", objectFit: "contain", margin: "6px 0" } }) : null, bullets(e.changes, 6),
+      h("p", { class: "muted", style: { marginTop: "10px" } }, "Going back will undo:"), h("ul", { class: "dv-list" }, newer.filter((x) => x.id !== e.id).map((x) => h("li", {}, `${when(x)}: ${x.title}${x === hist.current ? " (live now)" : ""}`))),
+      h("div", { class: "dv-note", style: { marginTop: "12px" } }, icon("alert", 16), h("div", {}, "The site restarts: everyone is signed out and the vault locks, so you unlock it again with the volume password. Nothing is deleted: the versions you go back from stay in this list, so you can return to them.")),
+      h("label", { class: "dv-approve", for: "dv-undo" }, box, h("span", {}, "I understand what will be undone and want to go back to this version"))],
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Go back to this version", kind: "danger", disabled: true, close: false, onclick: go }] });
+    function sync() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Go back to this version", kind: "danger", disabled: !box.checked, close: false, onclick: go }]); }
+    async function go() {
+      if (!box.checked) return false;
+      try { const r = await api("/api/dev/rollback", { id: e.id, approved: true }); m.close("yes"); follow(r.sha, r.job, "deploy"); } catch (er) { err(er); }
+    }
+  }
+
+  function keyCard() {
+    const r = st.repo, k = r.key, ro = st.staging_mode;
+    if (ro) return null;
+    const body = [h("h3", {}, "GitHub connection"), h("p", { class: "lead" }, `To publish, this server needs permission to write to ${r.slug || "your GitHub repository"}. VMOS makes a key that works for that one repository only, and keeps it encrypted in your vault. You never type a GitHub password or token into VMOS.`)];
+    if (!r.ssh && st.helper) body.push(h("p", { class: "muted" }, "This repository is not on github.com, so no key is needed here."));
+    else if (!k) body.push(h("button", { class: "btn primary", onclick: async () => { try { await api("/api/dev/key", {}); await load(); } catch (e) { err(e); } } }, icon("key", 17), "Make the GitHub key"));
+    else {
+      body.push(h("div", { class: "lbl" }, "Public key"), h("div", { class: "codebox" }, k.public, h("button", { class: "btn sm ghost", "aria-label": "Copy the key", onclick: () => copyText(k.public) }, icon("copy", 15))),
+        h("ol", { class: "dv-list dv-steps" }, h("li", {}, "Open ", h("a", { href: `https://github.com/${r.slug}/settings/keys/new`, target: "_blank", rel: "noopener" }, `github.com/${r.slug}/settings/keys/new`), " (you need to own the repository)."),
+          h("li", {}, "Title: ", h("b", {}, "VMOS Hot Staging"), ". Paste the key above into “Key”."), h("li", {}, "Tick ", h("b", {}, "Allow write access"), ", then press Add key.")),
+        h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap" } },
+          h("button", { class: "btn", onclick: async (ev) => { ev.currentTarget.disabled = true; try { testResult = await api("/api/dev/key/test", {}); } catch (e) { testResult = { ok: false, message: e.message }; } draw(); } }, icon("check", 17), "Check the connection"),
+          h("button", { class: "btn ghost", onclick: async () => { try { await api("/api/dev/key", undefined, "DELETE"); testResult = null; await load(); } catch (e) { err(e); } } }, icon("trash", 17), "Remove the key"),
+          testResult ? h("span", { class: `chip ${testResult.ok ? "ok" : "bad"}`, style: { whiteSpace: "normal" } }, icon(testResult.ok ? "check" : "alert", 14), testResult.message) : null),
+        h("p", { class: "hint" }, `Fingerprint ${k.fingerprint}`));
+    }
+    return h("div", { class: "card" }, body);
+  }
+
+  function progressCard() {
+    const d = st.deploy;
+    if (!d || d.state === "idle" || !d.job) return null;
+    const recent = d.state === "running" || (d.finished && Date.now() / 1000 - d.finished < (d.state === "failed" ? 86400 : 600));
+    if (!recent) return null;
+    const label = d.action === "deploy" ? "Updating the live site" : d.action === "clone" ? "Copying the live site into the Hot Staging Zone" : "Hot Staging Zone";
+    return h("div", { class: `card dv-progress ${d.state}` }, h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, label),
+      d.state === "running" ? h("span", { class: "chip warn" }, h("span", { class: "spin" }), "Working") : d.state === "done" ? h("span", { class: "chip ok" }, icon("check", 14), "Done") : h("span", { class: "chip bad" }, icon("alert", 14), "Did not finish")),
+      h("ol", { class: "dv-steps2" }, d.steps.map((s) => h("li", { class: s.state }, h("span", { class: "dv-mark" }, s.state === "done" ? icon("check", 14) : s.state === "failed" ? icon("x", 14) : s.state === "running" ? h("span", { class: "spin" }) : null), s.title))),
+      d.message ? h("p", { class: d.state === "failed" ? "err" : "muted", style: { marginTop: "10px" } }, d.message) : null,
+      d.state === "failed" ? h("button", { class: "btn sm", onclick: showLog }, icon("list", 15), "Show the details") : null);
+  }
+
+  async function showLog() {
+    try { const d = await api("/api/dev/deploy"); modal({ title: "What the helper did", wide: true, body: h("pre", { class: "dv-log" }, d.log || "(nothing was written)"), actions: [{ label: "Close", kind: "primary", value: "ok" }] }); } catch (e) { err(e); }
+  }
+
+  function draw() {
+    if (dead || !st) return;
+    const ro = st.staging_mode;
+    clear(el).append(h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Developers"),
+        h("p", {}, "Try changes in the Hot Staging Zone first, publish them to GitHub when you are happy, and go back to an earlier version if something goes wrong.")),
+      h("button", { class: "btn", disabled: refreshing || ro, onclick: refresh }, icon("refresh", 17), "Refresh"), h("button", { class: "btn ghost", onclick: leave }, icon("lock", 17), "Lock this page")),
+      ro ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, h("b", {}, "You are looking at the Hot Staging Zone. "), "Publishing and going back only work on the live site. This is how the page will look there.")) : null,
+      st.github.error && !ro ? h("div", { class: "dv-note bad" }, icon("alert", 16), h("div", {}, st.github.error)) : null,
+      st.blockers.length && !ro ? h("div", { class: "dv-note" }, icon("alert", 16), h("div", {}, st.blockers.join(" "), " Publishing and going back wait until then.")) : null,
+      h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
+        st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
+      progressCard(), changesCard(), stagingCard(), historyCard(), keyCard());
+  }
+
+  async function refresh() {
+    refreshing = true; draw();
+    await load(true);
+  }
+  async function leave() { try { await api("/api/dev/leave", {}); } catch { /* ignore */ } gate("The Developers page is locked again."); }
+
+  // ---- following an update: the site restarts in the middle of it, so this must cope with the site going away and coming back --------------------------------------
+  // `job` is the helper's number for what was asked (so an older, finished job is never mistaken for this one).
+  function follow(expect, job, action) {
+    watch = { expect, job: job || "", since: Date.now(), seen: false };
+    if (!st) return;
+    st.deploy = { ...st.deploy, state: "running", action: action || st.deploy.action || "deploy", job: job || st.deploy.job || "pending", steps: st.deploy.steps || [], message: st.deploy.steps && st.deploy.steps.length ? "" : "Starting…" };
+    draw();
+    clearInterval(timer);
+    timer = setInterval(tick, 1200);
+    setTimeout(tick, 400);
+  }
+  async function tick() {
+    if (!watch) return clearInterval(timer);
+    let s;
+    try { s = await fetch("/api/dev/deploy-status", { cache: "no-store", credentials: "same-origin" }).then((r) => r.json()); } catch { if (st) { st.deploy.message = "The site is restarting…"; draw(); } return; }
+    if (!s || !s.state) return;
+    const mine = !watch.job || s.job === watch.job;
+    if (mine) watch.seen = true;
+    if (!mine || s.state === "running") {
+      if (!mine && Date.now() - watch.since > 60000) return finish({ state: "failed", message: "The update helper did not start. On the server, check it with: systemctl status vmos-devops.path" });
+      if (mine && st) { Object.assign(st.deploy, { state: "running", action: s.action || st.deploy.action, steps: s.steps || st.deploy.steps, message: s.message || "" }); draw(); }
+      return;
+    }
+    finish(s);
+  }
+  async function finish(s) {
+    clearInterval(timer); timer = null; watch = null;
+    if (s.state === "done" && s.action === "deploy") {
+      if (st) { Object.assign(st.deploy, s, { job: s.job || "x" }); draw(); }
+      toast("The live site was updated. Unlock it again with the volume password.", "ok", 7000);
+      setTimeout(() => location.reload(), 2500);
+      return;
+    }
+    await load();
+    if (st) { Object.assign(st.deploy, s, { job: s.job || st.deploy.job || "x" }); draw(); }
+    toast(s.message || (s.state === "done" ? "Done." : "That did not finish."), s.state === "done" ? "ok" : "error", 6000);
+  }
+
+  // ---- start ---------------------------------------------------------------------------------------------------------------------------------------------
+  clear(el).append(h("div", { class: "row muted" }, h("span", { class: "spin" }), "Opening…"));
+  api("/api/dev/gate").then((g) => (g.open ? load() : gate())).catch(err);
+  const poll = setInterval(() => { if (!dead && st && !watch && !document.hidden && !document.querySelector("dialog[open]")) load(false, true); }, 30000);
+  return { el, destroy() { dead = true; clearInterval(timer); clearInterval(poll); } };
+}

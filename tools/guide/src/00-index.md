@@ -54,6 +54,7 @@ The menu is on the left (along the bottom on a phone).
 | Security and Vulnerabilities | Daily checks and one-click patching | [Vulnerabilities](topic:sec-vulns) |
 | Performance | Which cores are busy, and what is using the memory | [Performance](topic:performance) |
 | System | Is the server ready? Self-test | [System](topic:system) |
+| DEV (top bar, next to APP) | Try changes in a preview, publish them, go back to an earlier version | [Developers](topic:developers) |
 | APP (top bar, next to Guide) | Use VMOS on your Android phone over Tailscale | [Phone app](topic:phone-app) |
 | Help | Answers to common questions | [Help](topic:help) |
 

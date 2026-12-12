@@ -12,6 +12,7 @@ MODE=""; TAILSCALE=1; for a in "$@"; do case "$a" in --lan) MODE=lan;; --local) 
 [ "$(uname -m)" = x86_64 ] || die "VMOS needs an x86-64 computer."
 SRC=$(cd "$(dirname "$0")/.." && pwd); ENVF=/etc/vmos/vmos.env; PORT=8443
 . "$SRC/deploy/tailscale.sh"
+. "$SRC/deploy/staging.sh"
 echo "${B}VMOS installer${N}"
 # Running it again (an update) keeps the way VMOS is already set up, instead of quietly switching it back to "only this computer".
 KEEP=""; if [ -f "$ENVF" ] && grep -qE '^VMOS_HOST=(0\.0\.0\.0|::)' "$ENVF" && grep -qE '^VMOS_TLS_CERT=.' "$ENVF"; then KEEP=lan; fi
@@ -23,7 +24,7 @@ if [ -z "$MODE" ]; then
   else MODE=local; fi
 fi
 
-step "1/6  Installing required programs"
+step "1/7  Installing required programs"
 export DEBIAN_FRONTEND=noninteractive
 if ! apt-get update -qq >/dev/null; then
   # The usual cause on a virtual machine: its clock is hours behind (after a restored checkpoint, a resume or a paused VM), so apt thinks every repository is "not valid yet".
@@ -44,8 +45,8 @@ PY
   fi
   die "apt could not refresh its package lists (the message above says why). Check this computer's internet connection and run this again."
 fi
-apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base conntrack iproute2 wireguard-tools e2fsprogs openssl curl ca-certificates >/dev/null
-ok "QEMU, Python, firewall tools"
+apt-get install -y -qq qemu-system-x86 qemu-utils ovmf python3 python3-venv python3-dev build-essential nftables dnsmasq-base conntrack iproute2 wireguard-tools e2fsprogs openssl curl ca-certificates git openssh-client >/dev/null
+ok "QEMU, Python, firewall tools, git"
 # Updating and editing a machine that is switched off, from outside, with nothing installed in it (libguestfs). Optional: VMOS runs without it and says what is missing.
 if apt-get install -y -qq libguestfs-tools python3-guestfs ntfs-3g >/dev/null 2>&1; then
   ok "Tools for updating and editing switched-off machines (libguestfs)"
@@ -53,12 +54,13 @@ else
   warn "Could not install libguestfs. VMOS still works, but updating and editing switched-off machines needs it. Later:  sudo apt-get install libguestfs-tools python3-guestfs ntfs-3g   then run this installer again."
 fi
 
-step "2/6  Creating the VMOS user and folders"
+step "2/7  Creating the VMOS user and folders"
 id vmos >/dev/null 2>&1 || useradd --system --home /var/lib/vmos --shell /usr/sbin/nologin vmos
 getent group kvm >/dev/null && usermod -aG kvm vmos || true
 install -d -o vmos -g vmos -m 0700 /var/lib/vmos /var/lib/vmos/vault /var/lib/vmos/backups
 install -d -o vmos -g vmos -m 0750 /var/lib/vmos/images
 install -d -m 0755 /etc/vmos /opt/vmos
+install -d -m 0755 "$DEVOPS"; install -d -o vmos -g vmos -m 0750 "$DEVOPS/request"      # where the Developers page leaves its requests: it must exist before VMOS starts, because the service's sandbox is built from it
 ok "User 'vmos', vault in /var/lib/vmos"
 # libguestfs opens a disk with a small throw-away Linux. Ubuntu keeps its kernel unreadable to ordinary users, so it is made ONCE here, as root, and VMOS (which is not root) just uses it.
 if command -v libguestfs-make-fixed-appliance >/dev/null 2>&1; then
@@ -70,7 +72,7 @@ if command -v libguestfs-make-fixed-appliance >/dev/null 2>&1; then
   fi
 fi
 
-step "3/6  Installing VMOS"
+step "3/7  Installing VMOS"
 rm -rf /opt/vmos/vmos /opt/vmos/deploy /opt/vmos/agent       # /opt/vmos/agent: the old optional helper, gone now
 cp -r "$SRC/vmos" "$SRC/deploy" "$SRC/requirements.txt" /opt/vmos/
 find /opt/vmos -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
@@ -82,7 +84,7 @@ echo /opt/vmos > "$SP/vmos-app.pth"                       # makes "python -m vmo
 (cd / && /opt/vmos/venv/bin/python -c "import vmos, pytsk3, argon2, cryptography, websockets, uvicorn, fastapi") || die "Python components failed to install"
 ok "Application and its components"
 
-step "4/6  Configuring"
+step "4/7  Configuring"
 [ -f "$ENVF" ] || install -m 0640 -g vmos /opt/vmos/deploy/vmos.env "$ENVF"
 setenv(){ if grep -qE "^#?$1=" "$ENVF"; then sed -i -E "s|^#?$1=.*|$1=$2|" "$ENVF"; else echo "$1=$2" >> "$ENVF"; fi; }
 IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -1); HOST=$(hostname -f 2>/dev/null || hostname)
@@ -113,7 +115,7 @@ set -a; . "$ENVF"; set +a
 install -m 0644 /opt/vmos/deploy/vmos.service /opt/vmos/deploy/vmos-fw.service /opt/vmos/deploy/vmos-fw.path /opt/vmos/deploy/vmos-dns.service /opt/vmos/deploy/vmos-dns-filter@.service /etc/systemd/system/ 2>/dev/null || true
 install -m 0644 /opt/vmos/deploy/vmos-fw.tmpfiles /etc/tmpfiles.d/vmos-fw.conf 2>/dev/null && systemd-tmpfiles --create /etc/tmpfiles.d/vmos-fw.conf 2>/dev/null || true
 
-step "5/6  Starting VMOS"
+step "5/7  Starting VMOS"
 if [ -d /run/systemd/system ]; then
   if systemctl list-unit-files vmos-net.service >/dev/null 2>&1 && systemctl list-unit-files | grep -q '^vmos-net.service'; then      # replaced by the firewall service (older versions)
     systemctl disable --now vmos-net >/dev/null 2>&1 || true; rm -f /etc/systemd/system/vmos-net.service; nft delete table inet vmos 2>/dev/null || true
@@ -136,7 +138,11 @@ else
   echo "      sudo -u vmos env \$(grep -v '^#' $ENVF | xargs) /opt/vmos/venv/bin/python -m vmos serve"
 fi
 
-step "6/6  Done"
+step "6/7  The Developers page and the Hot Staging Zone"
+# Optional: if either part cannot be set up, the live site above is already running and is not affected.
+setup_devops && setup_staging || warn "The Developers page will not be able to update VMOS until this works. The messages above say why. Everything else is unaffected."
+
+step "7/7  Done"
 echo
 echo "  ${B}Open this address in your web browser:${N}"
 echo

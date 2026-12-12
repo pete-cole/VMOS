@@ -23,6 +23,7 @@ from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
 from . import selftest, syscheck
 from .adminwin import CHOICES as WINDOW_CHOICES
 from .vault import AuthError, LockedOut, WINDOW_KEY
+from .stagemode import build_info
 
 STATIC = Path(__file__).parent / "static"
 
@@ -225,6 +226,8 @@ class FirstPw(BaseModel):
 def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     core = core or VMOS(cfg)
     app = FastAPI(title="VMOS", docs_url=None, redoc_url=None, openapi_url=None)
+    # Cookies belong to a host name, not to a port, so the live site (8443) and the Hot Staging Zone (8444) would otherwise overwrite each other's sign-in. The preview uses names of its own.
+    CK, CKU = ("vmos_s", "vmos_u_s") if core.cfg.staging else ("vmos", "vmos_u")
     sessions: dict[str, float] = {}
     linked: dict[str, str] = {}              # operator cookie -> the portal session that earned it (an administrator who signed in at the portal)
     portal = Portal(core)
@@ -285,7 +288,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         why = tailnet_refusal(request.client.host if request.client else "", request.cookies.get("vmos_dev"), request.url.path)
         if why:
             return JSONResponse({"error": why, "code": "no-pass"}, 403)
-        tok = request.cookies.get("vmos")
+        tok = request.cookies.get(CK)
         key = core.windows.admin_key(tok) if tok and alive(tok) else None   # this console's open admin window, for this one request only
         ctx = WINDOW_KEY.set(key)
         try:
@@ -295,6 +298,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         r.headers.update({"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
                           "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
         return r
+
+    if core.cfg.staging:
+        from .stagemode import PreviewMark
+        app.add_middleware(PreviewMark)                                                 # PREVIEW across every page it serves
 
     def alive(tok):
         """Is this console signed in right now? (Does not count as use.) A lock window keeps it signed in past the idle time."""
@@ -326,7 +333,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return True
 
     def session(request: Request):
-        tok = request.cookies.get("vmos")
+        tok = request.cookies.get(CK)
         if not valid_token(tok):
             raise HTTPException(401, "locked")
         return tok
@@ -348,26 +355,26 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.get("/api/system/info")
     def sys_info(request: Request):
-        tok = request.cookies.get("vmos")
+        tok = request.cookies.get(CK)
         person = None
         try:
-            ps = portal.session(request.cookies.get("vmos_u"), live=False)
+            ps = portal.session(request.cookies.get(CKU), live=False)
             person = {"name": ps.name, "kind": ps.kind}
         except (PortalAuth, PortalLocked, PortalMustChange):
             pass
         return {"version": __import__("vmos").__version__, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
-                "unlocked": valid_token(tok), "secure": _secure(request), "person": person}
+                "unlocked": valid_token(tok), "secure": _secure(request), "person": person, "staging": bool(core.cfg.staging), "build": build_info()}
 
     @app.get("/api/system/check")
     def sys_check(request: Request):
-        if core.initialised() and not valid_token(request.cookies.get("vmos")):
+        if core.initialised() and not valid_token(request.cookies.get(CK)):
             raise HTTPException(401, "locked")
         checks = syscheck.run(core.cfg, _secure(request))
         return {"checks": checks, "ready": not any(c["blocking"] for c in checks)}
 
     @app.get("/api/status")
     def status(request: Request):
-        tok = request.cookies.get("vmos")
+        tok = request.cookies.get(CK)
         return {"initialised": core.initialised(), "unlocked": alive(tok)}
 
     @app.post("/api/init")
@@ -379,7 +386,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return _login(response)
 
     def _cookie(response, tok, seconds):
-        response.set_cookie("vmos", tok, httponly=True, samesite="strict", secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"), max_age=seconds)
+        response.set_cookie(CK, tok, httponly=True, samesite="strict", secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"), max_age=seconds)
 
     def _login(response, link=None):
         portal.start()
@@ -415,11 +422,11 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.get("/api/window", dependencies=S)
     def window_status(request: Request):
-        return _window_view(request.cookies.get("vmos"))
+        return _window_view(request.cookies.get(CK))
 
     @app.post("/api/window/start", dependencies=S)
     def window_start(b: WindowStart, request: Request, response: Response):
-        tok = request.cookies.get("vmos")
+        tok = request.cookies.get(CK)
         if b.minutes not in WINDOW_CHOICES:
             raise ValueError("Choose 15 minutes, 30 minutes, 1 hour or 24 hours.")
         if b.kind == "admin":                              # always the real password: a window is never opened by another window
@@ -433,7 +440,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/window/end", dependencies=S)
     def window_end(b: WindowEnd, request: Request, response: Response):
-        tok = request.cookies.get("vmos")
+        tok = request.cookies.get(CK)
         had_lock = core.windows.lock_open(tok)
         core.windows.end(tok, None if b.kind == "all" else b.kind, "reverted")        # tightening never needs a password
         if had_lock and b.kind in ("lock", "all"):
@@ -589,7 +596,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     async def console_ws(ws: WebSocket):
         if tailnet_refusal(ws.client.host if ws.client else "", ws.cookies.get("vmos_dev"), "/api/console/ws"):
             return await ws.close(code=4403)
-        if not valid_token(ws.cookies.get("vmos")):
+        if not valid_token(ws.cookies.get(CK)):
             return await ws.close(code=4401)
         origin = ws.headers.get("origin")
         if origin and urlparse(origin).netloc != ws.headers.get("host"):          # cross-site pages may not drive the console
@@ -956,10 +963,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     # ---- the user portal: each person signs in with their own password and lands on their own machine
     def psession(request: Request):
-        return portal.session(request.cookies.get("vmos_u"))
+        return portal.session(request.cookies.get(CKU))
 
     def psession_any(request: Request):
-        return portal.session(request.cookies.get("vmos_u"), live=False)
+        return portal.session(request.cookies.get(CKU), live=False)
 
     @app.get("/portal")
     def portal_page():
@@ -972,7 +979,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/portal/login")
     def portal_login(b: LoginIn, response: Response):
         s = portal.login(b.name, b.password)
-        response.set_cookie("vmos_u", s.token, httponly=True, samesite="strict", max_age=core.cfg.portal_max_s,
+        response.set_cookie(CKU, s.token, httponly=True, samesite="strict", max_age=core.cfg.portal_max_s,
                             secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"))
         if s.kind == "admin" and not s.pending:
             _login(response, link=s.token)                    # one sign-in: an administrator's own password also opens the console
@@ -980,7 +987,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/portal/first-password")
     def portal_first_password(b: FirstPw, request: Request, response: Response):
-        s = portal.first_password(request.cookies.get("vmos_u"), b.old_password, b.new_password)
+        s = portal.first_password(request.cookies.get(CKU), b.old_password, b.new_password)
         if s.kind == "admin":
             _login(response, link=s.token)
         return portal.state(s)
@@ -1028,21 +1035,21 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/portal/unlock")
     def portal_unlock(b: OnlyPw, request: Request):
-        s = portal.unlock(request.cookies.get("vmos_u"), b.password)
+        s = portal.unlock(request.cookies.get(CKU), b.password)
         return portal.state(s)
 
     @app.post("/api/portal/logout")
     def portal_logout(request: Request, response: Response):
-        tok = request.cookies.get("vmos_u")
+        tok = request.cookies.get(CKU)
         portal.logout(tok)
         gone = [k for k, v in linked.items() if v == tok]            # the console they opened with this sign-in closes too
         for k in gone:
             linked.pop(k, None)
             sessions.pop(k, None)
             core.windows.forget(k, "signed-out")
-        response.delete_cookie("vmos_u")
+        response.delete_cookie(CKU)
         if gone:
-            response.delete_cookie("vmos")
+            response.delete_cookie(CK)
         return {"ok": True}
 
     @app.post("/api/portal/password")
@@ -1075,7 +1082,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     async def portal_console_ws(ws: WebSocket):
         if tailnet_refusal(ws.client.host if ws.client else "", ws.cookies.get("vmos_dev"), "/api/portal/console/ws"):
             return await ws.close(code=4403)
-        tok = ws.cookies.get("vmos_u")
+        tok = ws.cookies.get(CKU)
         try:
             s = portal.session(tok)
         except (PortalAuth, PortalLocked):
@@ -1139,8 +1146,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.cfg.setup_code = f"{code[:4]}-{code[4:]}"
         print(f"\n  VMOS setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
     app.state.core = core
-    from . import fwapi, phoneapi, vulnapi
+    from . import devapi, fwapi, phoneapi, vulnapi
     fwapi.register(app, core, S)
+    devapi.register(app, core, S, CK)
     vulnapi.register(app, core, S)
     phoneapi.register(app, core, S)
 

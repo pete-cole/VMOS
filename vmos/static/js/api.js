@@ -13,7 +13,8 @@ export async function api(url, body, method) {
     const msg = typeof j.error === "string" ? j.error : typeof j.detail === "string" ? j.detail : Array.isArray(j.detail) ? "Please check the values you entered." : r.statusText;
     if (r.status === 401 && (j.detail === "locked" || j.error === "locked")) bus.dispatchEvent(new Event("locked"));
     if (r.status === 401 && /^The admin window has ended/.test(j.error || "")) bus.dispatchEvent(new Event("windowended"));
-    throw new ApiError(msg === "locked" ? "Your session ended. Please unlock again." : msg, r.status);
+    const err = new ApiError(msg === "locked" ? "Your session ended. Please unlock again." : msg, r.status); err.code = j.code;
+    throw err;
   }
   return j;
 }
