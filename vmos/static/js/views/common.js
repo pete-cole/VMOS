@@ -24,14 +24,44 @@ export function recoveryBox(code) {
 export function emptyState(ico, title, text, ...actions) {
   return h("div", { class: "empty-art" }, icon(ico, 40), h("h3", {}, title), h("p", {}, text), actions.length ? h("div", { class: "row", style: { justifyContent: "center", marginTop: "14px" } }, actions) : null);
 }
+let openMenu = null;                                                      // the menu that is open right now: only one at a time
+/** A three-dots button with a menu. The menu is a child of the page body while it is open (not of the card it belongs to), so no card, panel or
+ *  scrolling area can cut it off; it opens downwards, or upwards when there is more room above, and always stays inside the window. */
 export function menuButton(items, label = "More") {
-  const pop = h("div", { class: "card", style: { position: "absolute", right: 0, top: "46px", padding: "6px", minWidth: "190px", zIndex: 20, display: "none" }, role: "menu" });
-  const btn = h("button", { class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); pop.style.display = pop.style.display === "none" ? "block" : "none"; } }, icon("more", 18));
-  for (const it of items) pop.append(h("button", { class: `btn ghost sm block ${it.danger ? "danger" : ""}`, role: "menuitem", style: { justifyContent: "flex-start", border: 0 }, onclick: () => { pop.style.display = "none"; it.onclick(); } }, icon(it.icon, 16), it.label));
-  const close = () => (pop.style.display = "none");
-  document.addEventListener("click", close);
+  const pop = h("div", { class: "card menu-pop", role: "menu", style: { position: "fixed", left: 0, top: 0, padding: "6px", minWidth: "190px", maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 16px)", overflowY: "auto", zIndex: 200, display: "none", flexDirection: "column" } });
+  const btn = h("button", { class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false", onclick: (e) => { e.stopPropagation(); open ? close() : show(); } }, icon("more", 18));
+  for (const it of items) pop.append(h("button", { class: `btn ghost sm block ${it.danger ? "danger" : ""}`, role: "menuitem", style: { justifyContent: "flex-start", border: 0 }, onclick: () => { close(); it.onclick(); } }, icon(it.icon, 16), it.label));
   const el = h("div", { style: { position: "relative" } }, btn, pop);
-  el.destroy = () => document.removeEventListener("click", close);
+  let open = false;
+  function place() {
+    const r = btn.getBoundingClientRect(), w = pop.offsetWidth, ht = pop.offsetHeight, m = 8, gap = 6;
+    const below = innerHeight - r.bottom - gap - m, above = r.top - gap - m;
+    let top = ht <= below || below >= above ? r.bottom + gap : r.top - gap - ht;             // downwards when it fits, otherwise on the side with more room
+    top = Math.max(m, Math.min(top, innerHeight - ht - m));
+    pop.style.left = `${Math.max(m, Math.min(r.right - w, innerWidth - w - m))}px`;           // its right edge under the button's right edge
+    pop.style.top = `${top}px`;
+  }
+  const onScroll = (e) => {                                                                 // the menu follows its button; it closes once the button has scrolled out of sight
+    if (pop.contains(e.target)) return;
+    const r = btn.getBoundingClientRect();
+    r.bottom < 0 || r.top > innerHeight ? close() : place();
+  };
+  const onKey = (e) => { if (e.key === "Escape") { close(); btn.focus(); } };
+  function show() {
+    if (openMenu && openMenu !== close) openMenu();
+    document.body.append(pop); pop.style.display = "flex"; place();
+    open = true; openMenu = close; btn.setAttribute("aria-expanded", "true");
+    addEventListener("scroll", onScroll, true); addEventListener("resize", close); addEventListener("keydown", onKey);
+  }
+  function close() {
+    if (!open) return;
+    open = false; if (openMenu === close) openMenu = null;
+    pop.style.display = "none"; el.append(pop); btn.setAttribute("aria-expanded", "false");        // back beside its button, where the card's own code can still find its items
+    removeEventListener("scroll", onScroll, true); removeEventListener("resize", close); removeEventListener("keydown", onKey);
+  }
+  document.addEventListener("click", close);
+  el.pop = pop;
+  el.destroy = () => { close(); document.removeEventListener("click", close); pop.remove(); };
   return el;
 }
 export const stateInfo = (vm, activeId) => vm.id === activeId ? { t: "Running", cls: "lit", dot: "lit" } : vm.state === "suspended" ? { t: "Frozen", cls: "ice", dot: "ice" } : { t: "Off", cls: "", dot: "" };

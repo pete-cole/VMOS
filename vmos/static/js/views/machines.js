@@ -26,7 +26,7 @@ export function mount() {
     let cur = vm;
     function update(v) {
       cur = v; const si = stateInfo(v, S.active);
-      menu.querySelectorAll("[role=menuitem]").forEach((b) => {
+      menu.pop.querySelectorAll("[role=menuitem]").forEach((b) => {
         if (b.textContent === "File transfer") b.style.display = v.private ? "none" : "";
         if (b.textContent === "Assign to a person…") b.style.display = v.private || v.template ? "none" : "";          // already someone's, or shared on purpose
         if (b.textContent === "Recover with a code…") b.style.display = v.private ? "" : "none";

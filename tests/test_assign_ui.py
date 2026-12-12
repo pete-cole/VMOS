@@ -96,7 +96,7 @@ def card(pg, name):
 def menu_items(pg, name):
     c = card(pg, name)
     c.locator("button[aria-label='Machine menu']").click()
-    items = c.evaluate("el => [...el.querySelectorAll('[role=menuitem]')].filter(b => b.style.display !== 'none').map(b => b.textContent.trim())")
+    items = pg.evaluate("() => [...document.querySelectorAll('body > [role=menu] [role=menuitem]')].filter(b => b.style.display !== 'none').map(b => b.textContent.trim())")      # the open menu sits on the page body, above every card
     pg.keyboard.press("Escape")
     pg.mouse.click(5, 5)
     return items
@@ -110,7 +110,7 @@ def approve(pg, pw="test-admin-pw"):
 
 def open_assign(pg, name="Staged desk"):
     card(pg, name).locator("button[aria-label='Machine menu']").click()
-    card(pg, name).locator("[role=menuitem]:has-text('Assign to a person')").click()
+    pg.locator("body > [role=menu] [role=menuitem]:has-text('Assign to a person')").click()
 
 
 def test_only_machines_that_can_be_assigned_offer_it(page):

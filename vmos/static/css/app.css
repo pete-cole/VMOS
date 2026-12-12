@@ -325,3 +325,4 @@ textarea.input{height:auto;padding:10px 12px;line-height:1.45;resize:vertical}
 .btn.disabled{opacity:.5;cursor:not-allowed}
 @media (max-width:760px){.dv-ver{grid-template-columns:minmax(0,1fr)}.dv-shot,.dv-noshot{width:100%}.dv-shot img{height:auto;max-height:200px}}
 @media (max-width:480px){.top{gap:5px}.top .icon-btn{width:34px;height:34px}.guidebar{gap:5px}.guidebar .btn{width:34px;height:34px}}
+.menu-pop{box-shadow:0 18px 50px -14px rgba(0,0,0,.55)}
