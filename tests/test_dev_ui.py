@@ -102,7 +102,7 @@ def play_helper(site, steps_seconds=1.2, ok=True, message="The new version is li
         req = json.loads(request_file(site).read_text())
         request_file(site).unlink()
         steps = ["Getting the latest version from GitHub", "Checking it is the version you approved", "Updating the VMOS folder (git pull)", "Installing"]
-        st = {"job": req["id"], "action": req["action"], "expect": req["expect"], "state": "running", "message": "", "started": int(time.time()), "updated": int(time.time()), "finished": None,
+        st = {"job": req["id"], "action": req["action"], "expect": req.get("expect", ""), "state": "running", "message": "", "started": int(time.time()), "updated": int(time.time()), "finished": None,
               "steps": [{"title": t, "state": "pending"} for t in steps]}
         st["steps"][0]["state"] = "running"
         (site.ops / "status.json").write_text(json.dumps(st))
@@ -223,6 +223,60 @@ def test_a_refused_publish_is_explained_and_nothing_moves(browser, world):
     pg.wait_for_selector(".toast.error")
     assert "Publish" in pg.inner_text("dialog[open]")                                                    # the box stays open, nothing was sent
     assert not request_file(world).exists() and world.repo.rev("main") != world.repo.staging
+
+
+# ---- rejecting --------------------------------------------------------------------------------------------------------------------------------------------------
+def test_rejecting_asks_first_needs_the_tick_removes_the_preview_from_github_and_follows_the_rebuild(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    assert pg.is_enabled("button:has-text('Reject these changes')") and pg.is_enabled("button:has-text('Push to GitHub')")
+    pg.click("button:has-text('Reject these changes')")
+    pg.wait_for_selector("dialog[open]")
+    d = pg.inner_text("dialog[open]")
+    assert "Reject these changes?" in d and "Better Home page" in d and "deleted from GitHub" in d and "main branch" in d and "nothing restarts except the Hot Staging Zone" in d
+    assert "I do not approve of these changes and want them thrown away" in d
+    assert pg.is_disabled("dialog[open] button:has-text('Reject and delete the preview')")                         # not before the box is ticked
+    pg.check("dialog[open] #dv-reject")
+    assert pg.is_enabled("dialog[open] button:has-text('Reject and delete the preview')")
+    pg.uncheck("dialog[open] #dv-reject")
+    assert pg.is_disabled("dialog[open] button:has-text('Reject and delete the preview')")
+    assert git(world.repo.origin, "for-each-ref", "refs/heads/staging") and not request_file(world).exists()      # nothing has happened yet
+    pg.check("dialog[open] #dv-reject")
+    helper = play_helper(world, message="The rejected changes are gone. The Hot Staging Zone is a copy of the live version again.")
+    pg.click("dialog[open] button:has-text('Reject and delete the preview')")
+    pg.wait_for_selector("text=Throwing away the rejected changes")
+    assert not git(world.repo.origin, "for-each-ref", "refs/heads/staging") and world.repo.rev("main") == world.repo.main[4]      # main is untouched
+    pg.wait_for_selector(".toast:has-text('The rejected changes are gone')", timeout=20000)
+    helper.join(5)
+    pg.wait_for_selector("text=Nothing is waiting")
+    assert not pg.query_selector("button:has-text('Reject these changes')") and not pg.query_selector("button:has-text('Push to GitHub')")
+    assert pg.errors == []
+
+
+def test_closing_the_reject_window_changes_nothing(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    pg.click("button:has-text('Reject these changes')")
+    pg.check("dialog[open] #dv-reject")
+    pg.click("dialog[open] button:has-text('Cancel')")
+    pg.wait_for_selector("dialog[open]", state="detached")
+    assert git(world.repo.origin, "for-each-ref", "refs/heads/staging") and not request_file(world).exists()
+    assert "Better Home page" in pg.inner_text("main") and pg.errors == []
+
+
+def test_a_refused_reject_is_explained_and_the_preview_stays(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    world.repo.make_staging(man=manifest(title="A newer preview"))                                                 # a corrected preview arrives while the page is open
+    pg.click("button:has-text('Reject these changes')")
+    pg.check("dialog[open] #dv-reject")
+    pg.click("dialog[open] button:has-text('Reject and delete the preview')")
+    pg.wait_for_selector(".toast.error")
+    assert "not the one you were looking at" in pg.inner_text(".toast.error") and "Reject and delete the preview" in pg.inner_text("dialog[open]")
+    assert git(world.repo.origin, "for-each-ref", "refs/heads/staging") and not request_file(world).exists()
 
 
 # ---- going back -------------------------------------------------------------------------------------------------------------------------------------------------

@@ -6,6 +6,8 @@ layer over every page (see stagemode.py). You use the preview, and when you are 
 exact commit you reviewed, and asks the root helper (deploy/devops.py, a separate systemd service) to run the same update command on this server. The helper is the only
 part that ever runs as root; this program only leaves it a small request file. Rolling back works the same way: it makes a new commit on "main" that has exactly the files of an
 earlier deployment (nothing is erased from history, and the next update command stays a simple fast-forward) and asks the helper to install it.
+Rejecting a change is the other way out of the Hot Staging Zone: it deletes the "staging" branch on GitHub (only if it is still the preview you were looking at, and never
+"main") and asks the helper to rebuild the Hot Staging Zone as a plain copy of the live version, so the rejected code is gone from it.
 
 Secrets: the one secret here is the GitHub deploy key (a key that can write to this one repository and nothing else). It is made inside VMOS, kept in the encrypted index, put in
 a private file in RAM only for the few seconds a git command needs it, and never shown again; only its public half is. Nothing here ever holds a GitHub password or token.
@@ -478,9 +480,9 @@ class Dev:
                "tools": {"git": bool(shutil.which("git")), "ssh": bool(shutil.which("ssh"))}},
                "live": live, "staging": {"installed": stg, "running": self.staging_running() if not cfg.staging else True, "port": cfg.staging_port, "cloned_at": sj.get("cloned_at"), "cloned_from": sj.get("from_commit")},
                "history": hist, "deploy": self.deploy_status(), "blockers": [] if cfg.staging else self.blockers(), "frozen": 0 if cfg.staging else self.frozen(),
-               "github": {**self.last_sync, "main": "", "staging": ""}, "pending": {"state": "none"}, "can_publish": False, "why_not": ""}
+               "github": {**self.last_sync, "main": "", "staging": ""}, "pending": {"state": "none"}, "can_publish": False, "why_not": "", "can_reject": False, "why_not_reject": ""}
         if cfg.staging:
-            out["why_not"] = "This is the Hot Staging Zone: publishing and rolling back only work on the live site."
+            out["why_not"] = out["why_not_reject"] = "This is the Hot Staging Zone: publishing, rejecting and rolling back only work on the live site."
             return out
         if not (self.mirror / "HEAD").exists() and rm["fetch"]:
             self.sync()
@@ -509,6 +511,19 @@ class Dev:
             why = "An update is running."
         out["can_publish"] = not why
         out["why_not"] = why
+        rwhy = ""                                                                            # rejecting needs the helper and the key, but not a quiet site: only the Hot Staging Zone restarts
+        if not out["helper"]:
+            rwhy = NOT_INSTALLED
+        elif not rm["ssh"] and not self.conf().get("push_url"):
+            rwhy = "This repository is not on GitHub, so the Developers page cannot remove the preview from it."
+        elif rm["ssh"] and not out["repo"]["key"]:
+            rwhy = "Make the GitHub key first (below): it is what lets this page remove the preview from GitHub."
+        elif out["pending"]["state"] not in ("ready", "stale"):
+            rwhy = "Nothing is waiting for approval."
+        elif out["deploy"]["state"] == "running":
+            rwhy = "An update is running."
+        out["can_reject"] = not rwhy
+        out["why_not_reject"] = rwhy
         return out
 
     # ---- publish ---------------------------------------------------------------------------------------------------------------------
@@ -556,6 +571,60 @@ class Dev:
                 self.c.audit.log("dev.publish", sha=sha, title=p.get("title", "")[:120], commits=len(p.get("commits", [])))
                 self._push(sha)
                 jid = self._request("deploy", expect=sha, kind="publish")
+                return {"job": jid, "sha": sha}
+            finally:
+                self.busy = False
+
+    def _delete_remote(self, branch: str, expect: str) -> None:
+        """Remove the preview branch from GitHub, but only if it is still exactly the commit that was looked at (a newer preview that arrived meanwhile is never thrown away).
+        Only ever used for "staging": main is never deleted, moved backwards or forced by this page."""
+        if branch != "staging" or not SHA_RE.match(expect or ""):
+            raise DevError("Only the preview branch can be removed.")
+        rm = self.remote()
+        if not rm["push"]:
+            raise DevError("The address of the GitHub repository is not known.")
+        with self._ssh() as env:
+            if rm["ssh"] and not env:
+                raise DevError("Make the GitHub key first, and add it to the repository with write access.")
+            r = self._git("push", "--quiet", f"--force-with-lease=refs/heads/{branch}:{expect}", rm["push"], f":refs/heads/{branch}", env=env, timeout=120, check=False)
+        if r.returncode != 0:
+            err = (r.stderr or "").strip()
+            if re.search(r"stale info|remote ref .* does not exist|no such ref", err, re.I):
+                raise DevError("The preview on GitHub changed while you were looking at it. Press Refresh, and look at what is waiting again. Nothing was removed.")
+            if re.search(r"protected branch|GH006|GH013|declined to delete|deletion of the current branch", err, re.I):
+                raise DevError("GitHub would not let the key delete the preview branch (it may be protected). Delete the branch called staging on GitHub yourself, then press Refresh.")
+            raise DevError(self._explain(err) or "Git could not do that.")
+
+    def reject(self, sha: str, approved: bool) -> dict:
+        """Throw away the changes waiting for approval: delete the preview branch on GitHub (only if it is still the one that was reviewed), then have the server rebuild the Hot Staging Zone
+        as a plain copy of the live version. The live site, GitHub's main branch and the machines are not touched, and only the Hot Staging Zone restarts."""
+        self.need_live("Rejecting changes")
+        if not approved:
+            raise DevError("Tick the box to say you do not approve of these changes and want them thrown away.")
+        if not SHA_RE.match(sha or ""):
+            raise DevError("Not a known preview. Press Refresh and try again.")
+        with self.mu:
+            if self.busy:
+                raise DevError("Another change is already starting.")
+            self.busy = True
+            try:
+                if not self.helper_ready():
+                    raise DevError(NOT_INSTALLED)
+                if self.deploy_status()["state"] == "running":
+                    raise DevError("An update is already running. Wait for it to finish.")
+                st = self.sync()
+                if st["error"]:
+                    raise DevError(st["error"])
+                p = self.pending()
+                if p["state"] not in ("ready", "stale") or p["sha"] != sha:
+                    raise DevError("The preview on GitHub is not the one you were looking at. Press Refresh, and look at what is waiting again.")
+                self._delete_remote("staging", sha)
+                self._git("update-ref", "-d", "refs/remotes/origin/staging", check=False)               # this server's own copy forgets it too, so the page stops showing it at once
+                self.c.audit.log("dev.reject", sha=sha, title=(p.get("title") or "")[:120], commits=len(p.get("commits", [])), state=p["state"])
+                try:
+                    jid = self._request("reject")
+                except DevError as e:
+                    raise DevError(f"The preview was removed from GitHub, but the Hot Staging Zone could not be reset just now ({e}). Run the update command on the server to finish:  {UPDATE_COMMAND}") from None
                 return {"job": jid, "sha": sha}
             finally:
                 self.busy = False

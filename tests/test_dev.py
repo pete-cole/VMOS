@@ -512,6 +512,126 @@ def test_connection_test_reads_the_repository(world):
     assert r["ok"] is False and r["message"]
 
 
+# ---- rejecting ----------------------------------------------------------------------------------------------------------------------------------------
+def remote_heads(r):
+    return git(r.origin, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+
+
+def test_rejecting_deletes_only_the_preview_branch_and_asks_the_helper_to_rebuild_the_staging_zone(world):
+    d, r = world.dev, world.repo
+    d.sync()
+    assert d.pending()["state"] == "ready" and remote_heads(r) == ["main", "staging"]
+    out = d.reject(r.staging, True)
+    assert remote_heads(r) == ["main"] and r.rev("main") == r.main[4]                                                  # main is exactly as it was
+    q = request(world)
+    assert q["action"] == "reject" and q["id"] == out["job"] and out["sha"] == r.staging and not q.get("expect")
+    assert d.pending()["state"] == "none" and not d._rev("refs/remotes/origin/staging")                                # the page stops showing it at once
+    log = json.dumps(world.core.audit.read(50), default=str)
+    assert "dev.reject" in log and r.staging in log
+    d.sync()
+    assert d.pending()["state"] == "none"                                                                              # and it stays gone after the next look at GitHub
+
+
+def test_rejecting_needs_the_tick_and_the_exact_preview_that_was_looked_at(world):
+    d, r = world.dev, world.repo
+    with pytest.raises(DevError, match="Tick the box"):
+        d.reject(r.staging, False)
+    with pytest.raises(DevError, match="Not a known preview"):
+        d.reject("nope", True)
+    with pytest.raises(DevError, match="not the one you were looking at"):
+        d.reject(r.main[3], True)                                                                                      # some other commit is not the preview
+    assert remote_heads(r) == ["main", "staging"] and request(world) is None
+
+
+def test_rejecting_never_throws_away_a_newer_preview_that_arrived_while_the_page_was_open(world):
+    d, r = world.dev, world.repo
+    d.sync()
+    calls, real = [], d._git
+
+    def sneaky(*a, **k):
+        if a and a[0] == "push" and not calls:
+            calls.append(1)
+            r.make_staging(man=manifest(title="A newer preview"))                                                      # Claude sends a corrected preview just now
+        return real(*a, **k)
+    d._git = sneaky
+    with pytest.raises(DevError, match="changed while you were looking"):
+        d.reject(r.staging, True)
+    d._git = real
+    assert remote_heads(r) == ["main", "staging"] and r.rev("staging") != r.staging and request(world) is None
+    d.sync()
+    assert d.pending()["title"] == "A newer preview"
+
+
+def test_an_old_preview_that_was_built_on_an_older_main_can_be_removed_too(world):
+    d, r = world.dev, world.repo
+    git(r.work, "checkout", "-q", "main")
+    (r.work / "vmos" / "later.txt").write_text("later\n")
+    git(r.work, "add", "-A")
+    git(r.work, "commit", "-q", "-m", "Someone changed main")
+    git(r.work, "push", "-q", "origin", "main")
+    d.sync()
+    assert d.pending()["state"] == "stale"
+    assert d.state()["can_reject"] is True
+    d.reject(r.staging, True)
+    assert remote_heads(r) == ["main"] and d.pending()["state"] == "none" and request(world)["action"] == "reject"
+
+
+def test_rejecting_is_refused_when_nothing_waits_when_the_helper_is_missing_or_busy_and_in_the_staging_zone(world):
+    d, r = world.dev, world.repo
+    (world.ops / "status.json").write_text(json.dumps({"state": "running", "action": "deploy", "job": "abc", "updated": world.clock["t"], "steps": []}))
+    with pytest.raises(DevError, match="already running"):
+        d.reject(r.staging, True)
+    (world.ops / "status.json").unlink()
+    shutil.rmtree(world.ops / "request")
+    with pytest.raises(DevError, match="helper is not installed"):
+        d.reject(r.staging, True)
+    (world.ops / "request").mkdir()
+    assert remote_heads(r) == ["main", "staging"]
+    d.reject(r.staging, True)
+    with pytest.raises(DevError, match="not the one you were looking at"):
+        d.reject(r.staging, True)                                                                                      # a second press finds nothing left to throw away
+    s = Dev(world.core)
+    s.c = type("C", (), {"cfg": dataclasses.replace(world.cfg, staging=True)})()
+    with pytest.raises(DevError, match="Hot Staging Zone"):
+        s.reject(r.staging, True)
+
+
+def test_rejecting_does_not_wait_for_a_quiet_site_because_only_the_staging_zone_restarts(world):
+    d, r, core = world.dev, world.repo, world.core
+    vm = core.create_vm("Desk", 0.01, 256, 1)
+    core.runtime.vm = vm["id"]                                                                                         # a machine is awake: publishing would refuse, rejecting does not restart the live site
+    assert d.blockers() and d.state()["can_reject"] is True
+    d.reject(r.staging, True)
+    assert remote_heads(r) == ["main"] and request(world)["action"] == "reject"
+
+
+def test_a_branch_that_is_protected_on_github_is_explained_and_nothing_is_asked_of_the_helper(world):
+    d, r = world.dev, world.repo
+    hook = r.origin / "hooks" / "update"
+    hook.write_text('#!/bin/sh\n[ "$3" = "0000000000000000000000000000000000000000" ] && { echo "GH006: Protected branch update failed" >&2; exit 1; }\nexit 0\n')
+    hook.chmod(0o755)
+    with pytest.raises(DevError, match="would not let the key delete"):
+        d.reject(r.staging, True)
+    assert remote_heads(r) == ["main", "staging"] and request(world) is None
+
+
+def test_state_says_when_rejecting_is_possible_and_why_not(world):
+    d, r = world.dev, world.repo
+    history(world)
+    s = d.state()
+    assert s["can_reject"] is True and s["why_not_reject"] == ""
+    world.installed(staging_sha=r.main[4])
+    assert d.state()["can_reject"] is True                                                                             # throwing a change away does not need it to have been looked at
+    shutil.rmtree(world.ops / "request")
+    s = d.state()
+    assert s["can_reject"] is False and "helper is not installed" in s["why_not_reject"]
+    (world.ops / "request").mkdir()
+    git(r.work, "push", "-q", "origin", "--delete", "staging")
+    d.sync()
+    s = d.state()
+    assert s["can_reject"] is False and s["why_not_reject"] == "Nothing is waiting for approval."
+
+
 # ---- the web API ------------------------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
 def web(world):
@@ -526,7 +646,7 @@ def test_the_api_is_closed_until_the_admin_password_is_typed(web, world):
     c, dev = web
     history(world)
     assert c.get("/api/dev/gate").json() == {"open": False, "staging": False}
-    for m, u in (("get", "/api/dev/state"), ("post", "/api/dev/refresh"), ("get", "/api/dev/deploy"), ("post", "/api/dev/key"), ("post", "/api/dev/publish"), ("post", "/api/dev/rollback"),
+    for m, u in (("get", "/api/dev/state"), ("post", "/api/dev/refresh"), ("get", "/api/dev/deploy"), ("post", "/api/dev/key"), ("post", "/api/dev/publish"), ("post", "/api/dev/rollback"), ("post", "/api/dev/reject"),
                  ("post", "/api/dev/staging/clone"), ("get", "/api/dev/pending/shot/0?sha=" + "a" * 40), ("get", "/api/dev/history/h1/shot/0")):
         r = getattr(c, m)(u, **({"json": {"sha": "a" * 40, "approved": True, "id": "h1"}} if m == "post" else {}))
         assert r.status_code == 403 and r.json()["code"] == "dev-locked", (u, r.status_code, r.text)
@@ -567,6 +687,20 @@ def test_publish_and_rollback_over_the_api_and_pictures_are_served(web, world):
     assert ok.status_code == 200 and ok.json()["sha"] == r.staging and r.rev("main") == r.staging
 
 
+def test_reject_over_the_api_needs_the_tick_and_removes_the_preview(web, world):
+    c, dev = web
+    r = world.repo
+    assert c.post("/api/dev/enter", json={"admin_password": ADM}).status_code == 200
+    assert c.get("/api/dev/state").json()["can_reject"] is True
+    bad = c.post("/api/dev/reject", json={"sha": r.staging, "approved": False})
+    assert bad.status_code == 400 and "Tick the box" in bad.json()["error"] and git(r.origin, "for-each-ref", "refs/heads/staging")
+    assert c.post("/api/dev/reject", json={"sha": "short", "approved": True}).status_code == 422
+    ok = c.post("/api/dev/reject", json={"sha": r.staging, "approved": True})
+    assert ok.status_code == 200 and ok.json()["sha"] == r.staging and ok.json()["job"] and not git(r.origin, "for-each-ref", "refs/heads/staging")
+    st = c.get("/api/dev/state").json()
+    assert st["pending"]["state"] == "none" and st["can_reject"] is False
+
+
 def test_the_staging_zone_shows_the_page_but_cannot_publish(world, cfg, tmp_path):
     scfg = dataclasses.replace(world.cfg, staging=True, vault_dir=tmp_path / "svault", run_dir=tmp_path / "srun", ram_dir=tmp_path / "sram")
     core = VMOS(scfg, runtime=FakeRuntime(scfg))
@@ -580,7 +714,7 @@ def test_the_staging_zone_shows_the_page_but_cannot_publish(world, cfg, tmp_path
         assert c.post("/api/dev/enter", json={"admin_password": ADM}).status_code == 200
         st = c.get("/api/dev/state").json()
         assert st["staging_mode"] is True and st["can_publish"] is False and "Hot Staging Zone" in st["why_not"]
-        for u, b in (("/api/dev/publish", {"sha": "a" * 40, "approved": True}), ("/api/dev/rollback", {"id": "h1", "approved": True}), ("/api/dev/key", {}), ("/api/dev/staging/clone", {})):
+        for u, b in (("/api/dev/publish", {"sha": "a" * 40, "approved": True}), ("/api/dev/rollback", {"id": "h1", "approved": True}), ("/api/dev/reject", {"sha": "a" * 40, "approved": True}), ("/api/dev/key", {}), ("/api/dev/staging/clone", {})):
             r = c.post(u, json=b)
             assert r.status_code == 400 and "Hot Staging Zone" in r.json()["error"], u
     finally:

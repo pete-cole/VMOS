@@ -9,7 +9,8 @@ to GitHub and leaves one small request file in /var/lib/vmos-devops/request/. sy
 then writes down what changed (the Developers page's list of versions to go back to) and says how it went in /var/lib/vmos-devops/status.json for the page to show.
 
 What a request may ask for is fixed here: "deploy" (update the checkout to GitHub's main, optionally insisting on one exact commit, and install it), "clone" (copy the live site's
-people, roles and settings into the Hot Staging Zone) and "restart-staging". Nothing in a request is ever run as a command: its fields are checked against strict patterns and
+people, roles and settings into the Hot Staging Zone), "restart-staging" and "reject" (after the Developers page has deleted the preview branch on GitHub: forget it here, rebuild the
+Hot Staging Zone as a copy of the live version and restart it; the live site is never touched). Nothing in a request is ever run as a command: its fields are checked against strict patterns and
 used only as data. The folders it works in come from the installer's own conf.json, which only root can write.
 
 Also used by the installer:  devops.py install-record --src DIR   and   devops.py stage-build --src DIR
@@ -325,7 +326,7 @@ def cmd_stage_build(src: Path) -> dict:
     src = Path(src).resolve()
     conf = read_conf() if (DEVOPS / "conf.json").exists() else {"checkout": str(src), "owner": pwd.getpwuid(src.stat().st_uid).pw_name}
     co = Checkout({"checkout": str(src), "owner": conf.get("owner", "root")})
-    co.git("fetch", "--quiet", "origin", check=False, timeout=90)
+    co.git("fetch", "--quiet", "--prune", "origin", check=False, timeout=90)                    # --prune: a preview branch that was deleted on GitHub (rejected) must not linger here
     head = co.rev("HEAD")
     cand = co.rev("origin/staging")
     use, pending = head, False
@@ -378,7 +379,7 @@ def read_request() -> dict | None:
         d = json.loads(raw)
     except ValueError:
         return {"bad": "not JSON"}
-    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging"):
+    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject"):
         return {"bad": "not understood"}
     expect = str(d.get("expect") or "")
     if expect and not SHA_RE.match(expect):
@@ -535,10 +536,40 @@ def do_restart_staging(req, st: Status, log: Log, conf):
     return "The Hot Staging Zone was restarted."
 
 
+def do_reject(req, st: Status, log: Log, conf):
+    """The Developers page has already deleted the preview branch on GitHub. Forget it here, make the Hot Staging Zone's program a copy of the live version, and restart it."""
+    co = Checkout(conf)
+    finish = "  Run the update command on the server to finish:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan"
+    st.step(0, "Checking that the preview is gone from GitHub")
+    r = co.git("fetch", "--quiet", "--prune", "origin", check=False, timeout=180)
+    log(r.stdout + r.stderr)
+    if r.returncode != 0:
+        raise Failure("This server could not reach GitHub, so the Hot Staging Zone was left as it was." + finish)
+    if co.rev("origin/staging"):
+        raise Failure("GitHub has a preview waiting again (a newer one was sent after you rejected the old one). The Hot Staging Zone was left as it was." + finish)
+    st.step(1, "Rebuilding the Hot Staging Zone as a copy of the live version")
+    out = cmd_stage_build(Path(conf["checkout"]))
+    log(f"built {out['commit'][:7]} pending={out['pending']} own_venv={out['own_venv']}")
+    own = STAGING_APP / "venv" / "bin" / "python"
+    if out["own_venv"]:
+        log("note: this version needs different Python packages than the live site; the Hot Staging Zone keeps the ones it had.")
+    py = str(own) if out["own_venv"] and own.exists() else (E("VMOS_LIVEPY") or str(LIVE_APP / "venv" / "bin" / "python"))
+    run = STAGING_APP / "run.sh"                                                                  # the installer writes this file after building; building replaces the whole folder
+    run.write_text(f"#!/bin/sh\nexec {py} -m vmos serve\n")
+    os.chmod(run, 0o755)
+    st.step(2, "Restarting the Hot Staging Zone")
+    if (STAGING_DATA / "vault" / "header.json").is_file():
+        systemctl("reset-failed", STAGING_UNIT, log=log)
+        systemctl("restart", STAGING_UNIT, check=True, log=log)
+        return "The rejected changes are gone. The Hot Staging Zone is a copy of the live version again."
+    return "The rejected changes are gone. The Hot Staging Zone has not been started yet: press “Copy the live site into it” to start it."
+
+
 STEPS = {"deploy": ["Getting the latest version from GitHub", "Checking it is the version you approved", "Updating the VMOS folder (git pull)", "Saving a copy of your settings first",
                     "Installing (the same as the update command)", "Checking the site is back", "Writing down what changed"],
          "clone": ["Checking the live site", "Stopping the Hot Staging Zone", "Copying the live site's people, roles and settings", "Starting the Hot Staging Zone"],
-         "restart-staging": ["Restarting the Hot Staging Zone"]}
+         "restart-staging": ["Restarting the Hot Staging Zone"],
+         "reject": ["Checking that the preview is gone from GitHub", "Rebuilding the Hot Staging Zone as a copy of the live version", "Restarting the Hot Staging Zone"]}
 
 
 def cmd_run() -> int:
@@ -563,7 +594,7 @@ def cmd_run() -> int:
         log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {req['action']} expect={req['expect'] or '-'} kind={req['kind']}")
         try:
             conf = read_conf()
-            msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging}[req["action"]](req, st, log, conf)
+            msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging, "reject": do_reject}[req["action"]](req, st, log, conf)
             st.finish(True, msg)
         except Failure as e:
             log(f"FAILED: {e}")

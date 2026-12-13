@@ -1,4 +1,4 @@
-// Developers: look at the changes waiting in the Hot Staging Zone, publish them to GitHub (which also updates this server), and go back to an earlier version.
+// Developers: look at the changes waiting in the Hot Staging Zone, publish them to GitHub (which also updates this server) or reject them, and go back to an earlier version.
 import { h, icon, clear, toast, copyText, modal } from "../dom.js";
 import { api } from "../api.js";
 
@@ -109,7 +109,9 @@ export function mount() {
     const p = st.pending, ro = st.staging_mode;
     const body = [h("h3", {}, "Waiting for your approval")];
     if (p.state === "none") body.push(h("p", { class: "lead" }, "Nothing is waiting. When Claude has changes for you to try, they appear here after you run the update command on the server, and you can look at them in the Hot Staging Zone before anything goes live."));
-    else if (p.state === "stale") body.push(h("p", { class: "lead" }, p.message));
+    else if (p.state === "stale") body.push(h("p", { class: "lead" }, p.message), h("div", { class: "row", style: { gap: "12px", marginTop: "12px", alignItems: "center", flexWrap: "wrap" } },
+      h("button", { class: "btn", disabled: !st.can_reject || ro, title: st.why_not_reject || "", onclick: rejectDialog }, icon("trash", 17), "Remove this old preview"),
+      st.why_not_reject ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, st.why_not_reject) : null));
     else {
       body.push(h("div", { class: "dv-head" }, h("h2", { style: { margin: 0, flex: 1, fontSize: "19px" } }, p.title), h("span", { class: "chip" }, `${p.commits.length} change${p.commits.length === 1 ? "" : "s"} · ${p.files.length} file${p.files.length === 1 ? "" : "s"}`), h("span", { class: "chip ok" }, `+${p.added}`), h("span", { class: "chip bad" }, `−${p.removed}`)),
         p.summary ? h("p", { class: "muted", style: { margin: "8px 0" } }, p.summary) : null, bullets(p.changes, 8),
@@ -122,7 +124,9 @@ export function mount() {
       const why = st.why_not;
       body.push(h("div", { class: "row", style: { gap: "12px", marginTop: "16px", alignItems: "center", flexWrap: "wrap" } },
         h("button", { class: "btn primary", disabled: !st.can_publish || ro || st.blockers.length > 0, onclick: publishDialog }, icon("upload", 17), "Push to GitHub"),
-        why ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, why) : null));
+        h("button", { class: "btn", disabled: !st.can_reject || ro, title: st.why_not_reject || "Throw these changes away without publishing them", onclick: rejectDialog }, icon("trash", 17), "Reject these changes"),
+        why ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, why) : null,
+        !st.can_reject && st.why_not_reject && st.why_not_reject !== why && !ro ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, `Reject: ${st.why_not_reject}`) : null));
       if (!p.installed_matches && !ro) body.push(h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, "To look at these changes, run this on the server, then press Refresh:", cmdBox())));
     }
     return h("div", { class: "card" }, body);
@@ -142,6 +146,24 @@ export function mount() {
     async function go() {
       if (!box.checked) return false;
       try { const r = await api("/api/dev/publish", { sha: p.sha, approved: true }); m.close("yes"); follow(r.sha, r.job, "deploy"); } catch (e) { err(e); }
+    }
+  }
+
+  function rejectDialog() {
+    const p = st.pending, stale = p.state === "stale";
+    const box = h("input", { type: "checkbox", id: "dv-reject", onchange: sync });
+    const m = modal({ title: stale ? "Remove this old preview?" : "Reject these changes?", wide: true, body: [
+      stale ? h("p", { class: "muted" }, p.message) : [h("p", {}, h("b", {}, p.title)), p.summary ? h("p", { class: "muted" }, p.summary) : null, bullets(p.changes, 6)],
+      h("div", { class: "dv-note", style: { marginTop: "14px" } }, icon("alert", 16), h("div", {}, h("b", {}, "What happens when you press Reject. "),
+        "The preview is deleted from GitHub (the branch called staging), and the Hot Staging Zone is rebuilt as a plain copy of the live version, so the rejected changes are gone from it. ",
+        "The live site, GitHub's main branch, your machines, people and settings are not touched, and nothing restarts except the Hot Staging Zone. ",
+        "To get these changes back, Claude would have to prepare them again.")),
+      h("label", { class: "dv-approve", for: "dv-reject" }, box, h("span", {}, "I do not approve of these changes and want them thrown away"))],
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Reject and delete the preview", kind: "danger", icon: "trash", disabled: true, close: false, onclick: go }] });
+    function sync() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Reject and delete the preview", kind: "danger", icon: "trash", disabled: !box.checked, close: false, onclick: go }]); }
+    async function go() {
+      if (!box.checked) return false;
+      try { const r = await api("/api/dev/reject", { sha: p.sha, approved: true }); m.close("yes"); follow("", r.job, "reject"); } catch (e) { err(e); }
     }
   }
 
@@ -204,7 +226,7 @@ export function mount() {
     if (!d || d.state === "idle" || !d.job) return null;
     const recent = d.state === "running" || (d.finished && Date.now() / 1000 - d.finished < (d.state === "failed" ? 86400 : 600));
     if (!recent) return null;
-    const label = d.action === "deploy" ? "Updating the live site" : d.action === "clone" ? "Copying the live site into the Hot Staging Zone" : "Hot Staging Zone";
+    const label = d.action === "deploy" ? "Updating the live site" : d.action === "clone" ? "Copying the live site into the Hot Staging Zone" : d.action === "reject" ? "Throwing away the rejected changes" : "Hot Staging Zone";
     return h("div", { class: `card dv-progress ${d.state}` }, h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, label),
       d.state === "running" ? h("span", { class: "chip warn" }, h("span", { class: "spin" }), "Working") : d.state === "done" ? h("span", { class: "chip ok" }, icon("check", 14), "Done") : h("span", { class: "chip bad" }, icon("alert", 14), "Did not finish")),
       h("ol", { class: "dv-steps2" }, d.steps.map((s) => h("li", { class: s.state }, h("span", { class: "dv-mark" }, s.state === "done" ? icon("check", 14) : s.state === "failed" ? icon("x", 14) : s.state === "running" ? h("span", { class: "spin" }) : null), s.title))),

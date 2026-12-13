@@ -1,6 +1,6 @@
 title: Developers
 group: System and help
-lead: Try out changes in a safe preview before they go live, publish them with one click, and go back to an earlier version if something goes wrong.
+lead: Try out changes in a safe preview before they go live, publish them with one click or reject them, and go back to an earlier version if something goes wrong.
 
 The **DEV** button at the top right, next to **APP**, opens this page. It is for administrators only, and it asks for the **admin password** every time you open it (it stays open for 20 minutes after you last used it, and **Lock this page** closes it at once).
 
@@ -10,7 +10,8 @@ The **DEV** button at the top right, next to **APP**, opens this page. It is for
 2. You are told to run one command on the server. It brings the preview onto the **Hot Staging Zone**: a second copy of VMOS with the word **PREVIEW** written across every page, so nobody can mistake it for the real thing.
 3. You try the changes there. If you find a problem, you report it, and a corrected preview replaces the old one.
 4. When you are happy, you press **Push to GitHub** on this page. The preview becomes the live version, and the server updates itself.
-5. If a problem shows up later, you **go back** to one of the last four versions.
+5. If you are **not** happy and do not want the changes at all, you press **Reject these changes**. The preview is thrown away, and the Hot Staging Zone goes back to being a copy of the live site. Nothing live changes.
+6. If a problem shows up later, you **go back** to one of the last four versions.
 
 ![The Developers page](shot:37-developers)
 
@@ -56,6 +57,28 @@ The exact preview you reviewed is sent to GitHub, then the server installs it, a
     * The preview must be the one you looked at. If a newer preview arrived after you opened the page, or the live site is not on the newest version, the page says so and sends nothing. Press **Refresh** and look again.
     * Nothing is ever forced. If GitHub's main branch changed in the meantime, the push is refused.
 
+## Reject
+
+If you tried a preview and do not want it, you do not have to publish it and you do not have to leave it sitting there. **Reject** throws it away.
+
+1. On the live site, open **Developers**. Under **Waiting for your approval**, press **Reject these changes**.
+2. A window shows which changes you are about to throw away, and what will happen.
+3. Tick **I do not approve of these changes and want them thrown away**. **Reject and delete the preview** stays grey until you do.
+4. Press **Reject and delete the preview**. A short list of steps shows the progress, and then **Waiting for your approval** says nothing is waiting.
+
+![The Reject window](shot:37-reject)
+
+What it does: the preview is **deleted from GitHub** (the branch called *staging*), and the **Hot Staging Zone is rebuilt as a plain copy of the live version**, so the rejected changes are gone from it. Only the Hot Staging Zone restarts.
+
+What it does **not** do: it never touches the live site, GitHub's *main* branch, your machines, your people or your settings, so you can reject while a machine is awake. You are not signed out.
+
+!!! warning "Rejecting cannot be undone from this page"
+    The preview is deleted from GitHub. If you change your mind, Claude has to prepare the changes again. If a corrected preview arrives while the Reject window is open, the page refuses and keeps the new one: it only ever deletes the exact preview you were looking at.
+
+If the preview was built on an older version of the live site, the page says so and offers **Remove this old preview** instead. It does the same thing.
+
+Rejecting needs the same GitHub key as publishing (see **Connect GitHub**), because deleting the preview is a change on GitHub. The Hot Staging Zone itself cannot reject: it has no GitHub key.
+
 ## Go back
 
 Under **Versions you can go back to** is the version that is live now, and the four before it. Each one shows **when it went live**, what it called itself, **what it added or changed**, and a **small picture of the page it changed**.
@@ -85,7 +108,10 @@ To publish, the server needs permission to write to your VMOS repository on GitH
 | What you see | What it means |
 |---|---|
 | *The update helper is not installed on this server yet* | Run the command above once. The helper is installed by it. |
-| *Make the GitHub key first…* | Do the steps under **Connect GitHub**. |
+| *Make the GitHub key first…* | Do the steps under **Connect GitHub**. Publishing and rejecting both need it. |
+| *The preview on GitHub is not the one you were looking at* (when rejecting) | A newer preview arrived, or someone already removed it. Press **Refresh** and look at what is waiting now. Nothing was deleted. |
+| *GitHub would not let the key delete the preview branch* | The branch called *staging* is protected on GitHub. Delete it there yourself, then press **Refresh**. |
+| After **Reject**, the Hot Staging Zone still shows the old changes | The rebuild did not finish (the progress card says why). Run the command above on the server: it rebuilds the Hot Staging Zone from the live version. |
 | *The Hot Staging Zone is not showing these changes* | Run the command on the server, then press **Refresh** and look at the preview before you publish. |
 | *The live site is not on the latest version of GitHub's main branch* | Run the command on the server, then publish. |
 | *The update helper did not start* | On the server: `systemctl status vmos-devops.path`. |

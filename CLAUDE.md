@@ -1,6 +1,6 @@
 # VMOS: how changes reach the live site
 
-VMOS has a **Developers** page (admin password) and a **Hot Staging Zone**: a second copy of the program, on its own port with PREVIEW across every page, that runs the changes waiting for the administrator's approval. The point is that the administrator tries a change before it is live, reports bugs, and only then publishes it. Rolling back is on the same page (the last four versions, each with its date, what it changed and a picture).
+VMOS has a **Developers** page (admin password) and a **Hot Staging Zone**: a second copy of the program, on its own port with PREVIEW across every page, that runs the changes waiting for the administrator's approval. The point is that the administrator tries a change before it is live, reports bugs, and only then publishes it. Rolling back is on the same page (the last four versions, each with its date, what it changed and a picture). So is **Reject these changes**, which throws a preview away without publishing it.
 
 ## The rule
 
@@ -22,6 +22,7 @@ At the end of a piece of work:
 
    so the preview applies, then to look at it in the Hot Staging Zone (Developers page, **Open the Hot Staging Zone**) and press **Push to GitHub** when satisfied.
 5. If they come back with a bug: fix it, commit, and run `tools/stage.py` again. Only `staging` moves; it is replaced with the corrected preview (built on the same live `main`).
+6. If they press **Reject these changes** on the Developers page, the `staging` branch is deleted on GitHub and the Hot Staging Zone goes back to a copy of the live site. Do not send that work again unless they ask; when they do, run `tools/stage.py` again (it fetches with `--prune`, so the deleted branch is not a problem).
 
 If `git fetch` shows `origin/main` has moved (they published, or rolled back), bring your work up to date with `git merge origin/main` before the next preview. `tools/stage.py` stops and says so if it is needed.
 
@@ -39,5 +40,5 @@ If `git fetch` shows `origin/main` has moved (they published, or rolled back), b
 | The Hot Staging Zone | `vmos/stagemode.py` (PREVIEW layer, copy of the live site), `deploy/vmos-staging.service`, `deploy/staging.sh` |
 | The root helper (applies approved changes) | `deploy/devops.py`, `deploy/vmos-devops.service`, `deploy/vmos-devops.path` |
 | Preview tooling | `tools/stage.py`, `tools/demosite.py` |
-| Tests | `tests/test_dev.py`, `test_devops.py`, `test_staging.py`, `test_install_staging.py`, `test_dev_ui.py` |
+| Tests | `tests/test_dev.py`, `test_devops.py`, `test_staging.py`, `test_install_staging.py`, `test_dev_ui.py`, `test_stage_tool.py` |
 | Guide page | `tools/guide/src/*-developers.md` (rebuild with `python3 tools/build_guide.py`) |

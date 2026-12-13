@@ -100,7 +100,7 @@ def main() -> int:
             raise SystemExit(f"Not a page: {route!r}")
         pages.append((route, title.strip() or route))
 
-    git("fetch", "--quiet", "origin")
+    git("fetch", "--quiet", "--prune", "origin")                                            # --prune: a preview the administrator rejected is deleted on GitHub, and must not linger here
     if git("status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("There are changes that are not committed. Commit them first (with explicit paths), then run this again.")
     main_tip = git("rev-parse", "--verify", "origin/main")

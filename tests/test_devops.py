@@ -112,6 +112,8 @@ def test_a_request_is_only_ever_data_checked_against_strict_patterns(w):
     good = w.request(expect="a" * 40, kind="rollback", restored_from="2026-01-02-abc")
     assert dv.read_request() == {"id": good["id"], "action": "deploy", "expect": "a" * 40, "kind": "rollback", "restored_from": "2026-01-02-abc"} and not (w.ops / "request" / "req.json").exists()
     assert dv.read_request() is None
+    w.request(action="reject")
+    assert dv.read_request() == {"id": "0123456789ab", "action": "reject", "expect": "", "kind": "publish", "restored_from": ""}
     for bad in ({"id": "short"}, {"id": "0123456789ab; rm -rf /"}, {"action": "shell"}, {"expect": "$(reboot)"}, {"expect": "A" * 40}, {"kind": "other"}, {"restored_from": "../../x"}, {"restored_from": "a b"}):
         w.request(**bad)
         assert "bad" in dv.read_request(), bad
@@ -361,6 +363,99 @@ def test_the_staging_program_is_built_from_the_preview_only_when_it_carries_on_f
     git(w.pusher, "push", "-q", "-f", "origin", "other:staging")
     out = dv.cmd_stage_build(w.co)
     assert out["commit"] == w.base and out["pending"] is False and other != out["commit"]
+
+
+# ---- rejecting a preview ---------------------------------------------------------------------------------------------------------------------------------------
+def push_preview(w, text="preview"):
+    git(w.pusher, "checkout", "-q", "-B", "staging", "main")
+    sha = w.commit("preview", {"vmos/__init__.py": f"x = '{text}'\n"})
+    git(w.pusher, "push", "-q", "-f", "origin", "staging")
+    git(w.pusher, "checkout", "-q", "main")
+    return sha
+
+
+def delete_preview(w):
+    git(w.pusher, "push", "-q", "origin", "--delete", "staging")
+
+
+def start_zone(w):
+    """The Hot Staging Zone as it is when a preview is showing in it and it has been given a copy of the live site."""
+    (w.live / "requirements.txt").write_text("fastapi\n")
+    (w.sdata / "vault").mkdir(parents=True)
+    (w.sdata / "vault" / "header.json").write_text("{}")
+    prev = push_preview(w)
+    assert w.dv.cmd_stage_build(w.co)["commit"] == prev
+    assert (w.stg / "vmos" / "__init__.py").read_text() == "x = 'preview'\n"
+    return prev
+
+
+def test_a_rejected_preview_is_forgotten_and_the_staging_zone_becomes_a_copy_of_the_live_version(w):
+    dv = w.dv
+    start_zone(w)
+    delete_preview(w)                                                                                                  # what the Developers page did on GitHub
+    w.request(action="reject", id="111111111111")
+    assert dv.cmd_run() == 0
+    st = w.status()
+    assert st["state"] == "done" and st["action"] == "reject" and all(s["state"] == "done" for s in st["steps"]) and "copy of the live version" in st["message"]
+    v = json.loads((w.stg / "VERSION.json").read_text())
+    assert v["commit"] == w.base and v["pending"] is False and (w.stg / "vmos" / "__init__.py").read_text() == "x = 1\n"          # the rejected code is gone from it
+    run = w.stg / "run.sh"
+    assert run.read_text() == f"#!/bin/sh\nexec {w.live}/venv/bin/python -m vmos serve\n" and os.access(run, os.X_OK)         # building replaces the folder: the start-up script is put back
+    assert git(w.co, "rev-parse", "--verify", "--quiet", "origin/staging", check=False) == ""                          # this server's own copy of the branch is gone too
+    assert w.systemctl_calls() == ["reset-failed vmos-staging", "restart vmos-staging"]
+    assert not w.marker.exists() and not (w.live / "VERSION.json").exists() and git(w.co, "rev-parse", "HEAD") == w.base          # the live site and its folder were not touched
+
+
+def test_rejecting_when_the_zone_was_never_started_only_rebuilds_it(w):
+    dv = w.dv
+    (w.live / "requirements.txt").write_text("fastapi\n")
+    push_preview(w)
+    dv.cmd_stage_build(w.co)
+    delete_preview(w)
+    w.request(action="reject", id="111111111111")
+    assert dv.cmd_run() == 0
+    assert w.systemctl_calls() == [] and w.status()["state"] == "done" and "Copy the live site into it" in w.status()["message"]
+    assert json.loads((w.stg / "VERSION.json").read_text())["pending"] is False
+
+
+def test_a_preview_deleted_by_hand_on_github_also_goes_when_the_update_command_next_builds_the_zone(w):
+    dv = w.dv
+    start_zone(w)
+    delete_preview(w)
+    out = dv.cmd_stage_build(w.co)                                                                                     # what the installer runs: it must not keep a branch GitHub no longer has
+    assert out["pending"] is False and out["commit"] == w.base
+
+
+def test_a_newer_preview_that_arrived_after_the_rejection_is_not_reset_over(w):
+    dv = w.dv
+    start_zone(w)
+    delete_preview(w)
+    newer = push_preview(w, "newer")
+    w.request(action="reject", id="111111111111")
+    assert dv.cmd_run() == 1
+    st = w.status()
+    assert st["state"] == "failed" and "preview waiting again" in st["message"] and "update command" in st["message"]
+    assert (w.stg / "vmos" / "__init__.py").read_text() == "x = 'preview'\n" and w.systemctl_calls() == [] and newer
+
+
+def test_rejecting_without_a_way_to_reach_github_leaves_the_zone_alone_and_says_how_to_finish(w):
+    dv = w.dv
+    start_zone(w)
+    git(w.co, "remote", "set-url", "origin", str(w.tmp / "nowhere.git"))
+    w.request(action="reject", id="111111111111")
+    assert dv.cmd_run() == 1
+    st = w.status()
+    assert st["state"] == "failed" and "could not reach GitHub" in st["message"] and "install.sh --lan" in st["message"]
+    assert (w.stg / "vmos" / "__init__.py").read_text() == "x = 'preview'\n" and w.systemctl_calls() == []
+
+
+def test_a_zone_that_will_not_restart_is_reported(w, monkeypatch):
+    dv = w.dv
+    start_zone(w)
+    delete_preview(w)
+    monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "vmos-staging")
+    w.request(action="reject", id="111111111111")
+    assert dv.cmd_run() == 1 and w.status()["state"] == "failed" and "systemctl" in w.status()["message"]
 
 
 # ---- is the site back? -------------------------------------------------------------------------------------------------------------------------------------------------

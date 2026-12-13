@@ -19,6 +19,11 @@ class PublishIn(BaseModel):
     approved: bool = False
 
 
+class RejectIn(BaseModel):
+    sha: str = Field(pattern="^[0-9a-f]{40}$")
+    approved: bool = False
+
+
 class RollbackIn(BaseModel):
     id: str = Field(min_length=1, max_length=60)
     approved: bool = False
@@ -89,6 +94,10 @@ def register(app, core, S, CK):
     @app.post("/api/dev/publish", dependencies=G)
     def dev_publish(b: PublishIn):
         return dev.publish(b.sha, b.approved)
+
+    @app.post("/api/dev/reject", dependencies=G)
+    def dev_reject(b: RejectIn):
+        return dev.reject(b.sha, b.approved)
 
     @app.post("/api/dev/rollback", dependencies=G)
     def dev_rollback(b: RollbackIn):
