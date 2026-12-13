@@ -1,17 +1,13 @@
 {
- "id": "c-20261212-151908",
- "title": "Machine menu no longer cut off",
- "summary": "On the Machines page, the three-dots menu on a machine now opens on top of everything, so every item (including Assign to a person and Delete) can be seen and pressed.",
+ "id": "c-20261213-181905",
+ "title": "Reject a change you do not approve",
+ "summary": "You can now throw away a change you tried in the Hot Staging Zone and do not want. Press Reject these changes on the Developers page: the preview is deleted from GitHub and the Hot Staging Zone goes back to a copy of the live site. Nothing live is touched. In the Hot Staging Zone the new button is shown but greyed out, like Push to GitHub: it only works on the live site.",
  "changes": [
-  "The menu opens above the machine cards instead of being cut off by the card",
-  "It opens upwards when there is more room above, and always stays inside the window",
-  "Escape, a click elsewhere or opening another machine's menu closes it"
+  "New button on the Developers page: Reject these changes (with a box to tick first)",
+  "It deletes the waiting preview from GitHub and rebuilds the Hot Staging Zone as a copy of the live version",
+  "The live site, GitHub's main branch and your machines are never touched, and you stay signed in",
+  "An old preview that no longer fits the live site can be removed the same way",
+  "The How-To Guide has a new Reject section"
  ],
- "pages": [
-  {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
-  }
- ]
+ "pages": []
 }
