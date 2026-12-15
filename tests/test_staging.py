@@ -64,7 +64,9 @@ def test_every_page_the_zone_serves_has_the_layer_and_data_and_scripts_do_not(zo
         r = c.get(path)
         assert r.status_code == 200 and "text/html" in r.headers["content-type"], path
         assert r.text.count('id="vmos-preview-mark"') == 1 and "Hot Staging Zone · Preview" in r.text and r.text.index('id="vmos-preview-mark"') < r.text.rindex("</body>"), path
-        assert int(r.headers["content-length"]) == len(r.content)
+        assert r.headers.get("content-encoding") == "gzip" and int(r.headers["content-length"]) < len(r.content)                    # sent squeezed, and still one layer once unpacked
+        plain = c.get(path, headers={"Accept-Encoding": "identity"})
+        assert "content-encoding" not in plain.headers and int(plain.headers["content-length"]) == len(plain.content) == len(r.content), path    # the length the layer's rewrite promises is the length sent
     for path in ("/api/system/info", "/static/js/main.js", "/static/css/app.css"):
         r = c.get(path)
         assert r.status_code == 200 and MARK_ID not in r.text, path

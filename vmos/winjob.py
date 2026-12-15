@@ -18,6 +18,7 @@ Both are removed by the script itself when it finishes, and again by VMOS from o
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 
@@ -406,6 +407,45 @@ def _rows(x, limit=300) -> list[dict]:
             cves = [c for c in ([cves] if isinstance(cves, str) else cves if isinstance(cves, list) else []) if isinstance(c, str) and re.match(r"^CVE-\d{4}-\d{4,8}\Z", c)][:40]
             out.append({"kb": kb, "title": _s(r.get("title")), "size": _i(r.get("size")), "reboot": bool(r.get("reboot")), "cves": cves, "code": _i(r.get("code")), "hresult": _i(r.get("hresult"))})
     return out
+
+
+LOG_LINE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\s+(.*)$")
+PHASES = (("start", "looking for updates", "offers"), ("offers", "downloading", "download"), ("download", "installing", "install"), ("install", "restarting and finishing off", "finished"))
+
+
+def _at(text):
+    try:
+        return dt.datetime.fromisoformat(str(text).replace("Z", "+00:00")).replace(tzinfo=None).timestamp()
+    except ValueError:
+        return None
+
+
+def _span(sec: float) -> str:
+    m = max(0, int(round(sec / 60)))
+    return f"{m // 60} h {m % 60} min" if m >= 60 else f"{m} min" if m >= 1 else "under a minute"
+
+
+def timing(log: str, res: dict | None = None) -> str:
+    """One plain sentence on how long Windows took, and where the time went, from the job's own time-stamped log and its result. '' when there is nothing to say."""
+    marks = {}
+    for ln in str(log or "").splitlines():
+        m = LOG_LINE.match(ln.strip())
+        if not m:
+            continue
+        ts, text = _at(m.group(1)), m.group(2)
+        key = ("start" if text.startswith("start, boot 1") else "offers" if text.startswith("Windows Update offers") else "download" if text.startswith("download result")
+               else "install" if text.startswith("install result") else "finished" if text.startswith("finished") else "")
+        if ts is not None and key:
+            marks.setdefault(key, ts)
+    total = None
+    if res and _at(res.get("started")) is not None and _at(res.get("finished")) is not None:
+        total = _at(res["finished"]) - _at(res["started"])
+    elif "start" in marks and "finished" in marks:
+        total = marks["finished"] - marks["start"]
+    if total is None or total < 0:
+        return ""
+    parts = [f"{what} {_span(marks[b] - marks[a])}" for a, what, b in PHASES if a in marks and b in marks and marks[b] >= marks[a]]
+    return f"Windows took {_span(total)} in all" + (": " + ", ".join(parts) if parts else "") + "."
 
 
 def parse_result(raw: bytes | None) -> dict | None:

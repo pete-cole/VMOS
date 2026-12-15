@@ -1,6 +1,6 @@
 // Security and Vulnerabilities: what is installed where, what is known to be wrong with it, the daily check, one-click patching with proof, and the vault's own passwords, backups and log.
 import { h, icon, toast, clear, ago } from "../dom.js";
-import { api, bus } from "../api.js";
+import { api, bus, prefetch } from "../api.js";
 import { setTabHowto } from "../guide.js";
 import { S } from "../store.js";
 import { tourNudge } from "../tour.js";
@@ -16,10 +16,13 @@ import * as account from "./account.js";
 const TABS = [["vulns", "Vulnerabilities"], ["machines", "Machines & software"], ["history", "Alerts & history"], ["sources", "Sources & alerts"], ["account", "Passwords & backups"], ["log", "Activity log"]];
 let lastTab = "vulns";
 
+/** Called when the pointer reaches the menu item: the page's data is asked for now, so it is there when the screen opens. */
+export function warm() { prefetch("/api/vuln"); prefetch("/api/vuln/job"); }
+
 export function mount() {
   const app = { d: null, tab: lastTab, go: (t) => show(t), reload, watch, badge: () => {} };
   const banner = h("div", { class: "stack", style: { gap: "12px", marginBottom: "16px" } }), jobBox = h("div"), body = h("div");
-  const strip = h("div", { class: "ntabs", role: "tablist", "aria-label": "Security sections" }, TABS.map(([id, label]) => h("button", { role: "tab", id: `vtab-${id}`, "aria-selected": String(id === app.tab), onclick: () => show(id) }, label)));
+  const strip = h("div", { class: "ntabs", role: "tablist", "aria-label": "Security sections" }, TABS.map(([id, label]) => h("button", { role: "tab", id: `vtab-${id}`, "aria-selected": String(id === app.tab), onclick: () => show(id), onpointerenter: () => id === "account" && prefetch("/api/backups") }, label)));
   let view = null, dead = false, soft = null, watching = false;
 
   async function load() {

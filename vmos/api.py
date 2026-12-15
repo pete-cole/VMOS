@@ -24,8 +24,10 @@ from . import selftest, syscheck
 from .adminwin import CHOICES as WINDOW_CHOICES
 from .vault import AuthError, LockedOut, WINDOW_KEY
 from .stagemode import build_info
+from .squeeze import Squeeze
 
 STATIC = Path(__file__).parent / "static"
+PUBLIC_FILES = ("/static/", "/guide/")                                              # the program's own files: kept by the browser, which asks each time whether they changed
 
 
 class Pw(BaseModel):
@@ -295,13 +297,14 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             r = await call_next(request)
         finally:
             WINDOW_KEY.reset(ctx)
-        r.headers.update({"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+        r.headers.update({"Cache-Control": "no-cache" if request.url.path.startswith(PUBLIC_FILES) else "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
                           "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
         return r
 
     if core.cfg.staging:
         from .stagemode import PreviewMark
         app.add_middleware(PreviewMark)                                                 # PREVIEW across every page it serves
+    app.add_middleware(Squeeze)                                                         # outermost: text and JSON go out gzipped when the browser accepts it
 
     def alive(tok):
         """Is this console signed in right now? (Does not count as use.) A lock window keeps it signed in past the idle time."""

@@ -66,7 +66,7 @@ class VulnService(PatchMixin):
         self._active_seen = (None, 0.0)
         self._job_what = ""
         self.host_inventory = host_inventory
-        self.wait = {"patch": 7200, "settle": 90, "job_start": 900}
+        self.wait = {"patch": 7200, "patch_max": 21600, "settle": 90, "job_start": 900}      # seconds: a Windows update is given 2 hours, and up to 6 while its machine keeps writing to its disk
         self.dns_probe = dnsprobe.probe                                                       # asks the machines' name servers one real question before a Windows patch starts (tests replace it)
 
     # ------------------------------------------------------------------------------------------------ lifecycle
@@ -270,9 +270,9 @@ class VulnService(PatchMixin):
         if text:
             step["text"] = text
 
-    def _say(self, job, step, text, pct=None):
+    def _say(self, job, step, text, pct=None, log=True):
         step["text"] = text[:200]
-        if text:
+        if text and log:
             job["log"].append(text[:200])
             del job["log"][:-60]
         if isinstance(pct, int):
@@ -645,6 +645,8 @@ class VulnService(PatchMixin):
         if sj and not sj["done"]:
             return                                                                # the self-test needs the machine bay to itself
         try:
+            if self._get("winjobs", {}):
+                self.c.reap()                                                         # a machine that switched itself off while nobody was looking is noticed, so its leftover job can be taken away
             if self.recover_jobs():
                 return
             if self._due():

@@ -1,6 +1,7 @@
 """Patching: preview what would be done, do it on one machine or on all of them, restart if needed, and then read the machine again to prove it worked."""
 from __future__ import annotations
 
+import os
 import re
 import secrets
 
@@ -364,6 +365,12 @@ class PatchMixin:
                     if ok:
                         self._journal_drop(t["vid"])
                         n += 1
+                        try:                                                                      # it may have finished its updates by itself since: read it again, so the page tells the truth
+                            self._read_disk(t, job, step)
+                            self.rematch()
+                            self._audit("vuln.patch.reread", vm=t["vid"])
+                        except Exception as ex:
+                            job["log"].append(f"“{t['name']}” could not be read again: {str(ex)[:120]}")
                     else:
                         self._journal_later(t["vid"])
                     self._end(step, ok, "The leftover update job was removed from its disk." if ok else "It could not be cleaned up (if Windows was not shut down completely, start it once and switch it off from the Start menu); it will be tried again later.")
@@ -418,22 +425,23 @@ class PatchMixin:
 
     def _run_guest(self, t, jid, job, step, settle=False) -> str:
         """Start the machine and wait until it switches itself off. 'off': it did. 'idle': nothing seemed to run (no sign of the job on its disk and the disk was nearly untouched
-        for minutes), so it was asked to shut down. 'late': it ran out of time and was asked to shut down. A machine that is busy writing to its disk is never interrupted early."""
+        for minutes), so it was asked to shut down. 'late': it ran out of time, was quiet, and was asked to shut down. 'running': it is still in the middle of its updates (it kept writing
+        to its disk past the long limit, or it ignored the request to shut down): it is left running, never cut off and never frozen. A machine that is busy writing to its disk is never interrupted early."""
         from collections import deque
+        from .service import VulnError
         c, vid, name = self.c, t["vid"], t["name"]
         self._hold(vid, name, "updating")
         c.runtime.last_exit = None
         c.open_vm(vid, _hold_ok=True)
         store = c._store(vid)
         t0 = self.now()
-        seen, due, marks = False, self.wait.get("settle_start", 240) if settle else self.wait.get("job_start", 900), deque()
+        seen, due, marks, logged = False, self.wait.get("settle_start", 240) if settle else self.wait.get("job_start", 900), deque(), -1
         window = 120 if settle else 300                                                       # a start only to let Windows finish: quiet disk for two minutes, and it is asked to shut down
         while True:
             c.reap()
             if c.runtime.active != vid:
                 le = getattr(c.runtime, "last_exit", None) or {}
                 if le.get("vm") == vid and isinstance(le.get("code"), int) and le["code"] < 0:
-                    from .service import VulnError
                     raise VulnError(f"“{name}” was killed from outside in the middle of the update (signal {-le['code']}); the usual cause is that the server ran out of memory. "
                                     "Give the server more memory (or free some) and try again. Windows did not get to shut down, so VMOS starts it once and shuts it down properly before the next try.")
                 return "off"
@@ -442,10 +450,15 @@ class PatchMixin:
             marks.append((now, getattr(store, "written", 0)))
             while len(marks) > 1 and marks[1][0] <= now - window:
                 marks.popleft()
+            mins = int(waited // 60)
+            note = mins != logged and mins % 5 == 0                                       # the screen's line is renewed every second; the log keeps one line in five minutes, not thousands
+            logged = mins if note else logged
             if settle:
-                self._say(job, step, f"Starting “{name}” once so that Windows can finish what it was doing and shut down properly ({int(waited // 60)} min)…", min(30, 18 + int(waited // 60)))
+                self._say(job, step, f"Starting “{name}” once so that Windows can finish what it was doing and shut down properly ({mins} min)…", min(30, 18 + mins), log=note)
             else:
-                self._say(job, step, f"Windows is starting and installing its updates inside “{name}” ({int(waited // 60)} min). This cannot be cancelled once it has started.", min(85, 25 + int(waited // 90)))
+                gb = getattr(store, "written", 0) / (1 << 30)
+                self._say(job, step, f"Windows is starting and installing its updates inside “{name}” ({mins} min" + (f", {gb:.1f} GB written to its disk so far" if gb >= 0.05 else "") + "). "
+                          "This cannot be cancelled once it has started.", min(85, 25 + int(waited // 90)), log=note)
             if not seen and waited >= due:
                 due = waited + 60
                 if self._job_seen(vid, jid):
@@ -454,9 +467,25 @@ class PatchMixin:
                     self._ask_off(t, job, step)
                     return "idle"
             if waited >= self.wait["patch"]:
-                self._ask_off(t, job, step)
-                return "late"
+                busy = marks[-1][1] - marks[0][1] >= IDLE_BYTES                                  # still writing to its disk: Windows is working, so it is given more time
+                if not busy:
+                    try:
+                        self._ask_off(t, job, step)
+                    except VulnError:
+                        return "running"                                                          # it ignored the request: in the middle of its updates, which must never be cut off
+                    return "late"
+                if waited >= self.wait.get("patch_max", self.wait["patch"] * 3):
+                    return "running"                                                              # even the long limit is over: neither asked to shut down nor frozen, left to finish
             self.sleep(1)
+
+    def _slow_note(self) -> str:
+        """'' on a server that gives its machines hardware virtualization; otherwise one plain sentence, because Windows updates then take hours instead of minutes."""
+        try:
+            fast = os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK)
+        except OSError:
+            return ""
+        return "" if fast else ("This server has no usable hardware virtualization (the Home page says Slow mode), so Windows runs in software emulation and its updates can take several hours. "
+                                "VMOS keeps waiting while Windows is busy.")
 
     def _enough_memory(self, t):
         """A Windows machine that updates uses all of the memory it was given. When the server cannot spare that, Linux stops the machine in the middle of the update. Say so before anything is changed."""
@@ -505,11 +534,23 @@ class PatchMixin:
             if not dry:
                 self._make_restore_point(t, opts, rec, job, step)
             self._journal_add(jid, t)
+            slow = self._slow_note()
+            if slow:
+                job["log"].append(slow)
+                rec["slow"] = True
             for launcher in order:
                 self._check_cancel()
                 written = True                                                                  # even a write that fails halfway has to be taken away again
                 self._job_write_settled(t, jid, mode, launcher, job, step)
+                began = self.now()
                 how = self._run_guest(t, jid, job, step)
+                if how == "running":
+                    rec["running"] = True
+                    mins = int((self.now() - began) // 60)
+                    job["log"].append(f"“{name}” was still installing its updates after {mins} minutes; VMOS stopped waiting and left it running.")
+                    return False, (f"Windows was still installing its updates inside “{name}” after {mins // 60} h {mins % 60} min, so VMOS stopped waiting. Nothing was cut off, and the machine was left running: "
+                                   "look at its screen. When Windows has finished and has switched the machine off by itself, VMOS takes the update job off its disk and checks it again on its own. "
+                                   "Until then the weakness is still shown as open."), rep0
                 self._say(job, step, f"Reading what Windows did inside “{name}”…", 88)
                 result, log = self._job_read(vid, jid)
                 if result is not None:
@@ -530,6 +571,7 @@ class PatchMixin:
                 rep1 = self._read_disk(t, job, step)
                 return False, why, rep1
             rec["steps"] = [{"name": "Windows Update inside the machine", "ok": result["ok"], "text": (log or "")[-1500:]}]
+            rec["timing"] = winjob.timing(log, result)
             rec["offered"] = result["offered"][:100]
             rec["installed"] = [{"n": r["title"] or r["kb"], "v": r["kb"]} for r in result["installed"]][:100]
             rec["failed"] = result["failed"][:100]
@@ -549,7 +591,7 @@ class PatchMixin:
                 clean = c.maint.cold(vid) == "" and self._job_clean(t, jid, job)
             if clean:
                 self._journal_drop(vid)                                                         # otherwise it stays noted, and is cleaned up as soon as the machine is off
-            if was_awake:                                                                       # the person had it open: give it back, freshly started
+            if was_awake and not rec.get("running"):                                           # the person had it open: give it back, freshly started
                 try:
                     self._say(job, step, f"Starting “{name}” again…", 96)
                     c.open_vm(vid, _hold_ok=True)
@@ -603,7 +645,7 @@ class PatchMixin:
             self._fail(t, why)
             self._end(step, False, why)
         finally:
-            if not was_awake:
+            if not was_awake and not rec.get("running"):                                       # one still in the middle of its updates is left running: freezing it would stall them
                 self._settle(t, prior, job)
             self._release()
             self._put("history", ([rec] + self._get("history", []))[:80])

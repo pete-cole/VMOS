@@ -21,7 +21,7 @@ svg.i{flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:r
 /* the logo: the lit window hops from square to square, and the letters slowly pulse from white to yellow and back */
 .mark rect{transition:fill .4s ease,filter .4s ease}.mark rect.on{fill:var(--lit);filter:drop-shadow(0 0 2.2px var(--lit))}
 .brand span{--b:#fff;display:inline-block;color:var(--b);animation:vpulse 6s ease-in-out infinite}[data-theme=light] .brand span{--b:var(--text)}
-@keyframes vpulse{0%,100%{color:var(--b);text-shadow:0 0 0 transparent}50%{color:var(--lit);text-shadow:0 0 7px var(--lit),0 0 16px color-mix(in srgb,var(--lit) 70%,transparent)}}
+@keyframes vpulse{0%,100%{color:var(--b)}50%{color:var(--lit)}}
 .nav{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;color:var(--muted);text-decoration:none;border:0;background:none;cursor:pointer;font-weight:550;width:100%;text-align:left;position:relative}
 .nav:hover{background:var(--surface);color:var(--text)}.nav.on{background:var(--surface);color:var(--text);box-shadow:inset 3px 0 0 var(--ice)}.nav.on svg{color:var(--ice)}
 .nav .dot{position:absolute;right:12px;top:50%;margin-top:-4px}

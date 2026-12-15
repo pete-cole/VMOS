@@ -71,6 +71,28 @@ function paintBadge() {
   const v = S.vuln, n = v ? (v.exploited || v.sev.critical || 0) : 0, m = v ? v.fixable + v.restart : 0, k = n ? "bad" : "warn", t = n || m;
   for (const id of ["nav-badge", "tab-badge"]) { const b = document.getElementById(id); if (!b) continue; b.hidden = !t; b.textContent = t > 99 ? "99+" : String(t); b.className = `nbadge ${k}`; b.title = n ? `${n} being exploited or critical` : `${m} to patch or restart`; }
 }
+/* ---- the other screens are loaded ahead of the click: one at a time while the browser is idle (the Security screen first, it is the biggest), and at once when the pointer, a finger or the keyboard reaches a menu item ---- */
+const LATER = ["security", "home", "machines", "console", "share", "files", "restore", "performance", "system", "people", "roles", "templates", "help", "app", "transfer", "developers"];
+const loading = new Map();
+function preload(id) {
+  if (!loading.has(id)) loading.set(id, import(`./views/${id}.js`).catch(() => { loading.delete(id); return null; }));
+  return loading.get(id);
+}
+const saving = () => !!(navigator.connection && navigator.connection.saveData);              // the person asked their browser to use less data: nothing is loaded ahead
+let warming = false;
+function warmUp() {
+  if (warming || saving()) return;
+  warming = true;
+  const idle = () => new Promise((ok) => (window.requestIdleCallback ? requestIdleCallback(ok, { timeout: 4000 }) : setTimeout(ok, 800)));
+  (async () => { for (const id of LATER) { await idle(); if (!$("#page")) return; await preload(id); } })();
+}
+function intent(e) {
+  const a = e.target && e.target.closest ? e.target.closest("a.nav, a.appbtn") : null;
+  const id = a ? (a.getAttribute("href") || "").replace(/^#\//, "") : "";
+  if (!id || id === curId || !LATER.includes(id) || saving()) return;
+  preload(id).then((m) => { if (m && m.warm) m.warm(); });                                  // a screen may ask for its own data too
+}
+for (const ev of ["pointerover", "focusin", "touchstart"]) addEventListener(ev, intent, { passive: true });
 async function route() {
   const all = ROUTES.concat(EXTRA), id = all.find((r) => r[0] === here()) ? here() : "home";
   setHowto(ROUTE_GUIDE[id], all.find((r) => r[0] === id)[1]);
@@ -83,6 +105,7 @@ async function route() {
   if (curId !== id) return;
   cur = mod.mount(); page.append(cur.el); page.focus({ preventScroll: true }); scrollTo(0, 0);
   maybeAlert();
+  setTimeout(warmUp, 1500);
 }
 addEventListener("hashchange", route);
 // An administrator who signed in at the portal is also a person with a session there: real activity here keeps it alive.

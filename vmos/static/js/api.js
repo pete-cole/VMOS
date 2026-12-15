@@ -3,7 +3,27 @@ export const bus = new EventTarget();
 /** Stands for "no password typed: use this console's open admin window". It is sent to the server as an empty password. */
 export const WINDOW_PW = "\u0001admin-window";
 
+const early = new Map();                                       // address -> { at, p }: answers fetched ahead of the click, each used once
+const EARLY_MS = 10000;
+const saving = () => !!(navigator.connection && navigator.connection.saveData);
+/** Ask for a screen's data before the person opens it. The next plain `api(url)` for the same address uses the answer instead of asking again; any change (a POST, PUT, DELETE) throws all of them away. */
+export function prefetch(url) {
+  if (saving()) return;
+  const e = early.get(url);
+  if (e && Date.now() - e.at < EARLY_MS) return;
+  const p = call(url); p.catch(() => {});
+  early.set(url, { at: Date.now(), p });
+}
 export async function api(url, body, method) {
+  const m = method || (body === undefined ? "GET" : "POST");
+  if (m !== "GET") early.clear();
+  else {
+    const e = early.get(url);
+    if (e) { early.delete(url); if (Date.now() - e.at < EARLY_MS) { try { return await e.p; } catch { /* it failed ahead of time: ask again, so the person sees the real reason */ } } }
+  }
+  return call(url, body, method);
+}
+async function call(url, body, method) {
   const o = { method: method || (body === undefined ? "GET" : "POST"), headers: { "X-VMOS": "1" }, credentials: "same-origin" };
   if (body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(body, (k, v) => (k === "admin_password" && v === WINDOW_PW ? "" : v)); }
   let r;

@@ -265,7 +265,7 @@ def test_a_cut_off_job_is_left_alone_while_its_machine_is_awake_or_frozen_and_a_
     assert left_behind(box, a)["ps1"]
     monkeypatch.undo()
     box.svc._put("winjobs", {**box.svc._get("winjobs", {}), "gone": {"jid": "deadbeef", "name": "Old", "at": 0}})
-    box.run(lambda: box.svc.recover_jobs())
+    box.run(lambda: box.svc.recover_jobs(), timeout=300)                                                                         # it cleans the disk and reads it again: two real disk mounts
     assert box.svc._get("winjobs", {}) == {}
 
 
@@ -282,7 +282,7 @@ def test_a_clean_up_that_fails_is_tried_again_later_and_not_at_once(wbox, monkey
     assert box.svc.recover_jobs() is False                                                                                       # not again straight away
     monkeypatch.setattr(box.svc, "_job_clean", real)
     box.clock.advance(patching.RECOVER_RETRY + 5)
-    j = box.run(lambda: box.svc.recover_jobs())
+    j = box.run(lambda: box.svc.recover_jobs(), timeout=300)
     assert j["result"] == {"cleaned": 1} and box.svc._get("winjobs", {}) == {} and left_behind(box, a)["ps1"] == []
 
 
@@ -416,3 +416,146 @@ def test_the_error_windows_gave_inside_the_machine_is_explained_in_plain_words(w
     j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=300)
     r = j["result"]["machines"][0]
     assert not r["ok"] and "look up the names of the update servers" in r["error"] and "nothing was installed" in r["error"] and "nslookup download.windowsupdate.com 9.9.9.9" in r["error"] and "0x8024402C" in r["error"], r
+
+
+# ---------------------------------------------------------------------------------------------------------------------- a machine that is slow, or still busy
+def slow_box(box, soft, most):
+    box.svc.wait = {"patch": soft, "patch_max": most, "settle": 6, "job_start": 100}
+
+
+def busy_writes(store, at=0.1):
+    threading.Timer(at, lambda: store.write(60 << 20, b"x" * (5 << 20))).start()                                                 # Windows writing its updates to the disk
+
+
+def test_a_machine_that_is_still_writing_to_its_disk_is_given_more_time_than_the_usual_limit(wbox):
+    box = wbox
+    a = box.new_win("Web")
+    box.rt.machines[a] = K.SimWindows()
+    slow_box(box, 1.0, 3.0)
+    busy_writes(box.core._store(a))
+    threading.Timer(2.0, box.rt.request_powerdown).start()                                                                       # it finishes after the usual limit, before the long one
+    asked = []
+    real = box.core.shutdown_active
+    box.core.shutdown_active = lambda *x, **k: asked.append(1) or real(*x, **k)
+    t0 = time.time()
+    job, step = {"log": [], "pct": 0}, {"text": ""}
+    assert box.svc._run_guest({"vid": a, "name": "Web"}, "0a1b2c3d", job, step) == "off"
+    assert time.time() - t0 >= 1.9 and asked == [] and box.core.runtime.active is None
+    assert len([x for x in job["log"] if "installing its updates inside" in x]) == 1, job["log"]                                 # the screen's line is renewed every second, the log is not flooded
+    assert "GB written" not in step["text"] and "min" in step["text"]                                                          # 5 MB is too little to be worth a line about gigabytes
+
+
+def test_a_machine_that_is_still_busy_after_the_long_limit_is_left_running_and_never_cut_off_or_frozen(wbox):
+    box = wbox
+    a = box.new_win("Web")
+    box.rt.machines[a] = K.SimWindows()
+    slow_box(box, 1.0, 1.6)
+    busy_writes(box.core._store(a))
+    asked = []
+    box.core.shutdown_active = lambda *x, **k: asked.append(1)
+    job = {"log": [], "pct": 0}
+    step = {"text": ""}
+    assert box.svc._run_guest({"vid": a, "name": "Web"}, "0a1b2c3d", job, step) == "running"
+    assert box.core.runtime.active == a and asked == [] and box.rt._down is False
+    assert "installing its updates inside" in step["text"] and "min" in step["text"]
+
+
+def test_a_quiet_machine_past_the_usual_limit_is_asked_to_shut_down_and_one_that_ignores_it_is_left_running(wbox):
+    box = wbox
+    a = box.new_win("Web")
+    box.rt.machines[a] = K.SimWindows()
+    slow_box(box, 0.5, 1.5)
+    t = {"vid": a, "name": "Web"}
+    assert box.svc._run_guest(t, "0a1b2c3d", {"log": [], "pct": 0}, {"text": ""}) == "late" and box.core.runtime.active is None
+    box.rt._down = False
+
+    def deaf(*x, **k):
+        raise VMOSError("The machine did not shut down in time.")
+    box.core.shutdown_active = deaf
+    assert box.svc._run_guest(t, "0a1b2c3d", {"log": [], "pct": 0}, {"text": ""}) == "running" and box.core.runtime.active == a
+
+
+def test_a_machine_still_updating_when_vmos_stops_waiting_is_not_frozen_and_is_read_again_by_itself_when_it_is_off(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    box.rt.machines[a] = K.SimWindows()
+    started = []
+
+    def still_busy(t, jid, job, step, settle=False):
+        put(box, a, f"/ProgramData/VMOS/job-{jid}.log", b"2026-12-10T10:00:00 start, boot 1, stage 1, mode update\r\n")
+        box.core.open_vm(t["vid"], _hold_ok=True)
+        started.append(jid)
+        return "running"
+    monkeypatch.setattr(box.svc, "_run_guest", still_busy)
+    settled = []
+    real_settle = box.svc._settle
+    monkeypatch.setattr(box.svc, "_settle", lambda *x, **k: settled.append(1) or real_settle(*x, **k))
+    j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=300)
+    r = j["result"]["machines"][0]
+    assert not r["ok"] and r["running"] and "still installing its updates" in r["error"] and "Nothing was cut off" in r["error"] and "still shown as open" in r["error"], r
+    assert settled == [] and box.core.runtime.active == a and r["restarted"] is False                                           # not frozen, not switched off, not started a second time
+    assert list(box.svc._get("winjobs", {})) == [a]                                                                             # the job is noted: it is taken off the disk when the machine is off
+    assert box.svc.recover_jobs() is False                                                                                      # not while it is still on
+    box.rt.request_powerdown()                                                                                                  # Windows finishes, and switches itself off; the new build is on its disk
+    box.core.reap()
+    assert box.core.runtime.active is None
+    put(box, a, "/Windows/System32/config/SOFTWARE", software(FIX_UBR))
+    j = box.run(lambda: box.svc.recover_jobs(), timeout=300)
+    assert j["state"] == "done" and j["result"] == {"cleaned": 1}, j
+    assert box.svc._get("winjobs", {}) == {} and left_behind(box, a)["ps1"] == [] and left_behind(box, a)["ini"] == SCRIPTS
+    assert box.svc._mdoc(a)["report"]["os"]["ubr"] == FIX_UBR                                                                   # the page tells the truth without another check
+    assert any(e["event"] == "vuln.patch.reread" and e.get("vm") == a for e in box.core.audit.read(80))
+
+
+def test_the_scheduler_notices_a_machine_that_switched_itself_off_while_a_job_is_noted(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    reaped, me = [], threading.get_ident()
+    monkeypatch.setattr(box.core, "reap", lambda: reaped.append(1) if threading.get_ident() == me else None)             # the server's own threads call it too: count this call only
+    box.svc.tick()
+    assert reaped == []                                                                                                         # nothing noted: no extra work
+    cut_off(box, a)
+    monkeypatch.setattr(box.core.maint, "cold", lambda vid: "awake")
+    box.svc.tick()
+    assert reaped == [1]
+
+
+def test_how_long_windows_took_is_told_in_one_plain_sentence_from_the_jobs_own_log():
+    log = ("2026-12-10T10:00:00 start, boot 1, stage 1, mode update\r\n2026-12-10T10:02:00 Windows Update offers 3 update(s)\r\n2026-12-10T10:11:00 download result 2\r\n"
+           "2026-12-10T10:25:00 install result 2, restart needed: True\r\n2026-12-10T11:52:00 finished ok=True\r\n")
+    res = {"started": "2026-12-10T10:00:00Z", "finished": "2026-12-10T11:52:00Z"}
+    s = winjob.timing(log, res)
+    assert s == "Windows took 1 h 52 min in all: looking for updates 2 min, downloading 9 min, installing 14 min, restarting and finishing off 1 h 27 min.", s
+    assert winjob.timing("", res) == "Windows took 1 h 52 min in all."                                                           # no log: the total alone
+    assert winjob.timing(log, None).startswith("Windows took 1 h 52 min in all: ")                                              # no result: the log's first and last lines
+    assert winjob.timing("", None) == "" and winjob.timing("garbage", {"started": "x", "finished": "y"}) == ""
+    assert winjob.timing("", {"started": "2026-12-10T11:00:00Z", "finished": "2026-12-10T10:00:00Z"}) == ""                    # a clock that went backwards says nothing
+
+
+def test_the_time_windows_took_is_in_the_result_and_the_results_window(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    monkeypatch.setattr(box.svc, "_run_guest", Guest(box, a, ["ok"]))
+    j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=300)
+    r = j["result"]["machines"][0]
+    assert r["ok"] and r["timing"] == "Windows took 50 min in all.", r                                                         # the stub's log has a start line only; the result has both times
+    src = (Path(__file__).resolve().parent.parent / "vmos/static/js/views/vpatch.js").read_text()
+    assert "r.timing" in src
+
+
+def test_a_server_without_hardware_virtualization_says_so_before_windows_starts_and_a_fast_one_says_nothing(wbox, monkeypatch):
+    import types
+    real_os = patching.os
+    fake = lambda kvm: types.SimpleNamespace(path=types.SimpleNamespace(exists=lambda p: kvm), access=lambda p, m: kvm, R_OK=4, W_OK=2)      # noqa: E731
+    monkeypatch.setattr(patching, "os", fake(False))
+    slow = patching.PatchMixin._slow_note(None)
+    monkeypatch.setattr(patching, "os", fake(True))
+    assert patching.PatchMixin._slow_note(None) == "" and "Slow mode" in slow and "several hours" in slow and "keeps waiting" in slow
+    monkeypatch.setattr(patching, "os", real_os)
+    box = wbox
+    a = start(box)
+    monkeypatch.setattr(box.svc, "_slow_note", lambda: slow)
+    monkeypatch.setattr(box.svc, "_run_guest", Guest(box, a, ["ok"]))
+    j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=300)
+    r = j["result"]["machines"][0]
+    assert r["ok"] and r["slow"] is True and slow in j["log"], r
