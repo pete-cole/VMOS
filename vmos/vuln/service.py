@@ -583,9 +583,27 @@ class VulnService(PatchMixin):
         s = {"cves": len(op), "sev": sev, "exploited": sum(1 for g in op if g["kev"]), "new": sum(1 for g in op if g["new"]), "fixable": sum(1 for g in op if g["fixable"]),
              "machines": len(real), "scanned": len(scanned), "stale": sum(1 for m in real if m["cover"] == "stale"), "private": sum(1 for m in real if m["private"]), "uncovered": sum(1 for m in real if m["cover"] in ("never", "failed")),
              "last_check": self.db.meta("last_check", 0), "next_check": self.next_check() if st["daily"] else 0, "unread": sum(1 for n in self._get("notes", []) if not n.get("read")), "job": self.job_view() and {"state": self.job["state"], "title": self.job["title"]},
-             "data_age_h": self._data_age_h(), "restart": sum(1 for m in real if m["reboot"])}
+             "data_age_h": self._data_age_h(), "restart": sum(1 for m in real if m["reboot"]), "alert": self._alert(gs)}
         s["level"] = "none" if not scanned and not self._mdoc(HOST).get("report") else "act" if s["exploited"] or sev["critical"] else "watch" if op else "ok"
         return s
+
+    def _alert(self, gs: list[dict]) -> dict:
+        """What the pop-up on Home says: the machines with a weakness that attackers are using, or that is rated critical or high, that is still open, and how many of those VMOS can fix by itself.
+        Lower ratings are left to the badge on the menu. "newest" is when the latest of them was first seen: the pop-up comes back at once for something newer than it has already shown."""
+        by: dict[str, dict] = {}
+        newest = 0
+        for g in gs:
+            if not (g["kev"] or g["sev"] in ("critical", "high")):
+                continue
+            for m in g["machines"]:
+                if m["state"] != "open":
+                    continue
+                r = by.setdefault(m["vid"], {"vid": m["vid"], "name": m["name"], "host": bool(m["host"]), "exploited": 0, "critical": 0, "high": 0, "fixable": 0})
+                r["exploited" if g["kev"] else "critical" if g["sev"] == "critical" else "high"] += 1          # each weakness is counted once, under the worst thing that is true of it
+                r["fixable"] += 1 if m["auto"] and not m["host"] else 0
+                newest = max(newest, int(m["first"] or 0))
+        ms = sorted(by.values(), key=lambda r: (-r["exploited"], -r["critical"], -r["high"], r["name"].lower()))
+        return {"machines": ms[:20], "total": len(ms), "newest": newest, "fixable": sum(1 for r in ms if r["fixable"]), "patchable": [r["vid"] for r in ms if r["fixable"]][:200]}
 
     def _data_age_h(self):
         ok = [x["last_ok"] for x in self.feed_status() if x["relevant"] and x["id"] != "epss"]

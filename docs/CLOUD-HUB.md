@@ -28,6 +28,8 @@ What the design does **not** hide: the cloud provider and the hub can see that y
 4. Back in VMOS type the hub's IPv4 address and press **Find the hub**. Compare the shown identity with the fingerprint the installer printed, tick the box and press **Trust this hub**.
 5. VMOS tests the hub both ways with throwaway keys. Fix what the test says (almost always the Security List rule), press **Test the hub now**.
 
+**Logging in yourself.** The Cloud hub card has a collapsed panel, *Log in to the cloud machine (SSH)*, that builds `ssh [-p PORT] [-i "KEY FILE"] USER@HOST` from the hub's address and port, a login name (default `ubuntu`, never `vmoshub`) and the path to the owner's key file. The path (and name) is remembered only in that browser (`localStorage`, key `vmos.hubssh`); the key never reaches VMOS. Names with control characters or quotes are refused. There is a Copy button, an `ssh://` link (works where the OS has a handler, as on macOS), the hub's SSH fingerprint to compare on first connect, and the three commands worth knowing: update the hub program, `systemctl status vmos-hub-relay`, and the reboot-required check. There is deliberately no in-browser shell: VMOS's key to the hub only runs the forced command.
+
 Installer options: `--ports LO-HI` (LO even; open the same ports in the console), `--no-auto-updates`, `--uninstall`. It is safe to run again.
 
 ## What the installer puts on the machine

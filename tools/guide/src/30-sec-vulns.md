@@ -22,6 +22,19 @@ The big line at the top is the answer: *Nothing known is wrong with the N machin
 
 The **Security and Vulnerabilities** item in the menu shows a number: red for weaknesses being exploited, amber for what can be patched or needs a restart.
 
+## The pop-up on Home
+
+When the daily check finds a weakness that attackers are using, or that is rated **critical or high**, and it is still open, a box opens on the **Home** page, on the computer and in the phone app alike. It says **Vulnerabilities found on** the machines affected, with how many of each kind each one has.
+
+![The pop-up on Home](shot:83-vuln-popup)
+
+* **Review the patches** takes you to this page and opens the patch list that VMOS has already worked out for those machines (see below). Nothing is installed from the pop-up. You read the list and approve it with your admin password.
+* **Later** closes it. It will not come back for a day, unless a newer weakness is found, which brings it back at once. A day later it reminds you again if the weaknesses are still open.
+* The server VMOS runs on is listed too when it is affected. VMOS cannot patch it itself, so for that row the button just opens this page, which shows the commands to run.
+* Weaknesses with a lower rating are left to the number on the menu, so the pop-up stays rare enough to be worth reading.
+
+Each computer and each phone keeps its own memory of what it was told, so a pop-up you closed on the phone can still appear at the computer. It appears only on Home, never on top of a machine's screen.
+
 ## Look at one weakness
 
 Each row is one weakness (a CVE number), with how severe it is, whether it is **being exploited** now, the chance of attack in the next month, and which machines have it.

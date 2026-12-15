@@ -7,6 +7,7 @@ import { mountSetup } from "./setup.js";
 import { startTour, tourChooser } from "./tour.js";
 import { wake } from "./actions.js";
 import { windowButton } from "./adminwin.js";
+import { maybeAlert } from "./valert.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
 const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
@@ -63,6 +64,7 @@ function paintChrome() {
   r.classList.toggle("on", !!vm); clear(r).append(h("span", { class: `dot ${vm ? "lit" : ""}` }), h("span", { class: "nm" }, vm ? `${vm.name} is awake` : "Nothing awake"));
   const d = $("#nav-dot"); if (d) d.style.display = vm ? "" : "none";
   paintBadge();
+  maybeAlert();
 }
 /** A number on the Security and Vulnerabilities menu item: weaknesses being exploited (red), otherwise what can be patched or needs a restart (amber). Nothing when all is well. */
 function paintBadge() {
@@ -80,6 +82,7 @@ async function route() {
   const mod = await import(`./views/${id}.js`);
   if (curId !== id) return;
   cur = mod.mount(); page.append(cur.el); page.focus({ preventScroll: true }); scrollTo(0, 0);
+  maybeAlert();
 }
 addEventListener("hashchange", route);
 // An administrator who signed in at the portal is also a person with a session there: real activity here keeps it alive.

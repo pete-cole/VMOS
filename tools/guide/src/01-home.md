@@ -9,6 +9,7 @@ lead: Your starting point: what is awake, how the server is doing, and the next 
 * **The status line** says which machine is awake (only one can be), or that everything is sealed and encrypted.
 * **Your path** lists the first steps: create a machine, open its screen, check it for weaknesses, make a restore point, make a backup. Done steps are ticked; the next one is highlighted.
 * **The tiles** show *Storage* and *Memory* free, the *Last backup* and the *Speed*. If *Speed* says *Slow mode* (*No KVM*), machines will run slowly: see [System](topic:system).
+* **A vulnerability pop-up** opens here when the daily check finds a serious weakness (being exploited, critical or high) on your machines. **Review the patches** takes you to the patches that are already worked out; nothing is installed until you approve them. See [Vulnerabilities](topic:sec-vulns).
 * **Edits waiting** appears when you have saved file edits for a switched-off machine; they are written in the next time it starts.
 
 ## Things you can do here

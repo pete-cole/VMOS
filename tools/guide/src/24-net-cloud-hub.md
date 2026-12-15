@@ -67,6 +67,29 @@ The test says in plain words which step failed and what to check.
 
 Trusting a hub, switching it on or off, making a new key and removing it all need the admin password. The last two ask for it every time, even while an admin window is open.
 
+## Log in to the cloud machine
+
+To update the hub program, read its log or restart the machine you have to log in to it yourself. Open **Log in to the cloud machine (SSH)** under the Cloud hub card. It builds the command for you.
+
+![The login helper in the Cloud hub card](shot:84-hub-login)
+
+1. Leave **Login name** as `ubuntu` (the login Oracle made for an Ubuntu machine). It is **not** `vmoshub`: that login can only run the hub's control command.
+2. Type where the **key file** Oracle gave you when you made the machine is on your computer, for example `C:\Users\you\.ssh\oracle.key`. VMOS only remembers the path, in this browser. The key itself never comes to VMOS.
+3. Press **Copy the command** and paste it into PowerShell or Windows Terminal (Windows) or Terminal (Mac, Linux). With your own file path and the hub's address (shown here as HUB-ADDRESS) it looks like `ssh -i "C:\Users\you\.ssh\oracle.key" ubuntu@HUB-ADDRESS`.
+
+4. **Open in my SSH program** tries to start the SSH program on your computer instead. A Mac's Terminal does it. Windows does not, unless you installed an SSH program that takes these links, so the copied command is the sure way.
+5. The first time, SSH asks *Are you sure you want to continue connecting?* and shows a fingerprint. It must be the same as the one VMOS shows in the card (the one the installer printed on the cloud machine). If it is different, answer **no**.
+
+VMOS cannot open the login for you inside the page, and that is on purpose. A login in the page would need VMOS to keep a key that can run anything on your cloud machine, and VMOS's own key to the hub can only run the hub's control command. Your key stays on your computer.
+
+The panel also lists the three things most worth running once you are in: update the hub program, check that the relay is running, and see whether the machine needs a restart.
+
+## Keeping the hub up to date
+
+* **The cloud machine's own security updates** are switched on by the installer (Ubuntu's automatic security updates), unless you ran it with `--no-auto-updates`. They install by themselves. A kernel update only counts once the machine restarts: when you log in and it says *System restart required*, restart it from the cloud console at a quiet moment.
+* **The hub program is not pushed from VMOS.** VMOS can only ask the hub four things: who it is, that VMOS is here, which phones to carry, and how it is doing. To update the program, log in to the cloud machine and run `cd VMOS && git pull && sudo ./hub/install.sh`. It can be run again at any time and keeps the key VMOS already gave it. If VMOS and the hub no longer speak the same version, the Cloud hub card says so and tells you to do this.
+* **The Vulnerabilities page does not check the cloud machine.** It reads your machines and the server VMOS runs on. For the cloud machine, rely on the automatic updates above and look in at it now and then.
+
 ## Using the hub with phones
 
 Once the hub shows **Connected**, the [Phone app](topic:phone-app) page can make a **VMOS VPN** QR code. Each phone paired that way gets its own pair of relay ports on the hub (VMOS keeps the same ports for a phone) and a tunnel address of its own on this server.

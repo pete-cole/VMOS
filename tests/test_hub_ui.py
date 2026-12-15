@@ -190,3 +190,70 @@ def test_the_preview_shows_the_card_but_no_buttons(browser, tmp_path):
         assert pg.locator("[data-hub] button").count() == 0
     finally:
         site.stop()
+
+
+def trusted_card(browser, w):
+    """The card after the three set-up steps (the same ones as above, quickly)."""
+    pg = open_vpn_tab(browser, w)
+    card = pg.locator("[data-hub]")
+    card.locator("[data-hub-prepare]").click()
+    approve(pg)
+    pg.wait_for_selector("[data-hub-install]")
+    card.locator("[data-hub-host]").fill("127.0.0.1")
+    card.locator("[data-hub-find]").click()
+    approve(pg)
+    pg.wait_for_selector("[data-hub-pending]")
+    card.locator("[data-hub-pending] input[type=checkbox]").check()
+    card.locator("[data-hub-trust]").click()
+    approve(pg)
+    pg.wait_for_selector("[data-hub-test]", timeout=20000)
+    return pg, card
+
+
+def test_the_card_gives_the_ssh_command_to_log_in_to_the_cloud_machine(browser, world):
+    w = world
+    pg, card = trusted_card(browser, w)
+    panel = card.locator("[data-hub-login]")
+    assert panel.locator("summary").inner_text() == "Log in to the cloud machine (SSH)"
+    panel.locator("summary").click()
+    cmd = panel.locator("[data-hub-ssh]")
+    assert cmd.inner_text() == "ssh ubuntu@127.0.0.1"                                               # Oracle's Ubuntu images log in as ubuntu; the key file is optional
+    t = panel.inner_text()
+    assert w.fpr in t and "Are you sure you want to continue connecting" in t and "vmoshub" in t and "cd VMOS && git pull && sudo ./hub/install.sh" in t and "systemctl status vmos-hub-relay" in t
+    assert panel.locator("[data-hub-ssh-link]").get_attribute("href") == "ssh://ubuntu@127.0.0.1"
+    panel.get_by_label("Key file on your computer").fill("C:\\Users\\Pete Cole\\.ssh\\oracle.key")
+    panel.get_by_label("Login name on the cloud machine").fill("opc")
+    assert cmd.inner_text() == 'ssh -i "C:\\Users\\Pete Cole\\.ssh\\oracle.key" opc@127.0.0.1'
+    assert panel.locator("[data-hub-ssh-link]").get_attribute("href") == "ssh://opc@127.0.0.1"
+    # what a shell would act on is refused, and the command falls back to the safe one
+    panel.get_by_label("Key file on your computer").fill('x"; rm -rf ~; "')
+    assert "cannot hold quotes" in panel.inner_text() and cmd.inner_text() == "ssh opc@127.0.0.1" and "rm -rf" not in cmd.inner_text()
+    panel.get_by_label("Login name on the cloud machine").fill("root; id")
+    assert "login name can only hold" in panel.inner_text() and cmd.inner_text() == "ssh ubuntu@127.0.0.1"
+    # the choices are remembered in this browser only, and only when they are valid
+    panel.get_by_label("Key file on your computer").fill("~/.ssh/oracle.key")
+    panel.get_by_label("Login name on the cloud machine").fill("ubuntu")
+    assert json.loads(pg.evaluate("localStorage.getItem('vmos.hubssh')")) == {"user": "ubuntu", "key": "~/.ssh/oracle.key"}
+    assert cmd.inner_text() == 'ssh -i "~/.ssh/oracle.key" ubuntu@127.0.0.1'
+    # copy: the text that is shown is the text that goes to the clipboard
+    pg.evaluate("window.__copied = null; navigator.clipboard.writeText = async (s) => { window.__copied = s; }")
+    panel.locator("[data-hub-ssh-copy]").click()
+    pg.wait_for_function("() => window.__copied !== null")
+    assert pg.evaluate("window.__copied") == 'ssh -i "~/.ssh/oracle.key" ubuntu@127.0.0.1'
+    assert pg.errors == []
+
+
+def test_the_ssh_command_names_a_port_other_than_22(browser, world):
+    w = world
+    pg, card = trusted_card(browser, w)
+    hub = w.site.core.hub
+    conf = hub.conf()
+    conf["ssh_port"] = 2222
+    hub._save(conf)
+    pg.reload()
+    pg.wait_for_selector("#ntab-vpn")
+    pg.click("#ntab-vpn")
+    pg.wait_for_selector("[data-hub-login]")
+    pg.locator("[data-hub-login] summary").click()
+    assert pg.locator("[data-hub-ssh]").inner_text() == "ssh -p 2222 ubuntu@127.0.0.1"
+    assert pg.locator("[data-hub-ssh-link]").get_attribute("href") == "ssh://ubuntu@127.0.0.1:2222"

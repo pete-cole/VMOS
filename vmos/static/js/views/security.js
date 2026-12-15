@@ -26,6 +26,11 @@ export function mount() {
     app.d = await api("/api/vuln");
     S.vuln = app.d.summary; bus.dispatchEvent(new Event("state"));
   }
+  /** Arrived from the pop-up on Home: open the patch list that is already worked out for the machines it named. */
+  function fromAlert() {
+    const w = S.patchOnArrival; S.patchOnArrival = null;
+    if (w && w.vids && w.vids.length && app.tab === "vulns") patchDialog(app, { vids: w.vids, title: "Patch" });
+  }
   async function reload() { try { await load(); paintBanner(); } catch (e) { toast(e.message, "error"); } await paint(); }
   async function paint() {
     setTabHowto("sec", app.tab, TABS);                                    // the how-to link follows the tab
@@ -101,7 +106,7 @@ export function mount() {
     h("p", {}, "VMOS keeps a list of what is installed on every machine and checks it each day against public vulnerability databases. When something is wrong it tells you which machines are affected, patches them with one click, and then proves the patch worked."))),
   tourNudge("security"), banner, jobBox, strip, body);
   app.badge = () => paintBanner();
-  reload().then(() => api("/api/vuln/job").then((r) => { if (r.job && r.job.state === "running") watch(); }).catch(() => {}));
+  reload().then(() => { fromAlert(); return api("/api/vuln/job").then((r) => { if (r.job && r.job.state === "running") watch(); }).catch(() => {}); });
   const sig = (s) => JSON.stringify([s.cves, s.exploited, s.fixable, s.scanned, s.last_check, s.unread, s.restart]);
   soft = setInterval(() => {                                       // pick up what the daily check or a quiet reading found, without disturbing someone who is typing or reading a dialog
     if (document.hidden || document.querySelector("dialog[open]") || watching || !app.d) return;

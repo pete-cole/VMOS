@@ -97,6 +97,8 @@ Under *Sources & alerts*: an **e-mail** (your own SMTP server, with a *Save and 
 severity to be told about. A message is sent when a check finds something **new**, and it names the machines and software, for example:
 "3 new weaknesses on 2 machines, 1 being exploited in attacks. Web server (IIS) has IIS 10.0.17763.5122 installed. Fixed in 10.0.17763.6532."
 
+**The pop-up on Home.** Separately from those messages, the console opens a box on the **Home** page (on a computer and in the phone app) when a weakness that attackers are using, or that is rated critical or high, is still open on a machine. It lists the machines with their counts and has **Review the patches**, which opens the Security page and then the patch list already worked out for those machines (`/api/vuln/plan`); nothing is installed without the admin password. The data is `alert` in `/api/vuln/summary` (`VulnService._alert`); the page logic is `static/js/valert.js`, and each browser keeps `vmos.valert` in its own storage: what it last saw and when it may speak again (a day, or at once for something newer). Tested in `tests/test_valert_ui.py` and `tests/test_vuln_admin.py`.
+
 **Program-name aliases** teach VMOS that a program you installed by hand is the same product a database knows by another name.
 
 ## Limits you should know about

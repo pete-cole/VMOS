@@ -242,6 +242,29 @@ def test_nothing_is_read_while_the_self_test_has_the_machine_bay(lab):
     lab.core.selftest_job = None
 
 
+# ------------------------------------------------------------------------------------------------------------ the pop-up on Home
+def test_the_summary_names_the_machines_for_the_pop_up_on_home(lab):
+    a = checked(lab)
+    al = lab.svc.summary()["alert"]
+    assert al["total"] == len(al["machines"]) >= 1
+    row = next(r for r in al["machines"] if r["vid"] == a)
+    assert row["name"] == "Alpha" and not row["host"] and (row["exploited"], row["critical"], row["high"]) == (1, 0, 1)          # one is being exploited, the other is rated high: each counted once
+    assert a in al["patchable"] and al["fixable"] == 1 and al["newest"] > 0
+    assert [r["name"] for r in al["machines"]] == ["Alpha", "This server (VMOS)"]                                # worst first; equal, so by name
+    assert HOST not in al["patchable"]                                                                           # the server itself is never offered for one-click patching
+    assert lab.cl.get("/api/vuln/summary", headers=H).json()["alert"]["total"] == al["total"]
+
+
+def test_the_pop_up_has_nothing_to_say_once_the_weaknesses_are_set_aside(lab):
+    a = checked(lab)
+    for cve in ("CVE-2024-0001", "CVE-2024-0002"):
+        lab.svc.ignore(ADM, cve)
+    al = lab.svc.summary()["alert"]
+    assert al["machines"] == [] and al["total"] == 0 and al["patchable"] == [] and al["fixable"] == 0 and al["newest"] == 0
+    lab.svc.unignore(ADM, "CVE-2024-0001")
+    assert [r["vid"] for r in lab.svc.summary()["alert"]["machines"] if r["vid"] == a] == [a]                      # and speaks up again when one comes back
+
+
 # ------------------------------------------------------------------------------------------------------------ the web API
 def test_the_web_api_reports_overview_machines_and_plan(lab):
     a = checked(lab)

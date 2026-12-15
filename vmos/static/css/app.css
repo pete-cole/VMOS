@@ -96,6 +96,7 @@ textarea.input{height:auto;padding:12px 14px;min-height:140px;resize:vertical;fo
 /* ---------- modal ---------- */
 dialog.modal{background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:22px;padding:0;width:min(520px,calc(100vw - 28px));max-height:calc(100vh - 40px);box-shadow:var(--shadow);overflow:hidden;animation:pop .22s ease-out}
 dialog.modal.wide{width:min(760px,calc(100vw - 28px))}dialog.modal.admin{border-color:color-mix(in srgb,var(--admin) 60%,transparent)}
+dialog.modal.valert{border-color:color-mix(in srgb,var(--warn) 65%,transparent)}dialog.modal.valert .mh h2{color:var(--warn)}.libitem.valert-row{flex-wrap:wrap}
 dialog.modal[open]{display:flex;flex-direction:column}dialog.modal::backdrop{background:rgba(5,8,18,.62);backdrop-filter:blur(3px)}
 @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}}
 .mh{display:flex;align-items:center;gap:12px;padding:18px 22px 6px}.mh h2{flex:1;font-size:21px}.mb{padding:10px 22px 18px;overflow:auto}.mf{display:flex;gap:10px;justify-content:flex-end;padding:14px 22px 20px;flex-wrap:wrap}
