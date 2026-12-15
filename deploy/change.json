@@ -1,29 +1,18 @@
 {
- "id": "c-20261215-101729",
- "title": "Pop-up for serious weaknesses, and a cloud hub login helper",
- "summary": "Home now shows a pop-up when machines have serious weaknesses, with a button that opens the patches VMOS has already prepared. The Cloud hub card can build the SSH command for logging in to your Oracle machine.",
+ "id": "c-20261215-120355",
+ "title": "Update button and a terminal on the Developers page",
+ "summary": "The Developers page gets an Update VMOS now button, which runs the usual update on the server without you logging in to it, and a black terminal with light blue text inside the page, connected to the Ubuntu server. The terminal is off until you switch it on, closes after 15 minutes without typing, and writes only its opening and closing to the Activity log. Neither works in the Hot Staging Zone preview, only on the live site.",
  "changes": [
-  "A pop-up on Home (computer and phone app) names the machines with weaknesses that are being exploited or rated critical or high",
-  "Review the patches opens the Vulnerabilities page with the prepared patch list; nothing installs until you approve it with the admin password",
-  "Later hides the pop-up for 24 hours, unless something newer turns up",
-  "Cloud hub card: new Log in to the cloud machine section that builds the SSH command, with Copy and Open in my SSH program",
-  "How-To Guide: new pages and pictures for both"
+  "Update VMOS now button: runs git pull and the installer on the server for you, with the same tick box and checks as publishing",
+  "Terminal on this server: a black box with light blue text inside the page, signed in as your own Ubuntu login with a key VMOS keeps in its vault",
+  "Safeguards: off until you switch it on with the admin password, one terminal at a time, closes after 15 minutes idle, opening and closing logged",
+  "Guide page for both, and a new SSH library (asyncssh) installed by the update"
  ],
  "pages": [
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
-  },
-  {
-   "title": "Vulnerabilities",
-   "route": "security",
-   "shot": "deploy/previews/security.png"
-  },
-  {
-   "title": "VPN",
-   "route": "share",
-   "shot": "deploy/previews/share.png"
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
