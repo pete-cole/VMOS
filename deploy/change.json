@@ -1,13 +1,23 @@
 {
- "id": "c-20261215-152042",
- "title": "Windows patching checks the name servers first",
- "summary": "Before VMOS shuts a Windows machine down to patch it, it now checks that the name servers the machines use can answer, and stops with the machine untouched if they cannot, saying where to change them. If Windows Update itself fails with a lookup or connection error, the result now says in plain words what it means and what to check.",
+ "id": "c-20261215-185847",
+ "title": "Windows updates keep going, faster pages, calmer logo",
+ "summary": "A Windows update is no longer given up on after two hours while Windows is still working: VMOS shows how much has been written to the disk, keeps waiting up to six hours, never switches off or freezes a machine in the middle of its updates, and checks the machine again by itself once Windows has finished. The result says where the time went, and a server without hardware virtualization is told so up front. Pages also load faster: they are sent compressed, your browser keeps VMOS's own files, and the other screens (Security first) load in the background and when you point at the menu. The VMOS ",
  "changes": [
-  "Name-server check before a Windows patch starts, so an hour is not lost to a network that blocks 9.9.9.9",
-  "Plain-word explanation of Windows Update errors such as 0x8024402C, with what to check",
-  "Guide and documentation updated"
+  "Windows update: keeps waiting while Windows is still writing to its disk, up to six hours",
+  "Windows update: a machine in the middle of its updates is never shut down, frozen or cut off",
+  "When Windows finishes later by itself, VMOS cleans up and checks the machine again on its own",
+  "Progress shows the gigabytes written so far; the result says how long each part took",
+  "A server without hardware virtualization says so before the update starts",
+  "Pages are sent compressed and your browser keeps VMOS's own files",
+  "Other screens, Security first, load in the background and when you point at the menu",
+  "VMOS lettering: white to yellow and back, no glow"
  ],
  "pages": [
+  {
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
+  },
   {
    "title": "Security and Vulnerabilities",
    "route": "security",
