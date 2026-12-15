@@ -57,7 +57,8 @@ def test_cancel_works_in_the_middle_of_the_advisory_step_and_nothing_is_lost(lab
     a = lab.machine("Alpha", K.SimLinux())
     lab.open(a)
     asked = {"n": 0}
-    many = [f"UBUNTU-CVE-2024-9{i:03d}" for i in range(30)]                                                 # more than one round of 24, so there is a "middle"
+    from vmos.vuln.sources import osv
+    many = [f"UBUNTU-CVE-2024-9{i:03d}" for i in range(osv.BATCH + 6)]                                      # more than one round, so there is a "middle"
     lab.http.st["records"].update({i: dict(K.OSV_CVE, id=i, aliases=[i.replace("UBUNTU-", "")]) for i in many})
     lab.http.st["hits"]["openssl"] = many
 
@@ -72,7 +73,7 @@ def test_cancel_works_in_the_middle_of_the_advisory_step_and_nothing_is_lost(lab
     assert j["state"] == "cancelled" and asked["n"] >= 1
     assert [s["state"] for s in j["steps"] if "OSV" in s["name"]] == ["failed"] and [s["text"] for s in j["steps"] if "OSV" in s["name"]] == ["Cancelled"]
     assert not lab.svc.job_view()["error"] and lab.svc.c.bay_hold is None                                  # the machine bay is free again
-    assert asked["n"] == 24 and len(lab.svc.db.meta("osv:pending")) == 7                                    # one round was read, the rest is written down for the next check
+    assert asked["n"] == osv.BATCH and len(lab.svc.db.meta("osv:pending")) == 7                              # one round was read, the rest is written down for the next check
 
 
 def test_when_every_source_is_down_the_stored_knowledge_is_still_used_and_the_check_is_retried_in_an_hour(lab):

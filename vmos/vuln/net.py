@@ -7,8 +7,10 @@ the machines beyond package names and versions.
 from __future__ import annotations
 
 import gzip
+import http.client
 import io
 import json
+import ssl
 import threading
 import time
 import urllib.error
@@ -17,6 +19,7 @@ import urllib.request
 
 ALLOWED_HOSTS = {"services.nvd.nist.gov", "www.cisa.gov", "raw.githubusercontent.com", "api.osv.dev", "api.msrc.microsoft.com", "api.first.org"}
 USER_AGENT = "VMOS-vulnerability-check/1.0 (+https://github.com/pete-cole/VMOS)"
+IDLE_S = 20.0                       # a kept connection that has not been used for this long is not trusted any more
 
 
 class FeedError(Exception):
@@ -47,7 +50,10 @@ class Http:
         self.pace = dict(pace or {})                                   # host -> seconds between two requests
         self._last: dict[str, float] = {}
         self.mu = threading.Lock()
+        self.custom = opener is not None                              # a test's own way of asking: the pooled connections below are not used then
         self.opener = opener or urllib.request.build_opener(_SameList(self.allowed))
+        self._tl = threading.local()                                  # each thread keeps its own open connection to each host: a new secure connection per request costs more than the request
+        self._ctx = None
 
     def _wait(self, host):
         gap = self.pace.get(host, 0)
@@ -71,15 +77,8 @@ class Http:
         last = "no answer"
         for attempt in range(tries):
             self._wait(host)
-            req = urllib.request.Request(url, data=data, headers=hdr)
             try:
-                with self.opener.open(req, timeout=self.timeout) as r:
-                    if int(r.headers.get("Content-Length") or 0) > max_bytes:
-                        raise FeedError("The answer is bigger than VMOS is willing to read.")
-                    raw = _read(r, max_bytes)
-                    if r.headers.get("Content-Encoding") == "gzip":
-                        raw = _gunzip(raw, max_bytes)
-                    return raw
+                return self._once(url, data, hdr, max_bytes, host)
             except urllib.error.HTTPError as e:
                 last = f"the server answered {e.code}"
                 if e.code in (429, 500, 502, 503, 504) and attempt + 1 < tries:
@@ -98,6 +97,97 @@ class Http:
                     self.sleep(1.5 * (attempt + 1))
                     continue
         raise FeedError(f"Could not reach the source ({last}).")
+
+    def _pooled(self, host) -> bool:
+        """The kept connections are used unless a test supplied its own way of asking, or this computer goes through a proxy (the standard library knows how; this code does not)."""
+        if self.custom:
+            return False
+        proxies = urllib.request.getproxies()
+        return not ((proxies.get("https") or proxies.get("http")) and not urllib.request.proxy_bypass(host))
+
+    def _once(self, url, data, hdr, max_bytes, host) -> bytes:
+        if not self._pooled(host):
+            req = urllib.request.Request(url, data=data, headers=hdr)
+            with self.opener.open(req, timeout=self.timeout) as r:
+                if int(r.headers.get("Content-Length") or 0) > max_bytes:
+                    raise FeedError("The answer is bigger than VMOS is willing to read.")
+                raw = _read(r, max_bytes)
+                if r.headers.get("Content-Encoding") == "gzip":
+                    raw = _gunzip(raw, max_bytes)
+                return raw
+        for _ in range(6):
+            try:
+                status, headers, raw = self._exchange(url, data, hdr, max_bytes)
+            except http.client.HTTPException as e:                        # an answer cut short, or not an answer at all: the same as not being able to reach the source
+                raise urllib.error.URLError(e.__class__.__name__) from None
+            if status in (301, 302, 303, 307, 308) and headers.get("Location"):
+                url = urllib.parse.urljoin(url, headers["Location"])
+                if not _url_ok(url, self.allowed):
+                    raise FeedError("A source tried to send us to a website that is not on the list of allowed ones.")
+                if status in (301, 302, 303):
+                    data = None                                            # as the standard library does: the question is asked again as a plain GET
+                    hdr = {k: v for k, v in hdr.items() if k.lower() not in ("content-type", "content-length")}
+                continue
+            if status >= 300:
+                raise urllib.error.HTTPError(url, status, "", headers, None)
+            if headers.get("Content-Encoding") == "gzip":
+                raw = _gunzip(raw, max_bytes)
+            return raw
+        raise FeedError("The source sent us round in circles.")
+
+    def _conn(self, u):
+        conns = getattr(self._tl, "conns", None)
+        if conns is None:
+            conns = self._tl.conns = {}
+        key = (u.scheme, u.hostname, u.port)
+        c = conns.get(key)
+        if c is not None and self.clock() - c.used_at > IDLE_S:           # servers hang up on a connection that has been quiet for a while: start a new one before they do
+            c.close()
+            c = None
+        if c is None:
+            if u.scheme == "https":
+                self._ctx = self._ctx or ssl.create_default_context()
+                c = http.client.HTTPSConnection(u.hostname, u.port, timeout=self.timeout, context=self._ctx)
+            else:
+                c = http.client.HTTPConnection(u.hostname, u.port, timeout=self.timeout)
+            c.reused = False
+            conns[key] = c
+        c.used_at = self.clock()
+        return c
+
+    def _exchange(self, url, data, hdr, max_bytes):
+        """One request and its whole answer, over this thread's kept connection to the host. Returns (status, headers, body)."""
+        u = urllib.parse.urlparse(url)
+        path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+        method = "POST" if data is not None else "GET"
+        for again in (True, False):
+            c = self._conn(u)
+            was_kept = c.reused
+            try:
+                c.request(method, path, body=data, headers=dict(hdr, **({"Content-Length": str(len(data))} if data is not None else {})))
+                r = c.getresponse()
+                break
+            except (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.ResponseNotReady, ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+                c.close()
+                if not (was_kept and again):
+                    raise                                                  # a connection that had only just been made failed: that is a real failure, not a stale one
+            except BaseException:
+                c.close()
+                raise
+        try:
+            if int(r.headers.get("Content-Length") or 0) > max_bytes:
+                raise FeedError("The answer is bigger than VMOS is willing to read.")
+            raw = _read(r, max_bytes)
+            cl = r.headers.get("Content-Length") or ""
+            if cl.isdigit() and len(raw) < int(cl):
+                raise http.client.IncompleteRead(raw, int(cl) - len(raw))      # the standard library hands back what arrived without saying it is not all of it
+        except BaseException:
+            c.close()                                                      # not read to the end: this connection cannot be used again
+            raise
+        c.reused = True
+        if r.will_close:
+            c.close()
+        return r.status, r.headers, raw
 
     def get(self, url, headers=None, max_bytes=32 << 20) -> bytes:
         return self.request(url, None, headers, max_bytes)

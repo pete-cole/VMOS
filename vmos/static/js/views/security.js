@@ -81,11 +81,12 @@ export function mount() {
   }
   async function watch() {
     if (watching) return;
-    watching = true; let sawRunning = false, j = null;
+    watching = true; let sawRunning = false, j = null, rev = 0;
     try {
       while (!dead) {
         j = (await api("/api/vuln/job")).job;
         paintJob(j && (j.state === "running" || sawRunning) ? j : null);
+        if (j && j.state === "running" && (j.data_rev || 0) > rev) { rev = j.data_rev; await early(); }      // what has been worked out so far shows without waiting for the rest
         if (j && j.state === "running") sawRunning = true;
         if (!j || j.state !== "running") break;
         await new Promise((r) => setTimeout(r, 1500));
@@ -94,6 +95,12 @@ export function mount() {
     if (dead || !j || !sawRunning) return;
     await reload();
     finished(j);
+  }
+  /** A check that is still downloading has already matched what it read with what was known: show that now, unless someone is in the middle of something. */
+  async function early() {
+    if (document.querySelector("dialog[open]")) return;
+    const tag = document.activeElement && document.activeElement.tagName;
+    try { await load(); paintBanner(); if (tag !== "INPUT" && tag !== "SELECT" && tag !== "TEXTAREA") await paint(); } catch { /* the finished check reloads it anyway */ }
   }
   function finished(j) {
     if (j.state === "cancelled") return toast("Stopped.", "info");

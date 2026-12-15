@@ -224,12 +224,13 @@ ZLIB = [("Debian:12", "zlib", "1:1.2.11")]
 
 def test_osv_reads_for_a_limited_time_and_the_next_check_carries_on():
     db = VulnDB(":memory:")
-    http, _ = _osv_world(30)
+    many = osv.BATCH + 6
+    http, _ = _osv_world(many)
     tick = itertools.count()
-    r = osv.update(db, http, queries=ZLIB, budget=2.5, clock=lambda: next(tick))                               # time is up after the first round of 24
-    assert r["ok"] and r["partial"] and "6 still to read" in r["note"] and http.count("/vulns/") == 24 and len(db.meta("osv:pending")) == 6
+    r = osv.update(db, http, queries=ZLIB, budget=2.5, clock=lambda: next(tick))                               # time is up after the first round
+    assert r["ok"] and r["partial"] and "6 still to read" in r["note"] and http.count("/vulns/") == osv.BATCH and len(db.meta("osv:pending")) == 6
     r = osv.update(db, http, queries=ZLIB)                                                                   # nobody is asked again, the rest is read
-    assert r["ok"] and not r.get("partial") and http.count("querybatch") == 1 and http.count("/vulns/") == 30 and db.meta("osv:pending") == {}
+    assert r["ok"] and not r.get("partial") and http.count("querybatch") == 1 and http.count("/vulns/") == many and db.meta("osv:pending") == {}
     assert "nothing new" in osv.update(db, http, queries=ZLIB)["note"]
 
 
@@ -237,16 +238,17 @@ def test_osv_stopping_half_way_loses_nothing_and_does_not_mark_unanswered_packag
     class Stop(Exception):
         pass
     db = VulnDB(":memory:")
-    http, _ = _osv_world(30)
+    many = osv.BATCH + 6
+    http, _ = _osv_world(many)
 
     def stop_in_the_second_round():
-        if len(http.calls) > 24:
+        if len(http.calls) > osv.BATCH:
             raise Stop()
     with pytest.raises(Stop):
         osv.update(db, http, queries=ZLIB, stop=stop_in_the_second_round)
     assert len(db.meta("osv:pending")) == 6 and db.probed(osv.PROBE, "|".join(ZLIB[0]), 3600)                    # the package was asked, and what is left is written down
     r = osv.update(db, http, queries=ZLIB)
-    assert r["ok"] and http.count("querybatch") == 1 and http.count("/vulns/") == 30 and db.meta("osv:pending") == {}
+    assert r["ok"] and http.count("querybatch") == 1 and http.count("/vulns/") == many and db.meta("osv:pending") == {}
 
     db2, http2 = VulnDB(":memory:"), _osv_world(3)[0]
     n = itertools.count()

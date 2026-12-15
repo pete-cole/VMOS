@@ -8,6 +8,7 @@ so no machine is started, frozen or touched to be read, and nothing is installed
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import re
 import secrets
@@ -21,6 +22,46 @@ from .net import Http
 from .patching import PatchMixin
 from .sources import INFO, ORDER, epss, kev, msrc, nvd, osv
 from .store import Store
+
+class _Beside:
+    """Work that goes on in its own thread while the check does something else, and hands over what it made (or what stopped it) when it is asked for."""
+    def __init__(self, fn, name):
+        self.out, self.err = None, None
+
+        def run():
+            try:
+                self.out = fn()
+            except BaseException as e:                                       # handed to whoever asks for the result, not lost in a thread nobody watches
+                self.err = e
+        self.th = threading.Thread(target=run, name=name, daemon=True)
+        self.th.start()
+
+    def alive(self) -> bool:
+        return self.th.is_alive()
+
+    def result(self):
+        self.th.join()
+        if self.err is not None:
+            raise self.err
+        return self.out
+
+
+_READER_ID = ""
+
+
+def _reader_id() -> str:
+    """Which version of the code that reads a disk this is. A report made by older code is not trusted to still be right, so a change to it means every machine is read again once."""
+    global _READER_ID
+    if not _READER_ID:
+        h, base = hashlib.sha1(), Path(__file__).resolve().parent
+        for p in (base / "offline.py", base / "inventory.py", base / "hive.py", base / "collect.py", base.parent / "prefetch.py"):
+            try:
+                h.update(p.read_bytes())
+            except OSError:
+                h.update(b"?")
+        _READER_ID = h.hexdigest()[:16]
+    return _READER_ID
+
 
 def _dump(o) -> bytes:
     return json.dumps(o, ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=_plain).encode("utf-8")
@@ -226,7 +267,7 @@ class VulnService(PatchMixin):
             if self.job and self.job["state"] == "running":
                 raise VulnError(f"{self.job['title']} is still running. Wait for it to finish, or cancel it.")
             self._cancel.clear()
-            job = self.job = {"id": secrets.token_hex(4), "kind": kind, "title": title, "state": "running", "started": self.now(), "finished": 0, "steps": [], "log": [], "pct": 0, "result": None, "error": "", "detail": detail or {}}
+            job = self.job = {"id": secrets.token_hex(4), "kind": kind, "title": title, "state": "running", "started": self.now(), "finished": 0, "steps": [], "log": [], "pct": 0, "result": None, "error": "", "detail": detail or {}, "data_rev": 0}
             self._thread = threading.Thread(target=self._run, args=(job, fn), daemon=True)
             self._thread.start()
         return {"job": job["id"]}
@@ -242,6 +283,10 @@ class VulnService(PatchMixin):
             job["error"] = str(e) if isinstance(e, VulnError) else f"{type(e).__name__}: {str(e)[:200]}"
             self._audit("vuln.error", kind=job["kind"], error=job["error"][:200])
         finally:
+            beside = job.pop("_beside", None)
+            if beside is not None and beside.alive():                       # the check ended some other way than by waiting for it: it is told to stop, and given a moment to
+                self._cancel.set()
+                beside.th.join(30)
             job["finished"] = self.now()
             job["pct"] = 100 if job["state"] == "done" else job["pct"]
             self._job_what = ""
@@ -251,7 +296,7 @@ class VulnService(PatchMixin):
         j = self.job
         if not j:
             return None
-        return {k: j[k] for k in ("id", "kind", "title", "state", "started", "finished", "steps", "log", "pct", "error", "detail")} | {"result": j["result"] if j["state"] != "running" else None}
+        return {k: j[k] for k in ("id", "kind", "title", "state", "started", "finished", "steps", "log", "pct", "error", "detail", "data_rev")} | {"result": j["result"] if j["state"] != "running" else None}
 
     def patching(self) -> bool:
         j = self.job
@@ -326,9 +371,26 @@ class VulnService(PatchMixin):
             job["log"].append(f"“{t['name']}” could not be put back: {str(e)[:120]}")
 
     # ------------------------------------------------------------------------------------------------ reading a machine
-    def _store_report(self, t, rep: dict):
+    def _disk_fp(self, vid):
+        """A short description of the machine's disk as it is now: if it is the same later, nothing has been written to it, and reading it again would give the same list."""
+        try:
+            parts = []
+            for d in sorted(self.c._vmdir(vid).iterdir()):
+                f = d / "disk.xts"
+                if f.exists():
+                    s = f.stat()
+                    parts.append([d.name, s.st_size, s.st_mtime_ns, s.st_ctime_ns, s.st_ino])
+            return [_reader_id(), parts] if parts else None
+        except OSError:
+            return None
+
+    def _store_report(self, t, rep: dict, fp=None):
         doc = self._mdoc(t["vid"])
         doc = dict(doc, vid=t["vid"], name=t["name"], report=rep, scanned=rep["at"], error="", private=False)
+        if fp:
+            doc["disk_fp"] = fp
+        else:
+            doc.pop("disk_fp", None)                                       # a report that was not made from this disk's file must not stand in for a reading of it later
         self._save_m(t["vid"], doc)
         att = dict(self._get("attempts", {}))
         att[t["vid"]] = {"at": self.now(), "ok": True, "error": ""}
@@ -346,6 +408,7 @@ class VulnService(PatchMixin):
         from . import offline
         if job is not None:
             self._say(job, step, f"Reading the disk of “{t['name']}”…", 20)
+        fp = self._disk_fp(t["vid"])                                       # taken before the reading: a write that lands meanwhile makes the next check read again
         try:
             raw = offline.read_machine(self.c._store(t["vid"]))
         except offline.Unreadable as e:
@@ -354,20 +417,33 @@ class VulnService(PatchMixin):
             rep = I.clean_report(raw, now=self.now())
         except ValueError as e:
             raise VulnError(f"The list read from “{t['name']}” could not be understood: {e}")
-        self._store_report(t, rep)
+        self._store_report(t, rep, fp)
         return rep
+
+    def _unchanged(self, t) -> bool:
+        """True when this machine's disk has not been written to since it was last read successfully, with the same reading code."""
+        doc = self._mdoc(t["vid"])
+        fp = doc.get("disk_fp")
+        failed = (self._get("attempts", {}).get(t["vid"]) or {}).get("ok", True) is False
+        return bool(fp and doc.get("report") and not failed and fp == self._disk_fp(t["vid"]))
 
     def read_machine(self, t, job=None, step=None, why_not=None) -> dict:
         """What is installed on a machine, read from its disk."""
         return self._read_disk(t, job, step)
 
-    def _scan_one(self, t, job) -> str:
-        """Read one machine from its disk. Returns '' when read, otherwise why it was not."""
+    def _scan_one(self, t, job, force=False) -> str:
+        """Read one machine from its disk. Returns '' when read, otherwise why it was not. A disk that has not been written to since it was last read is not read again
+        (the list would come out the same), unless force: the Read again button always reads."""
         step = self._step(job, f"Reading “{t['name']}”")
         try:
             if t["private"]:
                 self._end(step, False, "Belongs to one person, so the administrator cannot look inside it.")
                 return "private"
+            if not force and self._unchanged(t):
+                rep = dict(self._mdoc(t["vid"])["report"], at=self.now())
+                self._store_report(t, rep, self._mdoc(t["vid"])["disk_fp"])
+                self._end(step, True, "Nothing has been written to its disk since the last reading, so it was not read again")
+                return ""
             try:
                 self._read_disk(t, job, step)
             except VulnError as e:
@@ -435,7 +511,9 @@ class VulnService(PatchMixin):
         self.db.set_meta(f"status:{src}", {"at": now, "ok": bool(r.get("ok")), "n": r.get("n", 0), "note": str(r.get("note", ""))[:200], "error": str(r.get("error", ""))[:300], "warn": str(r.get("warn", ""))[:300],
                                            "last_ok": now if r.get("ok") else old.get("last_ok", 0)})
 
-    def refresh_feeds(self, job=None, force=False) -> dict:
+    def refresh_feeds(self, job=None, force=False, tried=None) -> dict:
+        """Read the advisory sources for what is installed. tried: when one check reads the sources twice (once while the disks are read, once for whatever they turned up),
+        this is where the first time is written down, so the second only asks about what is new and never repeats a source that has just been read or has just failed."""
         reports = list(self._reports().values())
         osvq, prods = self._queries(reports)
         any_win = any(r["os"]["family"] == "windows" for r in reports)
@@ -451,6 +529,11 @@ class VulnService(PatchMixin):
         out = {}
         for src, kw in todo:
             self._check_cancel()
+            if tried is not None:
+                asked = set(kw.get("queries") or kw.get("products") or ())
+                if src in tried and asked <= tried[src]:
+                    continue
+                tried[src] = asked
             st = self.db.meta(f"status:{src}", {})
             if src in TTL and not force and st.get("ok") and now - st.get("at", 0) < TTL[src]:
                 out[src] = {"ok": True, "skipped": True}
@@ -746,7 +829,7 @@ class VulnService(PatchMixin):
             raise KeyError(vid)
         if t["private"]:
             raise VulnError("This machine belongs to one person, so the administrator cannot look inside it.")
-        return self._start("scan", f"Reading “{t['name']}”", lambda job: self._after_scan(job, lambda: self._scan_one(t, job), self.c.runtime.active, f"checking “{t['name']}”"), {"vid": vid})
+        return self._start("scan", f"Reading “{t['name']}”", lambda job: self._after_scan(job, lambda: self._scan_one(t, job, force=True), self.c.runtime.active, f"checking “{t['name']}”"), {"vid": vid})
 
     def _after_scan(self, job, read, origin, what=""):
         try:
@@ -774,6 +857,8 @@ class VulnService(PatchMixin):
         awake_id = self.c.runtime.active
         counts = {"read": 0, "skipped": 0, "failed": 0, "asleep": 0}
         self._scan_host(job)
+        tried: dict = {}
+        early = job["_beside"] = _Beside(lambda: self.refresh_feeds(job, tried=tried), "vmos-vuln-feeds")      # the downloads for what is already known go on while the disks are read
         order = sorted(tg, key=lambda t: (t["vid"] != awake_id, self._mdoc(t["vid"]).get("scanned", 0)))
         origin = awake_id
         stale_after = (STALE_H - 16) * 3600 if scope == "auto" else 0
@@ -798,10 +883,17 @@ class VulnService(PatchMixin):
                 except Exception as e:
                     job["log"].append(f"Could not resume the machine that was open before: {str(e)[:120]}")
         self._check_cancel()
-        feeds = self.refresh_feeds(job)
+        if early.alive():                                                           # the downloads are not finished: what was just read is matched with what is known so far, and shows at once
+            step = self._step(job, "Matching what was just read against what is already known")
+            self.rematch()
+            self._end(step, True, "More is still being downloaded")
+            job["data_rev"] += 1
+        feeds = early.result()
+        feeds.update(self.refresh_feeds(job, tried=tried))                          # whatever the disks turned up that was not asked about yet
         step = self._step(job, "Matching what is installed against known weaknesses")
         fresh = self.rematch()
         self._end(step, True, "")
+        job["data_rev"] += 1
         job["pct"] = max(job["pct"], 85)
         cves = sorted({f["cve"] for fl in (self._mdoc(n[2:]).get("findings", []) for n in self.store.names("m-")) for f in fl})
         if cves:

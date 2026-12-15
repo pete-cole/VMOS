@@ -18,7 +18,7 @@ ECO_RE = re.compile(r"^(Ubuntu|Debian)(:[A-Za-z0-9.]+)*\Z")
 PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.\-]{0,99}\Z")
 TTL = 20 * 3600
 PROBE = "osv2"                       # was "osv": the old one marked packages as asked before their advisories were safely stored, so those marks are not trusted
-WORKERS, BATCH, BUDGET, GIVE_UP = 4, 24, 480, 3        # advisories are read four at a time, 24 per round; one run reads for at most 8 minutes
+WORKERS, BATCH, BUDGET, GIVE_UP = 8, 64, 480, 3        # advisories are read eight at a time (over connections that are kept open), 64 per round; one run reads for at most 8 minutes
 
 
 def _intervals(affected: dict) -> dict:

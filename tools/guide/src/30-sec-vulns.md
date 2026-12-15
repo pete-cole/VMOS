@@ -17,6 +17,9 @@ VMOS keeps a list of what is installed on every machine and checks it each day a
 The big line at the top is the answer: *Nothing known is wrong with the N machines VMOS has read*, or *N weaknesses need action now* (red, being exploited or critical), or amber for weaknesses that should be patched. Below it: when the last check was and when the next one is.
 
 * **Check now** reads the machines and compares them with the latest lists. It takes a minute and **changes nothing**.
+    * **A disk that has not been written to is not read again.** VMOS remembers how each machine's disk looked when it was last read; if nothing has been written to it since, the old reading is still true, so the step says so and moves on. Nothing is skipped that could have changed: a machine that ran, was patched or was rolled back is read again, and so is every machine after VMOS itself has been updated with a new way of reading disks. The **Read again** button on a machine's card always reads its disk.
+    * **The lists are downloaded while the disks are read**, so the two no longer wait for each other. As soon as the disks are read, VMOS matches them with what it has already received and shows that on the page, while the last downloads go on. The progress card shows each running step with what it is doing. The final answer replaces it when everything has finished.
+    * **The downloads reuse their connections** and ask for more advisories at once, which matters most for the Ubuntu and Debian data, where there can be hundreds of advisories to read.
 * **Patch everything (N)** fixes every weakness that has an update VMOS can install.
 * Notes appear for anything not covered: machines that need a restart, machines that could not be read or whose reading is older than a day and a half, private machines, or sources that have not been reachable for two days.
 

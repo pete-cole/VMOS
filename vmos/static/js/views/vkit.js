@@ -46,12 +46,13 @@ export function flags(g) {
 export function jobCard(job, { onCancel } = {}) {
   const run = job.state === "running";
   const steps = (job.steps || []).slice(-6);
-  const cur = steps.length ? steps[steps.length - 1] : null;
+  const live = steps.filter((s) => s.state === "running");                 // a disk and a download can both be running: the heading follows the newest of them
+  const cur = live.length ? live[live.length - 1] : steps.length ? steps[steps.length - 1] : null;
   return h("div", { class: `card jobcard ${job.state}` }, h("div", { class: "row", style: { flexWrap: "nowrap" } },
     icon(run ? "refresh" : job.state === "done" ? "check" : "alert", 22, run ? "spin" : ""), h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, job.title), h("div", { class: "hint" }, run ? (cur && cur.text) || (cur && cur.name) || "Starting…" : job.state === "done" ? "Finished." : job.state === "cancelled" ? "Cancelled." : job.error || "It stopped with a problem.")),
     run ? h("button", { class: "btn sm", onclick: onCancel }, "Cancel") : null),
     run ? h("div", { class: "meter", style: { margin: "12px 0 8px" } }, h("i", { style: { width: `${Math.max(4, job.pct || 0)}%` } })) : null,
-    steps.length ? h("ol", { class: "jsteps" }, steps.map((s) => h("li", { class: s.state }, h("span", { class: "jd" }), h("span", {}, s.name, s.text && s.state !== "running" ? h("span", { class: "hint" }, ` · ${s.text}`) : null)))) : null);
+    steps.length ? h("ol", { class: "jsteps" }, steps.map((s) => h("li", { class: s.state }, h("span", { class: "jd" }), h("span", {}, s.name, s.text && (s.state !== "running" || live.length > 1) ? h("span", { class: "hint" }, ` · ${s.text}`) : null)))) : null);
 }
 
 export const coverChip = (m) => ({
