@@ -1,12 +1,13 @@
 {
- "id": "c-20261215-220916",
- "title": "Problem KB flags for Windows updates",
- "summary": "Windows updates that Microsoft, AskWoody or patchmanagement.org list as having a problem are flagged as Problem KB, with what is wrong, which site lists it (with a link) and the recommendation to skip it. You see them before you patch, after a practice run, in a machine's software list and on the Sources and alerts tab, where you can also add what you find on patchmanagement.org.",
+ "id": "c-20261215-232029",
+ "title": "Reject or install anyway for problem updates",
+ "summary": "Every Windows update that the sites list as having a problem now has a Reject or Install anyway choice in the patch box, with the reasons and links beside it. A rejected update is left out of the install, on every machine, until you approve it again. After a practice run you can reject an update on the spot, and Sources and alerts lists everything you rejected.",
  "changes": [
-  "Microsoft's list of known Windows problems and AskWoody's patch lists are read by every check",
-  "Each flagged update shows the problem, the site that lists it with a link, and a recommendation: skip it, or install the newer update Microsoft says fixes it",
-  "Installing a flagged update needs a tick in the patch box; a practice run does not",
-  "You can add an update you found on patchmanagement.org by hand, and remove it again"
+  "Patch box: Reject or Install anyway for each update the sites list as having a problem (Reject is chosen where a site recommends skipping it)",
+  "A rejected update is left out of the Windows install on every machine; the result says what was left out, why, and which weaknesses stay open",
+  "Practice run: updates Windows offers that are listed as having problems have a Reject this update button, and the result shows what would be installed and what would be left out",
+  "Sources and alerts: a list of rejected updates with Approve again, and a Reject this update button on each listed problem",
+  "Every choice needs the admin password and is written to the activity log"
  ],
  "pages": [
   {
