@@ -1,5 +1,5 @@
 {
- "id": "c-20261215-185847",
+ "id": "c-20261215-193045",
  "title": "Windows updates keep going, faster pages, calmer logo",
  "summary": "A Windows update is no longer given up on after two hours while Windows is still working: VMOS shows how much has been written to the disk, keeps waiting up to six hours, never switches off or freezes a machine in the middle of its updates, and checks the machine again by itself once Windows has finished. The result says where the time went, and a server without hardware virtualization is told so up front. Pages also load faster: they are sent compressed, your browser keeps VMOS's own files, and the other screens (Security first) load in the background and when you point at the menu. The VMOS ",
  "changes": [
