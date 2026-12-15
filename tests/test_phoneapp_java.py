@@ -93,7 +93,7 @@ def test_the_apps_network_code_pairs_and_signs_in_against_a_real_server(live):
     build = tmp / "classes"
     build.mkdir()
     cp = ":".join(JARS)
-    srcs = [str(ROOT / "android/src/org/vmos/admin" / f) for f in ("Diag.java", "Http.java", "Addr.java", "Client.java")] + [str(ROOT / "android/test/DesktopTest.java")]
+    srcs = [str(ROOT / "android/src/org/vmos/admin" / f) for f in ("Diag.java", "Http.java", "Addr.java", "Client.java", "UpdateInfo.java")] + [str(ROOT / "android/test/DesktopTest.java")]
     r = subprocess.run(["javac", "-cp", cp, "-d", str(build)] + srcs, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     r = subprocess.run(["java", "-cp", f"{build}:{cp}", "org.vmos.admin.DesktopTest", str(cfgfile), PHONE_IP], capture_output=True, text=True, timeout=120)
@@ -115,6 +115,14 @@ def test_the_apps_network_code_pairs_and_signs_in_against_a_real_server(live):
     assert got["unlocked_ok"] == "true"
     assert (got["addr_tailnet"], got["addr_not_tailnet_a"], got["addr_not_tailnet_b"], got["addr_not_tailnet_c"]) == ("true", "false", "false", "false")
     assert got["diag_has_log"] == "true" and got["diag_leaks_key"] == "false"
+    # the daily update check: the app's own code asks, fetches the file the server made for this phone, and checks it is what was announced
+    assert got["update_ok"] == "true", got.get("update_error")
+    assert got["update_parsed"] == "true" and int(got["update_code"]) >= 5
+    assert got["update_sha_match"] == "true" and got["update_size_match"] == "true"
+    assert got["update_wrong_pass_refused"] == "true" and got["update_cap_enforced"] == "true"
+    assert got["update_header_smuggling_refused"] == "true" and got["update_without_pass_ok"] == "false" and got["update_current_none"] == "true"
+    for k in ("update_odd_path_refused", "update_odd_hash_refused", "update_huge_refused", "update_not_newer_refused", "update_notes_plain", "due_never_asked", "due_not_yet", "due_after_a_day", "due_clock_set_back"):
+        assert got[k] == "true", k
 
     # what the server now holds: one phone, bound to the address the app said and the Tailscale list confirmed, and the firewall plan that follows
     dev = core.phone.overview()["devices"]

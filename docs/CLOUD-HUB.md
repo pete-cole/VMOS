@@ -1,6 +1,6 @@
 # VMOS cloud hub
 
-A small relay that runs on a cloud machine (for example the free Ubuntu ARM instance in Oracle Cloud). It is the cloud half of the coming **VMOS VPN** phone app: the phone connects to the hub, VMOS connects to the hub, and the hub passes encrypted WireGuard packets between them. It is meant to replace Tailscale in time. **This is step 1 of 3.** The hub and its card on the VPN tab exist now; the phone app (step 2) and the second QR code with its per-phone firewall entry (step 3) come in later updates. Tailscale and the current Phone app are untouched.
+A small relay that runs on a cloud machine (for example the free Ubuntu ARM instance in Oracle Cloud). It is the cloud half of the **VMOS VPN** phone app ([VPN-APP.md](VPN-APP.md)): the phone connects to the hub, VMOS connects to the hub, and the hub passes encrypted WireGuard packets between them. It is meant to replace Tailscale in time. The hub and its card on the VPN tab (step 1), the phone app (step 2) and the second QR code on the Phone app page with its per-phone firewall entry (step 3) now all exist. Tailscale and the VMOS app over Tailscale are untouched and stay available.
 
 ## Design in one paragraph
 
@@ -42,7 +42,15 @@ Installer options: `--ports LO-HI` (LO even; open the same ports in the console)
 
 Tested here, by programs: the relay on real UDP sockets on loopback (packet rules, handshake `mac1` checks, rate limits, lane open/close, VMOS-address rules, restart behaviour); the control command; the installer against a made-up server tree, and its SSH settings against a **real `sshd`** (`sshd -t` and `sshd -T -C user=...`, including that the block applies to `vmoshub` only); the VMOS side (set-up steps, fingerprint pinning, self-test, hub going down and up, lying hub, strict admin checks); the Cloud hub card in a real browser at desktop and phone width.
 
-**Not tested, because this build has none of them:** a real Oracle Cloud instance or its network rules, a real systemd starting the relay, real ufw/iptables/netfilter-persistent, a real SSH login from VMOS to a cloud machine, a real WireGuard peer, or an Android device. The first real run on your hub is therefore also the first time those meet: the **Test the hub now** result is what to trust, and a problem report with that screen is the way to fix whatever is left.
+**Not tested by the build tools** (which have none of them): a real Oracle Cloud instance or its network rules, a real systemd starting the relay, real ufw/iptables/netfilter-persistent, a real SSH login from VMOS to a cloud machine, a real WireGuard peer, or an Android device. The owner then installed the hub on a real Oracle instance and ran **Test the hub now** against it; that result is what to trust, and a problem report with that screen is the way to fix whatever is left.
+
+**Not yet tried end to end:** a real phone through the hub to VMOS. The VMOS side of that (lanes per phone, the tunnel interface, the firewall table) is covered in [VPN-APP.md](VPN-APP.md).
+
+## How phones use the hub
+
+* VMOS gives every VPN phone a **lane**: a pair of UDP ports on the hub (the phone's, and VMOS's, which is the phone's plus one). VMOS sends the whole list of lanes (lane name and the phone's public key, nothing else) with the `set-lanes` command whenever a phone is paired or removed, and again every ten minutes. Ports stay the same for a phone once assigned.
+* VMOS keeps **one** WireGuard interface, `vmoshub0`, with one peer per phone, each reaching the hub at its own port. A tunnel that has nothing to say sends no packets, so VMOS sends one empty datagram to each phone it has not heard from for two minutes (the "knock"); this makes the kernel start a handshake and lets the hub learn VMOS's address from a genuine packet.
+* A phone is accepted only if a lane exists for it; removing a phone removes the lane.
 
 ## Layout
 

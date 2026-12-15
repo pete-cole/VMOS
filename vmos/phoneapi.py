@@ -39,6 +39,7 @@ class KeyIn(Pw):
 class InviteIn(Pw):
     label: str = Field("", max_length=60)
     host: str = Field("", max_length=253)
+    app: str = Field("tailscale", max_length=12)                   # "tailscale" (the VMOS app) or "vpn" (the VMOS VPN app)
 
 
 class BindIn(Pw):
@@ -105,7 +106,7 @@ def register(app, core, S):
 
     @app.post("/api/app/invite", dependencies=S)
     def app_invite(b: InviteIn):
-        return svc().new_invite(b.label, b.host, b.admin_password)
+        return svc().new_invite(b.label, b.host, b.admin_password, b.app)
 
     @app.post("/api/app/invite/{iid}/cancel", dependencies=S)
     def app_invite_cancel(iid: str, b: Pw):
@@ -130,6 +131,16 @@ def register(app, core, S):
             hint = "<p>Make a new QR code on the APP page of VMOS and scan that one.</p>" if e.status in (404, 410) else ""
             return page(f"<h1>VMOS for Android</h1><div class=box><p>{html.escape(str(e))}</p></div>{hint}", e.status)
         mins = max(1, int((info["expires"] - time.time()) // 60))
+        if info.get("app") == "vpn":
+            body = (f"<h1>VMOS VPN for Android</h1><p>This app was made for <b>{html.escape(info['label'])}</b>, and only for it. It stops working if you remove the phone in VMOS.</p>"
+                    f"<a class=btn href='/app/i/{html.escape(token)}/VMOS.apk' download='VMOS-VPN.apk'>Download the VMOS VPN app</a>"
+                    "<ol><li>Open the downloaded file. If Android asks, allow your browser to install apps. This is needed once, because the app does not come from the Play Store.</li>"
+                    "<li>If Play Protect asks, choose <b>More details</b>, then <b>Install anyway</b>. VMOS signs this app itself, so Google has not seen it.</li>"
+                    "<li>Stay on your home Wi-Fi for this first step. Open the <b>VMOS VPN</b> app: it pairs this phone with the server and makes the phone's own tunnel key. If it asks you to set a fingerprint or screen lock first, do that in Android Settings.</li>"
+                    "<li>Tap <b>Connect</b>. Android asks once to allow a VPN connection: allow it. After that the app reaches VMOS from anywhere, through your cloud hub, with nothing opened in your router and no Tailscale.</li></ol>"
+                    "<div class=box><small>This VPN carries only this app's traffic to VMOS. Android allows one VPN at a time, so while the VMOS VPN app is connected the Tailscale VPN on the same phone is off, and the other way round.</small></div>"
+                    f"<div class=box><small>This QR code stops working in about {mins} minutes, or as soon as one phone has used it.</small></div>")
+            return page(body)
         body = (f"<h1>VMOS for Android</h1><p>This app was made for <b>{html.escape(info['label'])}</b>, and only for it. It stops working if you remove the phone in VMOS.</p>"
                 f"<a class=btn href='/app/i/{html.escape(token)}/VMOS.apk' download='VMOS.apk'>Download the VMOS app</a>"
                 "<ol><li>Open the downloaded file. If Android asks, allow your browser to install apps. This is needed once, because the app does not come from the Play Store.</li>"
@@ -148,6 +159,15 @@ def register(app, core, S):
         except PhoneError as e:
             return page(f"<h1>VMOS for Android</h1><div class=box><p>{html.escape(str(e))}</p></div>", e.status)
         return Response(data, media_type="application/vnd.android.package-archive", headers={"Content-Disposition": 'attachment; filename="VMOS.apk"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @app.post("/app/api/update")
+    def app_update(request: Request, body: dict = Body(...)):
+        return svc().update_info(small(body), ip_of(request), request.cookies.get("vmos_dev"))
+
+    @app.get("/app/api/update/apk/{code}")
+    def app_update_apk(code: int, request: Request):
+        data = svc().update_apk(code, ip_of(request), request.cookies.get("vmos_dev"))
+        return Response(data, media_type="application/vnd.android.package-archive", headers={"Content-Disposition": 'attachment; filename="VMOS-update.apk"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     # ---- what the app itself says ------------------------------------------------------------------------------------------------
     def small(body):

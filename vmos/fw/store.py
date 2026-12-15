@@ -216,7 +216,14 @@ class Firewall:
                 d["enabled"] = False
         return {"policy": pol, "machines": self.machines(pol), "roles": self.role_profiles(pol), "fqdn": self.resolve_names(pol, refresh_names), "safe": self.resolve_safe(pol, refresh_names),
                 "uplink": {"egress_if": cfg.egress_if, "vpn_if": cfg.vpn_if, "web_port": cfg.port}, "now": dt.datetime.now().isoformat(timespec="seconds"),
-                "phone": (self.c.phone.firewall_plan() if getattr(self.c, "phone", None) else {"if": os.environ.get("VMOS_TS_IF", "tailscale0"), "port": cfg.port, "devices": [], "enrolling": []})}      # who may reach VMOS over Tailscale (fw/phone.py); part of every push so no other change undoes it. No phone service (locked): nobody.
+                "phone": (self.c.phone.firewall_plan() if getattr(self.c, "phone", None) else {"if": os.environ.get("VMOS_TS_IF", "tailscale0"), "port": cfg.port, "devices": [], "enrolling": []}),
+                "phonevpn": self._vpn_phones()}      # who may reach VMOS over Tailscale (fw/phone.py); part of every push so no other change undoes it. No phone service (locked): nobody.
+
+    def _vpn_phones(self):
+        """The plan for the phones that use the VPN app (fw/phonevpn.py), or None."""
+        ph = getattr(self.c, "phone", None)
+        f = getattr(ph, "vpn_plan", None)
+        return f() if f else None
 
     def republish(self) -> dict:
         """The list of phones changed: give the helper the whole state again."""
@@ -244,7 +251,7 @@ class Firewall:
             try:
                 r = json.loads(rp.read_text())
                 if r.get("version") == ver:
-                    self.last = {"ok": r["ok"], "error": r.get("error", ""), "at": r.get("at", time.time()), "threat": r.get("threat") or {}, "vpn": r.get("vpn") or {}}
+                    self.last = {"ok": r["ok"], "error": r.get("error", ""), "at": r.get("at", time.time()), "threat": r.get("threat") or {}, "vpn": r.get("vpn") or {}, "phonevpn": r.get("phonevpn") or {}}
                     return r
             except (OSError, ValueError):
                 pass
@@ -307,7 +314,7 @@ class Firewall:
         files = [f for k in ("known", "geo") for f in (t.get(k) or {}).get("files", [])]
         ph = getattr(self.c, "phone", None)
         return (self._digest(built) + self.lists.stamp({f for p in built.get("filter", []) for f in p["files"]}) + self.threat.stamp(files)
-                + (hashlib.sha256(json.dumps(ph.firewall_plan(), sort_keys=True).encode()).hexdigest() if ph else ""))        # a phone paired or removed counts as a change
+                + (hashlib.sha256(json.dumps([ph.firewall_plan(), self._vpn_phones()], sort_keys=True).encode()).hexdigest() if ph else ""))        # a phone paired or removed counts as a change
 
     def reconcile(self, force=False, refresh_names=False) -> dict:
         """Make the running firewall match what VMOS knows now (new machines, role changes, schedules, changed web names). Cheap when nothing changed."""

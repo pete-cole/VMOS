@@ -18,7 +18,7 @@ from .catalog import NetError
 from .accounts import LoginError, Throttled
 from .core import VMOS, VMOSError
 from .crypto import PolicyError
-from .phoneapp.service import OPEN_PATHS, is_tailnet
+from .phoneapp.service import OPEN_PATHS, VPN_OPEN_PATHS, is_phone_net, is_vpn
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
 from . import selftest, syscheck
 from .adminwin import CHOICES as WINDOW_CHOICES
@@ -273,13 +273,13 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return JSONResponse({"error": f"not found: {e}"}, 404)
 
     def tailnet_refusal(ip, cookie, path):
-        """Anything that arrives over Tailscale must come from a paired phone that has signed in with the app (see phoneapp/service.py). The home network is not affected."""
-        if not is_tailnet(ip):
+        """Anything that arrives over Tailscale, or through the VPN app's tunnel, must come from a paired phone that has signed in with the app (see phoneapp/service.py). The home network is not affected."""
+        if not is_phone_net(ip):
             return None
         ph = core.phone
         if ph:
             return ph.gate(ip, cookie, path)
-        return None if any(path == o or path.startswith(o) for o in OPEN_PATHS) else "VMOS is locked."
+        return None if any(path == o or path.startswith(o) for o in (VPN_OPEN_PATHS if is_vpn(ip) else OPEN_PATHS)) else "VMOS is locked."
 
     @app.middleware("http")
     async def guard(request: Request, call_next):

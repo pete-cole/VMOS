@@ -20,6 +20,7 @@ from ..crypto import PolicyError
 from . import compile as C
 from . import model as M
 from . import phone as P
+from . import phonevpn as PV
 from . import threat as T
 from . import vpn as V
 from . import weblists as W
@@ -175,6 +176,46 @@ class Applier:
         self.run(["nft", "-c", "-f", "-"], inp=text)
         self.run(["nft", "-f", "-"], inp=text)
         return {"devices": len(P.check(plan, web_port)["devices"])}
+
+    # ---- the VPN phones' door and tunnel (see fw/phonevpn.py): the table first, so the tunnel is never up without it
+    def phonevpn(self, plan, web_port) -> dict:
+        """plan is None or has no phones: the table and the interface are removed. A tunnel that cannot be brought up is reported, not raised: it must not hold up unrelated firewall changes."""
+        p = PV.check(plan, web_port)
+        have = self._wg_links()
+        if p is None:
+            self.run(["nft", "-f", "-"], inp=PV.remove_text(), check=False)
+            if PV.IFNAME in have:
+                self.run(["ip", "link", "del", PV.IFNAME], check=False)
+            return {"phones": 0, "up": False}
+        text = PV.ruleset(p)
+        self.run(["nft", "-c", "-f", "-"], inp=text)
+        self.run(["nft", "-f", "-"], inp=text)
+        info = {"phones": len(p["peers"]), "up": False, "error": ""}
+        try:
+            self._hub_up(PV.interface(p), have)
+            info["up"] = True
+        except Exception as e:
+            info["error"] = self._scrub(e)
+        return info
+
+    def _hub_up(self, ifc: dict, have: set):
+        if not self.which("wg"):
+            raise RuntimeError("WireGuard's tools are not installed on this server. Install them with: sudo apt install wireguard-tools")
+        name = ifc["ifname"]
+        if name not in have:
+            r = self.run(["ip", "link", "add", "dev", name, "type", "wireguard"], check=False)
+            if r.returncode:
+                why = (r.stderr or r.stdout).strip()
+                raise RuntimeError("This server's kernel cannot create a WireGuard interface" + (" (WireGuard is built into Linux 5.6 and newer, and Ubuntu 22.04 has it)" if "Unknown device type" in why else f": {why[:160]}") + ".")
+        self.run(["wg", "syncconf", name, "/dev/stdin"], inp=V.server_conf(ifc["key"], ifc["port"], ifc["peers"]))          # the keys travel on stdin, never in a command line or a file
+        want = {ifc["address"]}
+        have_addr = self._addrs(name)
+        if have_addr - want:
+            self.run(["ip", "addr", "flush", "dev", name])
+            have_addr = set()
+        for a in sorted(want - have_addr):
+            self.run(["ip", "addr", "add", a, "dev", name])
+        self.run(["ip", "link", "set", "dev", name, "mtu", str(ifc["mtu"]), "up"])
 
     # ---- threat blocking: its own table, so a new list or a flood setting never touches the access rules
     def _bans(self) -> list:
@@ -425,7 +466,9 @@ class Applier:
             self.filters(built, built["dns"])
             res["threat"] = self.threat(built)
             res["vpn"] = self.vpn(built, C.check_keys(d["state"].get("vpn_keys")))
-            res["phone"] = self.phone(d["state"].get("phone"), int((d["state"].get("uplink") or {}).get("web_port") or 8443))
+            web = int((d["state"].get("uplink") or {}).get("web_port") or 8443)
+            res["phone"] = self.phone(d["state"].get("phone"), web)
+            res["phonevpn"] = self.phonevpn(d["state"].get("phonevpn"), web)
             res["ok"] = True
         except Exception as e:                                           # reported to the administrator in plain words; nothing half-applied stays hidden
             res["error"] = str(e)[:600]

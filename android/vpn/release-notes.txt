@@ -1,0 +1,1 @@
+Checks once a day for a newer app and offers to update it.

@@ -11,7 +11,7 @@ The Tailscale app stays as it is. **Android allows one VPN at a time**, so while
 | Package | `org.vmos.vpn`, Android 13 or newer (API 33), no outside libraries, nothing from Google Play services |
 | Code | `android/vpn/` (screen, VPN service, key store, pairing check) on `android/wg/` (the WireGuard engine, plain Java) and the pairing/sign-in code of the other app (`android/src`: Client, Http, KeystoreSig, Diag) |
 | Build | `android/vpn/build.sh` → `vmos/phoneapp/vmos-vpn-template.apk`. Same tools as `android/build.sh`. VMOS stamps pairing information into a copy and signs it for each QR code |
-| Permissions | `INTERNET`, `ACCESS_NETWORK_STATE`, and the VPN service (`BIND_VPN_SERVICE`, which only Android itself may bind) |
+| Permissions | `INTERNET`, `ACCESS_NETWORK_STATE`, `REQUEST_INSTALL_PACKAGES` (only for the update check below), and the VPN service (`BIND_VPN_SERVICE`, which only Android itself may bind) |
 
 ## The tunnel
 
@@ -61,11 +61,38 @@ The answer is the same as for the other app plus a `vpn` object (checked by `Vpn
 Sign-in (`/app/api/challenge`, `/app/api/session`) is unchanged and goes **through the tunnel** to `https://<vmos_address>:<portal_port>`. A session answer may carry a `vpn.hub`
 to say the relay has moved; nothing else in `vpn` is ever changed after pairing.
 
+## The VMOS side
+
+| Part | Where |
+|---|---|
+| Second QR code ("2b Add a phone (VMOS VPN app, no Tailscale)"), pairing, per-phone IP/PSK/lane | `vmos/phoneapp/service.py` (`new_invite(app="vpn")`, `_enroll_vpn`, `_vpn_answer`), `vmos/phoneapi.py` |
+| Hub lanes | `vmos/hub.py` `set_lanes`; the lane list is replaced as a whole, and a pairing is refused (503 `hub-down`, nothing kept) if the hub cannot take it |
+| The tunnel interface and its firewall table | `vmos/fw/phonevpn.py` (rules, checks), `vmos/fw/apply.py` (`phonevpn`, `_hub_up`: `ip link add type wireguard`, `wg syncconf`), state from `vmos/fw/store.py` |
+| Sign-in rules for tunnel addresses | `vmos/api.py` `tailnet_refusal`, `vmos/phoneapp/service.py` `gate`, `session` |
+| The Phone app page | `vmos/static/js/views/app.js` |
+
+* **One WireGuard interface**, `vmoshub0` (10.78.0.1/24, MTU 1380, listen port 51890), with **one VMOS key** for all phones and **one peer per phone** (its public key, its own pre-shared key, `AllowedIPs` its single address, `Endpoint` the hub's port for that phone, keepalive 25 s). The `Endpoint` host is resolved when the rules are applied.
+* **The firewall table `vmos_phonevpn`** is closed by default on `vmoshub0`: in, only paired phones' addresses may open TCP to the VMOS web port (new, then established/related); nothing is forwarded in or out; out, only established/related and the knock (UDP 9 to a paired phone's address). Anything claiming a tunnel address from another interface is dropped. Removed phones leave the table and the interface on the next apply; with no VPN phones the table and interface are removed.
+* A phone **signs in only from its own tunnel address**, with the same challenge and signature as the Tailscale app. The sign-in doors are the only paths open to a tunnel address while VMOS is locked.
+* The **knock**: a quiet WireGuard tunnel sends nothing, so the hub would never learn VMOS's address. VMOS sends one empty UDP datagram (from 10.78.0.1) to port 9 of each phone not heard from in two minutes, every 20 seconds at most.
+
+## The daily update check (both phone apps)
+
+So that an app need not be downloaded again for each release, both apps check **once a day**, after the first successful sign-in. If a newer build exists the phone shows **An update is available** with **Update now** and **Later** (asks again in 24 hours; a failed check retries in one hour).
+
+* The check is `POST /app/api/update {app, code}` with the session cookie. It is not an open path: the service demands the signed-in cookie from every network.
+* The server builds that phone's own app (its pairing information, its install id, this server's fingerprint) and signs it with this server's signer, keeps it for 15 minutes, and offers it at `GET /app/api/update/apk/<code>`. Nothing is built for a phone that is not paired.
+* The phone checks the size (24 MB at most) and the SHA-256 from the offer, that the package name is the app's own, that the version is higher than the installed one and (where Android lets it) the signature, then gives the file to Android's `PackageInstaller`, which asks you to confirm and refuses a file signed by anyone else. The one-time "Install unknown apps" permission for the app is needed.
+* The version information comes from `assets/vmos-app.json` (written by the build scripts from the manifest and `release-notes.txt`). The Tailscale app is now 1.4 (code 5) and this app 1.0 (code 1).
+* An app installed **before** this feature has no check and needs one more manual reinstall.
+
 ## What was tested, and what was not
 
 * The WireGuard engine: known answers made by Python (`tests/test_wg_java.py`), and the engine against the **reference implementation, wireguard-go**, over real UDP on loopback
   (`tests/test_wg_interop.py`, program in `tools/wgpeer`): handshake as initiator and responder, with and without the pre-shared key, packets of every size, replay and junk,
   rekeying, cookie replies, a change of network, a clock set back, keepalives, and the `Tunnel` class that joins the engine to the phone's interface.
 * The template APK: contents, manifest, build repeatable from the sources, signable (`tests/test_vpnapp.py`).
-* **Not** tested: the screens, the VPN service and the Android keystore on a real phone; a real phone on a real network; the Linux kernel WireGuard that VMOS itself uses
-  (same protocol, other code). Try it on a phone and report what you see in the app's **Diagnostics** screen.
+* The VMOS side (`tests/test_phonevpn.py`): pairing, wrong app, hub failure leaving nothing behind, per-phone address/PSK/lane, secrets not in the page, sign-in rules for tunnel addresses, removal, the firewall text checked with the real `nft -c`, the apply steps with a recording stand-in for the commands, the knock, and the update offer. The Phone app page in a real browser at desktop and phone width (`tests/test_phoneapp_ui.py`).
+* The update check: the real Java code (`UpdateInfo`, `Http`, `Client`) against a real HTTPS VMOS server, including the size limit, wrong SHA-256, a wrong cookie and policy checks (`tests/test_phoneapp_java.py`).
+* **Not** tested: the screens, the VPN service, the Android keystore and the install-an-update flow (`PackageInstaller`, the "Install unknown apps" prompt) on a real phone; a real phone on a real network; the Linux kernel WireGuard that VMOS itself uses
+  (same protocol, other code: the rules were only checked with `nft -c`, and `wg syncconf` was run against a stand-in); the whole path phone → hub → VMOS with real parts. Try it on a phone and report what you see in the app's **Diagnostics** screen.

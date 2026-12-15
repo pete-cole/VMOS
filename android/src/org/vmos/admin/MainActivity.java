@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private String pin = "";
     private KeystoreSig keys;
     private Client client;
+    private Updater updater;                                // once a day, the first time the app connects: is there a newer app?
 
     private FrameLayout root;
     private ScrollView panel;
@@ -119,6 +120,7 @@ public class MainActivity extends Activity {
             applySecure(prefs.contains("secure") ? prefs.getBoolean("secure", false) : cfg.optBoolean("secure", false));
             if (prefs.getString("install", "").length() == 0) prefs.edit().putString("install", cfg.optString("install", "")).apply();
             client = new Client(pin, keys);
+            updater = new Updater(this, prefs, client, "tailscale");
             Diag.log("app started; " + (prefs.getString("device", "").length() > 0 ? "paired" : "not paired yet"));
         } catch (Exception e) {
             say("This copy of the app has no pairing information. Scan a new QR code from the APP page in VMOS to install it again.", BAD);
@@ -587,6 +589,7 @@ public class MainActivity extends Activity {
         final String state = s.data.optString("state");
         lastSession = System.currentTimeMillis();
         step(2, "✓", GOOD, "VMOS: connected");
+        if (updater != null) updater.check(where, token);
         runOnUiThread(new Runnable() {
             public void run() {
                 String old = base;

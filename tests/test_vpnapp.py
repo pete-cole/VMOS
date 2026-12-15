@@ -1,6 +1,7 @@
 """The VMOS VPN phone app ("Connect to VMOS VPN"): the template APK that VMOS stamps and signs for each QR code, and the plain-Java parts of it that run on a desktop JDK.
 Not covered here (and not possible without a phone): the screens, the VPN service, the Android keystore. The tunnel code itself is test_wg_java.py and test_wg_interop.py."""
 import hashlib
+import json
 import shutil
 import subprocess
 import zipfile
@@ -20,19 +21,22 @@ DX_JAR = Path("/usr/share/java/com.android.dx.jar")
 def test_the_manifest_asks_for_no_more_than_it_uses():
     m = (ROOT / "android/vpn/AndroidManifest.xml").read_text()
     perms = sorted(p for p in __import__("re").findall(r'uses-permission android:name="([^"]+)"', m))
-    assert perms == ["android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET"]
+    assert perms == ["android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES"]      # the last one is for the daily update (Android still asks to confirm)
     assert 'android:minSdkVersion="33"' in m and 'package="org.vmos.vpn"' in m
     assert 'android:allowBackup="false"' in m and 'android:usesCleartextTraffic="false"' in m
     assert 'android:permission="android.permission.BIND_VPN_SERVICE"' in m
-    assert m.count('android:exported="true"') == 1                       # the launcher screen only; the VPN service is only for the system
+    assert m.count('android:exported="true"') == 1                       # the launcher screen only; the VPN service and the update's result receiver are only for the system
+    assert '<receiver android:name="org.vmos.admin.UpdateResult" android:exported="false" />' in m
     assert "com.tailscale" not in m and "<queries" not in m              # it does not even look for the Tailscale app
 
 
 def test_the_shipped_template_is_a_vpn_app_with_the_tunnel_inside():
     z = zipfile.ZipFile(TEMPLATE)
-    assert sorted(z.namelist()) == ["AndroidManifest.xml", "classes.dex", "res/drawable/ic_launcher.png", "resources.arsc"]
+    assert sorted(z.namelist()) == ["AndroidManifest.xml", "assets/vmos-app.json", "classes.dex", "res/drawable/ic_launcher.png", "resources.arsc"]
+    meta = json.loads(z.read("assets/vmos-app.json"))
+    assert meta["package"] == "org.vmos.vpn" and meta["code"] >= 1 and meta["name"] and meta["notes"]
     dex = z.read("classes.dex")
-    for needed in (b"Lorg/vmos/wg/Wg;", b"Lorg/vmos/wg/Tunnel;", b"Lorg/vmos/wg/Blake2s;", b"Lorg/vmos/admin/VmosVpnService;", b"Lorg/vmos/admin/VpnActivity;",
+    for needed in (b"Lorg/vmos/wg/Wg;", b"Lorg/vmos/wg/Tunnel;", b"Lorg/vmos/wg/Blake2s;", b"Lorg/vmos/admin/VmosVpnService;", b"Lorg/vmos/admin/VpnActivity;", b"Lorg/vmos/admin/Updater;", b"Lorg/vmos/admin/UpdateResult;", b"PackageInstaller",
                    b"X25519", b"ChaCha20-Poly1305", b"AES/GCM/NoPadding", b"AndroidKeyStore", b"addAllowedApplication", b"protect", b"registerNetworkCallback"):
         assert needed in dex, needed
     assert b"com.tailscale" not in dex and b"Lcom/tailscale" not in dex  # it never looks for or opens the Tailscale app
@@ -43,7 +47,8 @@ def test_the_shipped_template_is_a_vpn_app_with_the_tunnel_inside():
 def test_the_shipped_template_declares_what_the_manifest_does():
     out = subprocess.run(["aapt", "dump", "badging", str(TEMPLATE)], capture_output=True, text=True).stdout
     assert "package: name='org.vmos.vpn'" in out and "sdkVersion:'33'" in out and "targetSdkVersion:'34'" in out
-    assert sorted(l.split("'")[1] for l in out.splitlines() if l.startswith("uses-permission")) == ["android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET"]
+    assert sorted(l.split("'")[1] for l in out.splitlines() if l.startswith("uses-permission")) == ["android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES"]
+    assert f"versionCode='{json.loads(zipfile.ZipFile(TEMPLATE).read('assets/vmos-app.json'))['code']}'" in out      # the number the server compares is the number Android knows
     tree = subprocess.run(["aapt", "dump", "xmltree", str(TEMPLATE), "AndroidManifest.xml"], capture_output=True, text=True).stdout
     assert "android.permission.BIND_VPN_SERVICE" in tree and "org.vmos.admin.VmosVpnService" in tree
 
@@ -57,7 +62,7 @@ def test_the_shipped_template_is_what_the_sources_build(tmp_path):
     assert r.returncode == 0, r.stderr
     built = zipfile.ZipFile(work / "vmos/phoneapp/vmos-vpn-template.apk")
     shipped = zipfile.ZipFile(TEMPLATE)
-    for name in ("classes.dex", "AndroidManifest.xml", "res/drawable/ic_launcher.png"):
+    for name in ("classes.dex", "AndroidManifest.xml", "res/drawable/ic_launcher.png", "assets/vmos-app.json"):
         assert hashlib.sha256(built.read(name)).hexdigest() == hashlib.sha256(shipped.read(name)).hexdigest(), f"{name} differs: run android/vpn/build.sh"
 
 

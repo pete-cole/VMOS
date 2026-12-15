@@ -69,6 +69,7 @@ public class VpnActivity extends Activity {
     private KeystoreSig keys;
     private VpnStore store;
     private Client client;
+    private Updater updater;                                // once a day, the first time the app connects: is there a newer app?
 
     private FrameLayout root;
     private ScrollView panel;
@@ -122,6 +123,7 @@ public class VpnActivity extends Activity {
             applySecure(prefs.contains("secure") ? prefs.getBoolean("secure", false) : cfg.optBoolean("secure", false));
             if (prefs.getString("install", "").length() == 0) prefs.edit().putString("install", cfg.optString("install", "")).apply();
             client = new Client(pin, keys);
+            updater = new Updater(this, prefs, client, "vpn");
             Diag.log("VPN app started; " + (paired() ? "paired" : "not paired yet"));
         } catch (Exception e) {
             say("This copy of the app has no pairing information. Scan a new QR code from the APP page in VMOS to install it again.", BAD);
@@ -519,6 +521,7 @@ public class VpnActivity extends Activity {
         final String where = s.base;
         lastSession = System.currentTimeMillis();
         step(2, "✓", GOOD, "VMOS: connected");
+        if (updater != null) updater.check(where, token);
         runOnUiThread(new Runnable() {
             public void run() {
                 String old = base;

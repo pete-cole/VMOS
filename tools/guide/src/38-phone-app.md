@@ -1,10 +1,26 @@
 title: Phone app
 group: System and help
-lead: Use VMOS on your Android phone from anywhere, over 5G, without opening a hole in your home router. Only the phone you paired can get in.
+lead: Use VMOS on your Android phone from anywhere, over 5G, without opening a hole in your home router. There are two apps, one over Tailscale and one with its own tunnel. Only the phone you paired can get in.
 
 The **APP** button at the top right, next to **Guide**, opens this page. It is for administrators only. People who sign in at the portal never see it.
 
-## How it works
+## Two apps, side by side
+
+| | **VMOS** (over Tailscale) | **VMOS VPN** (own tunnel) |
+|---|---|---|
+| What carries the traffic | Your own Tailscale network | An encrypted WireGuard tunnel to this server, passed along by your [Cloud hub](topic:net-cloud-hub) |
+| Needs Tailscale on the phone and the server | Yes | **No** |
+| Needs | Tailscale signed in on both | The Cloud hub set up and **Connected** |
+| QR code card | **2 Add a phone (VMOS app, over Tailscale)** | **2b Add a phone (VMOS VPN app, no Tailscale)** |
+
+Both apps stay available, so you can keep using Tailscale while you try the VPN app. They look the same on the phone and work the same way: you pair once with a QR code, the fingerprint lock and the screenshot block apply to both, and you still type your own VMOS password on the phone.
+
+!!! warning "Android allows one VPN at a time"
+    While the VMOS VPN app is connected, the Tailscale VPN on that phone is switched off by Android, and the other way round. This is Android's rule, not VMOS's. Keep using the Tailscale app until you are happy with the VPN app.
+
+The rest of this page is about the Tailscale app unless a heading says otherwise. The VMOS VPN app has its own section below, **The VMOS VPN app**.
+
+## How it works (the Tailscale app)
 
 Your phone and this server both join **your own Tailscale network**. Tailscale carries the traffic between them, so nothing has to be opened in your home router. VMOS then adds one firewall rule that lets **only your paired phone** open the VMOS web page over Tailscale, in both directions. Every other device on your Tailscale network, and anyone else who might reach the server through it, is dropped before VMOS answers.
 
@@ -39,6 +55,20 @@ The **Full screen** button above a machine's screen fills the phone's display. F
 
 !!! note "What the lock does not do"
     It protects against someone who picks up your phone. It is not a second password for VMOS: you still sign in with your VMOS password on the phone.
+
+## Updates inside the app
+
+Both apps check **once a day**, right after the first time they connect. When a newer app is ready on this server, the phone shows **An update is available**, with two buttons:
+
+* **Update now** downloads the new app from this server, over the same protected connection the app always uses. The app checks it is the right program, unchanged, and then hands it to Android, which asks you to confirm. The pairing and your fingerprint lock stay as they were. Nothing has to be scanned again.
+* **Later** skips it for now. The app asks again about 24 hours later.
+
+The first time, Android also asks to **allow this app to install updates** ("Install unknown apps"). Allow it once for the VMOS app. Android always asks you to confirm each update; it never installs by itself.
+
+The update is built by **this server** for that one phone and signed with this server's own key, exactly like the first download, so a copy from anywhere else cannot replace the app. If a check fails (for example the server is locked), the app tries again an hour later.
+
+!!! note "Apps installed before updates existed"
+    An app installed before this feature has no update check, so it needs **one more reinstall**: make a new QR code and install over the app. After that, new versions arrive through the update message and the app does not have to be downloaded again.
 
 ## The switch at the top
 
@@ -78,7 +108,34 @@ Each phone shows its Tailscale address, whether it is on Tailscale now, when it 
 
 **Remove** takes the phone's firewall rule away and cancels its app at once. To use that phone again, scan a new QR code. Remove a lost phone straight away.
 
-## The firewall rule
+## The VMOS VPN app
+
+The second app does not use Tailscale at all. It builds its own encrypted WireGuard tunnel to VMOS, and your cloud machine in between only passes the scrambled packets along. The cloud machine holds no key for the tunnel, so it cannot read the traffic or get into VMOS. The details are on the [Cloud hub](topic:net-cloud-hub) page.
+
+**What you need first:** the Cloud hub set up and showing **Connected** on the VPN tab. Until it is, the card says so and **Make a VPN QR code** stays switched off.
+
+![The VMOS VPN card](shot:80-app-vpn-card)
+
+1. Switch **Phone access** on. (The Tailscale card does not need to be connected.)
+2. In the card **2b Add a phone (VMOS VPN app, no Tailscale)**, give the phone a name. The address is the server's **home address** by default: the phone has to be on your home Wi-Fi **only for this first step**, because that is where it downloads the app and pairs. After that it needs no home network.
+3. Press **Make a VPN QR code** and approve with your admin password. The code is shown once, works for 15 minutes and for one phone.
+
+![The VPN QR code, shown once](shot:81-app-vpn-qr)
+
+4. On the phone, scan the code with the camera and open the link. The browser warns about the certificate, because VMOS makes its own: continue, and keep the file if it asks.
+5. Open the downloaded file and allow the install. If Play Protect asks, choose **More details**, then **Install anyway**.
+6. Open **VMOS VPN**. It pairs itself, then tap **Connect** and allow Android's one-time VPN question. The phone appears in **3 Paired phones** within seconds, marked **VMOS VPN app**.
+
+![A paired VPN phone](shot:82-app-vpn-paired)
+
+The phone gets its own tunnel address (for example 10.78.0.2), its own key and its own secret shared only with this server. From then on it reaches VMOS on Wi-Fi, on 5G and anywhere else, with nothing opened at home.
+
+**Its firewall rule.** VMOS keeps a second, separate firewall table for the tunnel, closed by default. A paired phone's tunnel address may open a connection to the VMOS web port and to **nothing else**. Nothing is passed on from the tunnel to the server's machines or to your home network, no other program on the server may use a tunnel address, and the only thing VMOS sends into the tunnel by itself is one empty packet that wakes up a quiet connection. The **The VPN app's tunnel** section of the firewall card at the bottom of the page shows it, and says **Tunnel up** once it is running. **Remove** on a VPN phone cancels its pairing, takes its firewall rule and its key away from VMOS, and asks the hub to close its lane.
+
+!!! note "While VMOS is locked or the hub is down"
+    While VMOS is locked, no phone gets in: unlock VMOS at the computer first. If the Cloud hub is down, no VPN phone can connect, and a new QR code cannot be made. The Tailscale app is unaffected.
+
+## The firewall rule (the Tailscale app)
 
 VMOS keeps one small firewall table for this. On the Tailscale connection, a connection to the VMOS web port is accepted only from the addresses of paired phones, in both directions. While a QR code is waiting, your own Android phones on Tailscale that are not paired yet may also reach that port, so that they can download the app and pair. The page lists them under the QR code and in the firewall card, and the window closes as soon as the code is used, cancelled or has run out. IPv6 on that port is closed. Everything else Tailscale carries (for example SSH) is left as it is. With the switch off, or with no phone paired, the port is closed to everything on Tailscale.
 
@@ -104,3 +161,7 @@ Open the VMOS app and choose **Diagnostics**. It lists the steps in plain words 
 | *This QR code has already been used or has run out* | Make a new one. Each works once. |
 | *This address is not the one paired with this phone* | The phone's Tailscale address changed. Remove it here and pair again. |
 | *VMOS is locked* | Unlock VMOS at the computer. |
+| The VPN card says the hub is not ready | Set up and trust the hub on the VPN tab first, until it says **Connected**: see [Cloud hub](topic:net-cloud-hub). |
+| The VMOS VPN app says **Connect** worked but nothing opens | Check the **Cloud hub** card for a passing test, and that UDP 51800 to 51899 is open in your cloud console. Then check the VPN card's firewall section says **Tunnel up**. |
+| Tailscale stopped working when the VPN app connected | Android allows one VPN at a time. Disconnect the one you are not using. |
+| *An update is available* keeps coming back | **Update now** needs Android's one-time permission to install updates for the app, and your confirmation at the end. Choosing **Later** asks again in 24 hours. |

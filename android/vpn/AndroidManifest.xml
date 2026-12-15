@@ -9,6 +9,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- lets the app hand an update of itself (made by your VMOS server, signed with its key) to Android's installer; Android still asks you to confirm -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:label="VMOS VPN"
@@ -27,6 +29,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Android reports here what happened to an update; no other app can start it -->
+        <receiver android:name="org.vmos.admin.UpdateResult" android:exported="false" />
 
         <!-- Android lets only the system call this: the app's own screen starts it. -->
         <service

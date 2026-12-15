@@ -70,4 +70,4 @@ Each tunnel shows whether it is connected, when it was last seen and the data mo
 
 ## Reach VMOS from a phone without opening your router
 
-The **Cloud hub** card at the bottom of this tab prepares a small relay on a cloud machine for the coming VMOS VPN phone app. See [Cloud hub](topic:net-cloud-hub).
+The **Cloud hub** card at the bottom of this tab prepares a small relay on a cloud machine for the **VMOS VPN** phone app, so a phone can reach VMOS without Tailscale and without opening your router. See [Cloud hub](topic:net-cloud-hub) and [Phone app](topic:phone-app).

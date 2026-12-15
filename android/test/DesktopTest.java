@@ -131,6 +131,64 @@ public class DesktopTest {
         Client.Result unlockedAgain = client.session(bases, device, tail);
         out("unlocked_ok", unlockedAgain.ok);
 
+        // 5c. the daily update check, with the very code the app uses: ask, fetch, and compare with what the server announced
+        String pass = s.data.optString("token", "");
+        Client.Result up = client.updateInfo(s.base, pass, "tailscale", 1);
+        out("update_ok", up.ok);
+        out("update_error", up.error);
+        UpdateInfo info = UpdateInfo.parse(up.data, 1);
+        out("update_parsed", info != null);
+        if (info != null) {
+            out("update_code", info.code);
+            File f = File.createTempFile("vmos-update", ".apk");
+            String sha = client.fetch(s.base, info.path, pass, f, info.size + 1024);
+            out("update_sha_match", sha.equalsIgnoreCase(info.sha256));
+            out("update_size_match", f.length() == info.size);
+            File f2 = File.createTempFile("vmos-update", ".apk");
+            boolean refused = false;
+            try {
+                client.fetch(s.base, info.path, "x".repeat(43), f2, info.size + 1024);          // a pass the server never gave
+            } catch (java.io.IOException ex) {
+                refused = true;
+            }
+            out("update_wrong_pass_refused", refused && !f2.exists());
+            boolean capped = false;
+            try {
+                client.fetch(s.base, info.path, pass, f2, 100);                                   // more bytes than the server announced are not accepted
+            } catch (java.io.IOException ex) {
+                capped = true;
+            }
+            out("update_cap_enforced", capped && !f2.exists());
+            f.delete();
+        }
+        Client.Result smuggle = client.updateInfo(s.base, "abcdefghijklmnopqrstuvwx\r\nX-Evil: 1", "tailscale", 1);
+        out("update_header_smuggling_refused", !smuggle.ok && !smuggle.reached);
+        Client.Result nopass = client.updateInfo(s.base, null, "tailscale", 1);
+        out("update_without_pass_ok", nopass.ok);
+        Client.Result current = client.updateInfo(s.base, pass, "tailscale", 999);
+        out("update_current_none", current.ok && UpdateInfo.parse(current.data, 999) == null);
+        JSONObject odd = new JSONObject(up.data.toString());
+        odd.put("path", "/app/api/update/apk/../../etc/passwd");
+        out("update_odd_path_refused", UpdateInfo.parse(odd, 1) == null);
+        odd = new JSONObject(up.data.toString());
+        odd.put("sha256", "zz");
+        out("update_odd_hash_refused", UpdateInfo.parse(odd, 1) == null);
+        odd = new JSONObject(up.data.toString());
+        odd.put("size", UpdateInfo.MAX_BYTES + 1);
+        out("update_huge_refused", UpdateInfo.parse(odd, 1) == null);
+        odd = new JSONObject(up.data.toString());
+        odd.put("code", 1);
+        out("update_not_newer_refused", UpdateInfo.parse(odd, 1) == null);
+        odd = new JSONObject(up.data.toString());
+        odd.put("notes", "a\u0007b\nc");
+        UpdateInfo cleaned = UpdateInfo.parse(odd, 1);
+        out("update_notes_plain", cleaned != null && cleaned.notes.equals("abc"));
+        long t0 = 1000000000000L;
+        out("due_never_asked", UpdateInfo.due(t0, 0));
+        out("due_not_yet", !UpdateInfo.due(t0, t0 + UpdateInfo.DAY - 1));
+        out("due_after_a_day", UpdateInfo.due(t0 + UpdateInfo.DAY, t0 + UpdateInfo.DAY));
+        out("due_clock_set_back", UpdateInfo.due(t0, t0 + 30 * UpdateInfo.DAY));
+
         // 6. the address helper
         out("addr_tailnet", Addr.isTailnet("100.101.102.103"));
         out("addr_not_tailnet_a", Addr.isTailnet("100.63.0.1"));

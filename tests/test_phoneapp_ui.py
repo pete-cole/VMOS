@@ -309,3 +309,75 @@ def test_a_server_that_listens_only_on_one_address_is_called_out(page):
     page.evaluate("window.S.listen = { host: '172.28.101.198', ok: false, note: 'VMOS only listens on 172.28.101.198, so a phone cannot reach it over Tailscale. Set VMOS_HOST=0.0.0.0.' }")
     page.wait_for_selector("text=Phones cannot reach VMOS over Tailscale yet", timeout=8000)
     assert "VMOS_HOST=0.0.0.0" in page.inner_text("#root")
+
+
+# ---- the second app: the VMOS VPN app ------------------------------------------------------------------------------------------------
+def test_the_vpn_card_waits_for_the_cloud_hub_and_says_what_it_is(page):
+    page.evaluate("window.S.enabled = true")
+    page.wait_for_function("(document.querySelector('.appvpn button.primary') || {}).title === 'Set up the cloud hub first (VPN page, Cloud hub).'", timeout=8000)
+    t = page.inner_text(".appvpn")
+    assert "VMOS VPN app, no Tailscale" in t and "Cloud hub not set up" in t and "Set up the cloud hub first" in t
+    assert "cannot read them" in t and "One VPN at a time" in t and "Tailscale VPN on that phone is off" in t and "App version 1.0" in t
+    btn = page.locator("button:has-text('Make a VPN QR code')")
+    assert btn.is_disabled() and btn.get_attribute("title") == "Set up the cloud hub first (VPN page, Cloud hub)."
+    assert page.locator("button:has-text('Make a QR code')").is_enabled()                                  # the Tailscale app's own button is not touched by any of this
+    page.evaluate("window.S.vpn.ready = true; window.S.vpn.hub_host = '130.61.140.128'")
+    page.wait_for_function("!document.querySelector(\".appvpn button.primary\").disabled", timeout=8000)
+    assert "Cloud hub ready" in page.inner_text(".appvpn") and "Cloud hub: 130.61.140.128" in page.inner_text(".appvpn")
+    shot(page, "5-vpn-card")
+
+
+def test_a_vpn_qr_code_is_made_for_the_vpn_app_and_kept_apart_from_the_tailscale_one(page):
+    page.evaluate("window.S.enabled = true; window.S.vpn.ready = true; window.S.vpn.hub_host = '130.61.140.128'")
+    page.wait_for_function("!document.querySelector('.appvpn button.primary').disabled", timeout=8000)
+    sel = page.locator(".appvpn select")
+    assert sel.input_value() == "192.168.1.20"                                                              # the home address first: this phone has no Tailscale
+    page.fill("input[aria-label='A name for this VPN phone']", "Pete's Pixel")
+    page.click("button:has-text('Make a VPN QR code')")
+    approve(page)
+    page.wait_for_selector(".appvpn .qrimg img")
+    body = calls(page, "/api/app/invite")[0]["body"]
+    assert body == {"label": "Pete's Pixel", "host": "192.168.1.20", "app": "vpn", "admin_password": "test-admin-pw"}
+    assert page.get_attribute(".appvpn .qrimg img", "alt") == "QR code that installs the VMOS VPN app for Pete's Pixel"
+    t = page.inner_text(".appvpn .qrbox")
+    assert "VPN app for Pete's Pixel" in t and "home Wi-Fi" in t and "Connect" in t and "Install anyway" in t
+    assert page.locator(".qrbox").count() == 1 and page.locator("#root > div > :nth-child(4) .qrbox").count() == 0           # the Tailscale card shows nothing for it
+    assert "Unused VPN QR codes" in page.inner_text(".appvpn") and "Unused QR codes" not in page.inner_text("#root").replace("Unused VPN QR codes", "")
+    shot(page, "6-vpn-qr")
+    page.click(".appvpn .libitem button:has-text('Cancel')")
+    approve(page)
+    page.wait_for_selector(".appvpn .qrbox", state="detached", timeout=8000)
+
+
+def test_vpn_phones_are_listed_with_their_tunnel_address_and_removed_like_any_other(page):
+    page.evaluate("""() => { const S = window.S; S.enabled = true; S.vpn.ready = true; S.vpn.hub_host = '130.61.140.128';
+      S.vpn.applied = { up: true, error: '', phones: 1 }; S.vpn.phones = [{ id: 'p_5e6f7a8b', ip: '10.78.0.2' }];
+      S.devices = [{ id: 'p_5e6f7a8b', name: 'Pixel 8', created: 1, last_seen: Date.now() / 1000, ip: '', node: '', state: 'ready', note: '', online: true, account: '', install: 'bbbb', auth: true, hw: true, app: 'vpn', vpn_ip: '10.78.0.2',
+        rule: 'Allow 10.78.0.2 to reach VMOS on port 8443, inside the hub tunnel (vmoshub0), and nothing else' }]; }""")
+    page.wait_for_selector(".appphone", timeout=8000)
+    t = page.inner_text(".appphone")
+    assert "Pixel 8" in t and "Paired" in t and "VMOS VPN app" in t and "Connected now" in t and "Tunnel address 10.78.0.2" in t and "inside the hub tunnel" in t
+    assert "Tailscale address" not in t and "Looking for it on Tailscale" not in t
+    f = page.inner_text("#root")
+    assert "The VPN app's tunnel" in f and "Tunnel up" in f and "10.78.0.2" in f and "vmoshub0" in f and "TCP port 8443" in f and "Nothing is passed on" in f
+    shot(page, "7-vpn-paired")
+    page.click(".appphone button:has-text('Remove')")
+    page.wait_for_selector("dialog[open]")
+    assert "lane on the hub is closed" in page.inner_text("dialog[open]")
+    page.click("dialog[open] button:has-text('Remove the phone')")
+    approve(page)
+    page.wait_for_selector(".appphone", state="detached", timeout=8000)
+    assert "No VPN phones" in page.inner_text("#root")
+
+
+def test_a_tunnel_that_did_not_come_up_is_said_plainly(page):
+    page.evaluate("""() => { const S = window.S; S.enabled = true; S.vpn.ready = true; S.vpn.applied = { up: false, error: 'WireGuard tools are not installed on this server.', phones: 1 }; S.vpn.phones = [{ id: 'p_1', ip: '10.78.0.2' }]; }""")
+    page.wait_for_function("document.querySelector('#root').innerText.includes('The VPN tunnel did not come up')", timeout=8000)
+    assert "WireGuard tools are not installed" in page.inner_text(".appwarn, #root") and "Not up" in page.inner_text("#root")
+
+
+def test_the_page_explains_the_daily_update_check(page):
+    page.wait_for_selector("details.appkey summary:has-text('What to know before you rely on it')")
+    page.click("summary:has-text('What to know before you rely on it')")
+    t = page.inner_text("#root")
+    assert "once a day" in t and "Update now or Later" in t and "24 hours" in t and "signed with this server's key" in t

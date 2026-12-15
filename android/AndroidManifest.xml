@@ -2,13 +2,15 @@
 <!-- The VMOS phone app: opens the VMOS admin console over your Tailscale network. Everything it needs is built in; there are no outside libraries. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.vmos.admin"
-    android:versionCode="4"
-    android:versionName="1.3">
+    android:versionCode="5"
+    android:versionName="1.4">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- lets the app hand an update of itself (made by your VMOS server, signed with its key) to Android's installer; Android still asks you to confirm -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- lets the app see whether the Tailscale app is installed, and open it -->
     <queries>
@@ -32,5 +34,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Android reports here what happened to an update; no other app can start it -->
+        <receiver android:name=".UpdateResult" android:exported="false" />
     </application>
 </manifest>

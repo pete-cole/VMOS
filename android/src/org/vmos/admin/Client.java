@@ -86,6 +86,32 @@ final class Client {
         return r;
     }
 
+    /** Asks whether a newer copy of the app exists. Only a phone that has just signed in can ask (the pass is the cookie the sign-in returned). */
+    Result updateInfo(String base, String pass, String app, int code) {
+        Result r = new Result();
+        try {
+            JSONObject b = new JSONObject();
+            b.put("app", app);
+            b.put("code", code);
+            Http.Reply rep = Http.post(base, "/app/api/update", b, pin, 4000, 12000, pass);
+            r.reached = true;
+            r.base = base;
+            r.data = rep.json();
+            r.ok = rep.code >= 200 && rep.code < 300;
+            if (!r.ok) r.error = rep.error();
+            Diag.log("update check at " + base + " -> " + rep.code + (r.ok ? "" : " " + r.error));
+        } catch (Exception e) {
+            r.error = "Could not ask about updates (" + e.getMessage() + ")";
+            Diag.log(r.error);
+        }
+        return r;
+    }
+
+    /** Fetches the update file the server named, into dest, and returns its SHA-256 (hex). */
+    String fetch(String base, String path, String pass, java.io.File dest, long max) throws IOException {
+        return Http.download(base, path, pin, pass, dest, max, 5000, 30000);
+    }
+
     private static JSONArray arr(List<String> xs) {
         JSONArray a = new JSONArray();
         for (String x : xs) a.put(x);

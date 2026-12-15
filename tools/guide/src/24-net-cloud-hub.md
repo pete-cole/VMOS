@@ -2,7 +2,7 @@ title: Share & network: Cloud hub
 group: Share & network
 lead: Put a small relay on a cloud machine so a phone can reach VMOS without opening anything on your home network, and without trusting the cloud machine.
 
-The **Cloud hub** card sits at the bottom of the **VPN** tab. It prepares the cloud side for the VMOS VPN phone app, which comes in a later update. **Nothing about Tailscale or the current Phone app changes**: both can run side by side while you test.
+The **Cloud hub** card sits at the bottom of the **VPN** tab. It prepares the cloud side for the **VMOS VPN** phone app (see [Phone app](topic:phone-app)). **Nothing about Tailscale or the VMOS app over Tailscale changes**: both can run side by side while you test.
 
 ## What the hub is, and what it is not
 
@@ -67,9 +67,16 @@ The test says in plain words which step failed and what to check.
 
 Trusting a hub, switching it on or off, making a new key and removing it all need the admin password. The last two ask for it every time, even while an admin window is open.
 
-## What this does not do yet
+## Using the hub with phones
 
-The hub can be set up and tested on its own. The **VMOS VPN phone app**, the second QR code on the [Phone app](topic:phone-app) page and the per-phone firewall entry come in the next updates. Until then the hub carries no phones, and Tailscale stays the way to reach VMOS from outside.
+Once the hub shows **Connected**, the [Phone app](topic:phone-app) page can make a **VMOS VPN** QR code. Each phone paired that way gets its own pair of relay ports on the hub (VMOS keeps the same ports for a phone) and a tunnel address of its own on this server.
+
+* The relay passes a packet only if it looks like a genuine WireGuard packet, and only for a phone that VMOS has told it about. VMOS tells it again whenever the phone list changes, and every ten minutes.
+* Removing a phone on the Phone app page asks the hub to close that phone's ports.
+* While no VPN phone is paired, the hub carries nothing, and Tailscale stays the way to reach VMOS from outside.
+
+!!! note "Not tried yet"
+    The hub was tested on a real Oracle machine with VMOS's test packets. The whole path with a real phone (phone, hub, VMOS) has not been tried at the time of writing: please try it and tell us what you see.
 
 !!! note "The Hot Staging Zone"
     The preview copy of VMOS never talks to a hub. The card there only says so. Set the hub up on the live site.

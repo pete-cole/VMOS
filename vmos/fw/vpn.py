@@ -39,7 +39,7 @@ def pub_of(priv: str) -> str:
 # ---- the server's side, as `wg syncconf` reads it ------------------------------------------------------------------------
 
 def server_conf(priv: str, port: int, peers: list[dict]) -> str:
-    """[Interface] and one [Peer] per device or site. Each peer is {"pub", "allowed": [networks], "endpoint": "host:port" or "", "keepalive": seconds}."""
+    """[Interface] and one [Peer] per device or site. Each peer is {"pub", "allowed": [networks], "endpoint": "host:port" or "", "keepalive": seconds, "psk": a pre-shared key (optional)}."""
     M.key_ok(priv, "private key")
     lines = ["[Interface]", f"PrivateKey = {priv}", f"ListenPort = {int(port)}"]
     for p in peers:
@@ -47,6 +47,8 @@ def server_conf(priv: str, port: int, peers: list[dict]) -> str:
         if not allowed:
             continue
         lines += ["", "[Peer]", f"PublicKey = {M.key_ok(p['pub'], 'peer key')}", f"AllowedIPs = {', '.join(allowed)}"]
+        if p.get("psk"):
+            lines.append(f"PresharedKey = {M.key_ok(p['psk'], 'pre-shared key')}")
         if p.get("endpoint"):
             lines.append(f"Endpoint = {M._vpn_endpoint(p['endpoint'], True)}")
         if p.get("keepalive"):
