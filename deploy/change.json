@@ -1,13 +1,17 @@
 {
- "id": "c-20261213-181905",
- "title": "Reject a change you do not approve",
- "summary": "You can now throw away a change you tried in the Hot Staging Zone and do not want. Press Reject these changes on the Developers page: the preview is deleted from GitHub and the Hot Staging Zone goes back to a copy of the live site. Nothing live is touched. In the Hot Staging Zone the new button is shown but greyed out, like Push to GitHub: it only works on the live site.",
+ "id": "c-20261215-064602",
+ "title": "Cloud hub (step 1 of 3 for the VMOS VPN)",
+ "summary": "Adds a Cloud hub card to the VPN tab. It sets up a small relay on a cloud machine, such as an Oracle Ubuntu ARM instance, for a phone app that is coming in a later update. The relay cannot read anything that passes through it. Tailscale and the current Phone app are not changed.",
  "changes": [
-  "New button on the Developers page: Reject these changes (with a box to tick first)",
-  "It deletes the waiting preview from GitHub and rebuilds the Hot Staging Zone as a copy of the live version",
-  "The live site, GitHub's main branch and your machines are never touched, and you stay signed in",
-  "An old preview that no longer fits the live site can be removed the same way",
-  "The How-To Guide has a new Reject section"
+  "New Cloud hub card on the VPN tab: install command, compare the hub's identity, test the hub both ways",
+  "New hub program and installer for the cloud machine (installs a relay that holds no keys and a login that can run only one command)",
+  "New How-to Guide page: Share & network, Cloud hub"
  ],
- "pages": []
+ "pages": [
+  {
+   "title": "Share & network (open the VPN tab for the Cloud hub card)",
+   "route": "share",
+   "shot": "deploy/previews/share.png"
+  }
+ ]
 }
