@@ -8,6 +8,7 @@ so no machine is started, frozen or touched to be read, and nothing is installed
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 import secrets
 import threading
@@ -20,6 +21,16 @@ from .net import Http
 from .patching import PatchMixin
 from .sources import INFO, ORDER, epss, kev, msrc, nvd, osv
 from .store import Store
+
+def _dump(o) -> bytes:
+    return json.dumps(o, ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=_plain).encode("utf-8")
+
+
+def _plain(o):
+    if isinstance(o, (set, frozenset)):
+        return sorted(o)
+    return str(o)
+
 
 SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "unknown": 0}
 MOD = {"kev": kev, "osv": osv, "msrc": msrc, "nvd": nvd, "epss": epss}
@@ -56,6 +67,9 @@ class VulnService(PatchMixin):
         self.store = Store(Path(core.cfg.vault_dir) / "vuln", core.vault.subkey("vuln"))
         self.mu = threading.RLock()
         self.docs: dict = {}
+        self._rev = 0                                   # goes up whenever anything this service keeps is saved or dropped
+        self._cmu = threading.RLock()                   # one person at a time builds the lists below; the others wait and take the result
+        self._gc = self._mc = self._gj = (None, None)   # the lists last built (with what they were built from), and the same list already written as JSON
         self.job = None
         self._thread = None
         self._cancel = threading.Event()
@@ -97,6 +111,7 @@ class VulnService(PatchMixin):
         with self.mu:
             self.docs[name] = obj
             self.store.save(name, obj)
+            self._rev += 1
 
     def settings(self) -> dict:
         s = default_settings()
@@ -192,6 +207,7 @@ class VulnService(PatchMixin):
         n = "m-" + vid
         self.store.delete(n)
         self.docs.pop(n, None)
+        self._rev += 1
 
     def _forget_gone(self):
         """A machine that no longer exists no longer has weaknesses."""
@@ -200,6 +216,7 @@ class VulnService(PatchMixin):
             if n[2:] not in live:
                 self.store.delete(n)
                 self.docs.pop(n, None)
+                self._rev += 1
 
     # ------------------------------------------------------------------------------------------------ jobs
     def _start(self, kind, title, fn, detail=None):
@@ -488,8 +505,25 @@ class VulnService(PatchMixin):
                 return r
         return None
 
+    def _stamp(self) -> tuple:
+        """What the lists depend on, in one value: when it is the same as last time the list built then is still right. The clock counts in half minutes, which is as exact as "new today" needs."""
+        return (self._rev, self.db.rev, int(self.now() // 30))
+
     def groups(self) -> list[dict]:
-        """Every open weakness, one row per CVE, with the machines it touches."""
+        """Every open weakness, one row per CVE, with the machines it touches. Built once, and again only after something it is made from has changed. Nobody may change what it returns."""
+        stamp = self._stamp()
+        got, val = self._gc
+        if got == stamp:
+            return val
+        with self._cmu:
+            got, val = self._gc
+            if got == stamp:
+                return val
+            val = self._build_groups()
+            self._gc = (stamp, val)
+            return val
+
+    def _build_groups(self) -> list[dict]:
         rules, now = self._ignores(), self.now()
         names = {}
         by: dict[str, list] = {}
@@ -523,10 +557,24 @@ class VulnService(PatchMixin):
         return out
 
     def machines(self) -> list[dict]:
+        """One row per machine. Built once, like groups(); a machine that is added, renamed, started or stopped counts as a change."""
+        tg = self.targets()
+        stamp = self._stamp() + (tuple((t["vid"], t["name"], t["state"], t["private"], t["template"], t["label"]) for t in tg),)
+        got, val = self._mc
+        if got == stamp:
+            return val
+        with self._cmu:
+            got, val = self._mc
+            if got == stamp:
+                return val
+            val = self._build_machines(tg)
+            self._mc = (stamp, val)
+            return val
+
+    def _build_machines(self, tg) -> list[dict]:
         now, rules = self.now(), self._ignores()
         att = self._get("attempts", {})
         out = []
-        tg = self.targets()
         rows = [dict(t, host=False) for t in tg] + [{"vid": HOST, "name": "This server (VMOS)", "state": "active", "private": False, "template": False, "label": "", "host": True}]
         for t in rows:
             d = self._mdoc(t["vid"])
@@ -573,11 +621,11 @@ class VulnService(PatchMixin):
         return {"vid": vid, "name": d.get("name", vid), "scanned": rep["at"], "os": rep["os"], "items": items, "hotfixes": rep["hotfixes"], "pending": rep["pending"], "pending_known": rep["pending_known"],
                 "reboot": rep["reboot_required"], "reasons": rep["reboot_reasons"], "kernel": rep["kernel"], "findings": fs, "dropped": rep["dropped"]}
 
-    def summary(self) -> dict:
-        gs = self.groups()
+    def summary(self, gs=None, ms=None) -> dict:
+        gs = self.groups() if gs is None else gs
         op = [g for g in gs if g["open"]]
         sev = {s: sum(1 for g in op if g["sev"] == s) for s in ("critical", "high", "medium", "low", "unknown")}
-        ms = self.machines()
+        ms = self.machines() if ms is None else ms
         real = [m for m in ms if not m["host"]]
         scanned = [m for m in real if m["scanned"]]
         st = self.settings()
@@ -612,9 +660,21 @@ class VulnService(PatchMixin):
             return None
         return round((self.now() - min(ok)) / 3600, 1)
 
-    def overview(self) -> dict:
-        return {"now": self.now(), "summary": self.summary(), "cves": self.groups()[:1500], "machines": self.machines(), "runs": self._get("runs", [])[:15], "history": self._get("history", [])[:30],
+    def overview(self, cves=True) -> dict:
+        gs, ms = self.groups(), self.machines()
+        return {"now": self.now(), "summary": self.summary(gs, ms), "cves": gs[:1500] if cves else [], "machines": ms, "runs": self._get("runs", [])[:15], "history": self._get("history", [])[:30],
                 "notes": self._get("notes", [])[:40], "feeds": self.feed_status(), "settings": self.public_settings(), "job": self.job_view(), "db": self.db.stats(), "ignores": self._ignores()}
+
+    def overview_json(self) -> bytes:
+        """overview() already written out as JSON, for the web page. The long list of weaknesses is written once and kept with the list; only the small parts are written each time."""
+        gs = self.groups()
+        got, frag = self._gj
+        if got is not gs:
+            frag = _dump(gs[:1500])
+            self._gj = (gs, frag)
+        o = self.overview(cves=False)
+        del o["cves"]
+        return _dump(o)[:-1] + b',"cves":' + frag + b"}"
 
     # ------------------------------------------------------------------------------------------------ schedule
     def next_check(self) -> float:
@@ -773,9 +833,8 @@ class VulnService(PatchMixin):
         mark = {vid: {(f["cve"], f["item"]["n"]) for f in fl} for vid, fl in fresh.items() if fl}
         if not mark:
             return None
-        gs = [g for g in self.groups() if any((m["vid"] in mark and (g["cve"], m["base"]) in mark[m["vid"]] and m["state"] != "ignored") for m in g["machines"])]
-        for g in gs:
-            g["machines"] = [m for m in g["machines"] if m["vid"] in mark and (g["cve"], m["base"]) in mark[m["vid"]] and m["state"] != "ignored"]
+        gs = [dict(g, machines=[m for m in g["machines"] if m["vid"] in mark and (g["cve"], m["base"]) in mark[m["vid"]] and m["state"] != "ignored"])         # copies: groups() is kept and shared
+              for g in self.groups() if any((m["vid"] in mark and (g["cve"], m["base"]) in mark[m["vid"]] and m["state"] != "ignored") for m in g["machines"])]
         baseline = first_run or all(v not in prev_docs for v in mark)
         loud = [g for g in gs if g["kev"] or SEV_RANK.get(g["sev"], 0) >= SEV_RANK[s["min_notify"]]]
         note = N.compose(loud, baseline, len(self.machines()))

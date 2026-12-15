@@ -12,7 +12,7 @@ from . import catalog as _catalog, drop as _drop, fetcher, gateway, kiosk as _ki
 from .accounts import Accounts, make_password
 from .adminwin import Windows
 from .audit import Audit
-from .blockstore import SECTOR, DiskStore, RotationBlocked
+from .blockstore import SECTOR, DiskStore, IntegrityError, RotationBlocked
 from .config import Config
 from .crypto import hkdf, unwrap, wrap
 from .index import Index
@@ -45,6 +45,7 @@ class VMOS:
         self.provisions: dict[str, dict] = {}         # person id -> progress of building their machine from a template
         self._cloning: set[str] = set()               # templates being copied right now: they must not start meanwhile
         self._assigning: dict[str, dict] = {}         # machines handed to a person (running, or just finished: progress, result, the recovery code until it has been read)
+        self._rolling: dict[str, dict] = {}           # machines being rolled back to a restore point (running, or just finished: so the progress can still be read)
         self._prov_mu = threading.Lock()              # one copy at a time: two at once would only make both slower
         self.buffers = prefetch.Buffers()
         self.maint = Maintenance(self)                 # changes to a machine that is switched off (updates, files), made from the host
@@ -1034,6 +1035,8 @@ class VMOS:
     def _not_handing_over(self, vid):
         if (self._assigning.get(vid) or {}).get("status") == "copying":
             raise VMOSError("This machine is being handed over to a person right now. Try again when that has finished.")
+        if (self._rolling.get(vid) or {}).get("status") == "running":
+            raise VMOSError("This machine is being rolled back to a restore point right now. It can be started when that has finished (Restore points shows how far it has got).")
 
     def _not_busy(self, vid):
         self._not_handing_over(vid)
@@ -1506,6 +1509,7 @@ class VMOS:
 
     def snapshot(self, vid, kind="manual", actor=None):
         self._not_private(vid, actor)
+        self._not_handing_over(vid)
         try:
             s = self._store(vid).take_snapshot(kind)
         except RotationBlocked as e:
@@ -1515,6 +1519,7 @@ class VMOS:
 
     def snapshot_override_rotate(self, vid, admin_pw):
         self._not_private(vid)
+        self._not_handing_over(vid)
         self.admin(admin_pw, "snapshot.override", vm=vid)
         st = self._store(vid)
         st.prune_oldest()
@@ -1529,19 +1534,107 @@ class VMOS:
         else:
             st.unprotect(sid)
 
-    def restore(self, vid, sid):
+    def _can_restore(self, vid):
         self._not_private(vid)
         self._not_busy(vid)
         if self.runtime.active == vid:
             raise VMOSError("suspend or stop the VM before rolling it back")
+
+    def restore(self, vid, sid, progress=None):
+        """Roll a machine's disk back and wait for it. progress(step, done, total) is told how far it has got (see DiskStore.restore); "index" is added for the file list."""
+        self._can_restore(vid)
+        return self._restore_now(vid, sid, progress)
+
+    def _restore_now(self, vid, sid, progress=None):
         ram = self._vmdir(vid) / "ram.state.enc"
         ram.unlink(missing_ok=True)                        # frozen RAM no longer matches the disk
         t0 = time.time()
-        self._store(vid).restore(sid)
+        self._store(vid).restore(sid, progress)
         self.index.set_state(vid, "dormant")
         self.audit.log("snapshot.restore", vm=vid, snap=sid)
+        if progress:
+            progress("index", 0, 1)
         self.reindex(vid)
         return {"seconds": round(time.time() - t0, 3)}
+
+    # A rollback of a big disk takes minutes, so it runs on its own and the page watches it. The machine cannot be started meanwhile.
+    ROLL_STEPS = [("check", "Checking the saved changes", "Every saved change is read and checked first, so a damaged restore point cannot half-change the disk. Nothing is written yet."),
+                  ("keep", "Keeping the disk as it is now", "So that this rollback can be undone from the “Before a rollback” restore point."),
+                  ("write", "Putting the old contents back", "This is the long part."),
+                  ("flush", "Making sure it is all on the drive", "Almost there."),
+                  ("index", "Updating the file list", "Last step.")]
+    ROLL_WRITE_COST = 2.0                                  # putting a sector back costs about this many times what checking it did, until the real speed has been measured
+
+    def restore_start(self, vid, sid):
+        """Starts a rollback and returns at once; roll_status() says how far it has got."""
+        with self.mu:
+            self._can_restore(vid)
+            if sid not in [s["id"] for s in self._store(vid).snaps]:
+                raise VMOSError("That restore point is gone. Open Restore points again to see what is there now.")
+            if any(j["status"] == "running" for j in self._rolling.values()):
+                raise VMOSError("Another machine is being rolled back. Wait for it to finish; two at once would only make both slower.")
+            for k in [k for k, j in self._rolling.items() if j["status"] != "running" and time.time() - j["finished"] > 3600]:
+                self._rolling.pop(k)
+            now = time.time()
+            job = {"status": "running", "vm": vid, "vm_name": self.index.vm(vid)["name"], "sid": sid, "step": "check", "done": 0, "total": 1, "pct": 0, "eta": None, "error": "",
+                   "started": now, "finished": 0, "seconds": 0, "marks": {"check": now}}
+            self._rolling[vid] = job
+        threading.Thread(target=self._roll_run, args=(vid, sid, job), daemon=True, name="vmos-rollback").start()
+        return self.roll_status(vid)
+
+    def _roll_note(self, job, step, done, total, now=None):
+        """Where a rollback is, and how long it still has to go. Checking costs 1 per byte and putting back costs ROLL_WRITE_COST until it has been timed for real."""
+        now = time.time() if now is None else now
+        marks = job["marks"]
+        if step not in marks:
+            marks[step] = now
+            if step == "keep":
+                job["rate1"] = total / max(0.001, now - marks["check"])          # how fast checking went, in bytes a second
+        total = max(1, total)
+        R = self.ROLL_WRITE_COST
+        W = 1 + R
+        r1 = (done / (now - marks["check"])) if step == "check" and now - marks["check"] >= 4 and done else job.get("rate1", 0)
+        eta = None
+        if step == "check":
+            pct = 100 * done / (total * W)
+            eta = ((total - done) + R * total) / r1 if r1 and now - marks["check"] >= 4 else None
+        elif step == "keep":
+            pct = 100 / W
+            eta = R * total / r1 if r1 else None
+        elif step == "write":
+            pct = 100 * (total + R * done) / (total * W)
+            took = now - marks["write"]
+            r2 = done / took if took >= 4 and done else 0
+            eta = (total - done) / r2 if r2 else (R * (total - done) / r1 if r1 else None)
+        else:
+            pct, eta = 99 if step in ("flush", "index") else 0, None
+        job.update(step=step, done=done, total=total, pct=min(99, int(pct)), eta=None if eta is None else max(1, int(eta)))
+
+    def _roll_run(self, vid, sid, job):
+        try:
+            r = self._restore_now(vid, sid, lambda step, done, total: self._roll_note(job, step, done, total))
+            job.update(status="done", step="done", pct=100, eta=0, seconds=r["seconds"])
+        except IntegrityError:
+            job.update(status="error", error="A saved change in this restore point failed its check, so the restore point is damaged. Nothing on the disk was changed.")
+        except Exception as e:
+            job.update(status="error", error=str(e) or e.__class__.__name__)
+        finally:
+            job["finished"] = time.time()
+
+    def roll_status(self, vid):
+        """What a rollback is doing now, or the result of the last one. None if there was none."""
+        j = self._rolling.get(vid)
+        if not j:
+            return None
+        end = j["finished"] or time.time()
+        return {**{k: v for k, v in j.items() if k not in ("marks", "rate1")}, "elapsed": int(end - j["started"]),
+                "steps": [{"id": i, "label": a, "about": b} for i, a, b in self.ROLL_STEPS]}
+
+    def roll_clear(self, vid):
+        """Forget a finished (or failed) rollback's result; a running one stays."""
+        j = self._rolling.get(vid)
+        if j and j["status"] != "running":
+            self._rolling.pop(vid, None)
 
     # ---- search / preview / edit / transfer -------------------------------------------------------------------------
     def search(self, q):

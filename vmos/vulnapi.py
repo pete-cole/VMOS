@@ -2,6 +2,7 @@
 accepts a risk or changes the settings needs the administrator's password again."""
 from __future__ import annotations
 
+from fastapi import Response
 from pydantic import BaseModel, Field
 
 from .crypto import PolicyError
@@ -62,7 +63,7 @@ def register(app, core, S):
 
     @app.get("/api/vuln", dependencies=S)
     def vuln_overview():
-        return svc().overview()
+        return Response(svc().overview_json(), media_type="application/json")
 
     @app.get("/api/vuln/summary", dependencies=S)
     def vuln_summary():

@@ -106,8 +106,10 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <li>Press <strong>Restore</strong> on the point you want.</li>
 <li>Read the message: the disk goes back to that moment and everything done since is rolled back. If the machine is running it is suspended first.</li>
 <li>Confirm. VMOS first saves a <strong>Before a rollback</strong> point, so you can undo the undo.</li>
-<li>Start the machine to continue. A machine restored this way starts fresh (it boots from its disk) rather than carrying on from a frozen moment.</li>
+<li>Watch the progress box that appears above the points. It shows the step VMOS is on (checking the saved changes, keeping the disk as it is now, putting the old contents back, making sure it is on the drive, updating the file list), a percentage bar, how long it has been going and <strong>about how long is left</strong>. The time left says "Working out how long this takes…" for the first few seconds, then follows the real speed, and it is corrected as it goes (putting the contents back is the slow part, so the estimate can grow a little when that step starts).</li>
+<li>When the box says the machine is back at that moment, press <strong>Start</strong> (or start it from Machines). A machine restored this way starts fresh (it boots from its disk) rather than carrying on from a frozen moment.</li>
 </ol>
+<p>A disk that changed a lot since the point (for example a Windows Server after a big update) can take many minutes. You can leave the page: the rollback carries on, and the box is there again when you come back. The machine cannot be started, and no other restore point can be made for it, until it has finished. Only one machine is rolled back at a time. Please do not switch the server off meanwhile. If that happens anyway, open Restore points again and roll back to the same point or to <strong>Before a rollback</strong>; everything is checked before anything is written, so a damaged restore point changes nothing and the box says so.</p>
 <h2>Lock a point</h2>
 <p>Press the <strong>lock</strong> on a point to keep it. A locked point is never replaced by itself. If the oldest point is locked and a new one is needed, VMOS stops and tells you. You can unlock it, or choose <strong>Override…</strong> (needs the admin password) to discard that oldest point.</p>
 <div class="admonition tip">

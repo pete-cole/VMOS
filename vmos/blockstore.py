@@ -233,22 +233,38 @@ class DiskStore:
             if self.snaps:
                 self._drop(0)
 
-    def restore(self, sid):
+    def restore(self, sid, progress=None):
+        """Put the disk back to how it was at a restore point. progress(step, done, total) is told how far it has got, so a person can watch: step is "check" (every saved
+        change is read and verified, nothing is written yet), "keep" (the state as it is now is kept as a restore point of its own), "write" (the old contents are put back)
+        or "flush" (making sure it is all on the drive); done and total count the saved changes read so far and in all."""
+        note = progress or (lambda *a: None)
         with self.lock:
             ids = [s["id"] for s in self.snaps]
             i = ids.index(sid)
             self.flush()
             logs = ids[i:]                              # oldest -> newest: for a sector saved more than once, the oldest saved copy is the state at the restore point
+            total = max(1, sum(self._lp(lid).stat().st_size for lid in logs if self._lp(lid).exists()))
+            at = 0
+            note("check", 0, total)
             for lid in logs:                            # everything is checked before anything is written, so a damaged log changes nothing
                 for _ in self._read_log(lid):
-                    pass
+                    at += REC
+                    if at // REC % 1024 == 0:
+                        note("check", min(at, total), total)
+            note("keep", 0, total)
             self.take_snapshot("pre-restore", overflow=True)   # keeps the pre-restore state recoverable
             done = bytearray((self.size // SECTOR + 7) // 8)
+            at = 0
+            note("write", 0, total)
             for lid in logs:                            # streamed, with one bit per sector to say it was put back: memory does not grow with the size of the logs
                 for n, ct in self._read_log(lid):
+                    at += REC
                     if n >> 3 < len(done) and not done[n >> 3] >> (n & 7) & 1:
                         done[n >> 3] |= 1 << (n & 7)
                         self._put(n, ct)
+                    if at // REC % 1024 == 0:
+                        note("write", min(at, total), total)
+            note("flush", total, total)
             self.flush()
             while len(self.snaps) > self.max and not self.snaps[0].get("sig"):
                 self._drop(0)

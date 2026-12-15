@@ -34,6 +34,9 @@ class VulnDB:
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.mu = threading.RLock()
+        self.rev = 0                                  # goes up whenever a description of a vulnerability changes (what the Security page shows)
+        self.wrev = 0                                 # goes up on every write at all (the counts under "db" change with it)
+        self._stats = (-1, {})
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         with self.mu:
@@ -53,6 +56,7 @@ class VulnDB:
         with self.mu:
             c = self.db.execute(sql, a)
             self.db.commit()
+            self.wrev += 1
             return c
 
     def _q(self, sql, *a):
@@ -65,8 +69,10 @@ class VulnDB:
             score = cvss.score3(vector)
         if not sev:
             sev = cvss.severity(score) if score is not None else ""
-        self._x("INSERT OR REPLACE INTO cve_src(cve,src,title,summary,sev,score,vector,published,modified,refs) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                cve, src, str(title)[:300], str(summary)[:2000], sev, score, str(vector)[:120], str(published)[:32], str(modified)[:32], json.dumps(list(refs)[:12]))
+        with self.mu:
+            self._x("INSERT OR REPLACE INTO cve_src(cve,src,title,summary,sev,score,vector,published,modified,refs) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    cve, src, str(title)[:300], str(summary)[:2000], sev, score, str(vector)[:120], str(published)[:32], str(modified)[:32], json.dumps(list(refs)[:12]))
+            self.rev += 1
 
     def put_flags(self, cve, **f):
         cur = self._q("SELECT * FROM cve_flags WHERE cve=?", cve)
@@ -75,6 +81,8 @@ class VulnDB:
         with self.mu:
             self.db.execute("INSERT OR REPLACE INTO cve_flags(cve,kev,kev_added,kev_due,ransom,epss,epss_pct) VALUES(:cve,:kev,:kev_added,:kev_due,:ransom,:epss,:epss_pct)", row)
             self.db.commit()
+            self.rev += 1
+            self.wrev += 1
 
     def clear_kev(self, keep):
         """Entries that left the CISA catalogue are no longer 'exploited' flags."""
@@ -82,6 +90,8 @@ class VulnDB:
             marks = ",".join("?" * len(keep)) or "''"
             self.db.execute(f"UPDATE cve_flags SET kev=0, kev_added='', kev_due='', ransom=0 WHERE kev=1 AND cve NOT IN ({marks})", list(keep))
             self.db.commit()
+            self.rev += 1
+            self.wrev += 1
 
     def get(self, cves) -> dict:
         """The merged picture of each CVE: {cve: {title, summary, sev, score, vector, published, modified, refs, srcs, kev, kev_due, ransom, epss}}."""
@@ -121,12 +131,15 @@ class VulnDB:
             for s in specs:
                 self.db.execute("INSERT OR IGNORE INTO rule(cve,src,kind,key,spec) VALUES(?,?,?,?,?)", (cve, src, kind, key, json.dumps(s, sort_keys=True, separators=(",", ":"))))
             self.db.commit()
+            self.wrev += 1
 
     def drop(self, src, cve):
         with self.mu:
             self.db.execute("DELETE FROM rule WHERE src=? AND cve=?", (src, cve))
             self.db.execute("DELETE FROM cve_src WHERE src=? AND cve=?", (src, cve))
             self.db.commit()
+            self.rev += 1
+            self.wrev += 1
 
     def rules(self, kind, key) -> list[tuple[str, str, dict]]:
         return [(r["cve"], r["src"], json.loads(r["spec"])) for r in self._q("SELECT cve,src,spec FROM rule WHERE kind=? AND key=?", kind, key)]
@@ -155,4 +168,11 @@ class VulnDB:
         self._x("INSERT OR REPLACE INTO probe(kind,key,at) VALUES(?,?,?)", kind, key, at if at is not None else self.clock())
 
     def stats(self) -> dict:
-        return {"cves": self._q("SELECT COUNT(DISTINCT cve) n FROM cve_src")[0]["n"], "rules": self._q("SELECT COUNT(*) n FROM rule")[0]["n"], "kev": self._q("SELECT COUNT(*) n FROM cve_flags WHERE kev=1")[0]["n"]}
+        """How much is known. Counting a big table takes a while, so the answer is kept until something is written."""
+        at, last = self._stats
+        if at == self.wrev:
+            return dict(last)
+        at = self.wrev
+        out = {"cves": self._q("SELECT COUNT(DISTINCT cve) n FROM cve_src")[0]["n"], "rules": self._q("SELECT COUNT(*) n FROM rule")[0]["n"], "kev": self._q("SELECT COUNT(*) n FROM cve_flags WHERE kev=1")[0]["n"]}
+        self._stats = (at, out)
+        return dict(out)

@@ -470,6 +470,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             job = core._assigning.get(v["id"])
             if job and job["status"] == "copying":
                 v["assigning"] = {"to": job["to_name"], "pct": job["pct"]}
+            rj = core._rolling.get(v["id"])
+            if rj and rj["status"] == "running":
+                v["rolling"] = {"pct": rj["pct"], "eta": rj["eta"]}
             out.append(v)
         return {"vms": out, "active": core.runtime.active, "last": core.index.kv_get("last_workspace")}
 
@@ -813,6 +816,19 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/vms/{vid}/snapshots/{sid}/restore", dependencies=S)
     def restore(vid: str, sid: str):
         return core.restore(vid, sid)
+
+    @app.post("/api/vms/{vid}/snapshots/{sid}/rollback", dependencies=S)
+    def rollback(vid: str, sid: str):
+        return {"job": core.restore_start(vid, sid)}
+
+    @app.get("/api/vms/{vid}/rollback", dependencies=S)
+    def rollback_status(vid: str):
+        return {"job": core.roll_status(vid)}
+
+    @app.post("/api/vms/{vid}/rollback/clear", dependencies=S)
+    def rollback_clear(vid: str):
+        core.roll_clear(vid)
+        return {"ok": True}
 
     @app.post("/api/pending/retry", dependencies=S)
     def pending_retry():
