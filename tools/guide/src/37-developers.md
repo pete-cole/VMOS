@@ -1,6 +1,6 @@
 title: Developers
 group: System and help
-lead: Try out changes in a safe preview before they go live, publish them with one click or reject them, and go back to an earlier version if something goes wrong.
+lead: Try out changes in a safe preview before they go live, publish them with one click or reject them, go back to an earlier version, update the server without logging in to it, and open a terminal on it inside the page.
 
 The **DEV** button at the top right, next to **APP**, opens this page. It is for administrators only, and it asks for the **admin password** every time you open it (it stays open for 20 minutes after you last used it, and **Lock this page** closes it at once).
 
@@ -103,6 +103,50 @@ To publish, the server needs permission to write to your VMOS repository on GitH
 
 **Remove the key** forgets it. Delete it on GitHub too if you no longer want it to work.
 
+## Update the server from this page
+
+The **Update VMOS on this server** card does what the update command does, without logging in to the server. It gets the latest version from GitHub and installs it. Use it when a change is on GitHub and the server has not caught up (for example after a preview was published from another place, or after a fix you were told about).
+
+![The Update card](shot:37-update)
+
+1. Press **Update VMOS now**.
+2. Read the window, tick **I want to update this server now** and press **Update now**.
+3. A list of steps shows the progress. At the end **the site restarts**: everyone is signed out and the vault locks, so you unlock it again with the volume password.
+
+The card shows the exact command it runs: `cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan`. It is run by the same helper that publishes and goes back, and **not** by typing it into the terminal below, because the update restarts VMOS and would cut the terminal off halfway.
+
+The same cautions as for publishing apply: **shut down any machine that is awake first** (frozen ones are fine), and the page waits while a machine is being handed to a person, files are being written or patches are being installed. If the button is grey, the line next to it says why. It only works on the live site, not in the Hot Staging Zone.
+
+## A terminal on the server, inside the page
+
+The **Terminal on this server** card opens a black box with light blue text **inside this page** (not in a new window or tab), connected to the Ubuntu server VMOS runs on. Use it to run commands, look at logs or fix something without a separate SSH program.
+
+![The terminal inside the Developers page](shot:37-terminal)
+
+It is **off until you switch it on**, and it takes four steps, once:
+
+1. **Add the key to your Ubuntu login.** Press **Make the terminal key**. VMOS makes a key and keeps it sealed in the encrypted vault. The private half is never shown, not even to you. Copy the command that appears and run it on the server, signed in as the login you want to use. It adds one line to that login's `~/.ssh/authorized_keys`.
+2. **Say which login, and the SSH port.** The login is your own Ubuntu login (the one that owns VMOS). The port is usually 22. Press **Save**. *root* is not allowed.
+3. **Check the connection.** VMOS signs in once to see that everything is right, and shows *Connected as … on …* in green. If not, it says what is wrong in plain words.
+4. **Switch the terminal on.** It asks for the admin password once. After that, **Open the terminal** opens the box.
+
+Inside the terminal you are signed in already; nothing asks for a password. Commands that need `sudo` ask for **your Ubuntu password**, which you type yourself. VMOS never sees it.
+
+!!! note "How it is kept safe"
+    * **Off until you switch it on**, and switching it on needs the admin password and a connection check that works.
+    * The key line begins with `restrict,pty,from="127.0.0.1,::1"`: the server only accepts it **from the server itself** (VMOS opens the connection), it can **only open a terminal**, and it **cannot forward ports**. Nobody can use the key from another computer, even if it leaked.
+    * VMOS checks that it is talking to **your own server's** SSH key before it sends anything.
+    * **One terminal at a time.** Opening a new one closes the old one.
+    * It **closes by itself after 15 minutes** without typing, when you press **Lock this page**, when you sign out of the console, or when you switch it off.
+    * The **Activity log** gets a line each time a terminal is opened or closed, with who, from where and for how long. What you type and what appears on screen is **not recorded**, so do not type secrets into it that you would not want on your screen.
+    * It works from **anywhere you can sign in as the administrator** (the home network, Tailscale or the VPN), the same as the rest of this page.
+    * It is **never available in the Hot Staging Zone**: a preview must not be able to open a shell on the server. You can only try it on the live site.
+
+**Switch the terminal off** closes any open terminal at once and needs no password. **Remove the key** forgets the key. Delete the line from `~/.ssh/authorized_keys` on the server too if you no longer want it to work. Changing the login, the port or the key switches the terminal off, and you check and switch it on again.
+
+!!! note "Needs one extra program"
+    The terminal uses a small SSH program library (*asyncssh*). The update command installs it by itself.
+
 ## If something goes wrong
 
 | What you see | What it means |
@@ -117,6 +161,14 @@ To publish, the server needs permission to write to your VMOS repository on GitH
 | *The update helper did not start* | On the server: `systemctl status vmos-devops.path`. |
 | An update **did not finish** | Press **Show the details** for the log. The site keeps running its old version until the installer succeeds. |
 | The Hot Staging Zone does not open | It only runs once the live site has been copied into it. Press **Copy the live site into it**. |
+| The **Update VMOS now** button is grey | The line next to it says why: a machine is awake, the helper is not installed, or an update is already running. |
+| *Make the terminal key first.* | Start at step 1 under **A terminal on the server**. |
+| *This server did not accept the terminal key for …* | The line from step 1 is not in that login's `~/.ssh/authorized_keys` on the server, or the login is spelled differently. Run the command from step 1 again, signed in as that login, then check again. |
+| *What answered is not this server* | The SSH identity VMOS found does not match the one in `/etc/ssh` on this server. Nothing was sent. Do not go on unless you know why. |
+| *Nothing is listening for SSH on port …* | The SSH server is not installed or not running: `sudo apt install openssh-server`. Or the port number is not the one it uses. |
+| *The SSH library VMOS needs for this is not installed yet* | Press **Update VMOS now** (or run the update command) once. It installs it. |
+| The terminal does not open in the Hot Staging Zone | By design. Open the Developers page on the live site. |
+| The terminal closed by itself | Read the grey line under it: usually 15 minutes without typing, or the page was locked. Press **Open a new terminal**. |
 
-!!! note "Not tested against real GitHub"
-    The steps above were tested with a stand-in for GitHub and for the helper. The first publish on your server is the first real one: try it with a small change.
+!!! note "Not tested against real GitHub or a real SSH server"
+    The steps above were tested with a stand-in for GitHub and for the helper, and the terminal with a stand-in SSH server. The first publish, the first update from the button and the first terminal on your server are the first real ones: try each with something small (for example, in the terminal, `whoami`).

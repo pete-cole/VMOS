@@ -385,7 +385,7 @@ def read_request() -> dict | None:
     if expect and not SHA_RE.match(expect):
         return {"bad": "bad commit"}
     kind = str(d.get("kind") or "publish")
-    if kind not in ("publish", "rollback"):
+    if kind not in ("publish", "rollback", "pull"):                                    # pull: the Update button, which takes whatever GitHub's main is now
         return {"bad": "bad kind"}
     rf = str(d.get("restored_from") or "")
     if rf and not ID_RE.match(rf):

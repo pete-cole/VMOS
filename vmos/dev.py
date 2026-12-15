@@ -102,6 +102,7 @@ class Dev:
         self.gate: dict[str, float] = {}               # console cookie -> when the Developers page closes again
         self.last_sync = {"at": 0, "error": ""}
         self.busy = False                              # a publish or a rollback is being started
+        self.term = None                               # the in-browser terminal (devterm.DevTerm), attached by devapi
 
     # ---- places -------------------------------------------------------------------------------------------------------------------
     @property
@@ -154,6 +155,14 @@ class Dev:
     def leave(self, tok):
         with self.mu:
             self.gate.pop(tok or "", None)
+        if self.term:
+            self.term.close_for(tok, "locked")
+
+    def alive(self, tok) -> bool:
+        """Is the Developers page still open for this console? (Looking does not keep it open.)"""
+        with self.mu:
+            e = self.gate.get(tok or "")
+            return bool(e) and e >= self.now()
 
     def need_live(self, what):
         if self.cfg.staging:
@@ -480,9 +489,11 @@ class Dev:
                "tools": {"git": bool(shutil.which("git")), "ssh": bool(shutil.which("ssh"))}},
                "live": live, "staging": {"installed": stg, "running": self.staging_running() if not cfg.staging else True, "port": cfg.staging_port, "cloned_at": sj.get("cloned_at"), "cloned_from": sj.get("from_commit")},
                "history": hist, "deploy": self.deploy_status(), "blockers": [] if cfg.staging else self.blockers(), "frozen": 0 if cfg.staging else self.frozen(),
-               "github": {**self.last_sync, "main": "", "staging": ""}, "pending": {"state": "none"}, "can_publish": False, "why_not": "", "can_reject": False, "why_not_reject": ""}
+               "github": {**self.last_sync, "main": "", "staging": ""}, "pending": {"state": "none"}, "can_publish": False, "why_not": "", "can_reject": False, "why_not_reject": "",
+               "update": {"can": False, "why": ""}, "term": self.term.info() if self.term else None}
         if cfg.staging:
             out["why_not"] = out["why_not_reject"] = "This is the Hot Staging Zone: publishing, rejecting and rolling back only work on the live site."
+            out["update"]["why"] = "This is the Hot Staging Zone, a preview. Updating only works on the live site."
             return out
         if not (self.mirror / "HEAD").exists() and rm["fetch"]:
             self.sync()
@@ -524,6 +535,14 @@ class Dev:
             rwhy = "An update is running."
         out["can_reject"] = not rwhy
         out["why_not_reject"] = rwhy
+        uwhy = ""                                                                            # updating needs the helper and a quiet site, like publishing, but no GitHub key and nothing waiting
+        if not out["helper"]:
+            uwhy = NOT_INSTALLED
+        elif out["blockers"]:
+            uwhy = out["blockers"][0]
+        elif out["deploy"]["state"] == "running":
+            uwhy = "An update is running."
+        out["update"] = {"can": not uwhy, "why": uwhy}
         return out
 
     # ---- publish ---------------------------------------------------------------------------------------------------------------------
@@ -572,6 +591,30 @@ class Dev:
                 self._push(sha)
                 jid = self._request("deploy", expect=sha, kind="publish")
                 return {"job": jid, "sha": sha}
+            finally:
+                self.busy = False
+
+    def update(self, approved: bool) -> dict:
+        """The update command on this server, from the page: ask the root helper to bring the VMOS folder up to GitHub's main (git pull) and install it (install.sh).
+        It is exactly what Push to GitHub does after it has pushed, minus the pushing, so nothing here can change what is on GitHub."""
+        self.need_live("Updating")
+        if not approved:
+            raise DevError("Tick the box to say you want to update now.")
+        with self.mu:
+            if self.busy:
+                raise DevError("An update is already starting.")
+            self.busy = True
+            try:
+                b = self.blockers()
+                if b:
+                    raise DevError(b[0])
+                if not self.helper_ready():
+                    raise DevError(NOT_INSTALLED)
+                if self.deploy_status()["state"] == "running":
+                    raise DevError("An update is already running. Wait for it to finish.")
+                self.c.index.save()
+                self.c.audit.log("dev.update")
+                return {"job": self._request("deploy", kind="pull")}
             finally:
                 self.busy = False
 

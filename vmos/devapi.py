@@ -2,11 +2,12 @@
 administrator's password to have been typed within the last 20 minutes (the page asks for it when it opens)."""
 from __future__ import annotations
 
-from fastapi import Depends, Request, Response
+from fastapi import Depends, Request, Response, WebSocket
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .dev import Dev, DevError
+from .devterm import DevTerm
 from .stagemode import build_info
 
 
@@ -29,9 +30,27 @@ class RollbackIn(BaseModel):
     approved: bool = False
 
 
-def register(app, core, S, CK):
+class UpdateIn(BaseModel):
+    approved: bool = False
+
+
+class TermLoginIn(BaseModel):
+    user: str = Field(min_length=1, max_length=40)
+    port: int = Field(default=22, ge=1, le=65535)
+
+
+class TermOnIn(BaseModel):
+    enabled: bool
+    admin_password: str = Field(default="", max_length=200)
+
+
+def register(app, core, S, CK, ws=None):
+    """ws: what the console's own WebSocket checks (api.py): guard(websocket) -> the console's cookie or None, alive(cookie), touch(cookie)."""
+    ws = ws or {}
     dev = Dev(core)
     app.state.dev = dev
+    term = dev.term = DevTerm(dev, core, hooks=ws)
+    app.state.devterm = term
 
     @app.exception_handler(DevError)
     async def _dev_err(_, e):
@@ -94,6 +113,38 @@ def register(app, core, S, CK):
     @app.post("/api/dev/publish", dependencies=G)
     def dev_publish(b: PublishIn):
         return dev.publish(b.sha, b.approved)
+
+    @app.post("/api/dev/update", dependencies=G)
+    def dev_update(b: UpdateIn):
+        return dev.update(b.approved)
+
+    # ---- the terminal (see devterm.py) ----
+    @app.post("/api/dev/term/key", dependencies=G)
+    def term_key():
+        return term.make_key()
+
+    @app.delete("/api/dev/term/key", dependencies=G)
+    def term_key_forget():
+        return term.forget_key()
+
+    @app.post("/api/dev/term/login", dependencies=G)
+    def term_login(b: TermLoginIn):
+        return term.set_login(b.user, b.port)
+
+    @app.post("/api/dev/term/check", dependencies=G)
+    async def term_check():
+        return await term.check()
+
+    @app.post("/api/dev/term/enable", dependencies=G)
+    def term_enable(b: TermOnIn):
+        return term.enable(b.enabled, b.admin_password)
+
+    @app.websocket("/api/dev/term/ws")
+    async def term_ws(sock: WebSocket):
+        tok = ws["guard"](sock) if ws.get("guard") else None
+        if not tok:
+            return await sock.close(code=4401)
+        await term.serve(sock, tok, sock.client.host if sock.client else "")
 
     @app.post("/api/dev/reject", dependencies=G)
     def dev_reject(b: RejectIn):

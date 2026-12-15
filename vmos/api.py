@@ -1149,7 +1149,18 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     from . import devapi, fwapi, hubapi, phoneapi, vulnapi
     fwapi.register(app, core, S)
     hubapi.register(app, core, S)
-    devapi.register(app, core, S, CK)
+    def dev_ws_guard(sock):
+        """The Developers page's terminal WebSocket: only a signed-in console, from a page of this same site, and not over a Tailscale/VPN address that has no pass."""
+        if tailnet_refusal(sock.client.host if sock.client else "", sock.cookies.get("vmos_dev"), sock.url.path):
+            return None
+        tok = sock.cookies.get(CK)
+        if not valid_token(tok):
+            return None
+        origin = sock.headers.get("origin")
+        if origin and urlparse(origin).netloc != sock.headers.get("host"):
+            return None
+        return tok
+    devapi.register(app, core, S, CK, {"guard": dev_ws_guard, "alive": alive, "touch": valid_token})
     vulnapi.register(app, core, S)
     phoneapi.register(app, core, S)
 

@@ -3,7 +3,7 @@ import { h, icon, clear, toast, copyText, modal } from "../dom.js";
 import { api } from "../api.js";
 
 const fmtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "unknown time");
-const KIND = { publish: "Published", rollback: "Went back", update: "Updated by hand", install: "Installed" };
+const KIND = { publish: "Published", rollback: "Went back", update: "Updated by hand", install: "Installed", pull: "Updated from this page" };
 const when = (e) => fmtDate(e.at);
 
 /** A small list of what changed: the first few lines, the rest behind a button. */
@@ -26,9 +26,22 @@ function shotButton(src, title, sub, link) {
   return h("button", { class: "dv-shot", type: "button", title: "Click to see it larger", onclick: () => bigPicture(src, title, link) }, h("img", { src, alt: `Picture of ${title}`, loading: "lazy" }), h("span", {}, sub || title));
 }
 
+let xtermReady = null;
+/** The terminal's display files (xterm.js, MIT licence, kept in this program's own static folder) are only fetched the first time a terminal is opened. */
+function loadXterm() {
+  if (window.Terminal && window.FitAddon) return Promise.resolve();
+  if (xtermReady) return xtermReady;
+  const add = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("The terminal's display files could not be loaded.")); document.head.append(s); });
+  document.head.append(h("link", { rel: "stylesheet", href: "/static/vendor/xterm/xterm.css" }));
+  xtermReady = add("/static/vendor/xterm/xterm.js").then(() => add("/static/vendor/xterm/addon-fit.js")).catch((e) => { xtermReady = null; throw e; });
+  return xtermReady;
+}
+
 export function mount() {
   const el = h("div", { class: "stack dv", style: { gap: "22px" } });
   let st = null, timer = null, watch = null, dead = false, refreshing = false, testResult = null;
+  let term = null, termForm = null, termResult = null;                       // the open terminal (kept across redraws), the login boxes' text, and the last connection check
+  const termHost = h("div", { class: "dv-term", role: "region", "aria-label": "Terminal on this server" });
 
   const stagingUrl = () => `${location.protocol}//${location.hostname}:${(st && st.staging.port) || 8444}/`;
   const err = (e) => toast(e.message, "error");
@@ -221,6 +234,147 @@ export function mount() {
     return h("div", { class: "card" }, body);
   }
 
+  // ---- update from this page --------------------------------------------------------------------------------------------------------------
+  function updateCard() {
+    const u = st.update || { can: false, why: "" }, ro = st.staging_mode;
+    return h("div", { class: "card" },
+      h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Update VMOS on this server"), st.live ? h("span", { class: "chip" }, `Now: ${st.live.short}`) : null),
+      h("p", { class: "lead", style: { marginTop: "6px" } }, "The update command, without logging in to the server: VMOS gets the latest version from GitHub (git pull) and installs it. Use it when a change is on GitHub and this server has not caught up."),
+      h("div", { class: "lbl" }, "The command it runs on the server"), cmdBox(),
+      h("div", { class: "row", style: { gap: "12px", marginTop: "14px", alignItems: "center", flexWrap: "wrap" } },
+        h("button", { class: "btn primary", disabled: !u.can || ro, title: u.why || "", onclick: updateDialog }, icon("download", 17), "Update VMOS now"),
+        u.why ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, u.why) : null));
+  }
+
+  function updateDialog() {
+    const box = h("input", { type: "checkbox", id: "dv-upd", onchange: sync });
+    const m = modal({ title: "Update VMOS on this server now?", wide: true, body: [
+      h("p", { class: "muted" }, "VMOS will get the latest version from GitHub and install it, exactly as the update command does."),
+      h("div", { class: "dv-note", style: { marginTop: "12px" } }, icon("alert", 16), h("div", {}, h("b", {}, "What happens. "), "The site restarts: everyone is signed out and the vault locks, so you unlock it again with the volume password. Machines that are switched off or frozen are not touched.",
+        st.frozen ? h("div", { class: "hint", style: { marginTop: "4px" } }, `${st.frozen} machine${st.frozen === 1 ? " is" : "s are"} frozen. If one does not wake up after the update, start it fresh.`) : null)),
+      h("label", { class: "dv-approve", for: "dv-upd" }, box, h("span", {}, "I want to update this server now"))],
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Update now", kind: "primary", icon: "download", disabled: true, close: false, onclick: go }] });
+    function sync() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Update now", kind: "primary", icon: "download", disabled: !box.checked, close: false, onclick: go }]); }
+    async function go() {
+      if (!box.checked) return false;
+      try { const r = await api("/api/dev/update", { approved: true }); m.close("yes"); follow("", r.job, "deploy"); } catch (e) { err(e); }
+    }
+  }
+
+  // ---- the terminal ------------------------------------------------------------------------------------------------------------------------
+  function termCard() {
+    const t = st.term;
+    if (!t) return null;
+    const ro = st.staging_mode;
+    const body = [h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Terminal on this server"), t.enabled ? h("span", { class: "chip ok" }, h("span", { class: "dot lit" }), "On") : h("span", { class: "chip" }, "Off")),
+      h("p", { class: "lead", style: { marginTop: "6px" } }, "A shell on the Ubuntu host inside this page, so updates and fixes do not need a separate SSH program. It signs in as your own Ubuntu login with a key that VMOS made and keeps in its encrypted vault, and that key only works from this machine. Opening and closing it is written to the Activity log; what you type is not recorded.")];
+    if (ro || !t.live) { body.push(h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, t.why || "The terminal only works on the live site."))); return h("div", { class: "card" }, body); }
+    if (!t.lib) { body.push(h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, t.why), cmdBox())); return h("div", { class: "card" }, body); }
+    if (!t.key) {
+      body.push(h("button", { class: "btn primary", onclick: async () => { try { await api("/api/dev/term/key", {}); await load(); } catch (e) { err(e); } } }, icon("key", 17), "Make the terminal key"));
+      return h("div", { class: "card" }, body);
+    }
+    termForm = termForm || { user: t.user || "", port: String(t.port) };
+    const chk = t.checked, res = termResult || (chk ? { ok: chk.ok, message: chk.message } : null);
+    const isSaved = () => termForm.user.trim() === (t.user || "") && String(termForm.port).trim() === String(t.port);
+    const sync = () => { const s = isSaved(); saveBtn.disabled = s || !termForm.user.trim(); checkBtn.disabled = !s || !t.user; onBtn.disabled = !(chk && chk.ok) || !s; };
+    const user = h("input", { class: "input", value: termForm.user, autocomplete: "off", spellcheck: "false", "aria-label": "Login name on this server", placeholder: "your Ubuntu login", oninput: (e) => { termForm.user = e.target.value; sync(); } });
+    const port = h("input", { class: "input", value: termForm.port, inputmode: "numeric", autocomplete: "off", "aria-label": "SSH port", style: { maxWidth: "110px" }, oninput: (e) => { termForm.port = e.target.value; sync(); } });
+    const saveBtn = h("button", { class: "btn", onclick: async () => { try { await api("/api/dev/term/login", { user: termForm.user.trim(), port: Number(termForm.port) }); termResult = null; termForm = null; await load(); } catch (e) { err(e); } } }, icon("check", 17), "Save");
+    const checkBtn = h("button", { class: "btn", onclick: async (ev) => { ev.currentTarget.disabled = true; try { const r = await api("/api/dev/term/check", {}); termResult = { ok: r.ok, message: r.message }; } catch (e) { termResult = { ok: false, message: e.message }; } await load(); draw(); } }, icon("terminal", 17), "Check the connection");
+    const onBtn = t.enabled ? h("button", { class: "btn", onclick: async () => { try { await api("/api/dev/term/enable", { enabled: false }); await load(); } catch (e) { err(e); } } }, icon("x", 17), "Switch the terminal off")
+      : h("button", { class: "btn admin", title: "The connection has to be checked first", onclick: enableDialog }, icon("lock", 17), "Switch the terminal on");
+    body.push(
+      h("div", { class: "lbl", style: { marginTop: "6px" } }, "1. Add the key to your Ubuntu login (once)"),
+      h("div", { class: "codebox" }, t.key.command, h("button", { class: "btn sm ghost", "aria-label": "Copy the command", onclick: () => copyText(t.key.command) }, icon("copy", 15))),
+      h("p", { class: "hint", style: { overflowWrap: "anywhere" } }, "Run that on the server, signed in as the login below. The key line starts with ", h("code", {}, 'restrict,pty,from="127.0.0.1,::1"'), ": it is refused from any other computer and cannot forward ports. ", `Fingerprint ${t.key.fingerprint}.`),
+      h("div", { class: "lbl" }, "2. Which login, and the SSH port"),
+      h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap", alignItems: "center" } }, user, h("span", { class: "muted" }, "port"), port, saveBtn),
+      h("div", { class: "lbl", style: { marginTop: "14px" } }, "3. Check the connection"),
+      h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap", alignItems: "center" } }, checkBtn,
+        res ? h("span", { class: `chip ${res.ok ? "ok" : "bad"}`, style: { whiteSpace: "normal" } }, icon(res.ok ? "check" : "alert", 14), res.message) : null),
+      h("div", { class: "lbl", style: { marginTop: "14px" } }, "4. Switch it on"),
+      h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap", alignItems: "center" } }, onBtn,
+        h("button", { class: "btn ghost", onclick: forgetKeyDialog }, icon("trash", 17), "Remove the key"),
+        h("span", { class: "hint" }, "Off until you switch it on with the admin password. One terminal at a time; it closes after 15 minutes without typing.")));
+    sync();
+    if (t.can_open) {
+      body.push(h("div", { class: "row", style: { gap: "12px", marginTop: "18px", alignItems: "center", flexWrap: "wrap" } },
+        h("button", { class: "btn primary", disabled: !!term && term.state !== "closed", onclick: openTerm }, icon("terminal", 17), term && term.state !== "closed" ? "A terminal is open" : term ? "Open a new terminal" : "Open the terminal"),
+        t.open && !term ? h("span", { class: "hint" }, "A terminal is already open in another window. Opening one here closes that one.") : null));
+    }
+    if (term) {
+      const stateChip = term.state === "open" ? h("span", { class: "chip ok" }, h("span", { class: "dot lit" }), `Connected as ${term.user}`) : term.state === "closed" ? h("span", { class: "chip" }, "Closed") : h("span", { class: "chip warn" }, h("span", { class: "spin" }), "Connecting…");
+      body.push(h("div", { class: "row", style: { gap: "10px", marginTop: "14px", alignItems: "center", flexWrap: "wrap" } }, stateChip,
+        h("button", { class: "btn sm", onclick: closeTerm }, icon("x", 15), term.state === "closed" ? "Close this box" : "Close the terminal"),
+        h("span", { class: "hint" }, "Closes by itself after 15 minutes without typing.")), termHost);
+    }
+    return h("div", { class: "card" }, body);
+  }
+
+  function enableDialog() {
+    const pw = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", placeholder: "Admin password", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } } });
+    const msg = h("div", { class: "err", role: "alert" });
+    const m = modal({ title: "Switch the terminal on?", body: [
+      h("p", { class: "muted" }, "Anyone who can open this page with the admin password will then be able to open a shell on this server as your login. It is switched off again whenever you change the login or the key."), pw, msg],
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Switch it on", kind: "primary", icon: "lock", close: false, onclick: go }] });
+    setTimeout(() => pw.focus(), 50);
+    async function go() {
+      if (!pw.value) return false;
+      try { await api("/api/dev/term/enable", { enabled: true, admin_password: pw.value }); m.close("yes"); await load(); } catch (e) { msg.textContent = e.message; pw.select(); }
+    }
+  }
+
+  function forgetKeyDialog() {
+    const m = modal({ title: "Remove the terminal key?", body: [h("p", { class: "muted" }, "The key is deleted from the vault and the terminal is switched off (an open terminal closes). The line you added to your Ubuntu login stays there but no longer matches anything: you can delete it from ~/.ssh/authorized_keys.")],
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Remove the key", kind: "danger", icon: "trash", close: false, onclick: async () => { try { await api("/api/dev/term/key", undefined, "DELETE"); termResult = null; termForm = null; m.close("yes"); await load(); } catch (e) { err(e); } } }] });
+  }
+
+  async function openTerm() {
+    if (term && term.state !== "closed") return;
+    if (term) closeTerm();
+    try { await loadXterm(); } catch (e) { return err(e); }
+    const x = new window.Terminal({ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace', fontSize: 14, cursorBlink: true, scrollback: 5000, convertEol: false,
+      theme: { background: "#000000", foreground: "#8fd3ff", cursor: "#8fd3ff", cursorAccent: "#000000", selectionBackground: "#1f5a8a" } });
+    const fit = new window.FitAddon.FitAddon();
+    x.loadAddon(fit);
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/dev/term/ws`);
+    ws.binaryType = "arraybuffer";
+    const t = term = { x, fit, ws, state: "connecting", user: "", note: "", ro: null };
+    draw();
+    x.open(termHost);
+    try { fit.fit(); } catch { /* not laid out yet: the observer below fits it */ }
+    termHost.scrollIntoView({ block: "center" });                      // xterm draws only what is on screen, and the box is far down this page
+    x.focus();
+    const enc = new TextEncoder(), sendSize = () => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: "size", cols: x.cols, rows: x.rows })); };
+    ws.onopen = sendSize;
+    ws.onmessage = (e) => {
+      if (typeof e.data !== "string") return x.write(new Uint8Array(e.data));
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.ev === "open") { t.state = "open"; t.user = m.user || ""; draw(); x.focus(); }
+      else if (m.ev === "closed") { t.note = m.message || "Closed."; if (m.why === "refused") load(false, true); }
+    };
+    ws.onclose = () => end(t);
+    ws.onerror = () => { t.note = t.note || "The connection to the terminal failed."; };
+    x.onData((d) => { if (ws.readyState === 1 && t.state === "open") ws.send(enc.encode(d)); });
+    x.onResize(sendSize);
+    t.ro = new ResizeObserver(() => { try { fit.fit(); } catch { /* hidden */ } });
+    t.ro.observe(termHost);
+  }
+  function end(t) {
+    if (t.state === "closed") return;
+    t.state = "closed";
+    t.x.write(`\r\n\x1b[90m[${t.note || "The connection closed."}]\x1b[0m\r\n`);
+    if (!dead) { draw(); load(false, true); }
+  }
+  function closeTerm() {
+    const t = term; if (!t) return;
+    term = null;
+    try { t.ro && t.ro.disconnect(); t.ws.onclose = null; t.ws.close(); t.x.dispose(); } catch { /* already gone */ }
+    clear(termHost);
+    if (!dead) { draw(); load(false, true); }
+  }
+
   function progressCard() {
     const d = st.deploy;
     if (!d || d.state === "idle" || !d.job) return null;
@@ -249,14 +403,15 @@ export function mount() {
       st.blockers.length && !ro ? h("div", { class: "dv-note" }, icon("alert", 16), h("div", {}, st.blockers.join(" "), " Publishing and going back wait until then.")) : null,
       h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
         st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
-      progressCard(), changesCard(), stagingCard(), historyCard(), keyCard());
+      progressCard(), updateCard(), changesCard(), stagingCard(), termCard(), historyCard(), keyCard());
+    if (term && term.state !== "closed") requestAnimationFrame(() => { try { term.fit.fit(); } catch { /* hidden */ } });
   }
 
   async function refresh() {
     refreshing = true; draw();
     await load(true);
   }
-  async function leave() { try { await api("/api/dev/leave", {}); } catch { /* ignore */ } gate("The Developers page is locked again."); }
+  async function leave() { try { await api("/api/dev/leave", {}); } catch { /* ignore */ } closeTerm(); gate("The Developers page is locked again."); }
 
   // ---- following an update: the site restarts in the middle of it, so this must cope with the site going away and coming back --------------------------------------
   // `job` is the helper's number for what was asked (so an older, finished job is never mistaken for this one).
@@ -299,6 +454,6 @@ export function mount() {
   // ---- start ---------------------------------------------------------------------------------------------------------------------------------------------
   clear(el).append(h("div", { class: "row muted" }, h("span", { class: "spin" }), "Opening…"));
   api("/api/dev/gate").then((g) => (g.open ? load() : gate())).catch(err);
-  const poll = setInterval(() => { if (!dead && st && !watch && !document.hidden && !document.querySelector("dialog[open]")) load(false, true); }, 30000);
-  return { el, destroy() { dead = true; clearInterval(timer); clearInterval(poll); } };
+  const poll = setInterval(() => { if (!dead && st && !watch && !term && !document.hidden && !document.querySelector("dialog[open]")) load(false, true); }, 30000);
+  return { el, destroy() { dead = true; clearInterval(timer); clearInterval(poll); closeTerm(); } };
 }
