@@ -1,18 +1,14 @@
 {
- "id": "c-20261215-195727",
- "title": "Rollback progress bar, faster Security page",
- "summary": "Rolling a machine back to a restore point now shows a progress bar with the step it is on and about how long is left, and the machine cannot be started until it has finished. The Security and Vulnerabilities page builds its list once and keeps it, so it opens and refreshes much faster.",
+ "id": "c-20261215-203544",
+ "title": "Faster vulnerability check",
+ "summary": "Checking a machine for known weaknesses takes less time. Disks nothing was written to are not read again, the lists are downloaded while the disks are read, downloads reuse their connections, and the Security page shows what was found as soon as the disks have been read instead of waiting for the last download.",
  "changes": [
-  "Rollback shows steps, percentage and time left on the Restore points page, and carries on if you leave the page",
-  "The machine cannot be started or given a new restore point while it is being rolled back",
-  "Security and Vulnerabilities builds its list of weaknesses once and keeps it until something changes"
+  "A machine's disk is not read again when nothing has been written to it since the last reading (the Read again button always reads)",
+  "The weakness lists are downloaded while the disks are being read",
+  "Downloads reuse their connections and ask for more advisories at once",
+  "The Security page shows what was found as soon as the disks are read, while the last downloads continue"
  ],
  "pages": [
-  {
-   "title": "Restore points",
-   "route": "restore",
-   "shot": "deploy/previews/restore.png"
-  },
   {
    "title": "Security and Vulnerabilities",
    "route": "security",
