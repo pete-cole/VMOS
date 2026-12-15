@@ -20,7 +20,7 @@ from . import aliases as A, collect, dnsprobe, inventory as I, match as M, notif
 from .db import VulnDB
 from .net import Http
 from .patching import PatchMixin
-from .sources import INFO, ORDER, epss, kev, msrc, nvd, osv
+from .sources import ADVICE_ONLY, INFO, ORDER, askwoody, epss, kev, msrc, mshealth, nvd, osv
 from .store import Store
 
 class _Beside:
@@ -74,8 +74,8 @@ def _plain(o):
 
 
 SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "unknown": 0}
-MOD = {"kev": kev, "osv": osv, "msrc": msrc, "nvd": nvd, "epss": epss}
-TTL = {"kev": 6 * 3600, "msrc": 6 * 3600, "epss": 12 * 3600}
+MOD = {"kev": kev, "osv": osv, "msrc": msrc, "nvd": nvd, "epss": epss, "mshealth": mshealth, "askwoody": askwoody}
+TTL = {"kev": 6 * 3600, "msrc": 6 * 3600, "epss": 12 * 3600, "mshealth": 6 * 3600, "askwoody": 6 * 3600}
 RESCAN_H, STALE_H, DAY = 6, 36, 86400
 HOST = "host"
 MAX_NOTES, MAX_RUNS, MAX_HISTORY = 100, 40, 80
@@ -497,7 +497,7 @@ class VulnService(PatchMixin):
         reports = list(self._reports().values())
         any_win = any(r["os"]["family"] == "windows" for r in reports)
         osvq, prods = self._queries(reports)
-        rel = {"kev": True, "epss": True, "osv": bool(osvq), "msrc": any_win, "nvd": bool(prods)}
+        rel = {"kev": True, "epss": True, "osv": bool(osvq), "msrc": any_win, "nvd": bool(prods), "mshealth": any_win, "askwoody": any_win}
         out = []
         for s in ORDER:
             st = self.db.meta(f"status:{s}", {})
@@ -526,11 +526,15 @@ class VulnService(PatchMixin):
             todo.append(("msrc", {"months": 3, "now": now}))
         if prods:
             todo.append(("nvd", {"products": prods, "api_key": key, "now": now}))
+        if any_win:                                                        # which Windows updates are known to cause trouble (advice only: a failure here never stops a check)
+            builds = sorted({(r["os"].get("build"), bool(r["os"].get("server"))) for r in reports if r["os"]["family"] == "windows" and isinstance(r["os"].get("build"), int)})
+            todo.append(("mshealth", {"builds": builds, "now": now}))
+            todo.append(("askwoody", {"now": now}))
         out = {}
         for src, kw in todo:
             self._check_cancel()
             if tried is not None:
-                asked = set(kw.get("queries") or kw.get("products") or ())
+                asked = set(kw.get("queries") or kw.get("products") or kw.get("builds") or ())
                 if src in tried and asked <= tried[src]:
                     continue
                 tried[src] = asked
@@ -738,7 +742,7 @@ class VulnService(PatchMixin):
         return {"machines": ms[:20], "total": len(ms), "newest": newest, "fixable": sum(1 for r in ms if r["fixable"]), "patchable": [r["vid"] for r in ms if r["fixable"]][:200]}
 
     def _data_age_h(self):
-        ok = [x["last_ok"] for x in self.feed_status() if x["relevant"] and x["id"] != "epss"]
+        ok = [x["last_ok"] for x in self.feed_status() if x["relevant"] and x["id"] not in ADVICE_ONLY]
         if not ok or not all(ok):
             return None
         return round((self.now() - min(ok)) / 3600, 1)
@@ -979,6 +983,77 @@ class VulnService(PatchMixin):
         rules.append({"cve": cve, "vid": vid, "until": self.now() + days * DAY if days else 0, "reason": reason, "at": self.now()})
         self._put("ignores", rules)
         self._audit("vuln.ignore", cve=cve, vm=vid or "all", days=days, reason=reason[:80])
+        return {"ok": True}
+
+    # ------------------------------------------------------------------------------------------------ Windows updates that are known to cause trouble
+    @staticmethod
+    def _kb_view(e, key=None) -> dict | None:
+        """One listed problem, cleaned up for the page: only plain text, and a link only if it is an https address."""
+        try:
+            kb = str(e["kb"])
+        except (KeyError, TypeError):
+            return None
+        if not re.fullmatch(r"\d{6,8}", kb):
+            return None
+        url = str(e.get("url") or "")
+        if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?(/[^\s<>\"']*)?", url) or len(url) > 400:
+            url = ""
+        fixed = str(e.get("fixed_in") or "")
+        fixed = fixed if re.fullmatch(r"\d{6,8}", fixed) else ""
+        state = "fixed" if e.get("state") == "fixed" else "open"
+        advice = "Skip this update." if state == "open" else (f"Microsoft says KB{fixed} fixes this. Install that update, not this one." if fixed else "Microsoft says this is resolved.")
+        clean = lambda s, n: re.sub(r"[\x00-\x1f<>]", " ", str(s or "")).strip()[:n]               # noqa: E731
+        return {"kb": kb, "problem": clean(e.get("problem"), 300), "site": clean(e.get("site"), 80), "key": key or clean(e.get("key"), 20), "url": url, "state": state, "status": clean(e.get("status"), 40),
+                "fixed_in": fixed, "product": clean(e.get("product"), 80), "listed": clean(e.get("listed"), 10), "advice": advice}
+
+    def kb_issues(self) -> dict:
+        """Every update (KB number) that one of the three sites lists as having a problem. Microsoft's list and AskWoody's patch lists are read by the check; patchmanagement.org is a
+        mailing list with no feed to read, so what the administrator found there is added by hand. 'open' means skip it; 'fixed' means Microsoft says a newer update fixes it."""
+        raw = []
+        d = self.db.meta("kbissues:mshealth", {}) or {}
+        for pg in (d.get("pages") or {}).values():
+            raw += [(e, "mshealth") for e in pg.get("entries", [])]
+        raw += [(e, "askwoody") for e in (self.db.meta("kbissues:askwoody", {}) or {}).get("entries", [])]
+        raw += [(dict(e, state="open"), "manual") for e in self._get("kbmanual", [])]
+        out, seen = [], set()
+        for e, key in raw:
+            v = self._kb_view(e, key)
+            k = (v["kb"], v["key"], v["problem"][:60], v["site"]) if v else None
+            if v and k not in seen:
+                seen.add(k)
+                out.append(v)
+        out.sort(key=lambda v: (v["state"] != "open", v["kb"]))
+        st = {x["id"]: x for x in self.feed_status()}
+        src = [{"id": i, "label": st[i]["label"], "url": st[i]["url"], "auto": True, "at": st[i]["at"], "ok": st[i]["ok"], "n": st[i]["n"], "note": st[i]["note"], "error": st[i]["error"], "warn": st[i]["warn"],
+                "relevant": st[i]["relevant"]} for i in ("mshealth", "askwoody")]
+        src.append({"id": "manual", "label": "patchmanagement.org (added by hand)", "url": "https://patchmanagement.org/", "auto": False, "n": len(self._get("kbmanual", [])),
+                    "note": "A mailing list for administrators. It has no feed VMOS can read, so add the updates it reports problems with below."})
+        return {"issues": out[:600], "sources": src, "sites": ["patchmanagement.org", "AskWoody", "Microsoft Windows release health"]}
+
+    def kb_add(self, admin_pw, kb, problem, site="patchmanagement.org", url=""):
+        m = re.fullmatch(r"(?:KB)?\s*(\d{6,8})", str(kb or "").strip(), re.I)
+        if not m:
+            raise VulnError("Enter the update's KB number, for example KB5134635.")
+        clean = lambda s, n: re.sub(r"[\x00-\x1f<>]", " ", str(s or "")).strip()[:n]               # noqa: E731
+        problem, site, url = clean(problem, 300), clean(site, 60) or "patchmanagement.org", str(url or "").strip()
+        if not problem:
+            raise VulnError("Say in a few words what the problem is.")
+        if url and (len(url) > 400 or not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?(/[^\s<>\"']*)?", url)):
+            raise VulnError("The link must be a web address that starts with https://.")
+        self.c.admin(admin_pw, "vuln.kbissue", kb=m.group(1))
+        rows = [r for r in self._get("kbmanual", []) if not (r["kb"] == m.group(1) and r["site"] == site)]
+        rows.insert(0, {"kb": m.group(1), "problem": problem, "site": site, "url": url, "at": self.now()})
+        self._put("kbmanual", rows[:200])
+        self._audit("vuln.kb.add", kb=m.group(1), site=site)
+        return {"ok": True}
+
+    def kb_remove(self, admin_pw, kb, site=""):
+        m = re.fullmatch(r"(?:KB)?\s*(\d{6,8})", str(kb or "").strip(), re.I)
+        if not m:
+            raise VulnError("That is not a KB number.")
+        self.c.admin(admin_pw, "vuln.kbissue.remove", kb=m.group(1))
+        self._put("kbmanual", [r for r in self._get("kbmanual", []) if not (r["kb"] == m.group(1) and (not site or r["site"] == site))])
+        self._audit("vuln.kb.remove", kb=m.group(1))
         return {"ok": True}
 
     def unignore(self, admin_pw, cve, vid=""):

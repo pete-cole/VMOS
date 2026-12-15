@@ -26,7 +26,8 @@ class FakeHttp:
         return self._answer(url, body, headers)
 
     def get(self, url, headers=None, max_bytes=0):
-        return json.dumps(self._answer(url, None, headers)).encode()
+        a = self._answer(url, None, headers)
+        return a if isinstance(a, bytes) else json.dumps(a).encode()                # a web page is bytes; everything else is a JSON answer
 
     def count(self, sub):
         return sum(1 for u, *_ in self.calls if sub in u)
@@ -286,10 +287,31 @@ class SimRuntime:
         return self.vm if self._down else None
 
 
+
+# --------------------------------------------------------------------------------------------------------- pages written like the two sites that list problem updates (made-up problems)
+MSHEALTH_HTML = b"""<html><head><title>Windows Server 2019 known issues</title><script>var x = "KB1234567";</script></head><body><h2>Known issues</h2>
+<table><thead><tr><th>Summary</th><th>Originating update</th><th>Status</th><th>Last updated</th></tr></thead><tbody>
+<tr><td><a href="#4001msgdesc"><b>IIS sites might return error 500</b></a><br>Some websites stop answering after the update is installed</td>
+<td>OS Build 17763.6532<br><a href="https://support.microsoft.com/help/5044277">KB5044277</a><br>2026-12-08</td><td>Confirmed</td><td>2026-12-09<br>10:16 PT</td></tr>
+<tr><td><a href="#3999msgdesc"><b>Printing might fail</b></a><br>Some printers stop working</td>
+<td>OS Build 17763.6414<br><a href="https://support.microsoft.com/help/5040001">KB5040001</a><br>2026-11-11</td><td>Resolved<br><a href="https://support.microsoft.com/help/5044290">KB5044290</a></td><td>2026-12-08<br>10:00 PT</td></tr>
+</tbody></table><h2>Issue details</h2>
+<table><thead><tr><th>Status</th><th>Originating update</th><th>History</th></tr></thead><tbody><tr><td>Confirmed</td><td>OS Build 17763.6532<br>KB5099999</td><td>Opened: 2026-12-09</td></tr></tbody></table></body></html>"""
+ASKWOODY_LIST = b"""<html><body><article><h2><a href="https://www.askwoody.com/2026/master-patch-listing-for-december-2026/">Master patch listing for December 2026</a></h2></article>
+<article><h2><a href="/2026/ms-defcon-3-after-the-november-patches/">MS-DEFCON 3</a></h2></article><a href="https://www.askwoody.com/about/">About</a>
+<article><h2><a href="https://www.askwoody.com/2023/master-patch-list-as-of-may-9-2023/">Master Patch list as of May 9, 2023</a></h2></article></body></html>"""
+ASKWOODY_POST = b"""<html><head><meta property="article:published_time" content="2026-12-09T18:00:00+00:00"><title>Master patch listing</title></head><body><div class="entry-content">
+<p>Windows Server 2019 KB5044277 - several readers report IIS sites returning error 500 after the install. Hold off for now.</p>
+<p>Windows 11 24H2 KB5044999 installed with no problems on all my machines.</p>
+<p>KB5044100 failed with error 0x800f0922 on two servers. It installed on the third attempt.</p>
+<p>KB5044200 fixes the problem with printing.</p>
+<p>These are listed with issues: KB5000001, KB5000002, KB5000003, KB5000004, KB5000005, KB5000006, KB5000007.</p>
+<p>Nothing to report about the Office updates.</p></div></body></html>"""
+
 # -------------------------------------------------------------------------------------------------------- a feed world you can change
 def feeds():
     """A fake Internet whose answers can be changed between checks: http.st['hits'] says which packages OSV has records for."""
-    st = {"hits": {"openssl": ["USN-9000-1"], "curl": ["UBUNTU-CVE-2024-0002"]}, "records": {"USN-9000-1": OSV_USN, "UBUNTU-CVE-2024-0002": OSV_CVE}, "kev": KEV, "down": set()}
+    st = {"hits": {"openssl": ["USN-9000-1"], "curl": ["UBUNTU-CVE-2024-0002"]}, "records": {"USN-9000-1": OSV_USN, "UBUNTU-CVE-2024-0002": OSV_CVE}, "kev": KEV, "down": set(), "mshealth": MSHEALTH_HTML, "askwoody_list": ASKWOODY_LIST, "askwoody_post": ASKWOODY_POST}
 
     def osv_q(url, body):
         if "osv" in st["down"]:
@@ -309,7 +331,8 @@ def feeds():
             return val() if callable(val) else val
         return f
     routes = [("querybatch", osv_q), ("api.osv.dev/v1/vulns/", osv_v), ("cves/2.0", down("nvd", NVD_CHROME)), ("cvrf/v3.0/updates", down("msrc", MSRC_INDEX)), ("cvrf/2026-", down("msrc", MSRC_DOC)),
-              ("known_exploited", down("kev", lambda: st["kev"])), ("epss", down("epss", EPSS))]
+              ("known_exploited", down("kev", lambda: st["kev"])), ("epss", down("epss", EPSS)),
+              ("learn.microsoft.com", down("mshealth", lambda: st["mshealth"])), ("askwoody.com/20", down("askwoody", lambda: st["askwoody_post"])), ("askwoody.com", down("askwoody", lambda: st["askwoody_list"]))]
     http = FakeHttp(routes)
     http.st = st
     return http

@@ -2,7 +2,7 @@
 import { h, icon, toast, askAdmin, clear, ago } from "../dom.js";
 import { api } from "../api.js";
 import { input, sel, field, note } from "./netkit.js";
-import { link, when } from "./vkit.js";
+import { link, when, kbNote } from "./vkit.js";
 
 function sw(on, label) {
   const b = h("button", { class: "sw", type: "button", role: "switch", "aria-checked": String(!!on), "aria-label": label, onclick: () => b.setAttribute("aria-checked", String(b.getAttribute("aria-checked") !== "true")) });
@@ -43,6 +43,27 @@ export function mount(app) {
   }
   const test = (channel) => save(async (pw) => { const r = await api("/api/vuln/notify-test", { admin_password: pw, channel }); toast(r.message, r.ok ? "ok" : "error"); });
 
+  /* Windows updates that the three sites list as having problems: what was read, and what the administrator adds by hand (patchmanagement.org has no feed) */
+  const kbList = h("div", { class: "stack", style: { gap: "8px", marginTop: "12px" } }, h("p", { class: "hint" }, "Reading the lists…"));
+  const kbIn = input({ placeholder: "KB5134635", "aria-label": "KB number", maxlength: 12 }), kbWhat = input({ placeholder: "What goes wrong, in a few words", "aria-label": "What goes wrong", maxlength: 300 });
+  const kbSite = sel([["patchmanagement.org", "patchmanagement.org"], ["AskWoody", "AskWoody"], ["Microsoft Windows release health", "Microsoft Windows release health"]], "patchmanagement.org", { "aria-label": "Where it is listed" });
+  const kbUrl = input({ placeholder: "https://… (the post that reports it, optional)", "aria-label": "Link to the report", maxlength: 400 });
+  async function kbLoad() {
+    let r;
+    try { r = await api("/api/vuln/kbissues"); } catch (er) { clear(kbList).append(h("p", { class: "hint bad" }, er.message)); return; }
+    clear(kbList).append(...(r.issues.length ? r.issues.slice(0, 40).map((x) => h("div", { class: "stack", style: { gap: "4px" } }, kbNote(x),
+      x.key === "manual" ? h("div", { class: "row", style: { justifyContent: "flex-end" } }, h("button", { class: "btn sm admin", onclick: () => kbRemove(x) }, icon("key", 13), "Remove")) : null)) : [h("p", { class: "hint" }, "No updates are listed as having problems right now.")]),
+      ...(r.issues.length > 40 ? [h("p", { class: "hint" }, `and ${r.issues.length - 40} more`)] : []));
+  }
+  async function kbAdd() {
+    const pw = await askAdmin("Add an update to the list of problem updates."); if (pw == null) return;
+    try { await api("/api/vuln/kbissues/add", { admin_password: pw, kb: kbIn.value, problem: kbWhat.value, site: kbSite.value, url: kbUrl.value.trim() }); kbIn.value = kbWhat.value = kbUrl.value = ""; toast("Added.", "ok"); await kbLoad(); } catch (er) { toast(er.message, "error"); }
+  }
+  async function kbRemove(x) {
+    const pw = await askAdmin(`Take KB${x.kb} off the list of problem updates.`); if (pw == null) return;
+    try { await api("/api/vuln/kbissues/remove", { admin_password: pw, kb: x.kb, site: x.site }); toast("Removed.", "ok"); await kbLoad(); } catch (er) { toast(er.message, "error"); }
+  }
+  kbLoad();
   const feeds = d.feeds.map((f) => h("div", { class: "libitem feed" }, icon(f.ok === false ? "alert" : f.ok ? "check" : "clock", 20, f.ok === false ? "bad" : f.ok ? "ok" : "faint"), h("div", { style: { flex: 1, minWidth: 0 } },
     h("div", { class: "row", style: { gap: "8px" } }, h("b", {}, f.label), f.relevant ? null : h("span", { class: "chip" }, "Not needed yet")), h("div", { class: "hint" }, f.covers), h("div", { class: `hint ${f.ok === false ? "bad" : ""}` }, f.ok === false ? `Last attempt failed: ${f.error}${f.last_ok ? ` (last worked ${ago(f.last_ok)})` : ""}` : f.last_ok ? `Read ${ago(f.last_ok)}${f.n ? ` · ${f.n} ${f.n === 1 ? "entry" : "entries"}` : ""}${f.warn ? ` · ${f.warn}` : ""}` : "Not read yet"),
     h("div", { class: "hint faint" }, link(f.url, "About this source")))));
@@ -58,6 +79,10 @@ export function mount(app) {
       line("Make a restore point first", "You can rewind a machine if an update breaks something. This is the default each time you patch.", restore.el),
       line("Restart afterwards when an update needs it", "Kernel and Windows updates only protect a machine once it has restarted. Each machine is read again after its restart to confirm.", restart.el),
       line("How Windows is told to run its update job", "Windows machines are updated by a one-time job VMOS puts on the switched-off disk. Automatic tries the start-up script first and the service entry if Windows did not run it.", h("div", { style: { width: "260px" } }, launcher)))),
+    h("div", { class: "card" }, h("h3", {}, "Updates that are known to cause problems"), h("p", { class: "lead" }, "VMOS flags a Windows update as a Problem KB when one of three sites lists it as having a problem, and recommends skipping it. Microsoft's Windows release health and AskWoody's patch lists are read by every check. patchmanagement.org is a mailing list with no feed to read, so add what you find there below. A flag is advice, not a verdict: read the report before you decide."),
+      kbList, h("h4", { style: { margin: "18px 0 10px" } }, "Add a problem update by hand"),
+      h("div", { class: "grid g2" }, field("KB number", kbIn), field("Where it is listed", kbSite), field("What goes wrong", kbWhat), field("Link (optional)", kbUrl)),
+      h("div", { class: "row", style: { marginTop: "10px" } }, h("button", { class: "btn sm admin", onclick: kbAdd }, icon("key", 14), "Add to the list"))),
     h("div", { class: "card" }, h("h3", {}, "How you are told"), h("p", { class: "lead" }, "Alerts always appear here and as a badge on the menu. You can also be sent a message when a check finds something new."),
       line("Smallest severity to be told about", "Alerts about weaknesses already being exploited always go out.", h("div", { style: { width: "220px" } }, min)),
       h("h4", { style: { margin: "18px 0 10px" } }, "E-mail"), line("Send e-mail", "", mailOn.el),

@@ -8,6 +8,16 @@ lead: Where the information comes from, when VMOS checks, how you are told, and 
 
 Several independent public sources are read, because none of them knows everything. **Only the names and versions of software ever leave VMOS** (to ask "is this version known to be vulnerable?"). Nothing about your files or users. Each source shows when it was last read, how many records it gave, and why it failed if it did. If the oldest source is more than a day and a half old, the first page warns you.
 
+## Updates that are known to cause problems
+
+Sometimes a Windows update itself is the problem. VMOS flags such an update as a **Problem KB** when one of three sites lists it, and shows what the problem is, **which site lists it (with a link)** and a **recommendation**: *Skip this update*, or, when Microsoft says a newer update fixes it, *install that one instead*.
+
+* **Microsoft Windows release health** is Microsoft's own list of known problems. VMOS reads it for the Windows releases your machines use.
+* **AskWoody** publishes a patch list every month, written by people who test the updates. VMOS reads the newest lists and quotes the sentences that name an update and say something is wrong with it, with a link to the article. Read the article before you decide: a quoted sentence is a pointer, not a verdict.
+* **patchmanagement.org** is a mailing list for administrators. It has no feed that VMOS can read, so you add what you find there yourself: type the **KB number**, **what goes wrong**, and, if you like, the **link** to the post, and press **Add to the list** (it asks for your admin password). Press **Remove** next to an entry to take it off again.
+
+The flags appear in the box before you patch, after a practice run, in a machine's list of installed software, and in the list on this tab. If you patch a machine that has a flagged update waiting, VMOS asks you to tick *I have read the warnings and want to install anyway*. **VMOS cannot yet leave out a single update**: a Windows machine installs everything Windows Update offers, so the practice run is the way to see exactly what it would install, and the restore point made first is the way back. A site that cannot be read is shown on this page with the reason, and never stops a check.
+
 ## When it checks
 
 1. Choose whether the **daily check** is on, and the **time**: pick a time when nobody is working. If switched off, it checks only when you ask.

@@ -1,0 +1,14 @@
+<!doctype html><html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>problem KB test</title>
+<link rel="stylesheet" href="/css/app.css">
+<div id="toasts"></div>
+<main class="page" id="root"></main>
+<script type="module">
+// The server's answers are faked by the test (Playwright routes); the real patch box, results box and Sources tab code run.
+const patch = await import("/js/views/vpatch.js");
+const sett = await import("/js/views/vsettings.js");
+const app = { d: { settings: { restore_point: true, restart_after: true } }, watch() { window.watched = (window.watched || 0) + 1; }, reload() {} };
+window.openPatch = () => patch.patchDialog(app, { title: "Patch" });
+window.showResults = (rec) => patch.resultsDialog(app, rec);
+window.showSources = (d) => { const v = sett.mount({ d, reload() {} }); document.getElementById("root").replaceChildren(v.el); };
+window.ready = true;
+</script>

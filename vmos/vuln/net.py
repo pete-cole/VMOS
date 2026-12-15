@@ -17,7 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-ALLOWED_HOSTS = {"services.nvd.nist.gov", "www.cisa.gov", "raw.githubusercontent.com", "api.osv.dev", "api.msrc.microsoft.com", "api.first.org"}
+ALLOWED_HOSTS = {"services.nvd.nist.gov", "www.cisa.gov", "raw.githubusercontent.com", "api.osv.dev", "api.msrc.microsoft.com", "api.first.org", "learn.microsoft.com", "www.askwoody.com", "askwoody.com"}
 USER_AGENT = "VMOS-vulnerability-check/1.0 (+https://github.com/pete-cole/VMOS)"
 IDLE_S = 20.0                       # a kept connection that has not been used for this long is not trusted any more
 

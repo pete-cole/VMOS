@@ -41,6 +41,14 @@ class IgnoreIn(BaseModel):
     admin_password: str = ""
 
 
+class KbIn(BaseModel):
+    kb: str = Field(min_length=1, max_length=12)
+    problem: str = Field("", max_length=300)
+    site: str = Field("patchmanagement.org", max_length=60)
+    url: str = Field("", max_length=400)
+    admin_password: str = ""
+
+
 class SettingsIn(BaseModel):
     admin_password: str = ""
     settings: dict
@@ -112,6 +120,18 @@ def register(app, core, S):
     @app.post("/api/vuln/unignore", dependencies=S)
     def vuln_unignore(b: IgnoreIn):
         return svc().unignore(b.admin_password, b.cve, b.vid)
+
+    @app.get("/api/vuln/kbissues", dependencies=S)
+    def vuln_kbissues():
+        return svc().kb_issues()
+
+    @app.post("/api/vuln/kbissues/add", dependencies=S)
+    def vuln_kb_add(b: KbIn):
+        return svc().kb_add(b.admin_password, b.kb, b.problem, b.site, b.url)
+
+    @app.post("/api/vuln/kbissues/remove", dependencies=S)
+    def vuln_kb_remove(b: KbIn):
+        return svc().kb_remove(b.admin_password, b.kb, b.site)
 
     @app.post("/api/vuln/settings", dependencies=S)
     def vuln_settings(b: SettingsIn):

@@ -1,7 +1,7 @@
 // The Machines tab: how well each machine has been looked at, what is wrong with it, and the buttons to read, patch and restart it.
 import { h, icon, toast, modal, clear, copyText, ago } from "../dom.js";
 import { api } from "../api.js";
-import { sevChip, coverChip, plural, when, safeUrl } from "./vkit.js";
+import { sevChip, coverChip, plural, when, safeUrl, kbNote, kbIssuesFor, loadKbIssues } from "./vkit.js";
 import { patchDialog, restartDialog } from "./vpatch.js";
 import { input } from "./netkit.js";
 
@@ -10,8 +10,9 @@ async function scanNow(app, m) {
 }
 
 async function software(m) {
-  let d;
-  try { d = await api(`/api/vuln/machine/${m.vid}`); } catch (e) { toast(e.message, "error"); return; }
+  let d, listed;
+  try { [d, listed] = await Promise.all([api(`/api/vuln/machine/${m.vid}`), loadKbIssues()]); } catch (e) { toast(e.message, "error"); return; }
+  const waiting = kbIssuesFor(listed, (d.pending || []).map((u) => u.kb)), have = kbIssuesFor(listed, d.hotfixes);
   const q = input({ type: "search", placeholder: "Search installed software", "aria-label": "Search installed software" }), tb = h("tbody"), cnt = h("p", { class: "hint" });
   const items = d.items.filter((i) => !i.i);
   const paint = () => {
@@ -23,6 +24,7 @@ async function software(m) {
   const os = d.os;
   modal({ title: `Installed on ${d.name}`, wide: true, body: [h("p", { class: "muted", style: { marginBottom: "6px" } }, `${os.name || os.family}${os.kernel ? ` · kernel ${os.kernel}` : ""} · read ${ago(d.scanned)}`),
     d.pending && d.pending.length ? h("div", { class: "note warn", style: { margin: "8px 0" } }, icon("alert", 18), h("div", {}, h("b", {}, `${plural(d.pending.length, "update")} waiting in Windows Update: `), d.pending.slice(0, 6).map((u) => `KB${u.kb}`).join(", "))) : null,
+    waiting.length || have.length ? h("div", { class: "stack", style: { gap: "8px", margin: "8px 0" } }, waiting.slice(0, 4).map((e) => kbNote(e)), have.slice(0, 4).map((e) => kbNote(e, { installed: true }))) : null,
     h("div", { class: "field", style: { marginTop: "10px" } }, q), cnt, h("div", { style: { maxHeight: "46vh", overflow: "auto", border: "1px solid var(--line)", borderRadius: "12px" } }, h("table", { class: "tbl" }, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Version"))), tb))],
     actions: [{ label: "Close", kind: "primary" }] });
 }
