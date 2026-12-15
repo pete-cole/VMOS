@@ -1023,12 +1023,66 @@ class VulnService(PatchMixin):
                 seen.add(k)
                 out.append(v)
         out.sort(key=lambda v: (v["state"] != "open", v["kb"]))
+        no = self._kb_rejected()
+        for v in out:
+            v["rejected"] = v["kb"] in no
         st = {x["id"]: x for x in self.feed_status()}
         src = [{"id": i, "label": st[i]["label"], "url": st[i]["url"], "auto": True, "at": st[i]["at"], "ok": st[i]["ok"], "n": st[i]["n"], "note": st[i]["note"], "error": st[i]["error"], "warn": st[i]["warn"],
                 "relevant": st[i]["relevant"]} for i in ("mshealth", "askwoody")]
         src.append({"id": "manual", "label": "patchmanagement.org (added by hand)", "url": "https://patchmanagement.org/", "auto": False, "n": len(self._get("kbmanual", [])),
                     "note": "A mailing list for administrators. It has no feed VMOS can read, so add the updates it reports problems with below."})
-        return {"issues": out[:600], "sources": src, "sites": ["patchmanagement.org", "AskWoody", "Microsoft Windows release health"]}
+        listed = {v["kb"] for v in out}
+        rej = [dict(self._kb_rejected_view(r), listed=r["kb"] in listed) for r in no.values()]
+        rej.sort(key=lambda r: -r["at"])
+        return {"issues": out[:600], "rejected": rej, "sources": src, "sites": ["patchmanagement.org", "AskWoody", "Microsoft Windows release health"]}
+
+    # ------------------------------------------------------------------------------------------------ rejecting an update that is listed as having a problem
+    def _kb_rejected(self) -> dict:
+        """{KB number: row} of the updates the administrator rejected. A rejected update is left out of every Windows update VMOS runs, on every machine."""
+        out = {}
+        for r in self._get("kbblock", []):
+            if isinstance(r, dict) and re.fullmatch(r"\d{6,8}", str(r.get("kb", ""))):
+                out[r["kb"]] = r
+        return out
+
+    def _kb_rejected_view(self, r) -> dict:
+        """A rejected update as the page shows it: the reasons that were listed when it was rejected (kept, so they stay readable if a site stops listing it)."""
+        reasons = [v for v in (self._kb_view(x, x.get("key")) for x in (r.get("reasons") or [])[:6] if isinstance(x, dict)) if v]
+        try:
+            at = float(r.get("at") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        return {"kb": r["kb"], "at": at, "reasons": reasons}
+
+    def kb_decide(self, admin_pw, choices):
+        """Reject or approve updates that the sites list as having a problem. choices: [{"kb": "5044277", "reject": True}]. Only an update that is listed with a problem can be rejected
+        (the reasons listed for it are kept with the decision); approving one removes the rejection. A rejected update is not installed by any Windows update VMOS runs."""
+        if not isinstance(choices, list) or not choices or len(choices) > 60:
+            raise VulnError("Choose which updates to reject or approve.")
+        clean = []
+        for c in choices:
+            m = re.fullmatch(r"(?:KB)?\s*(\d{6,8})", str(c.get("kb") if isinstance(c, dict) else "").strip(), re.I)
+            if not m or not isinstance(c.get("reject"), bool):
+                raise VulnError("Each choice needs an update's KB number and whether to reject it.")
+            clean.append((m.group(1), c["reject"]))
+        now, known = self._kb_rejected(), None
+        todo = {kb: rej for kb, rej in clean}                                                             # the last choice for an update wins
+        for kb, rej in todo.items():
+            if rej and kb not in now:
+                known = known if known is not None else self.kb_issues()["issues"]
+                if not any(v["kb"] == kb for v in known):
+                    raise VulnError(f"KB{kb} is not listed as having a problem by any of the three sites, so there is nothing to reject it for.")
+        self.c.admin(admin_pw, "vuln.kbblock", reject=[k for k, r in todo.items() if r][:30], approve=[k for k, r in todo.items() if not r][:30])
+        for kb, rej in todo.items():
+            if rej and kb not in now:
+                why = [{k: v[k] for k in ("kb", "problem", "site", "key", "url", "state", "status", "fixed_in", "product", "listed")} for v in known if v["kb"] == kb][:6]
+                now[kb] = {"kb": kb, "reasons": why, "at": self.now()}
+                self._audit("vuln.kb.reject", kb=kb, site=", ".join(sorted({w["site"] for w in why}))[:120])
+            elif not rej:                                                                                  # approving is written down even when nothing was rejected: it is the decision to install a listed update
+                self._audit("vuln.kb.approve", kb=kb, was_rejected=kb in now)
+                now.pop(kb, None)
+        self._put("kbblock", sorted(now.values(), key=lambda r: -float(r.get("at") or 0))[:200])
+        return {"ok": True, "rejected": sorted(now)}
 
     def kb_add(self, admin_pw, kb, problem, site="patchmanagement.org", url=""):
         m = re.fullmatch(r"(?:KB)?\s*(\d{6,8})", str(kb or "").strip(), re.I)

@@ -3,6 +3,7 @@ disk. Real libguestfs on a real NTFS volume; the only thing pretended is Windows
 registry onto the disk)."""
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -59,8 +60,8 @@ def put(box, vid, rel, data):
     assert res[0]["status"] == "applied", res
 
 
-def result(jid, ok=True, error="", dry=False, installed=(), offered=(), failed=(), ubr=FIX_UBR):
-    return json.dumps({"id": jid, "mode": "dryrun" if dry else "update", "dry": dry, "ok": ok, "error": error, "build": "17763", "ubr": ubr, "ubr0": 5122, "offered": list(offered), "installed": list(installed),
+def result(jid, ok=True, error="", dry=False, installed=(), offered=(), failed=(), ubr=FIX_UBR, skipped=()):
+    return json.dumps({"id": jid, "mode": "dryrun" if dry else "update", "dry": dry, "ok": ok, "error": error, "build": "17763", "ubr": ubr, "ubr0": 5122, "offered": list(offered), "skipped": list(skipped), "installed": list(installed),
                        "failed": list(failed), "hotfixes": [], "reboot_pending": False, "boots": 2, "cleaned": True, "started": "2026-12-10T10:00:00Z", "finished": "2026-12-10T10:50:00Z"}).encode()
 
 
@@ -69,15 +70,16 @@ KB = {"kb": "5044277", "title": "2026-12 Cumulative Update for Windows Server 20
 
 class Guest:
     """Pretend Windows. mode: 'ok' (installs and writes the result), 'silent' (never runs the job), 'stuck' (starts it, never finishes), 'fail' (an update fails)."""
-    def __init__(self, box, vid, plan):
-        self.box, self.vid, self.plan, self.calls = box, vid, list(plan), []
+    def __init__(self, box, vid, plan, extra=()):
+        self.box, self.vid, self.plan, self.calls, self.extra = box, vid, list(plan), [], list(extra)
 
     def __call__(self, t, jid, job, step):
         what = self.plan.pop(0) if self.plan else "silent"
         f = self.box.files(self.vid)
         script = f.read(f"/ProgramData/VMOS/job-{jid}.ps1")
         launcher = "service" if f.read(f"{winjob.STARTUP_DIR}/vmos-job-{jid}.cmd") is None else "gpo"
-        self.calls.append({"jid": jid, "launcher": launcher, "mode": "dryrun" if b"(mode dryrun)" in script else "update", "ini": f.read(winjob.SCRIPTS_INI), "running": self.box.core.runtime.active})
+        skip = re.findall(r"'(\d+)'", (re.search(rb"\$Skip = @\((.*?)\)\r?\n", script) or [0, b""])[1].decode())                  # the KB numbers the job was told to leave out
+        self.calls.append({"jid": jid, "launcher": launcher, "mode": "dryrun" if b"(mode dryrun)" in script else "update", "ini": f.read(winjob.SCRIPTS_INI), "running": self.box.core.runtime.active, "skip": skip})
         if what == "silent":
             return "idle"
         dry = b"(mode dryrun)" in script
@@ -90,7 +92,9 @@ class Guest:
         if what == "nonames":                                                                                              # Windows could not look up the update servers (the error from the screenshot)
             put(self.box, self.vid, f"/ProgramData/VMOS/job-{jid}.json", result(jid, ok=False, error="Windows Update could not be asked for updates: Exception from HRESULT: 0x8024402C"))
             return "off"
-        put(self.box, self.vid, f"/ProgramData/VMOS/job-{jid}.json", result(jid, dry=dry, offered=[KB], installed=[] if dry else [{"kb": "5044277", "title": KB["title"], "code": 2, "hresult": 0}], ubr=5122 if dry else FIX_UBR))
+        left = [{"kb": x["kb"], "title": x["title"]} for x in [KB, *self.extra] if x["kb"] in skip]                                  # what the real job does: leave out what it was told to, install the rest
+        offered = [x for x in [KB, *self.extra] if x["kb"] not in skip]
+        put(self.box, self.vid, f"/ProgramData/VMOS/job-{jid}.json", result(jid, dry=dry, offered=offered, skipped=left, installed=[] if dry else [{"kb": x["kb"], "title": x["title"], "code": 2, "hresult": 0} for x in offered], ubr=5122 if dry else FIX_UBR))
         if not dry:
             put(self.box, self.vid, "/Windows/System32/config/SOFTWARE", software(FIX_UBR))
         return "off"
@@ -152,6 +156,56 @@ def test_a_practice_run_asks_windows_what_it_would_install_and_installs_nothing(
     from vmos.vuln.service import VulnError
     with pytest.raises(VulnError, match="practice run"):
         box.svc.patch(ADM, [lin], dry_run=True)                                                                                  # a practice run is for Windows only
+
+
+OTHER = {"kb": "5044100", "title": "2026-12 .NET Framework update (KB5044100)", "size": 5000, "reboot": False, "cves": []}
+
+
+def test_a_rejected_update_is_written_into_the_job_and_windows_leaves_it_out(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    assert {e["kb"] for e in box.svc.kb_issues()["issues"]} >= {"5044277", "5044100"}                                          # both are listed by the sites
+    g = Guest(box, a, ["ok"], extra=[OTHER])
+    monkeypatch.setattr(box.svc, "_run_guest", g)
+    j = box.run(lambda: box.svc.patch(ADM, [a], kb_choices=[{"kb": "5044100", "reject": True}, {"kb": "5044277", "reject": False}]), timeout=300)
+    assert j["state"] == "done", j
+    r = j["result"]["machines"][0]
+    assert g.calls[0]["skip"] == ["5044100"]                                                                                    # only the rejected one was written into the script
+    assert r["ok"] and nz(r["tally"]) == {"fixed": 1} and r["installed"] == [{"n": KB["title"], "v": "5044277"}], r
+    assert len(r["left_out"]) == 1 and r["left_out"][0]["kb"] == "5044100" and r["left_out"][0]["title"] == OTHER["title"] and r["left_out"][0]["cves"] == []
+    assert [x["site"] for x in r["left_out"][0]["reasons"]] == ["AskWoody patch list"] and r["left_out"][0]["reasons"][0]["url"].startswith("https://www.askwoody.com/")      # why, where, and the link
+    ev = [e for e in box.core.audit.read(200) if e["event"] in ("vuln.kb.reject", "vuln.kb.approve")]
+    assert {(e["event"], e["kb"]) for e in ev} >= {("vuln.kb.reject", "5044100"), ("vuln.kb.approve", "5044277")}
+
+
+def test_a_practice_run_shows_both_what_would_be_installed_and_what_would_be_left_out(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    box.svc.kb_decide(ADM, [{"kb": "5044100", "reject": True}])
+    g = Guest(box, a, ["ok"], extra=[OTHER])
+    monkeypatch.setattr(box.svc, "_run_guest", g)
+    j = box.run(lambda: box.svc.patch(ADM, [a], dry_run=True), timeout=300)
+    r = j["result"]["machines"][0]
+    assert j["state"] == "done" and r["dry"] and g.calls[0]["skip"] == ["5044100"] and [x["kb"] for x in r["offered"]] == ["5044277"], r
+    assert "would install 1 update and leave out 1 you rejected" in r["note"] and [x["kb"] for x in r["left_out"]] == ["5044100"]
+    assert box.svc.kb_issues()["rejected"][0]["kb"] == "5044100"                                                                # a practice run does not undo the decision
+
+
+def test_when_the_only_update_that_fixes_the_weakness_is_rejected_nothing_is_started(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    g = Guest(box, a, ["ok"])
+    monkeypatch.setattr(box.svc, "_run_guest", g)
+    box.svc.kb_decide(ADM, [{"kb": "5044277", "reject": True}])
+    row = box.svc.plan_preview([a])["machines"][0]
+    assert row["plan"]["kbs"] == [] and row["plan"]["held_kbs"] == ["5044277"] and row["plan"]["held_cves"] == ["CVE-2024-0004"] and row["plan"]["empty"], row
+    assert "You rejected the update that fixes this (KB5044277)" in row["skip"]
+    from vmos.vuln.service import VulnError
+    with pytest.raises(VulnError, match="you rejected KB5044277"):
+        box.svc.patch(ADM, [a])
+    assert g.calls == [] and box.core.runtime.active is None                                                                    # the machine was not touched
+    box.svc.kb_decide(ADM, [{"kb": "5044277", "reject": False}])
+    assert box.svc.plan_preview([a])["machines"][0]["plan"]["kbs"] == ["5044277"]                                              # approving it puts it back in the plan
 
 
 def test_when_windows_does_not_run_the_job_the_other_way_of_starting_it_is_tried_and_the_first_is_taken_away(wbox, monkeypatch):

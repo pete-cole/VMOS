@@ -21,11 +21,22 @@ class PlanIn(BaseModel):
     cves: list[str] | None = Field(None, max_length=2000)
 
 
+class KbChoice(BaseModel):
+    kb: str = Field(min_length=1, max_length=12)
+    reject: bool
+
+
 class PatchIn(PlanIn):
     admin_password: str = ""
     restart: bool | None = None
     restore_point: bool | None = None
     dry_run: bool = False
+    kb_choices: list[KbChoice] | None = Field(None, max_length=60)
+
+
+class KbDecideIn(BaseModel):
+    choices: list[KbChoice] = Field(min_length=1, max_length=60)
+    admin_password: str = ""
 
 
 class RestartIn(BaseModel):
@@ -103,7 +114,7 @@ def register(app, core, S):
 
     @app.post("/api/vuln/patch", dependencies=S)
     def vuln_patch(b: PatchIn):
-        return svc().patch(b.admin_password, b.vids, b.cves, b.restart, b.restore_point, b.dry_run)
+        return svc().patch(b.admin_password, b.vids, b.cves, b.restart, b.restore_point, b.dry_run, [c.model_dump() for c in b.kb_choices] if b.kb_choices else None)
 
     @app.post("/api/vuln/restart", dependencies=S)
     def vuln_restart(b: RestartIn):
@@ -128,6 +139,10 @@ def register(app, core, S):
     @app.post("/api/vuln/kbissues/add", dependencies=S)
     def vuln_kb_add(b: KbIn):
         return svc().kb_add(b.admin_password, b.kb, b.problem, b.site, b.url)
+
+    @app.post("/api/vuln/kbissues/decide", dependencies=S)
+    def vuln_kb_decide(b: KbDecideIn):
+        return svc().kb_decide(b.admin_password, [c.model_dump() for c in b.choices])
 
     @app.post("/api/vuln/kbissues/remove", dependencies=S)
     def vuln_kb_remove(b: KbIn):

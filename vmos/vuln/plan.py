@@ -20,15 +20,18 @@ def can_automate(f: dict) -> bool:
     return (f["how"] == "apt" and bool(f["pkgs"])) or (f["how"] == "windows-update" and bool(f["kb"]))
 
 
-def build(report: dict, findings: list[dict], cves=None, skip=lambda f: False) -> dict:
-    """findings: the machine's open findings. cves: limit to these (None = everything that can be fixed). skip(f): True for what is being ignored."""
+def build(report: dict, findings: list[dict], cves=None, skip=lambda f: False, held=frozenset()) -> dict:
+    """findings: the machine's open findings. cves: limit to these (None = everything that can be fixed). skip(f): True for what is being ignored. held: KB numbers the
+    administrator rejected: a weakness whose fix is one of them is listed as held back, and is not installed."""
     want = set(cves) if cves is not None else None
-    debs, kbs, items, manual, nofix = set(), set(), [], [], []
+    debs, kbs, items, manual, nofix, kept = set(), set(), [], [], [], []
     for f in findings:
         if (want is not None and f["cve"] not in want) or skip(f):
             continue
         row = {"cve": f["cve"], "name": f["item"]["n"], "have": f["item"]["v"], "fixed": f["fixed"], "how": f["how"], "kb": f["kb"], "pkgs": f["pkgs"]}
-        if can_automate(f):
+        if can_automate(f) and f["how"] == "windows-update" and f["kb"] in held:
+            kept.append(row)                                          # the administrator rejected the update that fixes this
+        elif can_automate(f):
             if f["how"] == "apt":
                 debs.update(f["pkgs"])
             else:
@@ -44,7 +47,7 @@ def build(report: dict, findings: list[dict], cves=None, skip=lambda f: False) -
     else:
         kbs = set()
     kernel = any(is_kernel(f) for f in findings if (want is None or f["cve"] in want) and not skip(f) and can_automate(f))
-    return {"debs": sorted(debs), "kbs": sorted(kbs), "items": items, "manual": manual, "nofix": nofix, "family": fam, "restart_advised": kernel or fam == "windows" or bool(report.get("reboot_required")),
+    return {"debs": sorted(debs), "kbs": sorted(kbs), "items": items, "manual": manual, "nofix": nofix, "held": kept if fam == "windows" else [], "family": fam, "restart_advised": kernel or fam == "windows" or bool(report.get("reboot_required")),
             "empty": not (debs or kbs)}
 
 

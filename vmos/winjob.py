@@ -63,12 +63,13 @@ def explain_error(msg: str) -> str:
     return text
 
 JOB = r'''# VMOS update job __ID__ (mode __MODE__).
-# VMOS wrote this onto the machine's disk while the machine was switched off. It asks Windows Update for the updates Windows itself would install, installs them,
-# writes a short result file next to itself, removes the way it was started, and switches the machine off. Nothing here stays installed, listens, or talks to VMOS:
-# VMOS reads the result from the disk afterwards.
+# VMOS wrote this onto the machine's disk while the machine was switched off. It asks Windows Update for the updates Windows itself would install, leaves out the ones
+# the administrator rejected (the KB numbers in $Skip), installs the rest, writes a short result file next to itself, removes the way it was started, and switches
+# the machine off. Nothing here stays installed, listens, or talks to VMOS: VMOS reads the result from the disk afterwards.
 $ErrorActionPreference = 'Stop'
 $Id = '__ID__'
 $Mode = '__MODE__'
+$Skip = @(__SKIP__)
 $Dir = 'C:\ProgramData\VMOS'
 $Result = "$Dir\job-$Id.json"
 $StateFile = "$Dir\job-$Id.state.json"
@@ -114,7 +115,7 @@ function Finish([bool]$ok, [string]$err) {
     try { $hot = @(Get-HotFix | Select-Object -ExpandProperty HotFixID) } catch { }
     $cleaned = Undo-Start
     $o = [ordered]@{ id = $Id; mode = $Mode; dry = ($Mode -eq 'dryrun'); ok = $ok; error = $err; build = $v.build; ubr = $v.ubr; ubr0 = [int]$st.ubr0
-        offered = @($st.offered); installed = @($st.installed); failed = @($st.failed); hotfixes = $hot; reboot_pending = (Reboot-Pending)
+        offered = @($st.offered); skipped = @($st.skipped); installed = @($st.installed); failed = @($st.failed); hotfixes = $hot; reboot_pending = (Reboot-Pending)
         boots = [int]$st.boots; cleaned = $cleaned; started = $st.started; finished = (Get-Date).ToUniversalTime().ToString('o') }
     Write-Json $o $Result
     Log ("finished ok=$ok $err")
@@ -131,24 +132,28 @@ function Get-Offered {
     $found = $searcher.Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
     $coll = New-Object -ComObject Microsoft.Update.UpdateColl
     $rows = @()
+    $left = @()
     foreach ($u in $found.Updates) {
         $upgrade = $false
         foreach ($c in $u.Categories) { if ($c.Name -eq 'Upgrades') { $upgrade = $true } }
         if ($upgrade -or -not $u.AutoSelectOnWebSites -or $u.InstallationBehavior.CanRequestUserInput) { continue }
+        $all = @(); foreach ($k in $u.KBArticleIDs) { $all += [string]$k }
+        $hit = @($all | Where-Object { $Skip -contains $_ })
+        if ($hit.Count -gt 0) { $left += [pscustomobject]@{ kb = [string]$hit[0]; title = [string]$u.Title }; continue }
         $kb = ''
         if ($u.KBArticleIDs.Count -gt 0) { $kb = [string]$u.KBArticleIDs.Item(0) }
         $cves = @(); foreach ($c in $u.CveIDs) { $cves += [string]$c }
         $rows += [pscustomobject]@{ kb = $kb; title = [string]$u.Title; size = [int64]$u.MaxDownloadSize; reboot = ([int]$u.InstallationBehavior.RebootBehavior -ne 0); cves = $cves }
         [void]$coll.Add($u)
     }
-    return @{ session = $session; coll = $coll; rows = $rows }
+    return @{ session = $session; coll = $coll; rows = $rows; skipped = $left }
 }
 
 $st = $null
 if (Test-Path $StateFile) { try { $st = Get-Content -Raw -Path $StateFile | ConvertFrom-Json } catch { $st = $null } }
 if ($null -eq $st) {
     $v = Reg-Ver
-    $st = [pscustomobject]@{ stage = 1; boots = 0; started = (Get-Date).ToUniversalTime().ToString('o'); build = $v.build; ubr0 = $v.ubr; offered = @(); installed = @(); failed = @(); reboot = $false }
+    $st = [pscustomobject]@{ stage = 1; boots = 0; started = (Get-Date).ToUniversalTime().ToString('o'); build = $v.build; ubr0 = $v.ubr; offered = @(); skipped = @(); installed = @(); failed = @(); reboot = $false }
 }
 $st.boots = [int]$st.boots + 1
 Write-Json $st $StateFile
@@ -167,8 +172,10 @@ try {
             }
         }
         $st.offered = @($o.rows)
+        $st.skipped = @($o.skipped)
         Write-Json $st $StateFile
         Log ('Windows Update offers ' + @($o.rows).Count + ' update(s)')
+        if (@($o.skipped).Count -gt 0) { Log ('left out because the administrator rejected them: ' + ((@($o.skipped) | ForEach-Object { 'KB' + $_.kb }) -join ', ')) }
         if ($Mode -eq 'dryrun' -or @($o.rows).Count -eq 0) { Finish $true '' }
         foreach ($u in $o.coll) { if (-not $u.EulaAccepted) { $u.AcceptEula() } }
         $d = $o.session.CreateUpdateDownloader()
@@ -220,6 +227,10 @@ START_CMD = ("@echo off\r\n"
              "exit /b 0\r\n")
 
 
+KB_RE = re.compile(r"^\d{6,8}\Z")
+MAX_SKIP = 200
+
+
 def check(jid: str, mode: str = "update") -> None:
     if not ID_RE.match(str(jid)):
         raise ValueError("a job number is 8 lower-case hexadecimal characters")
@@ -227,9 +238,18 @@ def check(jid: str, mode: str = "update") -> None:
         raise ValueError("unknown job mode")
 
 
-def script(jid: str, mode: str) -> bytes:
+def check_skip(skip) -> list[str]:
+    """The KB numbers to leave out, as a sorted list of plain digits. Anything else raises: only digits are ever written into the script."""
+    out = sorted({str(k) for k in (skip or ())})
+    if len(out) > MAX_SKIP or any(not KB_RE.match(k) for k in out):
+        raise ValueError("an update to leave out is a KB number of 6 to 8 digits")
+    return out
+
+
+def script(jid: str, mode: str, skip=()) -> bytes:
     check(jid, mode)
-    return JOB.replace("__ID__", jid).replace("__MODE__", mode).replace("\n", "\r\n").encode("utf-8-sig")
+    kbs = ",".join(f"'{k}'" for k in check_skip(skip))
+    return JOB.replace("__ID__", jid).replace("__MODE__", mode).replace("__SKIP__", kbs).replace("\n", "\r\n").encode("utf-8-sig")
 
 
 def start_cmd(jid: str) -> bytes:
@@ -331,13 +351,13 @@ def gpt_ini(raw: bytes | None) -> bytes:
 
 
 # ------------------------------------------------------------------------------------------------------------------ what is written, and taken away again
-def build(jid: str, mode: str, launcher: str, existing: dict | None = None) -> tuple[list[dict], list[dict]]:
+def build(jid: str, mode: str, launcher: str, existing: dict | None = None, skip=()) -> tuple[list[dict], list[dict]]:
     """(files, registry changes) that arrange one run. existing: {"scripts.ini": bytes|None, "gpt.ini": bytes|None} as they are on the disk now."""
     check(jid, mode)
     if launcher not in LAUNCHERS:
         raise ValueError("unknown way to start the job")
     existing = existing or {}
-    files = [(f"{DIR}/job-{jid}.ps1", script(jid, mode)), (f"{DIR}/job-{jid}-start.cmd", start_cmd(jid))]
+    files = [(f"{DIR}/job-{jid}.ps1", script(jid, mode, skip)), (f"{DIR}/job-{jid}-start.cmd", start_cmd(jid))]
     ops = []
     if launcher == "gpo":
         files += [(f"{STARTUP_DIR}/vmos-job-{jid}.cmd", start_cmd(jid)), (SCRIPTS_INI, add_to_scripts_ini(existing.get("scripts.ini"), jid)), (GPT_INI, gpt_ini(existing.get("gpt.ini")))]
@@ -459,5 +479,5 @@ def parse_result(raw: bytes | None) -> dict | None:
     if not isinstance(d, dict) or not ID_RE.match(str(d.get("id", ""))):
         return None
     return {"id": d["id"], "mode": _s(d.get("mode"), 10), "dry": bool(d.get("dry")), "ok": bool(d.get("ok")), "error": _s(d.get("error"), 300), "build": _s(d.get("build"), 12), "ubr": _i(d.get("ubr")),
-            "ubr0": _i(d.get("ubr0")), "offered": _rows(d.get("offered")), "installed": _rows(d.get("installed")), "failed": _rows(d.get("failed")), "reboot_pending": bool(d.get("reboot_pending")),
+            "ubr0": _i(d.get("ubr0")), "offered": _rows(d.get("offered")), "skipped": _rows(d.get("skipped")), "installed": _rows(d.get("installed")), "failed": _rows(d.get("failed")), "reboot_pending": bool(d.get("reboot_pending")),
             "boots": _i(d.get("boots")), "cleaned": bool(d.get("cleaned")), "started": _s(d.get("started"), 40), "finished": _s(d.get("finished"), 40)}

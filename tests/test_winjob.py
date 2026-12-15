@@ -32,6 +32,36 @@ def test_the_job_script_is_fixed_text_with_only_a_checked_number_and_mode_filled
     assert re.search(r"Microsoft\.Update\.Session", s) and "AutoSelectOnWebSites" in s and "shutdown.exe /s" in s                      # asks Windows Update, then switches the machine off
 
 
+def test_the_updates_to_leave_out_are_written_into_the_script_as_plain_digits_and_nothing_else():
+    none = winjob.script(JID, "update").decode("utf-8-sig")
+    assert "$Skip = @()\r\n" in none
+    s = winjob.script(JID, "update", ["5044277", "5044100", "5044277"]).decode("utf-8-sig")
+    assert "$Skip = @('5044100','5044277')\r\n" in s and "__" not in s                                                    # sorted, once each, quoted digits
+    only = [a for a, b in zip(s.split("\r\n"), none.split("\r\n")) if a != b]
+    assert only == ["$Skip = @('5044100','5044277')"]                                                                   # that is the only line that differs
+    for bad in (["5044277'; calc; '"], ["abc"], ["12345"], ["123456789"], ["5044277\r\nRemove-Item C:\\ -Recurse"], ["$(calc)"], [""], ["5044277", "x"], [str(n) for n in range(100000, 100201)]):
+        with pytest.raises(ValueError):
+            winjob.script(JID, "update", bad)
+    assert len(winjob.script(JID, "update", [str(n) for n in range(100000, 100200)])) > len(none)                              # two hundred are fine
+    items, ops = winjob.build(JID, "update", "service", None, ["5044277"])
+    assert b"$Skip = @('5044277')" in items[0]["data"] and b"$Skip = @()" not in items[0]["data"]
+    with pytest.raises(ValueError):
+        winjob.build(JID, "update", "gpo", {}, ["x'; calc"])
+
+
+def test_the_job_leaves_out_an_offered_update_whose_kb_is_in_the_list_and_says_so_in_its_result():
+    s = winjob.script(JID, "update", ["5044277"]).decode("utf-8-sig").replace("\r\n", "\n")
+    get = s[s.index("function Get-Offered"):s.index("$st = $null")]
+    assert get.index("AutoSelectOnWebSites") < get.index("$Skip -contains") < get.index("[void]$coll.Add($u)")             # only an update that would have been installed is left out, and before it is collected
+    assert "foreach ($k in $u.KBArticleIDs)" in get and "$left += [pscustomobject]@{ kb = [string]$hit[0]; title = [string]$u.Title }; continue" in get and "skipped = $left" in get
+    assert "$st.skipped = @($o.skipped)" in s and "skipped = @($st.skipped)" in s and "skipped = @();" in s                      # kept in the state, and written to the result
+    stage = s[s.index("if ([int]$st.stage -eq 1)"):s.index("foreach ($u in $o.coll) { if (-not $u.EulaAccepted)")]
+    assert "@($o.rows).Count -eq 0" in stage and "$Mode -eq 'dryrun'" in stage                                              # nothing left to install: the job finishes without installing, in either mode
+    assert winjob.parse_result(b'{"id": "0a1b2c3d", "skipped": [{"kb": "5044277", "title": "x"}, {"kb": "<b>", "title": "y"}]}')["skipped"][0]["kb"] == "5044277"
+    assert winjob.parse_result(b'{"id": "0a1b2c3d", "skipped": [{"kb": "<b>1</b>", "title": "y"}]}')["skipped"][0]["kb"] == "1"      # a number is only digits
+    assert winjob.parse_result(b'{"id": "0a1b2c3d"}')["skipped"] == [] and winjob.parse_result(b'{"id": "0a1b2c3d", "skipped": "no"}')["skipped"] == []
+
+
 def test_the_start_command_only_creates_and_runs_a_one_time_task_for_that_job():
     c = winjob.start_cmd(JID).decode("ascii")
     assert "job-0a1b2c3d.ps1" in c and "schtasks.exe /create /tn VMOSJob /ru SYSTEM" in c and "/sc onstart" in c and "\r\n" in c and "__" not in c

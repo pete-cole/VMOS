@@ -16,7 +16,18 @@ Sometimes a Windows update itself is the problem. VMOS flags such an update as a
 * **AskWoody** publishes a patch list every month, written by people who test the updates. VMOS reads the newest lists and quotes the sentences that name an update and say something is wrong with it, with a link to the article. Read the article before you decide: a quoted sentence is a pointer, not a verdict.
 * **patchmanagement.org** is a mailing list for administrators. It has no feed that VMOS can read, so you add what you find there yourself: type the **KB number**, **what goes wrong**, and, if you like, the **link** to the post, and press **Add to the list** (it asks for your admin password). Press **Remove** next to an entry to take it off again.
 
-The flags appear in the box before you patch, after a practice run, in a machine's list of installed software, and in the list on this tab. If you patch a machine that has a flagged update waiting, VMOS asks you to tick *I have read the warnings and want to install anyway*. **VMOS cannot yet leave out a single update**: a Windows machine installs everything Windows Update offers, so the practice run is the way to see exactly what it would install, and the restore point made first is the way back. A site that cannot be read is shown on this page with the reason, and never stops a check.
+The flags appear in the box before you patch, after a practice run, in a machine's list of installed software, and in the list on this tab. A site that cannot be read is shown on this page with the reason, and never stops a check.
+
+### Reject an update, or install it anyway
+
+For every update that is listed as having a problem you decide, and the install does what you decided:
+
+* **In the patch box**, each flagged update that would be installed has its own choice: **Reject** (already chosen when a site recommends skipping it) or **Install anyway**. The reasons are shown above the choice, each with the site and its link, so you can read them before you decide. VMOS asks for your admin password once, as it does for every patch.
+* **A rejected update is left out.** The Windows machine is told which updates to leave out before it installs anything; it still installs the other updates Windows offers. The result says *Left out, as you asked*, shows the reasons again, lists the weaknesses the update would have fixed (they stay open) and has an **Approve again** button.
+* **After a practice run**, every flagged update Windows offers has a **Reject this update** button, so you can leave it out of the real update.
+* **On this tab**, the list *Rejected by you* shows every rejected update with the reasons that were listed when you rejected it, and **Approve again** puts it back. Every flagged update in the full list also has a **Reject this update** button.
+
+A rejection holds for every machine until you approve the update again, and it is written to the activity log. Only an update that one of the three sites lists can be rejected. Some things to know: an update that is already installed cannot be rejected (use **Restore points** to go back); skipping an update that other updates depend on can make those fail, and Windows then reports them as *could not install*; a Windows cumulative update is all or nothing, and next month's is a different update, so a rejection does not carry over to it; and this covers Windows updates only, not Linux packages.
 
 ## When it checks
 

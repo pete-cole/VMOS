@@ -2,7 +2,7 @@
 import { h, icon, toast, askAdmin, clear, ago } from "../dom.js";
 import { api } from "../api.js";
 import { input, sel, field, note } from "./netkit.js";
-import { link, when, kbNote } from "./vkit.js";
+import { link, when, kbNote, kbRow } from "./vkit.js";
 
 function sw(on, label) {
   const b = h("button", { class: "sw", type: "button", role: "switch", "aria-checked": String(!!on), "aria-label": label, onclick: () => b.setAttribute("aria-checked", String(b.getAttribute("aria-checked") !== "true")) });
@@ -51,13 +51,21 @@ export function mount(app) {
   async function kbLoad() {
     let r;
     try { r = await api("/api/vuln/kbissues"); } catch (er) { clear(kbList).append(h("p", { class: "hint bad" }, er.message)); return; }
-    clear(kbList).append(...(r.issues.length ? r.issues.slice(0, 40).map((x) => h("div", { class: "stack", style: { gap: "4px" } }, kbNote(x),
-      x.key === "manual" ? h("div", { class: "row", style: { justifyContent: "flex-end" } }, h("button", { class: "btn sm admin", onclick: () => kbRemove(x) }, icon("key", 13), "Remove")) : null)) : [h("p", { class: "hint" }, "No updates are listed as having problems right now.")]),
+    const rej = r.rejected || [];
+    clear(kbList).append(...(rej.length ? [h("h4", { style: { margin: "4px 0" } }, "Rejected by you"), h("p", { class: "hint" }, "Windows updates that VMOS runs leave these out, on every machine, until you approve them again."),
+      ...rej.map((x) => h("div", { class: "stack", style: { gap: "6px" } }, h("div", { class: "row", style: { gap: "8px" } }, h("b", { class: "mono" }, `KB${x.kb}`), h("span", { class: "hint" }, `rejected ${when(x.at)}`), x.listed ? null : h("span", { class: "hint" }, "· no site lists it any more; it stays rejected until you approve it")),
+        ...x.reasons.slice(0, 2).map((e) => kbNote(e)), h("div", { class: "row", style: { justifyContent: "flex-end" } }, h("button", { class: "btn sm admin", onclick: () => kbApprove(x) }, icon("key", 13), "Approve again")))),
+      h("h4", { style: { margin: "14px 0 4px" } }, "Everything the sites list")] : []),
+      ...(r.issues.length ? r.issues.slice(0, 40).map((x, i) => kbRow(x, { decide: r.issues.findIndex((y) => y.kb === x.kb) === i, same: r.issues.filter((y) => y.kb === x.kb), extra: x.key === "manual" ? h("button", { class: "btn sm admin", onclick: () => kbRemove(x) }, icon("key", 13), "Remove from list") : null })) : [h("p", { class: "hint" }, "No updates are listed as having problems right now.")]),
       ...(r.issues.length > 40 ? [h("p", { class: "hint" }, `and ${r.issues.length - 40} more`)] : []));
   }
   async function kbAdd() {
     const pw = await askAdmin("Add an update to the list of problem updates."); if (pw == null) return;
     try { await api("/api/vuln/kbissues/add", { admin_password: pw, kb: kbIn.value, problem: kbWhat.value, site: kbSite.value, url: kbUrl.value.trim() }); kbIn.value = kbWhat.value = kbUrl.value = ""; toast("Added.", "ok"); await kbLoad(); } catch (er) { toast(er.message, "error"); }
+  }
+  async function kbApprove(x) {
+    const pw = await askAdmin(`Approve KB${x.kb} again. Windows updates that VMOS runs may install it.`); if (pw == null) return;
+    try { await api("/api/vuln/kbissues/decide", { admin_password: pw, choices: [{ kb: x.kb, reject: false }] }); toast("It may be installed again.", "ok"); await kbLoad(); } catch (er) { toast(er.message, "error"); }
   }
   async function kbRemove(x) {
     const pw = await askAdmin(`Take KB${x.kb} off the list of problem updates.`); if (pw == null) return;

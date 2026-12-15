@@ -21,7 +21,7 @@ class PatchMixin:
     def plan_preview(self, vids=None, cves=None) -> dict:
         """What 'patch' would do, per machine, from what is known now. Changes nothing and needs no password."""
         from .service import HOST
-        rules, awake = self._ignores(), self.c.runtime.active
+        rules, awake, held = self._ignores(), self.c.runtime.active, set(self._kb_rejected())
         want = set(vids) if vids else None
         rows = []
         for t in self.targets():
@@ -35,11 +35,13 @@ class PatchMixin:
             elif not rep:
                 row["skip"] = "Not read yet. Check it first."
             else:
-                pl = P.build(rep, d.get("findings", []), cves, skip=lambda f, v=t["vid"]: bool(self._ignored(rules, f["cve"], v)))
+                pl = P.build(rep, d.get("findings", []), cves, skip=lambda f, v=t["vid"]: bool(self._ignored(rules, f["cve"], v)), held=held)
                 row["plan"] = {"debs": pl["debs"], "kbs": pl["kbs"], "items": len(pl["items"]), "cves": sorted({r["cve"] for r in pl["items"]}), "manual": pl["manual"][:30], "nofix": pl["nofix"][:30],
-                               "restart_advised": pl["restart_advised"], "family": pl["family"], "empty": pl["empty"], "manual_n": len(pl["manual"]), "nofix_n": len(pl["nofix"])}
+                               "restart_advised": pl["restart_advised"], "family": pl["family"], "empty": pl["empty"], "manual_n": len(pl["manual"]), "nofix_n": len(pl["nofix"]),
+                               "held_kbs": sorted({r["kb"] for r in pl["held"]}), "held_cves": sorted({r["cve"] for r in pl["held"]})}
                 if pl["empty"]:
-                    row["skip"] = "Nothing here can be installed automatically." if (pl["manual"] or pl["nofix"]) else "Nothing to patch."
+                    row["skip"] = (f"You rejected the update that fixes this ({', '.join('KB' + k for k in row['plan']['held_kbs'][:3])}). Approve it again under Sources & alerts to install it." if pl["held"]
+                                   else "Nothing here can be installed automatically." if (pl["manual"] or pl["nofix"]) else "Nothing to patch.")
                 else:
                     row["how"], row["how_note"] = self._how(t, pl["family"])
                     if not row["how"]:
@@ -86,9 +88,12 @@ class PatchMixin:
         return {"commands": cmds, "packages": len(pk), "other": none}
 
     # ------------------------------------------------------------------------------------------------ patching
-    def patch(self, admin_pw, vids=None, cves=None, restart=None, restore_point=None, dry_run=False):
-        """Patch the listed machines (None = every machine that has something to install). One job, one machine at a time."""
+    def patch(self, admin_pw, vids=None, cves=None, restart=None, restore_point=None, dry_run=False, kb_choices=None):
+        """Patch the listed machines (None = every machine that has something to install). One job, one machine at a time. kb_choices: the administrator's choice for each update that is
+        listed as having a problem ([{"kb", "reject"}]); it is stored first, so the install honours it."""
         from .service import VulnError
+        if kb_choices:
+            self.kb_decide(admin_pw, kb_choices)
         prev = self.plan_preview(vids, cves)
         work = [r for r in prev["machines"] if r["plan"] and not r["plan"]["empty"] and r.get("how")]
         if dry_run:
@@ -97,6 +102,9 @@ class PatchMixin:
                 raise VulnError("A practice run needs a Windows machine that VMOS can update from outside, with something waiting to be fixed.")
         if not work:
             blocked = next((r["how_note"] for r in prev["machines"] if r["plan"] and not r["plan"]["empty"] and not r.get("how") and r.get("how_note")), "")
+            held = sorted({k for r in prev["machines"] if r["plan"] for k in r["plan"]["held_kbs"]})
+            if held and not blocked:
+                raise VulnError(f"Nothing was installed: you rejected {', '.join('KB' + k for k in held[:4])}, the update{'s' if len(held) > 1 else ''} that would fix {'these' if len(held) > 1 else 'this'}. Approve {'them' if len(held) > 1 else 'it'} again under Sources & alerts to install {'them' if len(held) > 1 else 'it'}.")
             raise VulnError(blocked or "There is nothing to patch automatically." + (" Some fixes need a manual update; they are listed under each machine." if any(r["plan"] and (r["plan"]["manual_n"]) for r in prev["machines"]) else ""))
         cur = next((t for t in self.targets() if t["vid"] == self.c.runtime.active), None)
         if cur and cur["private"] and any(not r["awake"] and r["how"] == "job" for r in work):
@@ -381,12 +389,28 @@ class PatchMixin:
         self._audit("vuln.patch.recover", machines=len(todo))
         return True
 
-    def _job_write(self, t, jid, mode, launcher, job, step):
+    def _left_out(self, plan, skipped) -> list[dict]:
+        """The updates that were not installed because the administrator rejected them: the KB number, Windows' name for it when the job saw it, the weaknesses it would have fixed, and
+        the problems that were listed for it (with the site and a link) when it was rejected."""
+        rej, by = self._kb_rejected(), {}
+        for r in plan.get("held", []):
+            by.setdefault(r["kb"], {"kb": r["kb"], "title": "", "cves": []})["cves"].append(r["cve"])
+        for r in skipped:
+            if r.get("kb"):
+                by.setdefault(r["kb"], {"kb": r["kb"], "title": "", "cves": []})["title"] = r.get("title") or ""
+        out = []
+        for kb, e in sorted(by.items()):
+            e["cves"] = sorted(set(e["cves"]))[:40]
+            e["reasons"] = self._kb_rejected_view(rej[kb])["reasons"] if kb in rej else []
+            out.append(e)
+        return out[:50]
+
+    def _job_write(self, t, jid, mode, launcher, job, step, skip=()):
         from .service import VulnError
         from .. import winjob
         name = t["name"]
         self._say(job, step, f"Putting the update job on the disk of “{name}”…", 18)
-        items, ops = winjob.build(jid, mode, launcher, self._job_existing(t))
+        items, ops = winjob.build(jid, mode, launcher, self._job_existing(t), skip)
         try:
             res = self.c.maint.write_files(t["vid"], items, ops=ops, timeout=900)
         except Exception as e:
@@ -402,12 +426,12 @@ class PatchMixin:
             err.not_writable = bool(NOT_WRITABLE.search(why))
             raise err
 
-    def _job_write_settled(self, t, jid, mode, launcher, job, step):
+    def _job_write_settled(self, t, jid, mode, launcher, job, step, skip=()):
         """Write the job; when the disk can only be read because Windows was not shut down completely (it was cut off, or switched off the hard way), start it once so Windows
         finishes what it was doing, let it shut down properly, and write again."""
         from .service import VulnError
         try:
-            return self._job_write(t, jid, mode, launcher, job, step)
+            return self._job_write(t, jid, mode, launcher, job, step, skip)
         except VulnError as e:
             if not getattr(e, "not_writable", False):
                 raise
@@ -417,7 +441,7 @@ class PatchMixin:
         self._run_guest(t, "00000000", job, step, settle=True)
         self._check_cancel()
         try:
-            return self._job_write(t, jid, mode, launcher, job, step)
+            return self._job_write(t, jid, mode, launcher, job, step, skip)
         except VulnError as e:
             if getattr(e, "not_writable", False):
                 raise VulnError(f"The disk of “{name}” is still marked as not shut down completely, even after VMOS started it once and switched it off. Restart it from the Start menu, switch it off, and try again. Nothing was installed.")
@@ -527,6 +551,7 @@ class PatchMixin:
         pref = str(self.settings().get("winjob_launcher") or "auto")
         order = ["gpo", "service"] if pref == "auto" else [pref]
         jid = secrets.token_hex(4)
+        skip = sorted(self._kb_rejected())                                                       # the updates the administrator rejected: the job leaves them out
         written, result, log, tried = False, None, "", []
         try:
             self._switch_off(t, job, step)
@@ -541,7 +566,7 @@ class PatchMixin:
             for launcher in order:
                 self._check_cancel()
                 written = True                                                                  # even a write that fails halfway has to be taken away again
-                self._job_write_settled(t, jid, mode, launcher, job, step)
+                self._job_write_settled(t, jid, mode, launcher, job, step, skip)
                 began = self.now()
                 how = self._run_guest(t, jid, job, step)
                 if how == "running":
@@ -573,12 +598,13 @@ class PatchMixin:
             rec["steps"] = [{"name": "Windows Update inside the machine", "ok": result["ok"], "text": (log or "")[-1500:]}]
             rec["timing"] = winjob.timing(log, result)
             rec["offered"] = result["offered"][:100]
+            rec["left_out"] = self._left_out(plan, result["skipped"])
             rec["installed"] = [{"n": r["title"] or r["kb"], "v": r["kb"]} for r in result["installed"]][:100]
             rec["failed"] = result["failed"][:100]
             if dry:
-                n = len(result["offered"])
-                rec["note"] = (f"Practice run: Windows says it would install {n} update{'s' if n != 1 else ''}. Nothing was installed." if n
-                               else "Practice run: Windows says nothing is waiting to be installed. Nothing was installed.")
+                n, k = len(result["offered"]), len(result["skipped"])
+                rec["note"] = (f"Practice run: Windows says it would install {n} update{'s' if n != 1 else ''}" + (f" and leave out {k} you rejected" if k else "") + ". Nothing was installed." if n
+                               else "Practice run: Windows says nothing is waiting to be installed" + (f" apart from {k} update{'s' if k != 1 else ''} you rejected" if k else "") + ". Nothing was installed.")
             self._say(job, step, "Checking that it worked…", 92)
             rep1 = self._read_disk(t, job, step)
             if result["reboot_pending"]:
@@ -614,10 +640,11 @@ class PatchMixin:
             self.rematch()
             rules = self._ignores()
             before = self._mdoc(vid).get("findings", [])
-            plan = P.build(rep0, before, cves, skip=lambda f: bool(self._ignored(rules, f["cve"], vid)))
+            plan = P.build(rep0, before, cves, skip=lambda f: bool(self._ignored(rules, f["cve"], vid)), held=set(self._kb_rejected()))
             rec["manual"], rec["nofix"] = plan["manual"][:50], plan["nofix"][:50]
+            rec["left_out"] = self._left_out(plan, [])
             if plan["empty"]:
-                rec.update(ok=True, note="Nothing was left to install automatically.")
+                rec.update(ok=True, note=("Nothing was installed: you rejected the update that fixes this." if plan["held"] else "Nothing was left to install automatically."))
                 self._end(step, True, rec["note"])
                 return rec
             if how == "job":

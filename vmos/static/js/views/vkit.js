@@ -1,5 +1,5 @@
 // Shared pieces of the Security and Vulnerabilities screens: words for severities and states, the sentences that say what is wrong where, the progress card of a running job.
-import { h, icon, clear, ago } from "../dom.js";
+import { h, icon, clear, ago, toast, askAdmin } from "../dom.js";
 import { api } from "../api.js";
 import { note } from "./netkit.js";
 
@@ -61,15 +61,59 @@ export function jobCard(job, { onCancel } = {}) {
 export function kbNote(e, { installed = false } = {}) {
   const open = e.state === "open";
   return note(open ? "bad" : "info",
-    h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } }, h("span", { class: `chip ${open ? "bad" : "ok"}` }, open ? "Problem KB" : "Problem fixed"), h("b", { class: "mono" }, `KB${e.kb}`), e.product ? h("span", { class: "hint" }, e.product) : null),
+    h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } }, h("span", { class: `chip ${open ? "bad" : "ok"}` }, open ? "Problem KB" : "Problem fixed"), h("b", { class: "mono" }, `KB${e.kb}`), e.product ? h("span", { class: "hint" }, e.product) : null,
+      e.rejected ? h("span", { class: "chip warn" }, "Rejected by you") : null),
     h("div", { style: { margin: "4px 0" } }, e.problem),
     h("div", { class: "hint" }, "Listed on ", link(e.url, e.site) || e.site, e.listed ? ` · ${e.listed}` : "", e.status ? ` · ${e.status}` : ""),
     h("div", { style: { marginTop: "4px" } }, h("b", {}, "Recommendation: "), installed ? (open ? "This update is already installed. If the machine misbehaves, roll it back from Restore points." : e.advice) : e.advice));
 }
 /** The listed problems that are about these updates (KB numbers), the open ones first. */
 export const kbIssuesFor = (all, kbs) => { const set = new Set((kbs || []).map((k) => String(k).replace(/^KB/i, ""))); return (all || []).filter((e) => set.has(e.kb)); };
-/** Every listed problem. A failure to ask is not an error worth stopping for: nothing is flagged. */
-export const loadKbIssues = () => api("/api/vuln/kbissues").then((r) => r.issues || []).catch(() => []);
+/** Everything the lists say: the listed problems, and the updates the administrator rejected. A failure to ask is not an error worth stopping for: nothing is flagged. */
+export const loadKbInfo = () => api("/api/vuln/kbissues").then((r) => ({ issues: r.issues || [], rejected: r.rejected || [] })).catch(() => ({ issues: [], rejected: [] }));
+export const loadKbIssues = () => loadKbInfo().then((r) => r.issues);
+/** What is known about one update: the problems listed for it, or (when no site lists it any more) the reasons that were kept when it was rejected. */
+export const kbWhy = (info, kb) => {
+  const l = info.issues.filter((e) => e.kb === kb);
+  if (l.length) return l;
+  const r = info.rejected.find((x) => x.kb === kb);
+  return r ? r.reasons.map((x) => ({ ...x, rejected: true })) : [];
+};
+
+/** Reject, or approve again, one update that is listed as having a problem. Asks for the admin password. Returns true when it was saved. */
+export async function decideKb(kb, reject) {
+  const pw = await askAdmin(reject ? `Reject KB${kb}. No Windows update that VMOS runs will install it, on any machine, until you approve it again.` : `Approve KB${kb} again. Windows updates that VMOS runs may install it.`);
+  if (pw == null) return false;
+  try { await api("/api/vuln/kbissues/decide", { admin_password: pw, choices: [{ kb, reject }] }); toast(reject ? `KB${kb} will be left out of Windows updates.` : `KB${kb} may be installed again.`, "ok"); return true; }
+  catch (er) { toast(er.message, "error"); return false; }
+}
+const rows = new Map();                                                               // KB number -> what redraws every listed problem of that update that is on screen
+/** A listed problem, with the choice under it: Reject this update, or (when it is rejected) Approve it again. The choice is for the whole update, so give the button to one row of each update
+ * (decide: false for the others), and pass every listed problem of that update in same: they all change together. extra: another button for the same row. */
+export function kbRow(e, { installed = false, extra = null, decide = true, same = [e] } = {}) {
+  const box = h("div", { class: "stack", style: { gap: "6px" } });
+  const b = h("button", { class: "btn sm admin" });
+  const paint = () => {
+    clear(b).append(icon("key", 13), e.rejected ? "Approve again" : "Reject this update");
+    const bar = [installed || !decide ? null : b, extra].filter(Boolean);
+    clear(box).append(...[kbNote(e, { installed }), bar.length ? h("div", { class: "row", style: { justifyContent: "flex-end", gap: "8px" } }, ...bar) : null].filter(Boolean));
+  };
+  b.onclick = async () => {
+    b.disabled = true;
+    const to = !e.rejected;
+    if (await decideKb(e.kb, to)) { same.forEach((x) => { x.rejected = to; }); [...(rows.get(e.kb) || [])].forEach((r) => (r.box.isConnected ? r.paint() : rows.get(e.kb).delete(r))); }
+    b.disabled = false;
+  };
+  if (!rows.has(e.kb)) rows.set(e.kb, new Set());
+  rows.get(e.kb).add({ box, paint });
+  paint();
+  return box;
+}
+/** The listed problems of the updates in want (KB numbers), as rows with the choice under the first row of each update. */
+export function kbRows(all, want, { installed = false, limit = 6 } = {}) {
+  const set = new Set([...want].map((k) => String(k).replace(/^KB/i, ""))), hit = all.filter((e) => set.has(e.kb)), seen = new Set();
+  return hit.slice(0, limit).map((e) => { const first = !seen.has(e.kb); seen.add(e.kb); return kbRow(e, { installed, decide: first, same: hit.filter((x) => x.kb === e.kb) }); });
+}
 
 export const coverChip = (m) => ({
   ok: h("span", { class: "chip ok" }, icon("check", 13), `Checked ${ago(m.scanned)}`),
