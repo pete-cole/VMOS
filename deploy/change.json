@@ -1,18 +1,17 @@
 {
- "id": "c-20261215-120355",
- "title": "Update button and a terminal on the Developers page",
- "summary": "The Developers page gets an Update VMOS now button, which runs the usual update on the server without you logging in to it, and a black terminal with light blue text inside the page, connected to the Ubuntu server. The terminal is off until you switch it on, closes after 15 minutes without typing, and writes only its opening and closing to the Activity log. Neither works in the Hot Staging Zone preview, only on the live site.",
+ "id": "c-20261215-152042",
+ "title": "Windows patching checks the name servers first",
+ "summary": "Before VMOS shuts a Windows machine down to patch it, it now checks that the name servers the machines use can answer, and stops with the machine untouched if they cannot, saying where to change them. If Windows Update itself fails with a lookup or connection error, the result now says in plain words what it means and what to check.",
  "changes": [
-  "Update VMOS now button: runs git pull and the installer on the server for you, with the same tick box and checks as publishing",
-  "Terminal on this server: a black box with light blue text inside the page, signed in as your own Ubuntu login with a key VMOS keeps in its vault",
-  "Safeguards: off until you switch it on with the admin password, one terminal at a time, closes after 15 minutes idle, opening and closing logged",
-  "Guide page for both, and a new SSH library (asyncssh) installed by the update"
+  "Name-server check before a Windows patch starts, so an hour is not lost to a network that blocks 9.9.9.9",
+  "Plain-word explanation of Windows Update errors such as 0x8024402C, with what to check",
+  "Guide and documentation updated"
  ],
  "pages": [
   {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "Security and Vulnerabilities",
+   "route": "security",
+   "shot": "deploy/previews/security.png"
   }
  ]
 }
