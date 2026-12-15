@@ -167,6 +167,27 @@ class PatchMixin:
             raise VulnError(self.c.maint.problem())
         return "disk", rep
 
+    def _check_names(self, t, job, step):
+        """Before a Windows machine is shut down and started for a job that takes an hour: ask the name servers the machines use one real question. If none answers from this
+        server, Windows cannot look up the update servers either (error 0x8024402C), so stop now, with the machine untouched, and say what to change."""
+        from .service import VulnError
+        try:
+            servers = list(self.c.fw.policy().get("dns") or [])
+        except Exception:
+            return                                                                              # the firewall settings could not be read: do not block on that
+        if not servers:
+            return
+        self._say(job, step, "Checking that the machines' name servers answer…", 4)
+        try:
+            tried = self.dns_probe(servers)
+        except Exception:
+            return
+        if not tried or any(r["ok"] for r in tried):
+            return
+        listed = "; ".join(f"{r['server']} ({r['detail']})" for r in tried)
+        raise VulnError(f"Nothing was changed in “{t['name']}”. The name servers the machines use did not answer from this server: {listed}. Without them Windows cannot look up the update servers. "
+                        "Open the Network page, Overview tab, “Name servers machines use”, and choose servers your network allows (your router's address, or 8.8.8.8 and 1.1.1.1), then patch again.")
+
     def _switch_off(self, t, job, step):
         """Make the machine completely off, the way a person would: a running machine is asked to shut down; a frozen one is resumed and then asked to."""
         from .service import VulnError
@@ -520,7 +541,7 @@ class PatchMixin:
             rep1 = self._read_disk(t, job, step)
             if result["reboot_pending"]:
                 rec["restart_needed"] = True
-            err = "" if result["ok"] else (result["error"] or "Windows Update reported a problem.")
+            err = "" if result["ok"] else winjob.explain_error(result["error"] or "Windows Update reported a problem.")
             return result["ok"], err, rep1
         finally:
             clean = True
@@ -558,6 +579,7 @@ class PatchMixin:
                 self._end(step, True, rec["note"])
                 return rec
             if how == "job":
+                self._check_names(t, job, step)
                 patch_ok, patch_err, rep1 = self._install_via_job(t, plan, rep0, opts, rec, job, step, was_awake)
             else:
                 patch_ok, patch_err, rep1 = self._install_from_outside(t, plan, rep0, opts, rec, job, step, was_awake)

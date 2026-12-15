@@ -154,6 +154,16 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p class="admonition-title">If a weakness stays</p>
 <p><em>Updated, still below the fix</em> means the update came but the machine still runs the old code: usually it needs a restart. Press <strong>Restart</strong> (from the note, or in <a href="machines.html">Machines</a>).</p>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">If Windows cannot look up the update servers (error 0x8024402C)</p>
+<p>Windows could not find the update servers by name, so <strong>nothing was installed</strong> and the restore point was not used. The machine gets its name server from VMOS, which passes questions on to the servers listed under <strong>Name servers machines use</strong> on the <a href="net-overview.html">Overview</a> tab. If your network blocks them (the built-in ones are 9.9.9.9 and 149.112.112.112), nothing in any machine can look up a name.</p>
+<ul>
+<li>Before a Windows machine is shut down, VMOS now asks those servers one real question from the server and stops with the machine untouched if none answers.</li>
+<li>Fix: on the <strong>Overview</strong> tab, put in servers your network allows (your router's address, or <code>8.8.8.8, 1.1.1.1</code>), press <strong>Save</strong>, and patch again. To test by hand on the server: <code>nslookup download.windowsupdate.com 9.9.9.9</code>.</li>
+<li>If that works but Windows still fails, look inside the machine for a leftover proxy: <code>netsh winhttp show proxy</code>, and <code>netsh winhttp reset proxy</code> to clear it.</li>
+<li>Other common Windows Update errors (could not connect, no answer in time, wrong clock, the Windows Update service switched off) are explained in plain words in the same place.</li>
+</ul>
+</div>
 <h2>Set a weakness aside</h2>
 <p>Use this when you have decided the risk is acceptable, for example because the machine cannot be reached from outside.</p>
 <ol>

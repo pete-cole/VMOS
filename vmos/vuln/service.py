@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import aliases as A, collect, inventory as I, match as M, notify as N, plan as P
+from . import aliases as A, collect, dnsprobe, inventory as I, match as M, notify as N, plan as P
 from .db import VulnDB
 from .net import Http
 from .patching import PatchMixin
@@ -67,6 +67,7 @@ class VulnService(PatchMixin):
         self._job_what = ""
         self.host_inventory = host_inventory
         self.wait = {"patch": 7200, "settle": 90, "job_start": 900}
+        self.dns_probe = dnsprobe.probe                                                       # asks the machines' name servers one real question before a Windows patch starts (tests replace it)
 
     # ------------------------------------------------------------------------------------------------ lifecycle
     def stop(self):

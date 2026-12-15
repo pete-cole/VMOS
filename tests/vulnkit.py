@@ -375,6 +375,7 @@ class Lab:
         s.started = self.clock() - 1000
         s.sleep = lambda x: time.sleep(min(x, 0.01))
         s.wait = dict(patch=30, settle=6, job_start=6)
+        s.dns_probe = lambda servers: [{"server": servers[0], "ok": True, "detail": "answered"}]      # no real name server is asked from a test
         s.host_inventory = lambda: linux_report()
         self._real_read, self._maint = s._read_disk, None
         s._read_disk = self._read

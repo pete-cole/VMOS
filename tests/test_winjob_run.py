@@ -87,6 +87,9 @@ class Guest:
         if what == "fail":
             put(self.box, self.vid, f"/ProgramData/VMOS/job-{jid}.json", result(jid, ok=False, error="1 update(s) did not install.", failed=[{"kb": "5044277", "title": "x", "code": 4, "hresult": -2145124329}]))
             return "off"
+        if what == "nonames":                                                                                              # Windows could not look up the update servers (the error from the screenshot)
+            put(self.box, self.vid, f"/ProgramData/VMOS/job-{jid}.json", result(jid, ok=False, error="Windows Update could not be asked for updates: Exception from HRESULT: 0x8024402C"))
+            return "off"
         put(self.box, self.vid, f"/ProgramData/VMOS/job-{jid}.json", result(jid, dry=dry, offered=[KB], installed=[] if dry else [{"kb": "5044277", "title": KB["title"], "code": 2, "hresult": 0}], ubr=5122 if dry else FIX_UBR))
         if not dry:
             put(self.box, self.vid, "/Windows/System32/config/SOFTWARE", software(FIX_UBR))
@@ -376,3 +379,40 @@ def test_an_update_that_the_servers_memory_cannot_carry_is_refused_before_anythi
     r = j["result"]["machines"][0]
     assert not r["ok"] and "1.0 GB of free memory" in r["error"] and "needs 2.0 GB" in r["error"] and "Nothing was changed" in r["error"], r
     assert ran == [] and not any(s["kind"] == "pre-patch" for s in box.core.snapshots(a)) and box.svc._get("winjobs", {}) == {} and left_behind(box, a)["ps1"] == []
+
+
+def test_name_servers_that_do_not_answer_stop_the_patch_before_the_machine_is_touched(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    ran = []
+    monkeypatch.setattr(box.svc, "_run_guest", lambda *x, **k: ran.append(1) or "off")
+    asked = []
+    monkeypatch.setattr(box.svc, "dns_probe", lambda servers: asked.append(list(servers)) or [{"server": s, "ok": False, "detail": "no answer"} for s in servers])
+    j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=300)
+    r = j["result"]["machines"][0]
+    assert not r["ok"] and "Nothing was changed" in r["error"] and "name servers" in r["error"] and "9.9.9.9 (no answer)" in r["error"] and "Name servers machines use" in r["error"] and "Overview" in r["error"], r
+    assert asked and "9.9.9.9" in asked[0]
+    assert ran == [] and not any(s["kind"] == "pre-patch" for s in box.core.snapshots(a)) and box.svc._get("winjobs", {}) == {} and left_behind(box, a)["ps1"] == []
+
+
+def test_one_name_server_that_answers_is_enough_and_a_practice_run_is_checked_too(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    g = Guest(box, a, ["ok", "ok"])
+    monkeypatch.setattr(box.svc, "_run_guest", g)
+    monkeypatch.setattr(box.svc, "dns_probe", lambda servers: [{"server": servers[0], "ok": False, "detail": "no answer"}, {"server": servers[1], "ok": True, "detail": "answered"}])
+    j = box.run(lambda: box.svc.patch(ADM, [a], dry_run=True), timeout=300)
+    assert j["state"] == "done" and j["result"]["machines"][0]["ok"] and g.calls, j
+    monkeypatch.setattr(box.svc, "dns_probe", lambda servers: [{"server": s, "ok": False, "detail": "no answer"} for s in servers])
+    n = len(g.calls)
+    j = box.run(lambda: box.svc.patch(ADM, [a], dry_run=True), timeout=300)
+    assert not j["result"]["machines"][0]["ok"] and len(g.calls) == n
+
+
+def test_the_error_windows_gave_inside_the_machine_is_explained_in_plain_words(wbox, monkeypatch):
+    box = wbox
+    a = start(box)
+    monkeypatch.setattr(box.svc, "_run_guest", Guest(box, a, ["nonames"]))
+    j = box.run(lambda: box.svc.patch(ADM, [a]), timeout=300)
+    r = j["result"]["machines"][0]
+    assert not r["ok"] and "look up the names of the update servers" in r["error"] and "nothing was installed" in r["error"] and "nslookup download.windowsupdate.com 9.9.9.9" in r["error"] and "0x8024402C" in r["error"], r

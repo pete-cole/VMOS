@@ -71,6 +71,14 @@ Each row is one weakness (a CVE number), with how severe it is, whether it is **
 !!! tip "If a weakness stays"
     *Updated, still below the fix* means the update came but the machine still runs the old code: usually it needs a restart. Press **Restart** (from the note, or in [Machines](topic:machines)).
 
+!!! warning "If Windows cannot look up the update servers (error 0x8024402C)"
+    Windows could not find the update servers by name, so **nothing was installed** and the restore point was not used. The machine gets its name server from VMOS, which passes questions on to the servers listed under **Name servers machines use** on the [Overview](topic:net-overview) tab. If your network blocks them (the built-in ones are 9.9.9.9 and 149.112.112.112), nothing in any machine can look up a name.
+
+    * Before a Windows machine is shut down, VMOS now asks those servers one real question from the server and stops with the machine untouched if none answers.
+    * Fix: on the **Overview** tab, put in servers your network allows (your router's address, or `8.8.8.8, 1.1.1.1`), press **Save**, and patch again. To test by hand on the server: `nslookup download.windowsupdate.com 9.9.9.9`.
+    * If that works but Windows still fails, look inside the machine for a leftover proxy: `netsh winhttp show proxy`, and `netsh winhttp reset proxy` to clear it.
+    * Other common Windows Update errors (could not connect, no answer in time, wrong clock, the Windows Update service switched off) are explained in plain words in the same place.
+
 ## Set a weakness aside
 
 Use this when you have decided the risk is acceptable, for example because the machine cannot be reached from outside.

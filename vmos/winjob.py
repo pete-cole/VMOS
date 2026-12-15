@@ -32,6 +32,35 @@ GPT_INI = f"{GPO}/gpt.ini"
 STARTUP_DIR = f"{GPO}/Machine/Scripts/Startup"
 SCRIPTS_CSE = "{42B5FAAE-6536-11D2-AE5A-0000F87571E3}{40B6664F-4972-11D1-A7CA-0000F87571E3}"
 
+HRESULT_RE = re.compile(r"0x[0-9A-Fa-f]{8}")
+NAMES_FIX = ("The machine gets its name server from VMOS, which passes questions on to the servers under “Name servers machines use” (Network page, Overview tab). "
+             "Check that this server can reach them (on the server: nslookup download.windowsupdate.com 9.9.9.9), or choose servers your network allows, such as your router's address or 8.8.8.8. "
+             "Then look inside the machine for a leftover proxy: netsh winhttp show proxy (netsh winhttp reset proxy clears it).")
+LINK_FIX = ("Check that the machine's zone is allowed to use the Internet (Network page), that nothing on the network blocks Microsoft's update servers, "
+            "and that no proxy is set inside the machine (netsh winhttp show proxy).")
+HRESULTS = {                                                      # what the error code Windows Update gives usually means, in plain words, and what to do about it
+    "0x8024402C": ("Windows could not look up the names of the update servers (a name server problem)", NAMES_FIX),
+    "0x80072EE7": ("Windows could not look up the names of the update servers (a name server problem)", NAMES_FIX),
+    "0x80072EFD": ("Windows could not connect to the update servers", LINK_FIX),
+    "0x80072EFE": ("The connection to the update servers was cut off", LINK_FIX),
+    "0x80072EE2": ("The update servers did not answer in time", LINK_FIX),
+    "0x8024401C": ("The update servers did not answer in time", LINK_FIX),
+    "0x80244022": ("The update servers are busy right now (service unavailable)", "Nothing is wrong with the machine. Try again in a little while."),
+    "0x80072F8F": ("Windows could not make a secure connection to the update servers", "This is most often a wrong clock in the machine. Check its date and time, then try again."),
+    "0x80070422": ("The Windows Update service is switched off inside the machine", "Open the machine, open Services, set Windows Update to Manual and start it, then try again."),
+}
+
+
+def explain_error(msg: str) -> str:
+    """The error Windows Update gave, with a plain sentence in front when the code is a known one. Unknown text is returned unchanged."""
+    text = str(msg or "")
+    for code in HRESULT_RE.findall(text):
+        known = HRESULTS.get(code.upper().replace("0X", "0x"))
+        if known:
+            what, fix = known
+            return f"{what}, so nothing was installed. {fix} (Windows said: {text[:200].rstrip('. ')})"
+    return text
+
 JOB = r'''# VMOS update job __ID__ (mode __MODE__).
 # VMOS wrote this onto the machine's disk while the machine was switched off. It asks Windows Update for the updates Windows itself would install, installs them,
 # writes a short result file next to itself, removes the way it was started, and switches the machine off. Nothing here stays installed, listens, or talks to VMOS:
