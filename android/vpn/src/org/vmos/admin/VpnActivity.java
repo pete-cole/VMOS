@@ -1,0 +1,810 @@
+package org.vmos.admin;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.vmos.wg.B64;
+import org.vmos.wg.Crypto;
+
+import android.app.Activity;
+import android.app.KeyguardManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.VpnService;
+import android.net.http.SslCertificate;
+import android.net.http.SslError;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.TypedValue;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/**
+ * VMOS on the phone, through its own VPN (no Tailscale needed). It shows where it is in three steps (phone key, tunnel, VMOS), then opens the VMOS admin console in a web view.
+ * Pairing is the same as in the Tailscale app (a one-time code from the QR code, a key that lives in the Android keystore), plus a second key for the tunnel made on this phone.
+ * The tunnel goes through a relay in the cloud that only passes encrypted packets; it can neither read nor change them. VMOS decides who gets in.
+ * Android allows one VPN at a time: while this app's VPN is on, the Tailscale app's VPN is off, and the other way round.
+ */
+public class VpnActivity extends Activity {
+    private static final int BG = 0xFF0B0F19, PANEL = 0xFF151B2B, TEXT = 0xFFE8ECF6, DIM = 0xFF9AA6C4, GOOD = 0xFF6EE7A8, WARN = 0xFFFFC857, BAD = 0xFFFF7A8A, ACCENT = 0xFF3DDBB0;
+    private static final int REQ_AUTH = 41, REQ_VPN = 42;
+    private static final long AUTH_FRESH = 20000, AWAY_LOCKS = 30000, PASS_STALE = 10L * 3600 * 1000;
+
+    private SharedPreferences prefs;
+    private JSONObject cfg = new JSONObject();
+    private String pin = "";
+    private KeystoreSig keys;
+    private VpnStore store;
+    private Client client;
+
+    private FrameLayout root;
+    private ScrollView panel;
+    private TextView note, diag;
+    private final TextView[] rows = new TextView[3];
+    private Button retry, diagBtn, copy, forget;
+    private WebView web;
+
+    private volatile boolean busy;
+    private boolean authRequired;
+    private final LinkedBlockingQueue<Boolean> authQ = new LinkedBlockingQueue<Boolean>(), vpnQ = new LinkedBlockingQueue<Boolean>();
+    private volatile boolean authing;                      // the phone's own lock screen, or Android's VPN question, is showing
+    private volatile long lastAuth;
+    private long pausedAt;
+    private volatile boolean quiet;                        // a refresh of the pass while the page is showing: no flicker, no panel
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable refresher = new Runnable() {
+        public void run() {
+            connect(true);
+            ui.postDelayed(this, 150000);
+        }
+    };
+    private final Runnable toucher = new Runnable() {          // tells the tunnel service the app is in front: it switches itself off when this stops
+        public void run() {
+            VpnState.touch();
+            ui.postDelayed(this, 2000);
+        }
+    };
+    private long lastSession, lastAuto;
+    private String base = "";
+    private boolean webShown;
+    private volatile long lastTouch;
+    private View fullView;
+    private WebChromeClient.CustomViewCallback fullBack;
+    private int barsBefore;
+
+    // ------------------------------------------------------------------------------------------------------------------------ screen
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        prefs = getSharedPreferences("vmos", MODE_PRIVATE);
+        build();
+        try {
+            cfg = new JSONObject(readAsset("vmos-enroll.json"));
+            pin = cfg.optString("fp", "");
+            authRequired = cfg.optBoolean("auth", false);
+            keys = new KeystoreSig(authRequired);
+            store = new VpnStore(this, authRequired);
+            applySecure(prefs.contains("secure") ? prefs.getBoolean("secure", false) : cfg.optBoolean("secure", false));
+            if (prefs.getString("install", "").length() == 0) prefs.edit().putString("install", cfg.optString("install", "")).apply();
+            client = new Client(pin, keys);
+            Diag.log("VPN app started; " + (paired() ? "paired" : "not paired yet"));
+        } catch (Exception e) {
+            say("This copy of the app has no pairing information. Scan a new QR code from the APP page in VMOS to install it again.", BAD);
+            Diag.log("no pairing information in the app: " + e.getMessage());
+            return;
+        }
+        connect(false);
+    }
+
+    private boolean paired() {
+        return prefs.getString("device", "").length() > 0 && store.paired();
+    }
+
+    private void applySecure(boolean on) {
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    private int dp(int v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private TextView text(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private Button button(String label, View.OnClickListener l) {
+        Button x = new Button(this);
+        x.setText(label);
+        x.setAllCaps(false);
+        x.setTextColor(0xFF111111);
+        x.setBackgroundColor(ACCENT);
+        x.setOnClickListener(l);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(10);
+        x.setLayoutParams(p);
+        return x;
+    }
+
+    private void build() {
+        root = new FrameLayout(this);
+        root.setBackgroundColor(BG);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(22), dp(40), dp(22), dp(28));
+        col.addView(text("VMOS VPN", 34, ACCENT, true));
+        col.addView(text("Connect to VMOS without Tailscale", 15, DIM, false));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(PANEL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cp.topMargin = dp(26);
+        card.setLayoutParams(cp);
+        String[] names = {"Phone key", "Tunnel to VMOS", "VMOS"};
+        for (int i = 0; i < rows.length; i++) {
+            rows[i] = text("• " + names[i], 16, DIM, false);
+            rows[i].setPadding(0, dp(6), 0, dp(6));
+            card.addView(rows[i]);
+        }
+        col.addView(card);
+        note = text("", 15, TEXT, false);
+        note.setPadding(0, dp(18), 0, dp(4));
+        col.addView(note);
+        retry = button("Try again", new View.OnClickListener() {
+            public void onClick(View v) {
+                connect(false);
+            }
+        });
+        diagBtn = button("Diagnostics", new View.OnClickListener() {
+            public void onClick(View v) {
+                boolean show = diag.getVisibility() != View.VISIBLE;
+                diag.setText(Diag.text());
+                diag.setVisibility(show ? View.VISIBLE : View.GONE);
+                copy.setVisibility(show ? View.VISIBLE : View.GONE);
+            }
+        });
+        copy = button("Copy diagnostics", new View.OnClickListener() {
+            public void onClick(View v) {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("VMOS diagnostics", Diag.text()));
+                Toast.makeText(VpnActivity.this, "Copied", Toast.LENGTH_SHORT).show();
+            }
+        });
+        forget = button("Forget this pairing", new View.OnClickListener() {
+            public void onClick(View v) {
+                stopTunnel();
+                prefs.edit().remove("device").apply();
+                if (store != null) store.erase();
+                if (keys != null) keys.erase();
+                Diag.log("pairing forgotten on this phone");
+                say("Forgotten. Remove this phone on the APP page in VMOS if it is still listed, then scan a new QR code and install the app again.", WARN);
+                forget.setVisibility(View.GONE);
+            }
+        });
+        copy.setVisibility(View.GONE);
+        forget.setVisibility(View.GONE);
+        diag = text("", 12, DIM, false);
+        diag.setTypeface(Typeface.MONOSPACE);
+        diag.setTextIsSelectable(true);
+        diag.setVisibility(View.GONE);
+        diag.setPadding(0, dp(12), 0, 0);
+        col.addView(retry);
+        col.addView(diagBtn);
+        col.addView(copy);
+        col.addView(forget);
+        col.addView(diag);
+        panel = new ScrollView(this);
+        panel.addView(col);
+        root.addView(panel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        web = new WebView(this);
+        web.setVisibility(View.GONE);
+        web.setBackgroundColor(BG);
+        WebSettings ws = web.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        ws.setSaveFormData(false);
+        ws.setUserAgentString(ws.getUserAgentString() + " VMOSApp/1 VMOSVpn/1");
+        web.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, android.view.MotionEvent ev) {
+                lastTouch = System.currentTimeMillis();
+                return false;
+            }
+        });
+        web.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public String clipboard() {
+                if (System.currentTimeMillis() - lastTouch > 4000) return "";
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    ClipData d = cm == null ? null : cm.getPrimaryClip();
+                    if (d == null || d.getItemCount() == 0) return "";
+                    CharSequence t = d.getItemAt(0).coerceToText(VpnActivity.this);
+                    return t == null ? "" : t.toString();
+                } catch (Exception e) {
+                    return "";
+                }
+            }
+        }, "VMOSPhone");
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onReceivedSslError(WebView v, SslErrorHandler h, SslError e) {
+                if (certMatches(e.getCertificate())) h.proceed();           // our own server, recognised by its fingerprint
+                else {
+                    h.cancel();
+                    Diag.log("the page's certificate did not match the pinned one");
+                }
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                return !url.startsWith(base);                                // nothing but VMOS is opened inside the app
+            }
+
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (r.isForMainFrame()) {
+                    Diag.log("page failed: " + e.getDescription());
+                    showPanel();
+                    say("The connection to VMOS dropped (" + e.getDescription() + "). Trying the tunnel again.", BAD);
+                    long now = System.currentTimeMillis();
+                    if (now - lastAuto > 15000) {
+                        lastAuto = now;
+                        connect(false);
+                    }
+                }
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback cb) {
+                if (fullView != null) {
+                    cb.onCustomViewHidden();
+                    return;
+                }
+                fullView = view;
+                fullBack = cb;
+                view.setBackgroundColor(Color.BLACK);
+                root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                View d = getWindow().getDecorView();
+                barsBefore = d.getSystemUiVisibility();
+                d.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                endFull();
+            }
+        });
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+    }
+
+    private void endFull() {
+        if (fullView == null) return;
+        View v = fullView;
+        WebChromeClient.CustomViewCallback cb = fullBack;
+        fullView = null;
+        fullBack = null;
+        root.removeView(v);
+        getWindow().getDecorView().setSystemUiVisibility(barsBefore);
+        if (cb != null) cb.onCustomViewHidden();
+    }
+
+    private boolean certMatches(SslCertificate sc) {
+        try {
+            byte[] der = SslCertificate.saveState(sc).getByteArray("x509-certificate");
+            X509Certificate c = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(der));
+            return Http.fingerprint(c).equalsIgnoreCase(pin);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private String readAsset(String name) throws Exception {
+        InputStream in = getAssets().open(name);
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        byte[] buf = new byte[2048];
+        int n;
+        while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+        in.close();
+        return o.toString("UTF-8");
+    }
+
+    private void say(String s, int color) {
+        note.setText(s);
+        note.setTextColor(color);
+    }
+
+    private void step(final int i, final String marker, final int color, final String label) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                rows[i].setText(marker + " " + label);
+                rows[i].setTextColor(color);
+            }
+        });
+    }
+
+    private void showPanel() {
+        endFull();
+        web.setVisibility(View.GONE);
+        panel.setVisibility(View.VISIBLE);
+        webShown = false;
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------ the connection
+    private void connect(final boolean refresh) {
+        if (busy || client == null) return;
+        busy = true;
+        quiet = refresh && webShown;
+        if (!quiet) runOnUiThread(new Runnable() {
+            public void run() {
+                retry.setEnabled(false);
+                say("Connecting…", DIM);
+                for (int i = 0; i < rows.length; i++) rows[i].setTextColor(DIM);
+            }
+        });
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    work();
+                } catch (Throwable t) {
+                    Diag.log("unexpected: " + t);
+                    fail("Something unexpected went wrong: " + t.getMessage());
+                } finally {
+                    busy = false;
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            retry.setEnabled(true);
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void fail(final String why) {
+        if (quiet) {                                                          // the page is showing: leave it be, it says for itself what is wrong
+            Diag.log("refreshing the pass failed: " + why);
+            return;
+        }
+        runOnUiThread(new Runnable() {
+            public void run() {
+                showPanel();
+                say(why, BAD);
+            }
+        });
+    }
+
+    private void forgetButton() {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                forget.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    /** The addresses the phone was paired through (home Wi-Fi or Tailscale, written into the app by VMOS). Only used once, at pairing. */
+    private List<String> pairingServers() {
+        List<String> out = new ArrayList<String>();
+        try {
+            JSONArray a = cfg.optJSONArray("servers");
+            for (int i = 0; a != null && i < a.length(); i++) out.add(a.getJSONObject(i).getString("url"));
+        } catch (Exception e) {
+            Diag.log("server list unreadable: " + e.getMessage());
+        }
+        return out;
+    }
+
+    private void work() throws Exception {
+        if (authRequired && !deviceSecure()) {
+            step(0, "✗", BAD, "Phone key: no screen lock");
+            quiet = false;
+            fail("VMOS keeps this phone's keys behind a fingerprint or screen lock, and this phone has none. In Android Settings, under Security, add a fingerprint or a PIN, then tap Try again.");
+            return;
+        }
+        if (!paired() && !pair()) return;
+        step(0, "✓", GOOD, "Phone key: paired");
+        if (!VpnState.running) {
+            if (!startTunnel()) return;
+        } else if (!VpnState.connected && !waitConnected()) {                 // running, but between sessions (a change of network): give it time, do not start over
+            step(1, "✗", BAD, "Tunnel to VMOS: not up");
+            fail("The tunnel is not up. VMOS may be off, the cloud relay may be down, or this phone is not listed (APP page and Cloud hub card in VMOS). Open Diagnostics for details, then tap Try again.");
+            return;
+        }
+        step(1, "✓", GOOD, "Tunnel to VMOS: up");
+        String device = prefs.getString("device", "");
+        List<String> via = new ArrayList<String>();
+        via.add(store.portal());
+        step(2, "…", WARN, "VMOS: signing in");
+        if (authRequired && !recentAuth() && (!quiet || System.currentTimeMillis() - lastSession > PASS_STALE)) {
+            step(2, "…", WARN, "VMOS: waiting for your fingerprint");
+            if (!authenticate()) {
+                step(2, "✗", BAD, "VMOS: locked");
+                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+                return;
+            }
+        }
+        Client.Result s = client.session(via, device, new ArrayList<String>());
+        if (s.needAuth) {
+            if (quiet) {
+                Diag.log("the pass was not refreshed: the key is locked");
+                return;
+            }
+            step(2, "…", WARN, "VMOS: waiting for your fingerprint");
+            if (authenticate()) s = client.session(via, device, new ArrayList<String>());
+            if (s.needAuth) {
+                step(2, "✗", BAD, "VMOS: locked");
+                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+                return;
+            }
+        }
+        if (s.keyGone) {
+            quiet = false;
+            step(2, "✗", BAD, "VMOS: key erased");
+            forgetButton();
+            fail("Android erased this phone's key, which happens when the screen lock is removed or reset. Tap Forget this pairing, remove the phone on the APP page in VMOS, then scan a new QR code and install the app again.");
+            return;
+        }
+        if (!s.ok) {
+            step(2, "✗", BAD, "VMOS: could not sign in");
+            boolean gone = s.reached && (s.data.optString("code").equals("unknown-device") || s.data.optString("code").equals("revoked"));
+            if (gone) {
+                quiet = false;
+                forgetButton();
+            }
+            fail(s.reached ? s.error : "The tunnel is up but VMOS did not answer (" + s.error + "). Is VMOS running, and is this phone still listed on its APP page?");
+            return;
+        }
+        String[] hub = VpnPairing.hubOnly(s.data.optJSONObject("vpn"));      // VMOS may say the relay moved
+        if (hub != null) store.setHub(hub[0], Integer.parseInt(hub[1]));
+        if (s.data.has("secure")) {
+            final boolean sec = s.data.optBoolean("secure", false);
+            prefs.edit().putBoolean("secure", sec).apply();
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    applySecure(sec);
+                }
+            });
+        }
+        final String token = s.data.optString("token");
+        final String where = s.base;
+        lastSession = System.currentTimeMillis();
+        step(2, "✓", GOOD, "VMOS: connected");
+        runOnUiThread(new Runnable() {
+            public void run() {
+                String old = base;
+                base = where;
+                CookieManager cm = CookieManager.getInstance();
+                cm.setCookie(where, "vmos_dev=" + token + "; Path=/; Secure; HttpOnly");
+                cm.flush();
+                if (!webShown || !where.equals(old)) {
+                    web.loadUrl(where + "/");
+                    webShown = true;
+                }
+                panel.setVisibility(View.GONE);
+                web.setVisibility(View.VISIBLE);
+                forget.setVisibility(View.GONE);
+            }
+        });
+    }
+
+    /** First time: make the tunnel key on this phone, hand its public half and the one-time code to VMOS, keep what VMOS answers (checked first). Returns false after showing why not. */
+    private boolean pair() throws Exception {
+        step(0, "…", WARN, "Phone key: pairing with VMOS");
+        if (authRequired && !recentAuth()) {
+            step(0, "…", WARN, "Phone key: waiting for your fingerprint");
+            if (!authenticate()) {
+                step(0, "✗", BAD, "Phone key: locked");
+                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+                return false;
+            }
+        }
+        keys.matchSetting();
+        byte[] priv;
+        try {
+            priv = store.privateKeyForPairing();
+        } catch (Client.AuthNeeded e) {
+            step(0, "✗", BAD, "Phone key: locked");
+            fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+            return false;
+        } catch (Client.KeyGone e) {
+            store.erase();
+            step(0, "✗", BAD, "Phone key: erased");
+            fail("Android erased the key that protects this app's keys (this happens when the screen lock is removed or reset). Tap Try again to start the pairing again.");
+            return false;
+        }
+        String wgPub = B64.encode(Crypto.publicKey(priv));
+        Arrays.fill(priv, (byte) 0);
+        List<String> bases = pairingServers();
+        if (bases.isEmpty()) {
+            fail("This app has no server address. Scan a new QR code from the APP page in VMOS.");
+            return false;
+        }
+        JSONObject b = new JSONObject();
+        b.put("v", 1);
+        b.put("invite", cfg.optString("invite"));
+        b.put("install", prefs.getString("install", ""));
+        b.put("pub", keys.publicKey());
+        b.put("name", (Build.MANUFACTURER + " " + Build.MODEL).trim());
+        b.put("tailnet", new JSONArray());
+        b.put("auth", keys.locked());
+        b.put("hw", keys.hardware());
+        b.put("wg_pub", wgPub);
+        b.put("app", "vpn");
+        Client.Result e = client.call(bases, "/app/api/enroll", b);
+        if (!e.ok) {
+            step(0, "✗", BAD, "Phone key: not paired");
+            fail(e.reached ? "VMOS would not pair this phone: " + e.error
+                    : "VMOS can't be reached to pair. Pairing needs a normal way in just once: join your home Wi-Fi (or switch Tailscale on), then tap Try again. (" + e.error + ")");
+            return false;
+        }
+        VpnPairing p;
+        try {
+            p = VpnPairing.parse(e.data.optJSONObject("vpn"));
+        } catch (IllegalArgumentException x) {
+            step(0, "✗", BAD, "Phone key: VMOS sent something unusable");
+            fail(x.getMessage());
+            return false;
+        }
+        try {
+            try {
+                store.savePairing(p);
+            } catch (Client.AuthNeeded x) {                                  // a slow pairing: the confirmation ran out
+                if (!authenticate()) throw x;
+                store.savePairing(p);
+            }
+        } catch (Exception x) {
+            Diag.log("could not keep the VPN settings: " + x);
+            step(0, "✗", BAD, "Phone key: could not keep the settings");
+            forgetButton();
+            fail("VMOS paired this phone, but the phone could not keep the VPN settings (" + x.getMessage() + "). Tap Forget this pairing, remove the phone on the APP page in VMOS, then scan a new QR code.");
+            return false;
+        }
+        prefs.edit().putString("device", e.data.optString("device")).apply();
+        Diag.log("paired as " + e.data.optString("device"));
+        return true;
+    }
+
+    /** Ask Android for the VPN permission (once), unlock the keys, start the service and wait until a session with VMOS is up. */
+    private boolean startTunnel() throws Exception {
+        step(1, "…", WARN, "Tunnel to VMOS: starting");
+        Intent consent = VpnService.prepare(this);
+        if (consent != null) {
+            step(1, "…", WARN, "Tunnel to VMOS: waiting for Android's VPN question");
+            if (!askVpn(consent)) {
+                step(1, "✗", BAD, "Tunnel to VMOS: not allowed");
+                fail("Android's VPN question was not accepted, so the tunnel can't start. Tap Try again and choose OK. (Starting this VPN switches the Tailscale app's VPN off while it is on.)");
+                return false;
+            }
+        }
+        if (authRequired && !recentAuth()) {
+            step(1, "…", WARN, "Tunnel to VMOS: waiting for your fingerprint");
+            if (!authenticate()) {
+                step(1, "✗", BAD, "Tunnel to VMOS: locked");
+                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+                return false;
+            }
+        }
+        VpnStore.Config c;
+        try {
+            c = store.load();
+        } catch (Client.AuthNeeded e) {
+            if (!authenticate()) {
+                step(1, "✗", BAD, "Tunnel to VMOS: locked");
+                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+                return false;
+            }
+            c = store.load();
+        } catch (Client.KeyGone e) {
+            step(1, "✗", BAD, "Tunnel to VMOS: key erased");
+            quiet = false;
+            forgetButton();
+            fail("Android erased the keys of the tunnel (this happens when the screen lock is removed or reset). Tap Forget this pairing, remove the phone on the APP page in VMOS, then scan a new QR code and install the app again.");
+            return false;
+        }
+        VpnState.problem = "";
+        VpnState.pending = c;
+        VpnState.touch();
+        startService(new Intent(this, VmosVpnService.class));
+        step(1, "…", WARN, "Tunnel to VMOS: contacting the relay");
+        if (waitConnected()) return true;
+        String why = VpnState.problem;
+        stopTunnel();
+        step(1, "✗", BAD, "Tunnel to VMOS: not up");
+        fail(why.length() > 0 ? why : "The tunnel did not come up in 30 seconds. VMOS may be off, the cloud relay may be down, or this phone is not listed (APP page and Cloud hub card in VMOS). Open Diagnostics for details, then tap Try again.");
+        return false;
+    }
+
+    /** Waits up to 30 seconds for a session with VMOS. */
+    private boolean waitConnected() throws InterruptedException {
+        long end = System.currentTimeMillis() + 30000;
+        while (System.currentTimeMillis() < end) {
+            if (VpnState.running && VpnState.connected) return true;
+            if (VpnState.problem.length() > 0) return false;
+            if (VpnState.gaveUp) return false;
+            Thread.sleep(200);
+        }
+        return false;
+    }
+
+    private void stopTunnel() {
+        try {
+            startService(new Intent(this, VmosVpnService.class).setAction(VmosVpnService.ACTION_STOP));
+        } catch (Exception e) {
+            Diag.log("could not tell the tunnel to stop: " + e.getMessage());
+        }
+    }
+
+    private boolean askVpn(final Intent i) throws InterruptedException {
+        vpnQ.clear();
+        authing = true;
+        try {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        startActivityForResult(i, REQ_VPN);
+                    } catch (Exception e) {
+                        Diag.log("could not show Android's VPN question: " + e.getMessage());
+                        vpnQ.offer(Boolean.FALSE);
+                    }
+                }
+            });
+            Boolean r = vpnQ.poll(120, TimeUnit.SECONDS);
+            return r != null && r.booleanValue();
+        } finally {
+            authing = false;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------ the fingerprint lock
+    private boolean deviceSecure() {
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        return km != null && km.isDeviceSecure();
+    }
+
+    private boolean recentAuth() {
+        return System.currentTimeMillis() - lastAuth < AUTH_FRESH;
+    }
+
+    private boolean authenticate() {
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        final Intent i = km == null ? null : km.createConfirmDeviceCredentialIntent("VMOS", "Confirm it's you to open VMOS");
+        if (i == null) {
+            Diag.log("no screen lock to confirm with");
+            return false;
+        }
+        authQ.clear();
+        authing = true;
+        boolean ok = false;
+        try {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        startActivityForResult(i, REQ_AUTH);
+                    } catch (Exception e) {
+                        Diag.log("could not show the lock screen: " + e.getMessage());
+                        authQ.offer(Boolean.FALSE);
+                    }
+                }
+            });
+            Boolean r = authQ.poll(120, TimeUnit.SECONDS);
+            ok = r != null && r.booleanValue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            authing = false;
+        }
+        if (ok) lastAuth = System.currentTimeMillis();
+        Diag.log(ok ? "confirmed with the screen lock" : "not confirmed with the screen lock");
+        return ok;
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_AUTH) authQ.offer(res == RESULT_OK ? Boolean.TRUE : Boolean.FALSE);
+        if (req == REQ_VPN) vpnQ.offer(res == RESULT_OK ? Boolean.TRUE : Boolean.FALSE);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------ lifecycle
+    @Override
+    protected void onResume() {
+        super.onResume();
+        VpnState.touch();
+        ui.removeCallbacks(toucher);
+        ui.postDelayed(toucher, 2000);
+        if (client == null) return;
+        long now = System.currentTimeMillis();
+        long away = pausedAt == 0 ? 0 : now - pausedAt;
+        pausedAt = 0;
+        if (authRequired && webShown && !busy && away > AWAY_LOCKS) {
+            endFull();
+            web.setVisibility(View.GONE);
+            panel.setVisibility(View.VISIBLE);
+            say("Locked. Confirm it's you to open VMOS.", DIM);
+            lastAuth = 0;
+            connect(false);
+        } else {
+            long age = now - lastSession;
+            boolean tunnelGone = webShown && !VpnState.running;                    // it switched itself off while the app was away
+            if (tunnelGone && !busy) {
+                endFull();
+                showPanel();                                                       // shows the steps again; the page is loaded afresh once the tunnel is up
+                say("Connecting…", DIM);
+            }
+            if (!busy && (!webShown || tunnelGone || age > 4 * 60 * 1000)) connect(webShown && !tunnelGone);
+        }
+        ui.removeCallbacks(refresher);
+        ui.postDelayed(refresher, 150000);
+    }
+
+    @Override
+    protected void onPause() {
+        if (!authing) pausedAt = System.currentTimeMillis();
+        ui.removeCallbacks(refresher);
+        ui.removeCallbacks(toucher);
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        if (isFinishing()) stopTunnel();                                          // left with Back: no reason to keep the tunnel for another two minutes
+        super.onStop();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (fullView != null) endFull();
+        else if (webShown && web.getVisibility() == View.VISIBLE && web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+}

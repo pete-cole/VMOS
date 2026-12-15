@@ -2,6 +2,7 @@
 Known answers come from Python (hashlib.blake2s, hmac, cryptography's X25519 and ChaCha20-Poly1305), not from the Java code itself, plus the published test vectors;
 then two engines talk to each other in memory with a clock the test moves by hand (handshake both ways, replay, tampering, rekey, expiry, a clock set back, a cookie reply).
 Skipped where there is no JDK."""
+import base64
 import hashlib
 import hmac
 import shutil
@@ -58,6 +59,9 @@ def vectors(rng):
         aad, pt = rng.randbytes(rng.choice([0, 32, 32])), rng.randbytes(rng.choice([0, 12, 16, 28, 32, 48, 1200]))
         nonce = b"\0\0\0\0" + ctr.to_bytes(8, "little")
         L.append(f"aead {k.hex()} {ctr} {h(aad)} {h(pt)} {ChaCha20Poly1305(k).encrypt(nonce, pt, aad or None).hex()}")
+    for n in list(range(0, 70)) + [100, 255]:
+        m = rng.randbytes(n)
+        L.append(f"b64 {h(m)} {base64.b64encode(m).decode() or '-'}")
     return L
 
 

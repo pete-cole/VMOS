@@ -456,6 +456,81 @@ public final class WgInterop {
             ph5.close();
             go5.quit();
 
+            // ---- the Tunnel class: the engine joined to a TUN-like pair of streams and a real UDP socket ----------------------------------
+            goPort = freePort();
+            Go go7 = new Go(bin, goPriv, Crypto.publicKey(phonePriv), psk, goPort, null, 0);
+            gos.add(go7);
+            final java.io.PipedOutputStream appWrites = new java.io.PipedOutputStream();          // what the phone's apps send
+            final java.io.PipedInputStream tunReads = new java.io.PipedInputStream(appWrites, 1 << 16);
+            final java.io.PipedOutputStream tunWrites = new java.io.PipedOutputStream();          // what the tunnel hands to the apps
+            final java.io.PipedInputStream appReads = new java.io.PipedInputStream(tunWrites, 1 << 16);
+            final int gp = goPort;
+            final java.util.concurrent.atomic.AtomicLong lastStamp = new java.util.concurrent.atomic.AtomicLong();
+            final List<String> tlog = Collections.synchronizedList(new ArrayList<String>());
+            final Tunnel tun = new Tunnel(phonePriv, go7.pub, psk, 25, 1280, new String[] {VMOS_IP + "/32"}, 0, tunReads, tunWrites,
+                new Tunnel.Net() {
+                    public DatagramSocket open() throws java.io.IOException {
+                        return new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+                    }
+                },
+                new Tunnel.Hub() {
+                    public InetSocketAddress resolve() {
+                        return new InetSocketAddress(InetAddress.getLoopbackAddress(), gp);
+                    }
+                },
+                new Wg.Clock() {
+                    public long mono() {
+                        return System.nanoTime() / 1_000_000L;
+                    }
+
+                    public long wall() {
+                        return System.currentTimeMillis();
+                    }
+                },
+                new Tunnel.Events() {
+                    public void log(String l) {
+                        if (System.getenv("WGDBG") != null) System.out.println("      [" + (System.currentTimeMillis() % 100000) + "] tunnel: " + l);
+                        tlog.add(l);
+                    }
+
+                    public void timestampUsed(long ns) {
+                        lastStamp.set(ns);
+                    }
+                });
+            tun.start();
+            byte[] tp = ip(PHONE_IP, VMOS_IP, 300, 5);
+            appWrites.write(tp);
+            appWrites.flush();
+            ok(Crypto.hex(tp).equals(go7.rx.poll(8, TimeUnit.SECONDS)), "Tunnel: a packet written to the interface comes out of the reference implementation");
+            byte[] back = ip(VMOS_IP, PHONE_IP, 333, 6);
+            go7.send(back);
+            byte[] got = new byte[333];
+            int off = 0;
+            long until = System.currentTimeMillis() + 5000;
+            while (off < got.length && System.currentTimeMillis() < until) {
+                if (appReads.available() > 0) off += appReads.read(got, off, got.length - off);
+                else Thread.sleep(10);
+            }
+            ok(Arrays.equals(got, back), "Tunnel: a packet from the reference implementation is written to the interface");
+            ok(lastStamp.get() > 0 && tun.status().connected, "Tunnel: reports the session and the timestamp it used");
+            String ep1 = go7.endpoint();
+            Thread.sleep(300);                                          // the reference implementation drops two initiations less than 20 ms apart (flood protection)
+            tun.rebind();
+            Thread.sleep(1500);
+            ok(!ep1.equals(go7.endpoint()), "Tunnel: rebind() moves to a new socket and the reference implementation follows (" + ep1 + " -> " + go7.endpoint() + ")");
+            tp = ip(PHONE_IP, VMOS_IP, 150, 8);
+            appWrites.write(tp);
+            appWrites.flush();
+            ok(Crypto.hex(tp).equals(go7.rx.poll(8, TimeUnit.SECONDS)), "Tunnel: still works after rebind()");
+            // a datagram from some other address on the phone's port is not read
+            DatagramSocket intruder = new DatagramSocket();
+            byte[] junk2 = new byte[148];
+            junk2[0] = 1;
+            for (int k = 0; k < 3; k++) intruder.send(new DatagramPacket(junk2, junk2.length, InetAddress.getLoopbackAddress(), 1));   // nothing listens there: must not throw anywhere
+            intruder.close();
+            tun.stop();
+            go7.quit();
+
             // ---- keepalives ---------------------------------------------------------------------------------------------------
             goPort = freePort();
             phonePort = freePort();

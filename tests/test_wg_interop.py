@@ -43,7 +43,7 @@ def test_the_engine_against_wireguard_go(build, peer):
     assert "FAIL" not in out, out
     assert r.returncode == 0, out + r.stderr[-1500:]
     # every scenario ran, not just the first
-    for what in ("initiator + psk", "after rekey", "after cookie", "after roaming", "after clock change", "no psk", "responder", "both started", "keepalives"):
+    for what in ("initiator + psk", "after rekey", "after cookie", "after roaming", "after clock change", "no psk", "responder", "both started", "keepalives", "Tunnel: rebind"):
         assert what in out, f"scenario missing: {what}"
     assert " interop checks passed" in out
 

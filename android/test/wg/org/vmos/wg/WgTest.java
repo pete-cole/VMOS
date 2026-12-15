@@ -79,6 +79,14 @@ public final class WgTest {
                         ok(Crypto.open(h(f[1]), Long.parseLong(f[2]), h(f[3]), ct, 0, ct.length) == null, "chacha20poly1305 bad tag refused");
                         break;
                     }
+                    case "b64": {                           // bytes base64
+                        byte[] raw = h(f[1]);
+                        String enc = f[2].equals("-") ? "" : f[2];
+                        ok(B64.encode(raw).equals(enc), "base64 encode of " + raw.length + " bytes");
+                        byte[] back = B64.decode(enc);
+                        ok(back != null && Arrays.equals(back, raw), "base64 decode of " + raw.length + " bytes");
+                        break;
+                    }
                     case "hchacha":                         // key nonce16 out
                         ok(x(Crypto.hchacha20(h(f[1]), h(f[2]))).equals(f[3]), "hchacha20");
                         break;
@@ -93,6 +101,7 @@ public final class WgTest {
         byte[] key = new byte[32];
         for (int i = 0; i < 32; i++) key[i] = (byte) i;
         ok(x(Crypto.hchacha20(key, h("000000090000004a0000000031415927"))).equals("82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc"), "HChaCha20 test vector (draft-irtf-cfrg-xchacha, 2.2.1)");
+        ok(B64.decode("AAA") == null && B64.decode("AA=A") == null && B64.decode("A===") == null && B64.decode("AA\n=") == null && B64.decode("AAAA====") == null && B64.decode("A-AA") == null, "malformed base64 is refused");
         // RFC 7748 section 6.1: Alice and Bob
         byte[] alice = h("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
         byte[] bob = h("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
