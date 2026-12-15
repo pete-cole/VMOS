@@ -37,7 +37,7 @@ class DiskStore:
         self.lock = threading.RLock()
         self.written = 0                                      # bytes the machine has written since this store was opened (read by VMOS to tell a busy machine from an idle one)
         self.fd = self._logfd = None
-        self._seen, self._pending = set(), 0
+        self._seen, self._pending = bytearray(), 0            # _seen: one bit per sector whose old contents are already in the newest undo log (a bitmap: its size depends on the disk, not on how much was written)
 
     # ---- lifecycle -------------------------------------------------------------------------------------------------
     @classmethod
@@ -154,33 +154,39 @@ class DiskStore:
         if self._logfd is not None:
             os.close(self._logfd)
             self._logfd = None
-        self._seen = set()
+        self._seen = bytearray()
         if self.snaps:
             sid = self.snaps[-1]["id"]
-            self._seen = {n for n, _ in self._read_log(sid)}
+            seen = bytearray((self.size // SECTOR + 7) // 8)
+            for n, _ in self._read_log(sid):                 # streamed, so opening a disk whose update wrote many gigabytes costs time, never memory
+                if n >> 3 < len(seen):
+                    seen[n >> 3] |= 1 << (n & 7)
+            self._seen = seen
             self._logfd = os.open(self._lp(sid), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
 
     def _cow(self, n):
-        if self._logfd is None or n in self._seen:
+        if self._logfd is None or self._seen[n >> 3] >> (n & 7) & 1:
             return
         rec = struct.pack("<Q", n) + os.pread(self.fd, SECTOR, n * SECTOR)
         os.write(self._logfd, rec + mac(self.mk, self.snaps[-1]["id"].encode(), rec))
-        self._seen.add(n)
+        self._seen[n >> 3] |= 1 << (n & 7)
         self._pending += 1
         if self._pending >= 256:
             os.fsync(self._logfd)
             self._pending = 0
 
     def _read_log(self, sid):
+        """Every (sector, saved ciphertext) of one undo log, each record checked on the way. Read a record at a time: a restore point made before a Windows update can be many gigabytes."""
         p = self._lp(sid)
         if not p.exists():
             return
-        data = p.read_bytes()
-        for i in range(0, len(data) - REC + 1, REC):  # a torn trailing record (crash) is ignored
-            rec, tag = data[i:i + 8 + SECTOR], data[i + 8 + SECTOR:i + REC]
-            if mac(self.mk, sid.encode(), rec) != tag:
-                raise IntegrityError(f"undo log {sid} failed authentication")
-            yield struct.unpack("<Q", rec[:8])[0], rec[8:]
+        key = sid.encode()
+        with open(p, "rb", buffering=4 << 20) as f:
+            while len(b := f.read(REC)) == REC:           # a torn trailing record (crash) is ignored
+                rec, tag = b[:8 + SECTOR], b[8 + SECTOR:]
+                if mac(self.mk, key, rec) != tag:
+                    raise IntegrityError(f"undo log {sid} failed authentication")
+                yield struct.unpack("<Q", rec[:8])[0], rec[8:]
 
     def _drop(self, i):
         s = self.snaps.pop(i)
@@ -232,13 +238,17 @@ class DiskStore:
             ids = [s["id"] for s in self.snaps]
             i = ids.index(sid)
             self.flush()
-            target = {}
-            for s in reversed(self.snaps[i:]):          # newest -> oldest, so the oldest value wins
-                for n, ct in self._read_log(s["id"]):
-                    target[n] = ct
+            logs = ids[i:]                              # oldest -> newest: for a sector saved more than once, the oldest saved copy is the state at the restore point
+            for lid in logs:                            # everything is checked before anything is written, so a damaged log changes nothing
+                for _ in self._read_log(lid):
+                    pass
             self.take_snapshot("pre-restore", overflow=True)   # keeps the pre-restore state recoverable
-            for n, ct in target.items():
-                self._put(n, ct)
+            done = bytearray((self.size // SECTOR + 7) // 8)
+            for lid in logs:                            # streamed, with one bit per sector to say it was put back: memory does not grow with the size of the logs
+                for n, ct in self._read_log(lid):
+                    if n >> 3 < len(done) and not done[n >> 3] >> (n & 7) & 1:
+                        done[n >> 3] |= 1 << (n & 7)
+                        self._put(n, ct)
             self.flush()
             while len(self.snaps) > self.max and not self.snaps[0].get("sig"):
                 self._drop(0)
