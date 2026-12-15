@@ -1,22 +1,17 @@
 {
- "id": "c-20261215-193045",
- "title": "Windows updates keep going, faster pages, calmer logo",
- "summary": "A Windows update is no longer given up on after two hours while Windows is still working: VMOS shows how much has been written to the disk, keeps waiting up to six hours, never switches off or freezes a machine in the middle of its updates, and checks the machine again by itself once Windows has finished. The result says where the time went, and a server without hardware virtualization is told so up front. Pages also load faster: they are sent compressed, your browser keeps VMOS's own files, and the other screens (Security first) load in the background and when you point at the menu. The VMOS ",
+ "id": "c-20261215-195727",
+ "title": "Rollback progress bar, faster Security page",
+ "summary": "Rolling a machine back to a restore point now shows a progress bar with the step it is on and about how long is left, and the machine cannot be started until it has finished. The Security and Vulnerabilities page builds its list once and keeps it, so it opens and refreshes much faster.",
  "changes": [
-  "Windows update: keeps waiting while Windows is still writing to its disk, up to six hours",
-  "Windows update: a machine in the middle of its updates is never shut down, frozen or cut off",
-  "When Windows finishes later by itself, VMOS cleans up and checks the machine again on its own",
-  "Progress shows the gigabytes written so far; the result says how long each part took",
-  "A server without hardware virtualization says so before the update starts",
-  "Pages are sent compressed and your browser keeps VMOS's own files",
-  "Other screens, Security first, load in the background and when you point at the menu",
-  "VMOS lettering: white to yellow and back, no glow"
+  "Rollback shows steps, percentage and time left on the Restore points page, and carries on if you leave the page",
+  "The machine cannot be started or given a new restore point while it is being rolled back",
+  "Security and Vulnerabilities builds its list of weaknesses once and keeps it until something changes"
  ],
  "pages": [
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
+   "title": "Restore points",
+   "route": "restore",
+   "shot": "deploy/previews/restore.png"
   },
   {
    "title": "Security and Vulnerabilities",
