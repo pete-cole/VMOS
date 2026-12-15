@@ -1,17 +1,18 @@
 {
- "id": "c-20261215-064602",
- "title": "Cloud hub (step 1 of 3 for the VMOS VPN)",
- "summary": "Adds a Cloud hub card to the VPN tab. It sets up a small relay on a cloud machine, such as an Oracle Ubuntu ARM instance, for a phone app that is coming in a later update. The relay cannot read anything that passes through it. Tailscale and the current Phone app are not changed.",
+ "id": "c-20261215-091459",
+ "title": "VMOS VPN phone app, and phone updates",
+ "summary": "A second phone app, VMOS VPN, that reaches VMOS through your cloud hub without Tailscale, with its own QR code and its own firewall entry for each phone. Both phone apps now also offer an update once a day, so the app does not have to be downloaded again.",
  "changes": [
-  "New Cloud hub card on the VPN tab: install command, compare the hub's identity, test the hub both ways",
-  "New hub program and installer for the cloud machine (installs a relay that holds no keys and a login that can run only one command)",
-  "New How-to Guide page: Share & network, Cloud hub"
+  "Phone app page: a second QR code for the new VMOS VPN app (needs the Cloud hub to be Connected)",
+  "A separate, closed-by-default firewall table for the VPN tunnel: a paired phone may reach only the VMOS web page",
+  "Both phone apps check once a day and offer An update is available: Update now or Later (asks again in 24 hours)",
+  "How-To Guide: new VMOS VPN section, update section and three pictures"
  ],
  "pages": [
   {
-   "title": "Share & network (open the VPN tab for the Cloud hub card)",
-   "route": "share",
-   "shot": "deploy/previews/share.png"
+   "title": "Phone app",
+   "route": "app",
+   "shot": "deploy/previews/app.png"
   }
  ]
 }
