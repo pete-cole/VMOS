@@ -1,12 +1,12 @@
 {
- "id": "c-20261215-203544",
- "title": "Faster vulnerability check",
- "summary": "Checking a machine for known weaknesses takes less time. Disks nothing was written to are not read again, the lists are downloaded while the disks are read, downloads reuse their connections, and the Security page shows what was found as soon as the disks have been read instead of waiting for the last download.",
+ "id": "c-20261215-220916",
+ "title": "Problem KB flags for Windows updates",
+ "summary": "Windows updates that Microsoft, AskWoody or patchmanagement.org list as having a problem are flagged as Problem KB, with what is wrong, which site lists it (with a link) and the recommendation to skip it. You see them before you patch, after a practice run, in a machine's software list and on the Sources and alerts tab, where you can also add what you find on patchmanagement.org.",
  "changes": [
-  "A machine's disk is not read again when nothing has been written to it since the last reading (the Read again button always reads)",
-  "The weakness lists are downloaded while the disks are being read",
-  "Downloads reuse their connections and ask for more advisories at once",
-  "The Security page shows what was found as soon as the disks are read, while the last downloads continue"
+  "Microsoft's list of known Windows problems and AskWoody's patch lists are read by every check",
+  "Each flagged update shows the problem, the site that lists it with a link, and a recommendation: skip it, or install the newer update Microsoft says fixes it",
+  "Installing a flagged update needs a tick in the patch box; a practice run does not",
+  "You can add an update you found on patchmanagement.org by hand, and remove it again"
  ],
  "pages": [
   {
