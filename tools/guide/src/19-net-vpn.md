@@ -67,3 +67,7 @@ A tunnel joins this server to another office's WireGuard (another VMOS, a router
 8. Add an access rule from the tunnel's zone to a zone of yours (and back), so traffic is allowed.
 
 Each tunnel shows whether it is connected, when it was last seen and the data moved. It can be switched off, edited, given a **New key** or removed.
+
+## Reach VMOS from a phone without opening your router
+
+The **Cloud hub** card at the bottom of this tab prepares a small relay on a cloud machine for the coming VMOS VPN phone app. See [Cloud hub](topic:net-cloud-hub).

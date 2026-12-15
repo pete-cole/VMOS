@@ -1,0 +1,75 @@
+title: Share & network: Cloud hub
+group: Share & network
+lead: Put a small relay on a cloud machine so a phone can reach VMOS without opening anything on your home network, and without trusting the cloud machine.
+
+The **Cloud hub** card sits at the bottom of the **VPN** tab. It prepares the cloud side for the VMOS VPN phone app, which comes in a later update. **Nothing about Tailscale or the current Phone app changes**: both can run side by side while you test.
+
+## What the hub is, and what it is not
+
+The hub is a small program on a cloud machine (for example the free Ubuntu ARM instance in Oracle Cloud). It does one thing: it passes encrypted WireGuard packets between your phone and this server.
+
+* **The tunnel is between the phone and VMOS.** The hub never has a key for it. It cannot read the traffic, change it, or open a way into VMOS.
+* **VMOS decides who gets in**, not the hub. The hub only knows which addresses to pass packets between.
+* **If the hub is taken over**, the worst someone can do is stop the relay or see that packets are flowing (which phone address talks to which port, and when). They cannot get into VMOS, because they hold no key.
+* **VMOS reaches out to the hub**, never the other way round. Nothing is opened on your home network.
+
+!!! note "Why not just open a port at home?"
+    A relay in the cloud means your home router stays closed and your home address is never published. Because the relay is treated as untrusted, the cloud machine is not another thing you have to protect with your life.
+
+## Before you start
+
+* A cloud machine with a public IPv4 address, running Ubuntu 22.04 or newer (the Oracle Always Free ARM instance is fine).
+* In the cloud console, open **TCP 22** (SSH, so VMOS can manage the hub) and **UDP 51800 to 51899** (the relay's ports, two for each phone). In Oracle Cloud this is an *ingress rule* in the network's **Security List**. The installer also opens the machine's own firewall.
+* The VMOS vault unlocked, and the admin password.
+
+## Set it up
+
+1. On the **VPN** tab, find the **Cloud hub** card and press **Show the install command**. VMOS makes its own key for the hub (only the public half is ever shown) and prints one command. Copy it.
+2. Log in to the cloud machine and paste it. It downloads the hub program and installs it, with three small parts:
+   * a relay that runs with almost no rights and can read no keys,
+   * a login that can run exactly one command (VMOS's own key, nothing else),
+   * a firewall rule for the relay's ports.
+   When it finishes, it prints **This hub's SSH fingerprint**.
+3. Back in VMOS, type the hub's **public IPv4 address** (from the cloud console) and the **SSH port** (usually 22), then press **Find the hub**. Approve with the admin password.
+
+![Step 1: the install command](shot:52-hub-start)
+
+4. VMOS shows the identity the machine answered with. **Compare it with the fingerprint the installer printed, character for character.** If they differ, something else is answering at that address: do not continue. When they match, tick the box and press **Trust this hub**, then approve with the admin password.
+
+![Step 3: compare the fingerprint](shot:53-hub-fingerprint)
+
+VMOS then tests the hub. A green **The last test passed** means a packet really went through each way, so your cloud rule and the hub are right.
+
+![A working hub](shot:54-hub-ok)
+
+## If the test finds a problem
+
+The test says in plain words which step failed and what to check.
+
+![A failed test](shot:55-hub-problem)
+
+| What you see | What to check |
+|---|---|
+| Cannot reach the hub over SSH | The address and SSH port; TCP 22 open in the cloud console; the installer ran to the end. |
+| The identity changed | The machine was rebuilt, or something else is answering. Do not trust it until you have compared the fingerprint again. |
+| The relay is not running | On the hub: `systemctl status vmos-hub-relay`. |
+| A packet from a phone did not arrive | Almost always the cloud rule: add the UDP ingress rule for the ports shown. Then check the hub's own firewall with `sudo iptables -S INPUT`. |
+| Packets arrive from a different address than SSH | The hub only accepts VMOS from the address it last logged in from. A home connection behind two layers of address sharing can show different addresses for SSH and UDP; ask your provider or use the same path for both. |
+
+## Everyday use
+
+| Control | What it does |
+|---|---|
+| **Test the hub now** | Runs the test again. VMOS also checks in with the hub every two minutes and writes a line to the [Activity log](topic:sec-log) when the hub goes down or comes back. |
+| **Use the hub** | Switch on or off. Off: VMOS stops checking in, and within 15 minutes the hub stops passing anything for VMOS. |
+| **Make a new key for the hub** | If you think VMOS's key for the hub leaked, or want a fresh one. The hub is switched off until you run the new install command on it. |
+| **Remove the hub** | VMOS forgets the hub. To remove the program from the cloud machine as well, run `sudo ./hub/install.sh --uninstall` there. |
+
+Trusting a hub, switching it on or off, making a new key and removing it all need the admin password. The last two ask for it every time, even while an admin window is open.
+
+## What this does not do yet
+
+The hub can be set up and tested on its own. The **VMOS VPN phone app**, the second QR code on the [Phone app](topic:phone-app) page and the per-phone firewall entry come in the next updates. Until then the hub carries no phones, and Tailscale stays the way to reach VMOS from outside.
+
+!!! note "The Hot Staging Zone"
+    The preview copy of VMOS never talks to a hub. The card there only says so. Set the hub up on the live site.

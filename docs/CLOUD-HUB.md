@@ -1,0 +1,57 @@
+# VMOS cloud hub
+
+A small relay that runs on a cloud machine (for example the free Ubuntu ARM instance in Oracle Cloud). It is the cloud half of the coming **VMOS VPN** phone app: the phone connects to the hub, VMOS connects to the hub, and the hub passes encrypted WireGuard packets between them. It is meant to replace Tailscale in time. **This is step 1 of 3.** The hub and its card on the VPN tab exist now; the phone app (step 2) and the second QR code with its per-phone firewall entry (step 3) come in later updates. Tailscale and the current Phone app are untouched.
+
+## Design in one paragraph
+
+The hub is an **untrusted relay**. The WireGuard tunnel is end to end, phone to VMOS, and the hub never holds a key for it, so a hub that is hacked can stop the relay or see *that* packets flow (which phone address talks to which port, and when), and nothing more. VMOS makes every decision about who may connect. VMOS always reaches out to the hub; nothing is opened on your home network.
+
+## Threat model
+
+| If an attacker... | They get |
+|---|---|
+| takes over the hub machine completely | Denial of service (stop the relay) and metadata (phone addresses, packet times and sizes). No key, no traffic, no way into VMOS: the tunnel's keys exist only on the phone and in VMOS. |
+| sends junk to the hub's UDP ports | Dropped. The relay passes only packets shaped like WireGuard's four message types, with the exact sizes; handshake packets must also carry a valid *mac1* for the right receiver, which a stranger who does not know the public keys cannot make. Each lane has a rate limit and so does the whole relay. |
+| speaks for VMOS to a phone's lane | Refused. The hub accepts VMOS's side of a lane only from the IPv4 address VMOS last logged in from over SSH (heartbeat younger than 15 minutes). |
+| speaks for a phone | Only a valid handshake for that phone's public key moves the phone's address, at most once every two seconds; the WireGuard handshake itself still has to succeed on VMOS, which an outsider cannot do. |
+| steals VMOS's SSH key for the hub | The key can run exactly one command on the hub, which sets public keys and ports and reads status. It cannot run a shell, forward ports or read files (forced command, `restrict`, no TTY, no forwarding). |
+| answers at the hub's address pretending to be the hub | VMOS pins the hub's SSH identity: you compare the fingerprint by eye once; afterwards a different identity is refused before anything is sent. |
+| is the hub and lies to VMOS | VMOS validates every answer (ports, lane names, sizes). A lying hub can make the test fail; it cannot make VMOS do anything. |
+
+What the design does **not** hide: the cloud provider and the hub can see that your phone talks to a hub at some address. It does not protect a phone that is itself compromised.
+
+## Setting it up (Oracle Cloud)
+
+1. **Instance.** In the Oracle Cloud console create an Ubuntu 22.04 or newer instance (Always Free Ampere A1 is fine). Note its public IPv4 address.
+2. **Network rules.** In the instance's VCN **Security List** add ingress rules: TCP 22 (SSH) and **UDP 51800-51899** (two ports per phone; 50 phones), source `0.0.0.0/0`. Oracle's image firewall also blocks by default: the installer opens the same ports there.
+3. **VMOS.** On the **VPN** tab open the **Cloud hub** card and press **Show the install command**. Copy it, log in to the cloud machine and paste it. The command is `git clone https://github.com/pete-cole/VMOS && cd VMOS && sudo ./hub/install.sh --vmos-key "<key>"`; it needs the hub program to be on GitHub's `main`, so it works once this update has been published.
+4. Back in VMOS type the hub's IPv4 address and press **Find the hub**. Compare the shown identity with the fingerprint the installer printed, tick the box and press **Trust this hub**.
+5. VMOS tests the hub both ways with throwaway keys. Fix what the test says (almost always the Security List rule), press **Test the hub now**.
+
+Installer options: `--ports LO-HI` (LO even; open the same ports in the console), `--no-auto-updates`, `--uninstall`. It is safe to run again.
+
+## What the installer puts on the machine
+
+* Users `vmoshub` (can run one command over SSH, nothing else) and `vmoshub-relay` (no login), neither with a password.
+* `/usr/local/lib/vmos-hub/` root-owned program files; `/etc/vmos-hub/hub.conf`; state in `/var/lib/vmos-hub/` (the last VMOS address and the lanes: public keys and ports only).
+* `vmos-hub-relay.service`: runs as `vmoshub-relay` with no capabilities, a read-only system, no private devices, no executable memory writes, only IPv4/Unix sockets, a system-call filter and memory/task limits.
+* `/etc/ssh/sshd_config.d/50-vmos-hub.conf`: a `Match User vmoshub` block (public-key only, forced command, no TTY, no forwarding). The installer checks the main `sshd_config` includes that folder, runs `sshd -t` before and after, and puts things back if the test fails.
+* A firewall rule for the UDP range (ufw if it is active, otherwise iptables placed before the first REJECT, saved with netfilter-persistent), and automatic security updates unless told not to.
+
+## What was tested, and what was not
+
+Tested here, by programs: the relay on real UDP sockets on loopback (packet rules, handshake `mac1` checks, rate limits, lane open/close, VMOS-address rules, restart behaviour); the control command; the installer against a made-up server tree, and its SSH settings against a **real `sshd`** (`sshd -t` and `sshd -T -C user=...`, including that the block applies to `vmoshub` only); the VMOS side (set-up steps, fingerprint pinning, self-test, hub going down and up, lying hub, strict admin checks); the Cloud hub card in a real browser at desktop and phone width.
+
+**Not tested, because this build has none of them:** a real Oracle Cloud instance or its network rules, a real systemd starting the relay, real ufw/iptables/netfilter-persistent, a real SSH login from VMOS to a cloud machine, a real WireGuard peer, or an Android device. The first real run on your hub is therefore also the first time those meet: the **Test the hub now** result is what to trust, and a problem report with that screen is the way to fix whatever is left.
+
+## Layout
+
+| Part | Files |
+|---|---|
+| Shared packet rules (also copied to the hub) | `vmos/hubproto.py` |
+| Relay | `hub/vmos_relay.py`, `hub/vmos-hub-relay.service` |
+| Control command (SSH forced command) | `hub/vmos_hub_ctl.py` |
+| Installer | `hub/install.sh` |
+| VMOS side | `vmos/hub.py`, `vmos/hubapi.py`, `vmos/static/js/views/nethub.js` |
+| Tests | `tests/test_hubproto.py`, `test_hub_relay.py`, `test_hub_ctl.py`, `test_hub_install.py`, `test_hub.py`, `test_hub_ui.py` (helpers in `tests/hubkit.py`) |
+| Guide page | `tools/guide/src/24-net-cloud-hub.md` |

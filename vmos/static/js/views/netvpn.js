@@ -2,6 +2,7 @@
 import { h, icon, toast, clear, modal, confirmDialog, copyText, fmtBytes } from "../dom.js";
 import { api } from "../api.js";
 import { change, send, field, input, sel, check, seg, note, toggle } from "./netkit.js";
+import { mountHub } from "./nethub.js";
 
 const ROLE_MODE = { none: "The role gives no remote access", own: "Reaches their own machine", zone: "Reaches every machine in the zone" };
 const secText = (s) => (s < 60 ? `${s} seconds ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`);
@@ -16,6 +17,7 @@ function saveFile(name, text) {
 export function mount(app) {
   const body = h("div", { class: "stack", style: { gap: "20px" } });
   let data = null, timer = null, dead = false;
+  const hub = mountHub();                                                               // the cloud hub card keeps its own state and refresh, so it is made once
 
   async function load() {
     try { data = await api("/api/fw/vpn"); } catch (e) { if (!dead) { clear(body); body.append(note("bad", e.message)); } return; }
@@ -218,10 +220,10 @@ export function mount(app) {
     for (const [id, msg] of errs) warn.push(note("bad", h("b", {}, `${id === "access" ? "Remote access" : (data.sites.find((x) => x.id === id) || {}).name || id} could not start. `), msg));
     if (!data.live) warn.push(note("warn", h("b", {}, "Saved but not running. "), "Machine networking is switched off on this server (VMOS_NET=none), so no tunnel is created. Settings still work as a preview."));
     warn.push(note("info", h("b", {}, "Before you start. "), "The tunnel only works if its UDP port is open on this server's firewall (for example ", h("code", {}, "sudo ufw allow 51820/udp"), ") and forwarded from your router. VMOS opens nothing on the outside by itself. The tunnels start only after the vault is unlocked, and use WireGuard's encryption (no pre-shared keys)."));
-    clear(body).append(...warn, status, accessCard(), devicesCard(), sitesCard());
+    clear(body).append(...warn, status, accessCard(), devicesCard(), sitesCard(), hub.el);
   }
 
   body.append(h("p", { class: "hint" }, "Loading…"));
   load();
-  return { el: body, destroy() { dead = true; clearTimeout(timer); } };
+  return { el: body, destroy() { dead = true; clearTimeout(timer); hub.destroy(); } };
 }

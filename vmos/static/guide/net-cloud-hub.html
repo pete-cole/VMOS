@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Share &amp; network: Cloud hub · VMOS How-To Guide</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1d2430;--muted:#5a6678;--line:#dfe3ea;--brand:#2f5fd0;--brand2:#e8eefc;--ok:#1d7a46;--warn:#9a5b00;--warnbg:#fff4de;--bad:#b3261e;--badbg:#fde8e6;--tipbg:#e7f5ec;--code:#eef1f6}
+@media (prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1a2029;--text:#e6e9ef;--muted:#9aa5b6;--line:#2b3441;--brand:#8fb0ff;--brand2:#202b45;--ok:#6fd39b;--warn:#f0b35a;--warnbg:#3a2d12;--bad:#ff9c93;--badbg:#3d1c1a;--tipbg:#16301f;--code:#222a36}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+a{color:var(--brand)}
+header.gtop{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:10px 20px;min-height:56px}
+header.gtop .brand{font-weight:700;color:var(--text);text-decoration:none;font-size:17px;white-space:nowrap}
+header.gtop .sp{flex:1}
+.gbtn{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);text-decoration:none;font-size:14px;font-weight:600;white-space:nowrap}
+.gbtn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.gbtn:hover{filter:brightness(.96)}
+.wrap{display:flex;gap:28px;max-width:1180px;margin:0 auto;padding:24px 20px 60px}
+nav.gnav{flex:0 0 250px;position:sticky;top:76px;align-self:flex-start;max-height:calc(100vh - 96px);overflow:auto;font-size:14px}
+nav.gnav h4{margin:18px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+nav.gnav h4:first-child{margin-top:0}
+nav.gnav a{display:block;padding:5px 10px;border-radius:8px;color:var(--text);text-decoration:none}
+nav.gnav a:hover{background:var(--brand2)}
+nav.gnav a.on{background:var(--brand2);color:var(--brand);font-weight:700}
+details.gnavm{display:none}
+main{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:30px 36px}
+main h1{margin:0 0 6px;font-size:30px;line-height:1.2}
+main p.lead{margin:0 0 22px;font-size:18px;color:var(--muted)}
+main .crumb{font-size:13px;color:var(--muted);margin-bottom:10px}
+main h2{margin:34px 0 10px;font-size:22px;padding-top:6px;border-top:1px solid var(--line)}
+main h2:first-of-type{border-top:0;margin-top:20px}
+main h3{margin:24px 0 6px;font-size:18px}
+main ol{padding-left:0;counter-reset:step;list-style:none}
+main ol>li{counter-increment:step;position:relative;padding:4px 0 8px 44px;min-height:34px}
+main ol>li::before{content:counter(step);position:absolute;left:0;top:2px;width:28px;height:28px;border-radius:50%;background:var(--brand);color:#fff;font-weight:700;font-size:14px;display:grid;place-items:center}
+main ol ol{margin-top:6px}
+main ul{padding-left:22px}
+main li{margin:3px 0}
+main code{background:var(--code);padding:1px 6px;border-radius:6px;font:0.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+main pre{background:var(--code);padding:12px 14px;border-radius:10px;overflow:auto}
+main pre code{padding:0;background:none}
+main table{border-collapse:collapse;width:100%;margin:12px 0;font-size:15px;display:block;overflow-x:auto}
+main th,main td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+main th{background:var(--brand2)}
+main figure{margin:16px 0;text-align:center}
+main figure img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+main figcaption{font-size:13px;color:var(--muted);margin-top:6px}
+.admonition{border-left:4px solid var(--brand);background:var(--brand2);border-radius:10px;padding:10px 16px;margin:16px 0}
+.admonition p{margin:6px 0}
+.admonition-title{font-weight:700;margin:0 0 2px!important}
+.admonition.tip{border-color:var(--ok);background:var(--tipbg)}
+.admonition.warning{border-color:var(--warn);background:var(--warnbg)}
+.admonition.danger{border-color:var(--bad);background:var(--badbg)}
+.pn{display:flex;gap:12px;justify-content:space-between;margin-top:34px;padding-top:18px;border-top:1px solid var(--line)}
+.pn a{flex:1;border:1px solid var(--line);border-radius:12px;padding:10px 14px;text-decoration:none;color:var(--text)}
+.pn a small{display:block;color:var(--muted);font-size:12px}
+.pn a.next{text-align:right}
+.toc{columns:2;column-gap:28px;padding:0;list-style:none}
+.toc li{break-inside:avoid;margin:0 0 4px;padding:0}
+.toc li::before{display:none}
+.toc h3{margin-top:14px}
+footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--muted);font-size:13px}
+@media (max-width:900px){
+ .wrap{display:block;padding:14px 12px 40px}
+ nav.gnav{display:none}
+ details.gnavm{display:block;margin-bottom:14px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:2px 12px;font-size:15px}
+ details.gnavm summary{cursor:pointer;font-weight:700;padding:12px 2px}
+ details.gnavm nav{padding-bottom:10px}
+ details.gnavm h4{margin:14px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+ details.gnavm a{display:block;padding:7px 8px;border-radius:8px;color:var(--text);text-decoration:none}
+ details.gnavm a.on{background:var(--brand2);color:var(--brand);font-weight:700}
+ main{padding:20px 16px;border-radius:12px}
+ main h1{font-size:25px}
+ .toc{columns:1}
+ header.gtop{padding:8px 12px}
+ .gbtn .t{display:none}
+ .gbtn.primary .t{display:inline}
+}
+
+@page{size:A4;margin:16mm 14mm 18mm}
+@media print{
+ body{background:#fff;color:#111;font-size:11pt}
+ header.gtop,nav.gnav,.pn,footer.gfoot,.noprint{display:none!important}
+ .wrap{display:block;padding:0;max-width:none}
+ main{border:0;padding:0;border-radius:0;background:#fff}
+ section.topic{break-before:page}
+ section.topic:first-of-type{break-before:auto}
+ main figure{break-inside:avoid;margin:10px 0}
+ main figure img{max-height:105mm;width:auto;max-width:100%;box-shadow:none}
+ main h2,main h3{break-after:avoid}
+ main table,.admonition{break-inside:avoid}
+}
+</style></head><body>
+<header class="gtop"><a class="brand" href="index.html">VMOS How-To Guide</a><span class="sp"></span>
+<a class="gbtn" href="VMOS-How-To-Guide.pdf" download><span class="t">Download the whole guide (PDF)</span><span aria-hidden="true">⬇</span></a>
+<a class="gbtn primary" href="/portal"><span class="t">Open VMOS</span></a></header>
+<div class="wrap"><nav class="gnav" aria-label="Guide contents"><h4>Start</h4><a href="index.html">Start here</a><h4>Everyday</h4><a href="home.html">Home</a><a href="machines.html">Machines</a><a href="screen.html">Screen</a><a href="find-files.html">Find files</a><a href="restore-points.html">Restore points</a><a href="file-transfer.html">File transfer</a><h4>People and access</h4><a href="people.html">People</a><a href="roles.html">Roles</a><a href="templates.html">Templates</a><h4>Share &amp; network</h4><a href="net-overview.html">Overview</a><a href="net-zones.html">Zones</a><a href="net-rules.html">Access rules</a><a href="net-publish.html">Publish</a><a href="net-objects.html">Objects</a><a href="net-names.html">Addresses &amp; names</a><a href="net-limits.html">Speed limits</a><a href="net-filter.html">Web filtering</a><a href="net-threat.html">Threat blocking</a><a href="net-vpn.html">VPN</a><a href="net-test.html">Test</a><a href="net-connections.html">Connections</a><a href="net-history.html">History</a><a href="net-files.html">Files &amp; windows</a><a href="net-cloud-hub.html" class="on" aria-current="page">Cloud hub</a><h4>Security and Vulnerabilities</h4><a href="sec-vulns.html">Vulnerabilities</a><a href="sec-machines.html">Machines &amp; software</a><a href="sec-history.html">Alerts &amp; history</a><a href="sec-sources.html">Sources &amp; alerts</a><a href="sec-account.html">Passwords &amp; backups</a><a href="sec-log.html">Activity log</a><h4>System and help</h4><a href="developers.html">Developers</a><a href="phone-app.html">Phone app</a><a href="performance.html">Performance</a><a href="system.html">System</a><a href="help.html">Help</a><a href="signin.html">Sign in and unlock</a><a href="portal.html">The person&#x27;s portal</a><a href="windows.html">Admin and lock windows</a><h4>Testing</h4><a href="testing.html">Test plan</a><a href="limits.html">Known limits</a></nav><details class="gnavm"><summary>Contents</summary><nav aria-label="Guide contents"><h4>Start</h4><a href="index.html">Start here</a><h4>Everyday</h4><a href="home.html">Home</a><a href="machines.html">Machines</a><a href="screen.html">Screen</a><a href="find-files.html">Find files</a><a href="restore-points.html">Restore points</a><a href="file-transfer.html">File transfer</a><h4>People and access</h4><a href="people.html">People</a><a href="roles.html">Roles</a><a href="templates.html">Templates</a><h4>Share &amp; network</h4><a href="net-overview.html">Overview</a><a href="net-zones.html">Zones</a><a href="net-rules.html">Access rules</a><a href="net-publish.html">Publish</a><a href="net-objects.html">Objects</a><a href="net-names.html">Addresses &amp; names</a><a href="net-limits.html">Speed limits</a><a href="net-filter.html">Web filtering</a><a href="net-threat.html">Threat blocking</a><a href="net-vpn.html">VPN</a><a href="net-test.html">Test</a><a href="net-connections.html">Connections</a><a href="net-history.html">History</a><a href="net-files.html">Files &amp; windows</a><a href="net-cloud-hub.html" class="on" aria-current="page">Cloud hub</a><h4>Security and Vulnerabilities</h4><a href="sec-vulns.html">Vulnerabilities</a><a href="sec-machines.html">Machines &amp; software</a><a href="sec-history.html">Alerts &amp; history</a><a href="sec-sources.html">Sources &amp; alerts</a><a href="sec-account.html">Passwords &amp; backups</a><a href="sec-log.html">Activity log</a><h4>System and help</h4><a href="developers.html">Developers</a><a href="phone-app.html">Phone app</a><a href="performance.html">Performance</a><a href="system.html">System</a><a href="help.html">Help</a><a href="signin.html">Sign in and unlock</a><a href="portal.html">The person&#x27;s portal</a><a href="windows.html">Admin and lock windows</a><h4>Testing</h4><a href="testing.html">Test plan</a><a href="limits.html">Known limits</a></nav></details><main id="top"><div class="crumb">Share &amp; network</div><h1>Share &amp; network: Cloud hub</h1><p class="lead">Put a small relay on a cloud machine so a phone can reach VMOS without opening anything on your home network, and without trusting the cloud machine.</p><p>The <strong>Cloud hub</strong> card sits at the bottom of the <strong>VPN</strong> tab. It prepares the cloud side for the VMOS VPN phone app, which comes in a later update. <strong>Nothing about Tailscale or the current Phone app changes</strong>: both can run side by side while you test.</p>
+<h2>What the hub is, and what it is not</h2>
+<p>The hub is a small program on a cloud machine (for example the free Ubuntu ARM instance in Oracle Cloud). It does one thing: it passes encrypted WireGuard packets between your phone and this server.</p>
+<ul>
+<li><strong>The tunnel is between the phone and VMOS.</strong> The hub never has a key for it. It cannot read the traffic, change it, or open a way into VMOS.</li>
+<li><strong>VMOS decides who gets in</strong>, not the hub. The hub only knows which addresses to pass packets between.</li>
+<li><strong>If the hub is taken over</strong>, the worst someone can do is stop the relay or see that packets are flowing (which phone address talks to which port, and when). They cannot get into VMOS, because they hold no key.</li>
+<li><strong>VMOS reaches out to the hub</strong>, never the other way round. Nothing is opened on your home network.</li>
+</ul>
+<div class="admonition note">
+<p class="admonition-title">Why not just open a port at home?</p>
+<p>A relay in the cloud means your home router stays closed and your home address is never published. Because the relay is treated as untrusted, the cloud machine is not another thing you have to protect with your life.</p>
+</div>
+<h2>Before you start</h2>
+<ul>
+<li>A cloud machine with a public IPv4 address, running Ubuntu 22.04 or newer (the Oracle Always Free ARM instance is fine).</li>
+<li>In the cloud console, open <strong>TCP 22</strong> (SSH, so VMOS can manage the hub) and <strong>UDP 51800 to 51899</strong> (the relay's ports, two for each phone). In Oracle Cloud this is an <em>ingress rule</em> in the network's <strong>Security List</strong>. The installer also opens the machine's own firewall.</li>
+<li>The VMOS vault unlocked, and the admin password.</li>
+</ul>
+<h2>Set it up</h2>
+<ol>
+<li>On the <strong>VPN</strong> tab, find the <strong>Cloud hub</strong> card and press <strong>Show the install command</strong>. VMOS makes its own key for the hub (only the public half is ever shown) and prints one command. Copy it.</li>
+<li>Log in to the cloud machine and paste it. It downloads the hub program and installs it, with three small parts:
+   * a relay that runs with almost no rights and can read no keys,
+   * a login that can run exactly one command (VMOS's own key, nothing else),
+   * a firewall rule for the relay's ports.
+   When it finishes, it prints <strong>This hub's SSH fingerprint</strong>.</li>
+<li>Back in VMOS, type the hub's <strong>public IPv4 address</strong> (from the cloud console) and the <strong>SSH port</strong> (usually 22), then press <strong>Find the hub</strong>. Approve with the admin password.</li>
+</ol>
+<figure><img src="img/52-hub-start.jpg" alt="Step 1: the install command" loading="lazy"><figcaption>Step 1: the install command</figcaption></figure>
+<ol start="4">
+<li>VMOS shows the identity the machine answered with. <strong>Compare it with the fingerprint the installer printed, character for character.</strong> If they differ, something else is answering at that address: do not continue. When they match, tick the box and press <strong>Trust this hub</strong>, then approve with the admin password.</li>
+</ol>
+<figure><img src="img/53-hub-fingerprint.jpg" alt="Step 3: compare the fingerprint" loading="lazy"><figcaption>Step 3: compare the fingerprint</figcaption></figure>
+<p>VMOS then tests the hub. A green <strong>The last test passed</strong> means a packet really went through each way, so your cloud rule and the hub are right.</p>
+<figure><img src="img/54-hub-ok.jpg" alt="A working hub" loading="lazy"><figcaption>A working hub</figcaption></figure>
+<h2>If the test finds a problem</h2>
+<p>The test says in plain words which step failed and what to check.</p>
+<figure><img src="img/55-hub-problem.jpg" alt="A failed test" loading="lazy"><figcaption>A failed test</figcaption></figure>
+<table>
+<thead>
+<tr>
+<th>What you see</th>
+<th>What to check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cannot reach the hub over SSH</td>
+<td>The address and SSH port; TCP 22 open in the cloud console; the installer ran to the end.</td>
+</tr>
+<tr>
+<td>The identity changed</td>
+<td>The machine was rebuilt, or something else is answering. Do not trust it until you have compared the fingerprint again.</td>
+</tr>
+<tr>
+<td>The relay is not running</td>
+<td>On the hub: <code>systemctl status vmos-hub-relay</code>.</td>
+</tr>
+<tr>
+<td>A packet from a phone did not arrive</td>
+<td>Almost always the cloud rule: add the UDP ingress rule for the ports shown. Then check the hub's own firewall with <code>sudo iptables -S INPUT</code>.</td>
+</tr>
+<tr>
+<td>Packets arrive from a different address than SSH</td>
+<td>The hub only accepts VMOS from the address it last logged in from. A home connection behind two layers of address sharing can show different addresses for SSH and UDP; ask your provider or use the same path for both.</td>
+</tr>
+</tbody>
+</table>
+<h2>Everyday use</h2>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Test the hub now</strong></td>
+<td>Runs the test again. VMOS also checks in with the hub every two minutes and writes a line to the <a href="sec-log.html">Activity log</a> when the hub goes down or comes back.</td>
+</tr>
+<tr>
+<td><strong>Use the hub</strong></td>
+<td>Switch on or off. Off: VMOS stops checking in, and within 15 minutes the hub stops passing anything for VMOS.</td>
+</tr>
+<tr>
+<td><strong>Make a new key for the hub</strong></td>
+<td>If you think VMOS's key for the hub leaked, or want a fresh one. The hub is switched off until you run the new install command on it.</td>
+</tr>
+<tr>
+<td><strong>Remove the hub</strong></td>
+<td>VMOS forgets the hub. To remove the program from the cloud machine as well, run <code>sudo ./hub/install.sh --uninstall</code> there.</td>
+</tr>
+</tbody>
+</table>
+<p>Trusting a hub, switching it on or off, making a new key and removing it all need the admin password. The last two ask for it every time, even while an admin window is open.</p>
+<h2>What this does not do yet</h2>
+<p>The hub can be set up and tested on its own. The <strong>VMOS VPN phone app</strong>, the second QR code on the <a href="phone-app.html">Phone app</a> page and the per-phone firewall entry come in the next updates. Until then the hub carries no phones, and Tailscale stays the way to reach VMOS from outside.</p>
+<div class="admonition note">
+<p class="admonition-title">The Hot Staging Zone</p>
+<p>The preview copy of VMOS never talks to a hub. The card there only says so. Set the hub up on the live site.</p>
+</div><div class="pn"><a class="prev" href="net-files.html"><small>← Previous</small>Share &amp; network: Files &amp; windows</a><a class="next" href="sec-vulns.html"><small>Next →</small>Security: Vulnerabilities</a></div></main></div>
+<footer class="gfoot">VMOS 0.5.0 · This guide is served by your VMOS server, so it is always the version that matches what you installed.</footer>
+</body></html>

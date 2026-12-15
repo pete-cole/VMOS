@@ -1,0 +1,49 @@
+[Unit]
+Description=VMOS hub relay (passes encrypted WireGuard packets between phones and VMOS; cannot read them)
+After=network-online.target
+Wants=network-online.target
+# Nothing to relay until VMOS has been given a lane.
+[Service]
+Type=simple
+User=vmoshub-relay
+Group=vmoshub-relay
+ExecStart=@PYTHON@ -I -B @LIB@/vmos_relay.py
+Restart=always
+RestartSec=2
+TimeoutStopSec=5
+UMask=0027
+# Its own folder for the one small file it writes (counters). Everything else on the machine is read-only to it, and most of it is not visible at all.
+RuntimeDirectory=vmos-hub-relay
+RuntimeDirectoryMode=0755
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+InaccessiblePaths=-/etc/ssh -/root
+# A relay that is flooded or that misbehaves is stopped and started again, and cannot take the machine down with it.
+MemoryMax=128M
+TasksMax=16
+LimitNOFILE=1024
+LimitCORE=0
+[Install]
+WantedBy=multi-user.target
