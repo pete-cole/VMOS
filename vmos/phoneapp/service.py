@@ -970,9 +970,11 @@ class PhoneApp:
         except ApprovalError as e:
             raise PhoneError(str(e), e.status, e.code) from None
 
-    def approvals_state(self, ip: str, cookie: str | None) -> dict:
+    def approvals_state(self, ip: str, cookie: str | None, body: dict | None = None) -> dict:
         d = self._vpn_pass(cookie, ip)
         a = self._appr()
+        if a.is_on(d["id"]) and isinstance(body, dict) and "caps" in body:
+            a.set_caps(d["id"], body.get("caps"))                         # what this version of the app can answer
         return {"ok": True, "on": a.is_on(d["id"]), "armed": a.armed_for(d["id"]), "why_not": "" if a.is_on(d["id"]) else a.hub_ready()}
 
     def approvals_disable(self, ip: str, cookie: str | None) -> dict:

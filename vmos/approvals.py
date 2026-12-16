@@ -33,7 +33,8 @@ HELLO_EVERY = 25                            # how often VMOS tells the hub it is
 ARM_TTL = 300                               # seconds between "switch it on" in VMOS and the tap in the app
 MAX_KEEP = 24                               # requests remembered (finished ones are only kept long enough to be read)
 WINDOW_MINUTES = (15, 30, 60, 1440)         # the same choices as the admin window (adminwin.py)
-PURPOSES = ("unlock", "admin", "lock")
+PURPOSES = ("unlock", "admin", "lock", "dev")            # dev: open the Developers page (the phone app must say it knows how: CAPS below)
+CAPS = ("dev",)                                           # what an app can say it understands, in its state call (app 1.3 knows "dev")
 
 
 class ApprovalError(Exception):
@@ -86,6 +87,23 @@ class Approvals:
 
     def available(self) -> bool:
         return bool(self.conf["phones"]) and not self.c.cfg.staging
+
+    def phones_for(self, purpose: str) -> list[str]:
+        """The phones that can be asked for this: all of them, except that a newer kind of request goes only to an app that has said it understands it (an older app would drop it unanswered)."""
+        with self.mu:
+            return [d for d, p in self.conf["phones"].items() if purpose not in CAPS or purpose in (p.get("caps") or [])]
+
+    def can(self, purpose: str) -> bool:
+        return self.available() and bool(self.phones_for(purpose))
+
+    def set_caps(self, did: str, caps) -> None:
+        """What the app says it understands (from its state call). Kept with the phone's settings so that it is known while the vault is locked."""
+        keep = sorted({c for c in (caps if isinstance(caps, list) else []) if isinstance(c, str) and c in CAPS})
+        with self.mu:
+            p = self.conf["phones"].get(did)
+            if p is not None and (p.get("caps") or []) != keep:
+                p["caps"] = keep
+                self._save()
 
     def names(self) -> list[str]:
         return [p["name"] for p in self.conf["phones"].values()]
@@ -215,10 +233,15 @@ class Approvals:
     def start_request(self, purpose: str, ip: str = "", tok: str = "", minutes: int = 0) -> dict:
         if purpose not in PURPOSES:
             raise ApprovalError("That is not something a phone can approve.", 400, "bad-purpose")
-        if purpose != "unlock" and minutes not in WINDOW_MINUTES:
+        if purpose in ("admin", "lock") and minutes not in WINDOW_MINUTES:
             raise ApprovalError("Choose 15 minutes, 30 minutes, 1 hour or 24 hours.", 400, "bad-minutes")
+        if purpose in ("unlock", "dev"):
+            minutes = 0
         if not self.available():
             raise ApprovalError("No phone is set up for fingerprint approval.", 409, "none")
+        who = self.phones_for(purpose)
+        if not who:
+            raise ApprovalError("The VMOS VPN app on your phone does not know how to do this yet. Open the app so that it can update itself (it offers the update once a day), then try again. The password works now.", 409, "old-app")
         with self.mu:
             t = self.mono()
             self.starts = [x for x in self.starts if t - x < 600]
@@ -237,10 +260,10 @@ class Approvals:
             choices = sorted(decoys | {code})
             btok = secrets.token_urlsafe(24)
             req = {"token": btok, "purpose": purpose, "code": code, "minutes": minutes, "tok": tok, "ip": ip[:45], "state": "waiting", "why": "", "created": self.now(), "exp": self.now() + TTL,
-                   "phones": set(self.conf["phones"]), "did": None, "secret": None, "acked": False, "sent_at": self.mono(), "rids": []}
+                   "phones": set(who), "did": None, "secret": None, "acked": False, "sent_at": self.mono(), "rids": []}
             self.reqs[btok] = req
             plain = {"p": purpose, "code": code, "choices": choices, "min": minutes, "ip": ip[:45], "host": self._me(), "ttl": TTL, "t": int(self.now())}
-            for did, p in self.conf["phones"].items():
+            for did, p in ((d, self.conf["phones"][d]) for d in who):
                 rid = os.urandom(16)
                 msg, re = S.seal_request(rid, plain, S.unb64(p["vp"], 32), S.unb64(p["VP"], 32), S.unb64(p["PP"], 32))
                 self.by_rid[rid] = (req, did, re)
@@ -281,7 +304,7 @@ class Approvals:
     def get(self, token: str, purpose: str | None = None) -> dict:
         with self.mu:
             r = self.reqs.get(token or "")
-            want = None if purpose is None else ("unlock",) if purpose == "unlock" else ("admin", "lock")
+            want = None if purpose is None else ("unlock",) if purpose == "unlock" else ("dev",) if purpose == "dev" else ("admin", "lock")
             if not r or (want and r["purpose"] not in want):
                 raise ApprovalError("That request is not known any more. Ask again.", 404, "unknown")
             return r

@@ -1,1 +1,1 @@
-Fingerprint approval now shows whether this phone can hear VMOS through the cloud hub.
+Fingerprint approval can also open the Developers page, and shows whether this phone can hear VMOS.

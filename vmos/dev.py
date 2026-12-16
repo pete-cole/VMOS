@@ -138,6 +138,10 @@ class Dev:
     # ---- the gate ----------------------------------------------------------------------------------------------------------------
     def enter(self, tok, admin_pw):
         self.c.admin(admin_pw, "dev.enter", strict=True)
+        self.open_gate(tok)
+
+    def open_gate(self, tok):
+        """Opens the Developers page for this console. The caller has already proved who is asking (the admin password, or the admin approval of a paired phone: both are in the activity log)."""
         with self.mu:
             self.gate[tok] = self.now() + GATE_S
             for t in [t for t, e in self.gate.items() if e < self.now()]:

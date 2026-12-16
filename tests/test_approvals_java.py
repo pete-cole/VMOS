@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from demosite import ADM, Site                                        # noqa: E402
 from test_approvals_flow import wait_for                              # noqa: E402
 from test_hub_relay import PHONE_PUB, Rig, VMOS_PUB                   # noqa: E402
+from vmos import approvals as AP                                       # noqa: E402
 from vmos import sealed as S                                          # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -274,3 +275,18 @@ def test_a_request_the_phone_never_answers_expires_and_the_next_one_still_works(
     t.phone.say("right")
     t.phone.expect("SENT ")
     assert finish(t, second)["state"] == "approved"
+
+
+def test_the_java_phone_opens_the_developers_page_request_with_the_admin_secret(trip):
+    t = trip
+    with pytest.raises(AP.ApprovalError):
+        t.ap.start_request("dev")                                                    # an app that has not said it knows "dev" is not asked
+    t.ap.set_caps(t.did, ["dev"])
+    req = t.ap.get(t.ap.start_request("dev", ip="192.168.1.77")["token"])
+    ask = t.phone.expect("ASK ")
+    assert "p=dev" in ask and "min=0" in ask and "ip=192.168.1.77" in ask
+    t.phone.say("right")
+    t.phone.expect("SENT ")
+    assert finish(t, req)["state"] == "approved"
+    did, secret = t.ap.take(req)
+    assert secret == t.s_adm and t.core.vault.admin_key_phone(did, secret) is not None

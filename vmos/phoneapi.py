@@ -192,8 +192,8 @@ def register(app, core, S):
         return svc().approvals_enable(small(body), ip_of(request), request.cookies.get("vmos_dev"))
 
     @app.post("/app/api/approvals/state")
-    def app_appr_state(request: Request):
-        return svc().approvals_state(ip_of(request), request.cookies.get("vmos_dev"))
+    def app_appr_state(request: Request, body: dict = Body(default=None)):
+        return svc().approvals_state(ip_of(request), request.cookies.get("vmos_dev"), small(body) if isinstance(body, dict) else None)
 
     @app.post("/app/api/approvals/disable")
     def app_appr_disable(request: Request):

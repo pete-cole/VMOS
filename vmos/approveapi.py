@@ -79,6 +79,28 @@ def register(app, core, S, CK, login, window_view, set_cookie):
             return {**a.view(r), "state": "failed", "why": str(e)}
         return {**a.view(r), "state": "done", "why": "", "window": window_view(tok)}
 
+    @app.post("/api/approve/dev", dependencies=S)
+    def dev_start(request: Request):
+        """Open the Developers page for this console with a fingerprint on the paired phone, instead of typing the admin password."""
+        return svc().start_request("dev", ip=ip_of(request), tok=request.cookies.get(CK) or "")
+
+    @app.get("/api/approve/dev/{token}", dependencies=S)
+    def dev_poll(token: str, request: Request):
+        a = svc()
+        tok = request.cookies.get(CK) or ""
+        r = a.get(token, "dev")
+        if r["tok"] != tok:
+            raise ApprovalError("That request is not known any more. Ask again.", 404, "unknown")
+        if r["state"] != "approved":
+            return a.view(r)
+        did, secret = a.take(r)
+        try:
+            core.admin_phone(did, secret, "dev.enter")                    # the phone's admin secret opens the admin key: the same proof as the password (and logged the same way, with via=phone)
+        except (AuthError, LockedOut) as e:
+            return {**a.view(r), "state": "failed", "why": str(e)}
+        app.state.dev.open_gate(tok)
+        return {**a.view(r), "state": "done", "why": ""}
+
     @app.post("/api/approve/{token}/cancel")
     def cancel(token: str):
         a = svc()

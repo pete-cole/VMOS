@@ -774,7 +774,11 @@ public class VpnActivity extends Activity {
     private void syncApprovals() {
         if (approvals == null || passToken.length() == 0) return;
         try {
-            Client.Result r = ApprovalApi.call(passBase, passToken, pin, "state", new JSONObject());
+            JSONObject mine = new JSONObject();
+            JSONArray caps = new JSONArray();
+            for (String c : Approver.CAPS) caps.put(c);
+            mine.put("caps", caps);                                                  // what this version can answer: VMOS asks only for that
+            Client.Result r = ApprovalApi.call(passBase, passToken, pin, "state", mine);
             if (r.ok) {
                 serverArmed = r.data.optBoolean("armed", false);
                 if (!r.data.optBoolean("on", false) && approvals.on()) {

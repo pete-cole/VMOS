@@ -137,11 +137,12 @@ The phone gets its own tunnel address (for example 10.78.0.2), its own key and i
 
 ## Fingerprint approval (VMOS VPN app)
 
-Instead of typing a password at the computer, you can let your phone approve it. VMOS sends a prompt to the **VMOS VPN** app, the phone shows a notification the way a bank app does when a purchase needs approval, and you answer with your fingerprint. You do not have to open the phone and sign in to see it: the prompt arrives on the lock screen. It works for three things:
+Instead of typing a password at the computer, you can let your phone approve it. VMOS sends a prompt to the **VMOS VPN** app, the phone shows a notification the way a bank app does when a purchase needs approval, and you answer with your fingerprint. You do not have to open the phone and sign in to see it: the prompt arrives on the lock screen. It works for four things:
 
 * **Unlocking the vault** after a restart, instead of the volume password.
 * **Opening an admin window** (15 minutes, 30 minutes, 1 hour or 24 hours), instead of the admin password.
 * **Keeping the console unlocked** for the same lengths.
+* **Opening the Developers page** (app version 1.3 and later), instead of the admin password. The button appears on that page once the app has updated and been opened; until then the password box is all you see.
 
 The passwords still work everywhere. If the prompt does not arrive, type the password as before.
 
@@ -157,7 +158,7 @@ An app installed before this feature needs the daily update first (the app offer
 
 **What an approval looks like**
 
-1. On the computer, press **Unlock with my phone** on the sign-in page, or **Approve on my phone** in the key button's *Admin and lock windows* box. VMOS shows a two-digit number.
+1. On the computer, press **Unlock with my phone** on the sign-in page, **Approve on my phone** in the key button's *Admin and lock windows* box, or **Approve on my phone** on the Developers page. VMOS shows a two-digit number.
 
 ![Asking the phone to open an admin window](shot:86-phone-admin-code)
 

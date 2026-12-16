@@ -558,3 +558,83 @@ def test_an_unlock_secret_cannot_be_used_for_an_admin_window_and_back(world):
     req = wait_for(w.sim.requests)[0]
     w.sim.answer(req, pick=r.json()["code"], secret=w.sim.s_adm)
     assert poll(client, f"/api/approve/unlock/{r.json()['token']}").json()["state"] == "failed" and not w.core.vault.unlocked
+
+
+# ---- the Developers page -----------------------------------------------------------------------------------------------------------------------
+def tell_caps(w, caps=("dev",)):
+    """What the app does in its state call: say which kinds of request this version can answer."""
+    return w.cl.post("/app/api/approvals/state", json={"caps": list(caps)}, headers=H, cookies={"vmos_dev": w.sim.tok})
+
+
+def gate(w):
+    return ok(call(w.c, "/api/dev/gate", method="GET"))
+
+
+def test_the_developers_page_opens_with_the_phone_only_for_an_app_that_knows_how(world):
+    w = world
+    switch_on(w)
+    assert gate(w)["phone"] is False and gate(w)["open"] is False                                         # the app has not said it can answer this
+    r = w.c.post("/api/approve/dev", headers=H)
+    assert r.status_code == 409 and r.json()["code"] == "old-app" and "does not know how" in r.json()["error"]
+    assert w.sim.requests() == []                                                                          # nothing was sent to a phone that would drop it
+    st = tell_caps(w).json()                                                                               # an older app sends no caps at all and stays as it was
+    assert st["ok"] and gate(w)["phone"] is True
+    saved = json.loads((w.core.cfg.vault_dir / "approvals.json").read_text())["phones"][w.p.device]
+    assert saved["caps"] == ["dev"]
+    tell_caps(w, ("dev", "rm -rf", 5))                                                                     # only what VMOS knows is kept
+    assert json.loads((w.core.cfg.vault_dir / "approvals.json").read_text())["phones"][w.p.device]["caps"] == ["dev"]
+
+
+def test_a_fingerprint_on_the_phone_opens_the_developers_page_and_a_no_does_not(world):
+    w = world
+    switch_on(w)
+    tell_caps(w)
+    assert gate(w)["open"] is False
+    for how in ("wrong", "no"):
+        r = w.c.post("/api/approve/dev", headers=H)
+        assert r.status_code == 200, r.text
+        v = r.json()
+        req = wait_for(w.sim.requests)[0]
+        assert req[2]["p"] == "dev" and req[2]["min"] == 0 and req[2]["code"] == v["code"]
+        if how == "wrong":
+            w.sim.answer(req, pick=next(c for c in req[2]["choices"] if c != v["code"]))
+        else:
+            w.sim.answer(req, approve=False)
+        done = poll(w.c, f"/api/approve/dev/{v['token']}")
+        assert done.json()["state"] == "denied" and gate(w)["open"] is False
+        time.sleep(4.1)
+    r = w.c.post("/api/approve/dev", headers=H)
+    v = r.json()
+    req = wait_for(w.sim.requests)[0]
+    w.sim.answer(req)                                                                                      # the right number and the admin secret
+    done = poll(w.c, f"/api/approve/dev/{v['token']}")
+    assert done.json()["state"] == "done", done.text
+    assert gate(w)["open"] is True
+    assert ok(call(w.c, "/api/dev/state", method="GET"))["staging"] is not None                           # the page's own doors are open to this console now
+    ev = [e for e in w.core.audit.read(500) if e.get("action") == "dev.enter"]
+    assert ev and ev[-1].get("via") == "phone" and ev[-1].get("phone") == w.p.device                       # written down, and by which phone
+    again = w.c.get(f"/api/approve/dev/{v['token']}")
+    assert again.status_code == 200 and again.json()["state"] == "done"                                    # a finished request is only a record: nothing more can be taken from it
+    assert w.core.approvals.reqs[v["token"]]["secret"] is None
+
+
+def test_the_volume_secret_does_not_open_the_developers_page_and_another_console_cannot_collect(world):
+    w = world
+    switch_on(w)
+    tell_caps(w)
+    r = w.c.post("/api/approve/dev", headers=H)
+    v = r.json()
+    req = wait_for(w.sim.requests)[0]
+    w.sim.answer(req, secret=w.sim.s_vol)                                                                  # the wrong one of the two secrets
+    done = poll(w.c, f"/api/approve/dev/{v['token']}")
+    assert done.json()["state"] == "failed" and gate(w)["open"] is False
+    time.sleep(4.1)
+    r = w.c.post("/api/approve/dev", headers=H)
+    v = r.json()
+    req = wait_for(w.sim.requests)[0]
+    w.sim.answer(req)
+    other = TestClient(w.app)
+    assert other.post("/api/unlock", json={"volume_password": VOL}, headers=H).status_code == 200          # somebody else, signed in to the same VMOS
+    assert other.get(f"/api/approve/dev/{v['token']}").status_code == 404                                  # cannot pick up this console's approval
+    assert call(other, "/api/dev/gate", method="GET").json()["open"] is False
+    assert poll(w.c, f"/api/approve/dev/{v['token']}").json()["state"] == "done"

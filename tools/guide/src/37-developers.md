@@ -4,6 +4,8 @@ lead: Try out changes in a safe preview before they go live, publish them with o
 
 The **DEV** button at the top right, next to **APP**, opens this page. It is for administrators only, and it asks for the **admin password** every time you open it (it stays open for 20 minutes after you last used it, and **Lock this page** closes it at once).
 
+If you have set up [fingerprint approval](topic:phone-app) on your phone (VMOS VPN app 1.3 or later), the password box has an **Approve on my phone** button under it. Press it, match the two-digit number on your phone and give your fingerprint, and the page opens without the password. The password always still works. Things on this page that are risky in themselves, such as switching the terminal on, still ask for the admin password.
+
 ## How a change reaches your site
 
 1. Changes to VMOS are **never made live by themselves**. When there is something new, it is put on GitHub as a **preview**, not as the live version.

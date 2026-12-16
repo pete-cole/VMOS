@@ -645,7 +645,7 @@ def web(world):
 def test_the_api_is_closed_until_the_admin_password_is_typed(web, world):
     c, dev = web
     history(world)
-    assert c.get("/api/dev/gate").json() == {"open": False, "staging": False}
+    assert c.get("/api/dev/gate").json() == {"open": False, "staging": False, "phone": False}
     for m, u in (("get", "/api/dev/state"), ("post", "/api/dev/refresh"), ("get", "/api/dev/deploy"), ("post", "/api/dev/key"), ("post", "/api/dev/publish"), ("post", "/api/dev/rollback"), ("post", "/api/dev/reject"),
                  ("post", "/api/dev/staging/clone"), ("get", "/api/dev/pending/shot/0?sha=" + "a" * 40), ("get", "/api/dev/history/h1/shot/0")):
         r = getattr(c, m)(u, **({"json": {"sha": "a" * 40, "approved": True, "id": "h1"}} if m == "post" else {}))

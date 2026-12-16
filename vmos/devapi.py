@@ -64,7 +64,8 @@ def register(app, core, S, CK, ws=None):
 
     @app.get("/api/dev/gate", dependencies=S)
     def dev_gate(request: Request):
-        return {"open": dev.ok(request.cookies.get(CK)), "staging": bool(core.cfg.staging)}
+        a = getattr(core, "approvals", None)
+        return {"open": dev.ok(request.cookies.get(CK)), "staging": bool(core.cfg.staging), "phone": bool(a and a.can("dev"))}      # phone: a paired phone can open it with a fingerprint
 
     @app.post("/api/dev/enter", dependencies=S)
     def dev_enter(b: GateIn, request: Request):

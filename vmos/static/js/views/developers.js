@@ -1,6 +1,7 @@
 // Developers: look at the changes waiting in the Hot Staging Zone, publish them to GitHub (which also updates this server) or reject them, and go back to an earlier version.
 import { h, icon, clear, toast, copyText, modal } from "../dom.js";
 import { api } from "../api.js";
+import { devWithPhone } from "../phoneapprove.js";
 
 const fmtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "unknown time");
 const KIND = { publish: "Published", rollback: "Went back", update: "Updated by hand", install: "Installed", pull: "Updated from this page" };
@@ -56,11 +57,15 @@ export function mount() {
       try { await api("/api/dev/enter", { admin_password: inp.value }); inp.value = ""; await load(); } catch (e) { msg.textContent = e.message; btn.disabled = false; inp.select(); }
     }
     const btn = h("button", { class: "btn admin", onclick: go }, icon("key", 17), "Open the Developers page");
+    const phoneSlot = h("div", { style: { marginTop: "14px" } });
     clear(el).append(h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Developers"), h("p", {}, "Where changes are tried out before they go live, and where you can go back to an earlier version."))),
       h("div", { class: "card dv-gate" }, h("div", { class: "row", style: { gap: "10px", marginBottom: "6px" } }, icon("lock", 22), h("h3", { style: { margin: 0 } }, "Administrator only")),
         h("p", { class: "muted", style: { margin: "6px 0 14px" } }, note || "This page can change the live site, so it asks for the admin password (the second one you chose, not the one that unlocks your vault). It stays open for 20 minutes after you last used it."),
-        inp, msg, h("div", { style: { marginTop: "14px" } }, btn)));
+        inp, msg, h("div", { style: { marginTop: "14px" } }, btn), phoneSlot));
     setTimeout(() => inp.focus(), 50);
+    api("/api/dev/gate").then((g) => {                                        // a paired phone can open this page with a fingerprint (the password always still works)
+      if (g && g.phone && !dead) phoneSlot.append(h("div", { class: "orline" }, h("span", {}, "or")), devWithPhone({ done: () => load(), show: (t) => { msg.textContent = t; } }));
+    }).catch(() => {});
   }
 
   // ---- loading ---------------------------------------------------------------------------------------------------------------------------

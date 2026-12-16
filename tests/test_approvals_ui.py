@@ -282,3 +282,34 @@ def test_the_phones_secrets_never_reach_the_page(browser, world):
     for secret in (w.sim.s_vol, w.sim.s_adm):
         assert S.b64(secret) not in blob and secret.hex() not in blob and base64.urlsafe_b64encode(secret).decode() not in blob
     ctx.close()
+
+
+def test_the_developers_page_opens_by_fingerprint_for_an_app_that_knows_how(browser, world):
+    w = world
+    w.ap.set_caps(w.did, ["dev"])                                                              # what app 1.3 says in its state call
+    ctx, pg = new_page(browser, w, signed_in=True)
+    pg.goto(w.site.url + "/#/developers")
+    pg.get_by_text("Administrator only").wait_for(timeout=15000)
+    assert pg.get_by_role("button", name="Open the Developers page").is_visible()                # the password is still right there
+    pg.get_by_role("button", name="Approve on my phone").click()
+    shown = shown_code(pg)
+    req = the_request(w)
+    assert req[2]["p"] == "dev" and req[2]["code"] == shown and req[2]["min"] == 0
+    answer(w, req)
+    pg.get_by_role("heading", name="Developers").wait_for(timeout=10000)
+    pg.get_by_text("Administrator only").wait_for(state="detached", timeout=15000)
+    assert any(e.get("event") == "admin.ok" and e.get("via") == "phone" and e.get("action") == "dev.enter" for e in w.core.audit.read(300))
+    assert not pg.errors
+    ctx.close()
+
+
+def test_the_developers_page_does_not_offer_the_phone_to_an_app_that_has_not_said_it_knows_how(browser, world):
+    w = world
+    ctx, pg = new_page(browser, w, signed_in=True)
+    pg.goto(w.site.url + "/#/developers")
+    pg.get_by_text("Administrator only").wait_for(timeout=15000)
+    pg.wait_for_timeout(1200)                                                                    # the page has asked the server whether a phone can approve
+    assert pg.get_by_role("button", name="Approve on my phone").count() == 0
+    assert pg.get_by_role("button", name="Open the Developers page").is_visible()
+    assert not pg.errors
+    ctx.close()

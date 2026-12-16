@@ -16,7 +16,10 @@ import org.vmos.wg.B64;
 final class Approver {
     private Approver() {}
 
-    static final String UNLOCK = "unlock", ADMIN = "admin", LOCK = "lock";
+    static final String UNLOCK = "unlock", ADMIN = "admin", LOCK = "lock", DEV = "dev";
+
+    /** What this version of the app can answer, told to VMOS in the state call (VMOS asks an app only for what it has said it understands). */
+    static final String[] CAPS = {DEV};
 
     static final class Ask {
         byte[] rid, re, raw;
@@ -24,13 +27,14 @@ final class Approver {
         String[] choices = new String[0];
         int minutes, ttl = 120;
 
-        /** The admin secret answers an admin or lock window request; the volume secret answers an unlock. */
+        /** The admin secret answers an admin, lock window or Developers page request; the volume secret answers an unlock. */
         boolean usesAdminSecret() {
             return !UNLOCK.equals(purpose);
         }
 
         String what() {
             if (UNLOCK.equals(purpose)) return "Unlock the vault";
+            if (DEV.equals(purpose)) return "Open the Developers page";
             return (ADMIN.equals(purpose) ? "Open the admin window for " : "Keep the console unlocked for ") + length();
         }
 
@@ -61,7 +65,7 @@ final class Approver {
         a.re = o.re;
         a.raw = sealed;
         a.purpose = j.optString("p", "");
-        if (!(UNLOCK.equals(a.purpose) || ADMIN.equals(a.purpose) || LOCK.equals(a.purpose))) throw new Seal.SealException("a request for something this app does not know");
+        if (!(UNLOCK.equals(a.purpose) || ADMIN.equals(a.purpose) || LOCK.equals(a.purpose) || DEV.equals(a.purpose))) throw new Seal.SealException("a request for something this app does not know");
         a.code = j.optString("code", "");
         if (!twoDigits(a.code)) throw new Seal.SealException("the request has no number to pick");
         JSONArray ch = j.optJSONArray("choices");
@@ -76,7 +80,7 @@ final class Approver {
         }
         if (!has) throw new Seal.SealException("the number to pick is not among the choices");
         a.minutes = j.optInt("min", 0);
-        if (!UNLOCK.equals(a.purpose) && a.minutes != 15 && a.minutes != 30 && a.minutes != 60 && a.minutes != 1440) throw new Seal.SealException("an unusual length");
+        if ((ADMIN.equals(a.purpose) || LOCK.equals(a.purpose)) && a.minutes != 15 && a.minutes != 30 && a.minutes != 60 && a.minutes != 1440) throw new Seal.SealException("an unusual length");
         a.ttl = Math.max(10, Math.min(300, j.optInt("ttl", 120)));
         a.ip = plainText(j.optString("ip", ""), 45);
         a.host = plainText(j.optString("host", ""), 40);

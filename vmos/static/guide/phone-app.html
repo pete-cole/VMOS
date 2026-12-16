@@ -227,11 +227,12 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p>While VMOS is locked, no phone gets in: unlock VMOS at the computer first. If the Cloud hub is down, no VPN phone can connect, and a new QR code cannot be made. The Tailscale app is unaffected.</p>
 </div>
 <h2>Fingerprint approval (VMOS VPN app)</h2>
-<p>Instead of typing a password at the computer, you can let your phone approve it. VMOS sends a prompt to the <strong>VMOS VPN</strong> app, the phone shows a notification the way a bank app does when a purchase needs approval, and you answer with your fingerprint. You do not have to open the phone and sign in to see it: the prompt arrives on the lock screen. It works for three things:</p>
+<p>Instead of typing a password at the computer, you can let your phone approve it. VMOS sends a prompt to the <strong>VMOS VPN</strong> app, the phone shows a notification the way a bank app does when a purchase needs approval, and you answer with your fingerprint. You do not have to open the phone and sign in to see it: the prompt arrives on the lock screen. It works for four things:</p>
 <ul>
 <li><strong>Unlocking the vault</strong> after a restart, instead of the volume password.</li>
 <li><strong>Opening an admin window</strong> (15 minutes, 30 minutes, 1 hour or 24 hours), instead of the admin password.</li>
 <li><strong>Keeping the console unlocked</strong> for the same lengths.</li>
+<li><strong>Opening the Developers page</strong> (app version 1.3 and later), instead of the admin password. The button appears on that page once the app has updated and been opened; until then the password box is all you see.</li>
 </ul>
 <p>The passwords still work everywhere. If the prompt does not arrive, type the password as before.</p>
 <figure><img src="img/84-phone-unlock-code.jpg" alt="Asking the phone to unlock the vault" loading="lazy"><figcaption>Asking the phone to unlock the vault</figcaption></figure>
@@ -244,7 +245,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p>An app installed before this feature needs the daily update first (the app offers it), and the cloud machine must run hub version 1.1: see <a href="net-cloud-hub.html">Cloud hub</a>, <em>Keeping the hub up to date</em>.</p>
 <p><strong>What an approval looks like</strong></p>
 <ol>
-<li>On the computer, press <strong>Unlock with my phone</strong> on the sign-in page, or <strong>Approve on my phone</strong> in the key button's <em>Admin and lock windows</em> box. VMOS shows a two-digit number.</li>
+<li>On the computer, press <strong>Unlock with my phone</strong> on the sign-in page, <strong>Approve on my phone</strong> in the key button's <em>Admin and lock windows</em> box, or <strong>Approve on my phone</strong> on the Developers page. VMOS shows a two-digit number.</li>
 </ol>
 <figure><img src="img/86-phone-admin-code.jpg" alt="Asking the phone to open an admin window" loading="lazy"><figcaption>Asking the phone to open an admin window</figcaption></figure>
 <ol start="2">
