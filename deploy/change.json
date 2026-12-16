@@ -1,19 +1,20 @@
 {
- "id": "c-20261215-232029",
- "title": "Reject or install anyway for problem updates",
- "summary": "Every Windows update that the sites list as having a problem now has a Reject or Install anyway choice in the patch box, with the reasons and links beside it. A rejected update is left out of the install, on every machine, until you approve it again. After a practice run you can reject an update on the spot, and Sources and alerts lists everything you rejected.",
+ "id": "c-20261216-130341",
+ "title": "Fingerprint approval from your phone",
+ "summary": "In the VMOS VPN phone app you can switch on fingerprint approval. VMOS then sends a prompt to your phone, like a bank app, to unlock the vault or to open an admin window for 15 minutes, 30 minutes, 1 hour or 24 hours. You tap the number VMOS shows, touch the fingerprint sensor, and VMOS opens. The passwords still work if the prompt does not arrive. Everything between VMOS and the phone is encrypted in both directions and tied to that one phone. The cloud hub needs its update to version 1.1, and the phone app updates to 1.1.",
  "changes": [
-  "Patch box: Reject or Install anyway for each update the sites list as having a problem (Reject is chosen where a site recommends skipping it)",
-  "A rejected update is left out of the Windows install on every machine; the result says what was left out, why, and which weaknesses stay open",
-  "Practice run: updates Windows offers that are listed as having problems have a Reject this update button, and the result shows what would be installed and what would be left out",
-  "Sources and alerts: a list of rejected updates with Approve again, and a Reject this update button on each listed problem",
-  "Every choice needs the admin password and is written to the activity log"
+  "New: Unlock with my phone on the sign-in page",
+  "New: Approve on my phone in the key button's admin and lock windows, and in the admin password question",
+  "New: Switch on fingerprint approval for each VMOS VPN phone on the Phone app page",
+  "New: the VMOS VPN app 1.1 shows the prompt, asks for the number and the fingerprint, and answers",
+  "Cloud hub 1.1: a short-lived sealed mailbox for each phone",
+  "How-To Guide: new section and pictures"
  ],
  "pages": [
   {
-   "title": "Security and Vulnerabilities",
-   "route": "security",
-   "shot": "deploy/previews/security.png"
+   "title": "Phone app",
+   "route": "app",
+   "shot": "deploy/previews/app.png"
   }
  ]
 }
