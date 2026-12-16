@@ -1,22 +1,17 @@
 {
- "id": "c-20261216-160348",
- "title": "VMOS tells your phone when a new phone app is ready",
- "summary": "When a new VMOS VPN phone app is on this server, VMOS now tells the phone by itself instead of waiting for its once-a-day check. The phone shows a notification, you tap it and confirm the install. The Phone app page shows which app version each phone runs.",
+ "id": "c-20261216-201322",
+ "title": "Stop the browser warning on Windows PCs",
+ "summary": "VMOS now makes a certificate that a Windows PC can trust, and has a Trust this server page that walks you through it once. After that Chrome and Edge open VMOS without the certificate warning.",
  "changes": [
-  "The phone is told through the cloud hub as soon as a newer phone app is ready (phones with fingerprint approval on)",
-  "Each paired phone shows its app version and whether an update is waiting, with a Send the update notice again button",
-  "New phone app 1.4 also carries the fingerprint button for the Developers page"
+  "New Trust this server page (linked under the unlock and sign-in boxes) with the certificate to download, its fingerprint and the Windows steps",
+  "The installer makes a small certificate authority for the server and a server certificate that names the host, its .mshome.net name and all its addresses",
+  "New --new-cert option makes a fresh server certificate (phones paired earlier must be paired again)"
  ],
  "pages": [
   {
-   "title": "Phone app",
-   "route": "app",
-   "shot": "deploy/previews/app.png"
-  },
-  {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "Trust this server",
+   "route": "trust",
+   "shot": "deploy/previews/trust.png"
   }
  ]
 }
