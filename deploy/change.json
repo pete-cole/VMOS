@@ -1,5 +1,5 @@
 {
- "id": "c-20261216-231449",
+ "id": "c-20261216-231541",
  "title": "Storage on the Performance page",
  "summary": "The Performance page now shows how big the disk is, how much is free and what is using it, with a Clean up system storage button for leftovers, old downloads and machines nobody has used for a long time.",
  "changes": [
