@@ -1,17 +1,19 @@
 {
- "id": "c-20261216-201322",
- "title": "Stop the browser warning on Windows PCs",
- "summary": "VMOS now makes a certificate that a Windows PC can trust, and has a Trust this server page that walks you through it once. After that Chrome and Edge open VMOS without the certificate warning.",
+ "id": "c-20261216-231449",
+ "title": "Storage on the Performance page",
+ "summary": "The Performance page now shows how big the disk is, how much is free and what is using it, with a Clean up system storage button for leftovers, old downloads and machines nobody has used for a long time.",
  "changes": [
-  "New Trust this server page (linked under the unlock and sign-in boxes) with the certificate to download, its fingerprint and the Windows steps",
-  "The installer makes a small certificate authority for the server and a server certificate that names the host, its .mshome.net name and all its addresses",
-  "New --new-cert option makes a fresh server certificate (phones paired earlier must be paired again)"
+  "New Storage section: total, in use and available, with a bar that turns orange and then red as the disk fills",
+  "A list of what is using the disk: machine disks, restore points, backups, the image library and everything else, with the machines listed biggest first",
+  "Clean up system storage: you tick what to clear, approve with the admin password, and a machine is only erased after a second question",
+  "Backups, your people, settings and the activity log are never cleared",
+  "The guide explains the new section and how to give the server a bigger disk"
  ],
  "pages": [
   {
-   "title": "Trust this server",
-   "route": "trust",
-   "shot": "deploy/previews/trust.png"
+   "title": "Performance",
+   "route": "performance",
+   "shot": "deploy/previews/performance.png"
   }
  ]
 }
