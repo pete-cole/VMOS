@@ -2,15 +2,21 @@
 <!-- The VMOS VPN phone app: opens the VMOS admin console through its own WireGuard tunnel (no Tailscale). Everything it needs is built in; there are no outside libraries. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.vmos.vpn"
-    android:versionCode="1"
-    android:versionName="1.0">
+    android:versionCode="2"
+    android:versionName="1.1">
 
-    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="34" />
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="33" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- lets the app hand an update of itself (made by your VMOS server, signed with its key) to Android's installer; Android still asks you to confirm -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- fingerprint approval: the prompt from VMOS (a notification, and over the lock screen), the listener that stays awake for it, and its restart after the phone restarts -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:label="VMOS VPN"
@@ -29,6 +35,27 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- the prompt VMOS sends: this app only (it is started by the listener below), shown over the lock screen, asks for a number and then the fingerprint -->
+        <activity
+            android:name="org.vmos.admin.ApprovalActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <!-- keeps one small connection to the cloud hub open, to hear a request from VMOS; shows an ongoing low-priority notice while fingerprint approval is on -->
+        <service android:name="org.vmos.admin.ApprovalService" android:exported="false" />
+
+        <!-- starts the listener again after the phone restarts or this app is updated, if fingerprint approval is on; Android's own system sends these two to a receiver that is not exported -->
+        <receiver android:name="org.vmos.admin.BootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Android reports here what happened to an update; no other app can start it -->
         <receiver android:name="org.vmos.admin.UpdateResult" android:exported="false" />

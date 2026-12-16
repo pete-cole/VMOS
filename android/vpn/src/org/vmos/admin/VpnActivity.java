@@ -17,14 +17,18 @@ import org.vmos.wg.B64;
 import org.vmos.wg.Crypto;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.net.VpnService;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
@@ -32,6 +36,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
@@ -60,7 +66,7 @@ import android.widget.Toast;
  */
 public class VpnActivity extends Activity {
     private static final int BG = 0xFF0B0F19, PANEL = 0xFF151B2B, TEXT = 0xFFE8ECF6, DIM = 0xFF9AA6C4, GOOD = 0xFF6EE7A8, WARN = 0xFFFFC857, BAD = 0xFFFF7A8A, ACCENT = 0xFF3DDBB0;
-    private static final int REQ_AUTH = 41, REQ_VPN = 42;
+    private static final int REQ_AUTH = 41, REQ_VPN = 42, REQ_NOTIFY = 43;
     private static final long AUTH_FRESH = 20000, AWAY_LOCKS = 30000, PASS_STALE = 10L * 3600 * 1000;
 
     private SharedPreferences prefs;
@@ -70,12 +76,19 @@ public class VpnActivity extends Activity {
     private VpnStore store;
     private Client client;
     private Updater updater;                                // once a day, the first time the app connects: is there a newer app?
+    private ApprovalStore approvals;                        // fingerprint approval: what this phone keeps for it
 
     private FrameLayout root;
     private ScrollView panel;
     private TextView note, diag;
     private final TextView[] rows = new TextView[3];
     private Button retry, diagBtn, copy, forget;
+    private LinearLayout bar;                                // under the page: the state of fingerprint approval and the switch for it
+    private TextView barText;
+    private Button barBtn;
+    private volatile String passToken = "", passBase = "";   // the sign-in this screen has just made: the approval calls use it
+    private volatile boolean serverArmed, approvalBusy, offered;
+    private final LinkedBlockingQueue<Boolean> notifyQ = new LinkedBlockingQueue<Boolean>();
     private WebView web;
 
     private volatile boolean busy;
@@ -120,6 +133,8 @@ public class VpnActivity extends Activity {
             authRequired = cfg.optBoolean("auth", false);
             keys = new KeystoreSig(authRequired);
             store = new VpnStore(this, authRequired);
+            approvals = new ApprovalStore(this);
+            if (approvals.on()) ApprovalService.start(this);              // (also started again after the phone restarts and after an update: BootReceiver)
             applySecure(prefs.contains("secure") ? prefs.getBoolean("secure", false) : cfg.optBoolean("secure", false));
             if (prefs.getString("install", "").length() == 0) prefs.edit().putString("install", cfg.optString("install", "")).apply();
             client = new Client(pin, keys);
@@ -218,6 +233,8 @@ public class VpnActivity extends Activity {
                 stopTunnel();
                 prefs.edit().remove("device").apply();
                 if (store != null) store.erase();
+                if (approvals != null) approvals.erase();
+                ApprovalService.stop(VpnActivity.this);
                 if (keys != null) keys.erase();
                 Diag.log("pairing forgotten on this phone");
                 say("Forgotten. Remove this phone on the APP page in VMOS if it is still listed, then scan a new QR code and install the app again.", WARN);
@@ -313,6 +330,7 @@ public class VpnActivity extends Activity {
                 }
                 fullView = view;
                 fullBack = cb;
+                bar.setVisibility(View.GONE);
                 view.setBackgroundColor(Color.BLACK);
                 root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 View d = getWindow().getDecorView();
@@ -327,7 +345,41 @@ public class VpnActivity extends Activity {
             }
         });
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(root);
+
+        bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(PANEL);
+        bar.setPadding(dp(14), dp(4), dp(8), dp(4));
+        barText = text("", 13, DIM, false);
+        barText.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (approvals != null && approvals.on() && batteryRestricted()) batteryDialog();
+            }
+        });
+        bar.addView(barText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        barBtn = new Button(this);
+        barBtn.setAllCaps(false);
+        barBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        barBtn.setTextColor(0xFF111111);
+        barBtn.setBackgroundColor(ACCENT);
+        barBtn.setMinHeight(0);
+        barBtn.setMinimumHeight(0);
+        barBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
+        barBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (approvals != null && approvals.on()) turnOffApproval();
+                else turnOnApproval();
+            }
+        });
+        bar.addView(barBtn);
+        bar.setVisibility(View.GONE);
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackgroundColor(BG);
+        outer.addView(root, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        outer.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(outer);
     }
 
     private void endFull() {
@@ -339,6 +391,7 @@ public class VpnActivity extends Activity {
         root.removeView(v);
         getWindow().getDecorView().setSystemUiVisibility(barsBefore);
         if (cb != null) cb.onCustomViewHidden();
+        paintBar();
     }
 
     private boolean certMatches(SslCertificate sc) {
@@ -380,6 +433,7 @@ public class VpnActivity extends Activity {
         web.setVisibility(View.GONE);
         panel.setVisibility(View.VISIBLE);
         webShown = false;
+        paintBar();
     }
 
     // ------------------------------------------------------------------------------------------------------------------------ the connection
@@ -520,6 +574,8 @@ public class VpnActivity extends Activity {
         final String token = s.data.optString("token");
         final String where = s.base;
         lastSession = System.currentTimeMillis();
+        passToken = token;
+        passBase = where;
         step(2, "✓", GOOD, "VMOS: connected");
         if (updater != null) updater.check(where, token);
         runOnUiThread(new Runnable() {
@@ -536,8 +592,10 @@ public class VpnActivity extends Activity {
                 panel.setVisibility(View.GONE);
                 web.setVisibility(View.VISIBLE);
                 forget.setVisibility(View.GONE);
+                paintBar();
             }
         });
+        syncApprovals();                                                     // after the page is up: it asks VMOS once more, and may offer to turn fingerprint approval on
     }
 
     /** First time: make the tunnel key on this phone, hand its public half and the one-time code to VMOS, keep what VMOS answers (checked first). Returns false after showing why not. */
@@ -708,6 +766,224 @@ public class VpnActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------------------------------------------------------------------------------ fingerprint approval
+    // VMOS side: vmos/approvals.py. Switched on in VMOS first (APP page, admin password), then here within five minutes. The two secrets are made on this phone and kept behind the
+    // screen lock; VMOS gets them once, wraps its vault keys with them and forgets them. Requests come through the cloud hub and are answered by ApprovalService and ApprovalActivity.
+
+    /** Asks VMOS where it stands (the sign-in is fresh), and keeps this phone in step: if VMOS switched it off, so does the phone. */
+    private void syncApprovals() {
+        if (approvals == null || passToken.length() == 0) return;
+        try {
+            Client.Result r = ApprovalApi.call(passBase, passToken, pin, "state", new JSONObject());
+            if (r.ok) {
+                serverArmed = r.data.optBoolean("armed", false);
+                if (!r.data.optBoolean("on", false) && approvals.on()) {
+                    approvals.erase();
+                    ApprovalService.stop(this);
+                    Diag.log("VMOS says fingerprint approval is off for this phone: switched off here too");
+                }
+            }
+        } catch (Exception e) {
+            Diag.log("could not ask VMOS about fingerprint approval: " + e);
+        }
+        paintBar();
+        if (serverArmed && !approvals.on() && !offered) {
+            offered = true;
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    new AlertDialog.Builder(VpnActivity.this).setTitle("Fingerprint approval").setMessage("VMOS is ready to turn on fingerprint approval for this phone. Turn it on now?")
+                            .setPositiveButton("Turn on", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    turnOnApproval();
+                                }
+                            }).setNegativeButton("Not now", null).show();
+                }
+            });
+        }
+    }
+
+    private void paintBar() {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (approvals == null || client == null || !webShown || fullView != null || !paired()) {
+                    bar.setVisibility(View.GONE);
+                    return;
+                }
+                bar.setVisibility(View.VISIBLE);
+                boolean on = approvals.on();
+                if (on) {
+                    barText.setText("Fingerprint approval is on" + (batteryRestricted() ? " · tap here: battery tip" : ""));
+                    barText.setTextColor(GOOD);
+                    barBtn.setText("Turn off");
+                } else {
+                    barText.setText(serverArmed ? "VMOS is ready to turn on fingerprint approval" : "Fingerprint approval is off");
+                    barText.setTextColor(serverArmed ? WARN : DIM);
+                    barBtn.setText("Turn on");
+                }
+                barBtn.setEnabled(!approvalBusy);
+            }
+        });
+    }
+
+    private void notice(final String message) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                new AlertDialog.Builder(VpnActivity.this).setMessage(message).setPositiveButton("OK", null).show();
+            }
+        });
+    }
+
+    private void turnOnApproval() {
+        if (approvalBusy || client == null || approvals == null) return;
+        approvalBusy = true;
+        paintBar();
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    enableApproval();
+                } catch (Throwable t) {
+                    Diag.log("could not turn fingerprint approval on: " + t);
+                    notice("Could not turn it on: " + t.getMessage());
+                } finally {
+                    approvalBusy = false;
+                    paintBar();
+                }
+            }
+        }).start();
+    }
+
+    private void enableApproval() throws Exception {
+        if (!deviceSecure()) {
+            notice("Fingerprint approval needs a fingerprint or screen lock on this phone. In Android Settings, under Security, add one, then tap Turn on again.");
+            return;
+        }
+        if (passToken.length() == 0) {
+            notice("This phone is not signed in to VMOS yet. Wait for the page to load, then tap Turn on again.");
+            return;
+        }
+        if (!notificationsAllowed() && !askNotifications()) {
+            notice("Without permission to show notifications the request cannot reach you. Allow notifications for VMOS VPN, then tap Turn on again.");
+            return;
+        }
+        if (!authenticate()) {
+            notice("Not confirmed with the screen lock. Nothing was changed.");
+            return;
+        }
+        ApprovalStore.Fresh f;
+        try {
+            f = approvals.prepare();
+        } catch (Client.AuthNeeded e) {
+            if (!authenticate()) {
+                notice("Not confirmed with the screen lock. Nothing was changed.");
+                return;
+            }
+            f = approvals.prepare();
+        }
+        String answer;
+        try {
+            JSONObject b = new JSONObject();
+            b.put("chan_pub", B64.encode(f.PP));
+            b.put("s_vol", B64.encode(f.sVol));
+            b.put("s_adm", B64.encode(f.sAdm));
+            Client.Result r = ApprovalApi.call(passBase, passToken, pin, "enable", b);
+            if (!r.ok) {
+                approvals.erase();
+                notice(r.reached ? r.error : "VMOS could not be reached. " + r.error);
+                return;
+            }
+            byte[] vp = B64.decode(r.data.optString("vmos_pub"));
+            if (vp == null || vp.length != 32) {
+                approvals.erase();
+                notice("VMOS sent something this app cannot use. Nothing was changed.");
+                return;
+            }
+            approvals.commit(vp, r.data.optString("name", "VMOS"));
+            answer = r.data.optString("name", "VMOS");
+        } finally {
+            f.wipe();
+        }
+        serverArmed = false;
+        ApprovalService.start(this);
+        notice("Fingerprint approval is on. When you ask " + answer + " to unlock, or to open an admin window, this phone shows a prompt and asks for your fingerprint. The passwords still work too.");
+        if (batteryRestricted()) runOnUiThread(new Runnable() {
+            public void run() {
+                batteryDialog();
+            }
+        });
+    }
+
+    private void turnOffApproval() {
+        new AlertDialog.Builder(this).setTitle("Turn off fingerprint approval?").setMessage("VMOS will no longer be able to unlock or open admin windows with this phone. The passwords still work. Turning it on again needs the admin password in VMOS.")
+                .setPositiveButton("Turn off", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        new Thread(new Runnable() {
+                            public void run() {
+                                String told = "";
+                                if (passToken.length() > 0) {
+                                    Client.Result r = ApprovalApi.call(passBase, passToken, pin, "disable", new JSONObject());
+                                    if (!r.ok) told = " VMOS could not be told (" + r.error + "): switch it off on the APP page in VMOS too.";
+                                } else {
+                                    told = " VMOS was not reachable: switch it off on the APP page in VMOS too.";
+                                }
+                                approvals.erase();
+                                ApprovalService.stop(VpnActivity.this);
+                                serverArmed = false;
+                                paintBar();
+                                notice("Fingerprint approval is off on this phone." + told);
+                            }
+                        }).start();
+                    }
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private boolean notificationsAllowed() {
+        return Build.VERSION.SDK_INT < 33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean askNotifications() throws InterruptedException {
+        notifyQ.clear();
+        authing = true;
+        try {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIFY);
+                }
+            });
+            Boolean r = notifyQ.poll(120, TimeUnit.SECONDS);
+            return r != null && r.booleanValue();
+        } finally {
+            authing = false;
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] grants) {
+        super.onRequestPermissionsResult(req, perms, grants);
+        if (req == REQ_NOTIFY) notifyQ.offer(grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED);
+    }
+
+    private boolean batteryRestricted() {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        return Build.VERSION.SDK_INT >= 23 && pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    private void batteryDialog() {
+        new AlertDialog.Builder(this).setTitle("Hear VMOS when the phone is idle").setMessage("Android puts apps to sleep to save battery, which can make a request from VMOS arrive late. To hear it as soon as it is sent, let VMOS VPN run without battery limits. Android asks you once. If you say no, requests still arrive, but may wait until the phone wakes up.")
+                .setPositiveButton("Allow", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+                        } catch (Exception e) {
+                            try {
+                                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                            } catch (Exception e2) {
+                                Diag.log("could not open the battery settings: " + e2);
+                            }
+                        }
+                    }
+                }).setNegativeButton("Not now", null).show();
+    }
+
     // ------------------------------------------------------------------------------------------------------------------------ the fingerprint lock
     private boolean deviceSecure() {
         KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
@@ -762,6 +1038,7 @@ public class VpnActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        paintBar();
         VpnState.touch();
         ui.removeCallbacks(toucher);
         ui.postDelayed(toucher, 2000);

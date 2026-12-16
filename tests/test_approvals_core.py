@@ -181,6 +181,14 @@ def test_an_open_vault_checks_a_phones_secret_against_the_key_in_use(cfg, vault)
     locked = Vault(cfg)
     with pytest.raises(AuthError):
         locked.check_phone_volume("p_1", s_vol)                                      # not "unlocked by checking": it only checks
+    real = vault.mk
+    vault.mk = os.urandom(32)                                                        # the phone's copy opens, but it is not the key this vault is running on
+    try:
+        with pytest.raises(AuthError):
+            vault.check_phone_volume("p_1", s_vol)
+    finally:
+        vault.mk = real
+    vault.check_phone_volume("p_1", s_vol)
 
 
 def test_wrong_phone_secrets_are_counted_like_wrong_passwords(cfg, vault):
@@ -236,6 +244,11 @@ def test_a_listener_is_registered_only_after_it_echoes_its_cookie(rig):
     typ2, _ = P.mb_unpack(other.recvfrom(2048)[0], None)
     assert typ2 == P.MB_COOKIE
     assert rig.counters()["mb_in"] >= 3
+    # and it is not registered by that: a message for the phone side is still waiting, not pushed to the stranger
+    to_hub(rig, rig.sock(), "vmos", P.MB_MSG, b"hello phone")
+    other.settimeout(0.6)
+    with pytest.raises(OSError):
+        other.recvfrom(2048)
 
 
 def test_a_message_goes_to_the_listener_on_the_other_side_only(rig):

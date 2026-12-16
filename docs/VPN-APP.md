@@ -11,7 +11,7 @@ The Tailscale app stays as it is. **Android allows one VPN at a time**, so while
 | Package | `org.vmos.vpn`, Android 13 or newer (API 33), no outside libraries, nothing from Google Play services |
 | Code | `android/vpn/` (screen, VPN service, key store, pairing check) on `android/wg/` (the WireGuard engine, plain Java) and the pairing/sign-in code of the other app (`android/src`: Client, Http, KeystoreSig, Diag) |
 | Build | `android/vpn/build.sh` → `vmos/phoneapp/vmos-vpn-template.apk`. Same tools as `android/build.sh`. VMOS stamps pairing information into a copy and signs it for each QR code |
-| Permissions | `INTERNET`, `ACCESS_NETWORK_STATE`, `REQUEST_INSTALL_PACKAGES` (only for the update check below), and the VPN service (`BIND_VPN_SERVICE`, which only Android itself may bind) |
+| Permissions | `INTERNET`, `ACCESS_NETWORK_STATE`, `REQUEST_INSTALL_PACKAGES` (only for the update check below), the VPN service (`BIND_VPN_SERVICE`, which only Android itself may bind), and for fingerprint approval (below): `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `RECEIVE_BOOT_COMPLETED`, `USE_FULL_SCREEN_INTENT`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`. `tests/test_vpnapp.py` lists each with its one purpose |
 
 ## The tunnel
 
@@ -26,7 +26,7 @@ phone app ── WireGuard (UDP) ──► hub (relay, Oracle instance) ──�
 * X25519 and ChaCha20-Poly1305 come from Android's own cryptography provider (that is why Android 13 is the minimum); BLAKE2s, HMAC and the key derivation are written out in
   `Blake2s.java`/`Crypto.java` and checked against Python's `hashlib`/`hmac` and the published test vectors. There is no fallback X25519: a phone that cannot do it says so.
 * Only **this app's** traffic uses the VPN (`addAllowedApplication`), and the only route is the single address of VMOS inside the tunnel. Every other app is untouched.
-* The tunnel exists only while the app is on the screen, and for two minutes after. No notification, nothing left running.
+* The tunnel exists only while the app is on the screen, and for two minutes after. With fingerprint approval **off** there is no notification and nothing left running. With it on, one quiet standing notification shows (the listener below); it does not keep the tunnel up.
 * A change of network (Wi-Fi to mobile data) opens a new socket and shakes hands again at once.
 
 ## Keys
@@ -76,6 +76,26 @@ to say the relay has moved; nothing else in `vpn` is ever changed after pairing.
 * A phone **signs in only from its own tunnel address**, with the same challenge and signature as the Tailscale app. The sign-in doors are the only paths open to a tunnel address while VMOS is locked.
 * The **knock**: a quiet WireGuard tunnel sends nothing, so the hub would never learn VMOS's address. VMOS sends one empty UDP datagram (from 10.78.0.1) to port 9 of each phone not heard from in two minutes, every 20 seconds at most.
 
+## Fingerprint approval (this app only)
+
+Unlock the vault, open an admin window or keep the console unlocked by answering a prompt on the phone instead of typing the volume or admin password. The passwords always still work. The Tailscale app does not have this, and needs the cloud hub (the prompt travels through its mailbox, [CLOUD-HUB.md](CLOUD-HUB.md)).
+
+```
+browser ── VMOS (works while the vault is sealed) ──sealed──► hub mailbox ──sealed──► phone listener ─► prompt ─► number ─► screen lock ─► sealed answer ─► ... ─► VMOS
+```
+
+**Per-phone slots.** When approval is switched on for a phone, the phone makes two random secrets (`s_vol`, `s_adm`, 32 bytes each) and a key pair for the channel. VMOS wraps the vault's master key under a key derived from `s_vol` and the admin key under one derived from `s_adm` and stores both **in the vault header under that phone's id** (`header.json["phone_slots"]`), then forgets the secrets. VMOS therefore cannot unlock anything by itself; only the answer from that phone, which carries the secret, opens a slot. The two secrets are separate: the volume one cannot open an admin window and the other way round. Removing the phone, or switching approval off, deletes its slots (`remove_phone_slot`). Changing the volume or admin password does **not** touch them, because the vault's master key and admin key stay the same and only their password wrapping changes: a phone stays able to approve until it is switched off or removed, which is the way to cut one off (`vmos/vault.py`: `add_phone_slot`, `unlock_phone`, `check_phone_volume`, `admin_key_phone`).
+
+**Switching on** (both halves are needed, within five minutes): the administrator types the admin password on the Phone app page (`POST /api/app/device/{id}/approvals/arm`, strict), then the app, signed in over its pinned session, sends `POST /app/api/approvals/enable {chan_pub, s_vol, s_adm}` and gets VMOS's channel public key back (`state` and `disable` are the other two calls). The phone's secrets are made after the screen lock was confirmed and are kept sealed by an Android keystore key that requires the screen lock again for each use (30 seconds); the channel's private key is sealed by a key that does not, so the listener can read a request in the background to show the prompt.
+
+**A request.** The browser starts it (`POST /api/approve/unlock`, `/api/approve/window`) and polls with a separate token. VMOS shows a two-digit **number** and sends, sealed to the phone's channel key, `{purpose: unlock|admin|lock, code, three choices that include the code, minutes, the browser's address and host, ttl 120}`. The phone checks everything it was sent (purpose, number of choices, lengths, allowed minutes), shows the prompt, lets the person pick the number, asks for the screen lock, and only then opens the secret and sends the sealed answer `{ok, s}`. A wrong number, "No" or a timeout sends or gives nothing. At most one request per four seconds and twelve per ten minutes; every one is in the activity log (`vault.unlock via=phone`, `admin.ok ... via=phone`, `phone.approvals-on/off`).
+
+**The sealed messages** (`vmos/sealed.py` and `android/vpn/.../Seal.java`, the same bytes in both): `"A1" | kind | request id | sender's one-time public key | nonce | ciphertext+tag`, the first 51 bytes authenticated. Request key = HKDF(X25519(one-time, phone's channel key) ‖ X25519(VMOS's channel key, phone's channel key), salt = the three public keys); the answer key is derived the same way from the phone's one-time key and the request's, so an answer can only belong to its request, and a message copied between phones or between requests does not open. Anything unreadable is dropped by both sides.
+
+**On the phone** (`android/vpn/src/org/vmos/admin/`): `ApprovalService` (a foreground service that keeps a `Mailbox` pointed at the hub, restarted by `BootReceiver` after a restart or an update), `ApprovalActivity` (the prompt, over the lock screen), `ApprovalStore` and `KeyBox` (keys), `Approver`, `Seal` and `Mailbox` (plain Java, tested on a desktop JDK against the Python side), `Notes` (notification channels, reached by reflection because the build tools only have the Android 6 class library), and the bar at the bottom of `VpnActivity` (Turn on / Turn off). The app targets Android 13 (API 33) because the build tools here cannot write the Android 14 foreground-service types.
+
+**Honest limits.** A phone that has been in deep sleep can hear a request late (Android limits background network use; the battery-optimization exemption the app asks for makes it rare; the person can always press Cancel and type the password). The request waits 150 seconds at the hub and 120 seconds for an answer. Whether the fingerprint sensor itself or the PIN is offered is Android's decision on that phone (the app asks for the screen-lock confirmation Android provides). Google's push service is **not** used, so nothing about the request is visible to Google; it could be added later as a faster wake-up that carries no content.
+
 ## The daily update check (both phone apps)
 
 So that an app need not be downloaded again for each release, both apps check **once a day**, after the first successful sign-in. If a newer build exists the phone shows **An update is available** with **Update now** and **Later** (asks again in 24 hours; a failed check retries in one hour).
@@ -83,7 +103,7 @@ So that an app need not be downloaded again for each release, both apps check **
 * The check is `POST /app/api/update {app, code}` with the session cookie. It is not an open path: the service demands the signed-in cookie from every network.
 * The server builds that phone's own app (its pairing information, its install id, this server's fingerprint) and signs it with this server's signer, keeps it for 15 minutes, and offers it at `GET /app/api/update/apk/<code>`. Nothing is built for a phone that is not paired.
 * The phone checks the size (24 MB at most) and the SHA-256 from the offer, that the package name is the app's own, that the version is higher than the installed one and (where Android lets it) the signature, then gives the file to Android's `PackageInstaller`, which asks you to confirm and refuses a file signed by anyone else. The one-time "Install unknown apps" permission for the app is needed.
-* The version information comes from `assets/vmos-app.json` (written by the build scripts from the manifest and `release-notes.txt`). The Tailscale app is now 1.4 (code 5) and this app 1.0 (code 1).
+* The version information comes from `assets/vmos-app.json` (written by the build scripts from the manifest and `release-notes.txt`). The Tailscale app is now 1.4 (code 5) and this app 1.1 (code 2).
 * An app installed **before** this feature has no check and needs one more manual reinstall.
 
 ## What was tested, and what was not
@@ -94,5 +114,6 @@ So that an app need not be downloaded again for each release, both apps check **
 * The template APK: contents, manifest, build repeatable from the sources, signable (`tests/test_vpnapp.py`).
 * The VMOS side (`tests/test_phonevpn.py`): pairing, wrong app, hub failure leaving nothing behind, per-phone address/PSK/lane, secrets not in the page, sign-in rules for tunnel addresses, removal, the firewall text checked with the real `nft -c`, the apply steps with a recording stand-in for the commands, the knock, and the update offer. The Phone app page in a real browser at desktop and phone width (`tests/test_phoneapp_ui.py`).
 * The update check: the real Java code (`UpdateInfo`, `Http`, `Client`) against a real HTTPS VMOS server, including the size limit, wrong SHA-256, a wrong cookie and policy checks (`tests/test_phoneapp_java.py`).
-* **Not** tested: the screens, the VPN service, the Android keystore and the install-an-update flow (`PackageInstaller`, the "Install unknown apps" prompt) on a real phone; a real phone on a real network; the Linux kernel WireGuard that VMOS itself uses
+* Fingerprint approval: the sealed messages and the vault slots (`tests/test_approvals_core.py`), the whole flow through the **real hub relay** with pretend phones, including expiry, a wrong number, a refusal, the admin secret not opening the vault and the reverse (`tests/test_approvals_flow.py`), the buttons and prompts in a real browser at desktop and phone width (`tests/test_approvals_ui.py`, `tests/test_phoneapp_ui.py`), and the phone's Java code (`Seal`, `Mailbox`, `Approver`) on a desktop JDK against the Python side and the real hub (`tests/test_approvals_java.py`).
+* **Not** tested: the screens, the VPN service, the Android keystore and the install-an-update flow (`PackageInstaller`, the "Install unknown apps" prompt) on a real phone, and for fingerprint approval the notification, the lock-screen prompt, the screen-lock confirmation, the foreground service and Doze behaviour on a real Android (the code compiles against the Android 6 library and was read through, nothing more); a real phone on a real network; the Linux kernel WireGuard that VMOS itself uses
   (same protocol, other code: the rules were only checked with `nft -c`, and `wg syncconf` was run against a stand-in); the whole path phone → hub → VMOS with real parts. Try it on a phone and report what you see in the app's **Diagnostics** screen.

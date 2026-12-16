@@ -8,7 +8,7 @@ An untrusted WireGuard packet relay plus a one-command control login for VMOS. R
 | File | What it is |
 |---|---|
 | `install.sh` | Idempotent installer (`--vmos-key`, `--ports LO-HI`, `--no-auto-updates`, `--uninstall`). |
-| `vmos_relay.py` | The relay: one UDP port pair per phone, forwards only well-formed WireGuard packets, holds no keys. |
+| `vmos_relay.py` | The relay: one UDP port pair per phone, forwards only well-formed WireGuard packets, holds no keys. Since 1.1 also a small in-memory **mailbox** on each lane (messages sealed between the phone and VMOS, 4 per direction, 150 seconds) for fingerprint approval. |
 | `vmos_hub_ctl.py` | The only command the `vmoshub` SSH login can run: `hello`, `heartbeat`, `set-lanes`, `status`. One JSON request in, one JSON line out. |
 | `vmos-hub-relay.service` | Hardened systemd unit for the relay. |
 

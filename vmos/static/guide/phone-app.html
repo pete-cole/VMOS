@@ -226,6 +226,43 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p class="admonition-title">While VMOS is locked or the hub is down</p>
 <p>While VMOS is locked, no phone gets in: unlock VMOS at the computer first. If the Cloud hub is down, no VPN phone can connect, and a new QR code cannot be made. The Tailscale app is unaffected.</p>
 </div>
+<h2>Fingerprint approval (VMOS VPN app)</h2>
+<p>Instead of typing a password at the computer, you can let your phone approve it. VMOS sends a prompt to the <strong>VMOS VPN</strong> app, the phone shows a notification the way a bank app does when a purchase needs approval, and you answer with your fingerprint. You do not have to open the phone and sign in to see it: the prompt arrives on the lock screen. It works for three things:</p>
+<ul>
+<li><strong>Unlocking the vault</strong> after a restart, instead of the volume password.</li>
+<li><strong>Opening an admin window</strong> (15 minutes, 30 minutes, 1 hour or 24 hours), instead of the admin password.</li>
+<li><strong>Keeping the console unlocked</strong> for the same lengths.</li>
+</ul>
+<p>The passwords still work everywhere. If the prompt does not arrive, type the password as before.</p>
+<figure><img src="img/84-phone-unlock-code.jpg" alt="Asking the phone to unlock the vault" loading="lazy"><figcaption>Asking the phone to unlock the vault</figcaption></figure>
+<p><strong>Switch it on, once per phone</strong></p>
+<ol>
+<li>On this page, in <strong>3 Paired phones</strong>, find the phone (it must be a <strong>VMOS VPN app</strong> phone, and the Cloud hub must show <strong>Connected</strong>). Press <strong>Switch on fingerprint approval</strong> and type the <strong>admin password</strong>.</li>
+<li>Within <strong>five minutes</strong>, open the <strong>VMOS VPN</strong> app on that phone and tap <strong>Turn on</strong> in the bar at the bottom (the app also offers it by itself). The phone asks to show notifications, then for your fingerprint or screen lock, and makes its two secrets.</li>
+<li>The row now says <strong>Fingerprint approval: On</strong>. The app asks once whether it may run without battery limits: say <strong>Allow</strong>, so that Android does not put it to sleep and a prompt arrives at once.</li>
+</ol>
+<p>An app installed before this feature needs the daily update first (the app offers it), and the cloud machine must run hub version 1.1: see <a href="net-cloud-hub.html">Cloud hub</a>, <em>Keeping the hub up to date</em>.</p>
+<p><strong>What an approval looks like</strong></p>
+<ol>
+<li>On the computer, press <strong>Unlock with my phone</strong> on the sign-in page, or <strong>Approve on my phone</strong> in the key button's <em>Admin and lock windows</em> box. VMOS shows a two-digit number.</li>
+</ol>
+<figure><img src="img/86-phone-admin-code.jpg" alt="Asking the phone to open an admin window" loading="lazy"><figcaption>Asking the phone to open an admin window</figcaption></figure>
+<ol start="2">
+<li>The phone shows a notification from VMOS. Tap it (on a locked phone it can open by itself). It shows three numbers: tap <strong>the one VMOS is showing</strong>. This is so that a prompt you did not start cannot be approved by reflex.</li>
+<li>The phone asks for your fingerprint (or the PIN, pattern or password you use to unlock the phone, where it does not offer the fingerprint there). VMOS opens a few seconds later.</li>
+</ol>
+<p>A wrong number, <strong>No, this was not me</strong> or a request nobody answers within two minutes approves nothing. Each ask is logged in the activity log (<em>unlock via phone</em>), and so is each refusal.</p>
+<p><strong>What stays safe</strong></p>
+<ul>
+<li>Request and answer travel <strong>encrypted in both directions</strong>, from VMOS to the app and back, through your cloud machine. It only carries them: it cannot read, change or invent either. Each request is sealed to this one phone's key and each answer to VMOS's, so no other phone, and nobody on the way, can answer.</li>
+<li>The vault is opened with a <strong>secret made on the phone</strong> and kept behind the phone's screen lock inside Android. VMOS keeps only a wrapped copy of the vault's key and never the secret. The volume secret opens the vault; the admin secret opens admin windows. The one for the vault cannot open an admin window and the other way round.</li>
+<li><strong>Remove</strong> on the phone's row, <strong>Switch off</strong>, or <em>Turn off</em> in the app take it away on both sides. Changing a password does not cut a phone off: switch the phone off or remove it. If the phone's screen lock is removed, Android erases the secret and the phone has to be switched on again.</li>
+<li>VMOS needs to be running for any of this to work; it is, even while the vault is locked.</li>
+</ul>
+<div class="admonition note">
+<p class="admonition-title">What to expect</p>
+<p>A phone that has been asleep for a long time can hear the prompt late, because Android limits what apps do in the background. Allowing the app to run without battery limits makes this rare. The prompt waits at the cloud machine for two and a half minutes, and VMOS asks for the password instead when you press <strong>Cancel</strong>. The notification and fingerprint steps depend on your phone's Android version and maker, so try it once with the phone in your hand before you rely on it.</p>
+</div>
 <h2>The firewall rule (the Tailscale app)</h2>
 <p>VMOS keeps one small firewall table for this. On the Tailscale connection, a connection to the VMOS web port is accepted only from the addresses of paired phones, in both directions. While a QR code is waiting, your own Android phones on Tailscale that are not paired yet may also reach that port, so that they can download the app and pair. The page lists them under the QR code and in the firewall card, and the window closes as soon as the code is used, cancelled or has run out. IPv6 on that port is closed. Everything else Tailscale carries (for example SSH) is left as it is. With the switch off, or with no phone paired, the port is closed to everything on Tailscale.</p>
 <div class="admonition warning">

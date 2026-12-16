@@ -26,6 +26,12 @@ The button turns purple and counts down. Any admin change (a firewall rule, a ne
 
 ![The password question with the length to choose](shot:62-window-prompt)
 
+### Approve with your phone instead
+
+If a VMOS VPN phone has [fingerprint approval](topic:phone-app) switched on, each card in the key button's box also has **Approve on my phone**. Choose the length, press it, tap the two-digit number on the phone and touch the fingerprint sensor: the window opens without the admin password. The question that asks for the admin password has the same button, **Approve on my phone instead**. A window that was opened this way is logged as opened *via phone*.
+
+![The key button's box with the phone buttons](shot:85-phone-admin-window)
+
 ## Keep this console unlocked longer
 
 1. Press the **key button**.

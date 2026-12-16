@@ -153,6 +153,18 @@ final class VpnStore {
         return c;
     }
 
+    /** Where the relay is and the VMOS key its mailbox check is made from: {host, port, vmos public key in base64}. Nothing secret. Null before pairing. */
+    String[] hubInfo() {
+        String host = prefs.getString("hub_host", ""), pub = prefs.getString("vmos_pub", "");
+        int port = prefs.getInt("hub_port", 0);
+        if (host.length() == 0 || port <= 0 || pub.length() == 0) return null;
+        return new String[] {host, String.valueOf(port), pub};
+    }
+
+    static byte[] vmosPubOf(Context c) {
+        return B64.decode(c.getSharedPreferences(P, Context.MODE_PRIVATE).getString("vmos_pub", ""));
+    }
+
     String portal() {
         return "https://" + prefs.getString("vmos_address", "") + ":" + prefs.getInt("portal_port", 8443);
     }

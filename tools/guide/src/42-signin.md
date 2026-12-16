@@ -26,6 +26,10 @@ The vault is sealed again after every restart.
 
 If the page shows *Signing in as a person or an administrator?* follow the link to the portal.
 
+**Or unlock with your phone.** If a VMOS VPN phone has [fingerprint approval](topic:phone-app) switched on, the page also shows **Unlock with my phone**. Press it, tap the same two-digit number on the phone and touch the fingerprint sensor. The volume password stays available the whole time: if the prompt does not arrive, press **Cancel** and type it.
+
+![Asking the phone to unlock](shot:84-phone-unlock-code)
+
 ## Sign in at the portal
 
 Everyone signs in at `https://<server-ip>:8443/portal`.

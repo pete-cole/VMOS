@@ -18,25 +18,40 @@ ANDROID_JAR = Path("/usr/lib/android-sdk/platforms/android-23/android.jar")
 DX_JAR = Path("/usr/share/java/com.android.dx.jar")
 
 
+# every permission with the one thing it is for; a new one must be argued for here
+PERMISSIONS = {
+    "android.permission.INTERNET": "the tunnel, the page and the update check",
+    "android.permission.ACCESS_NETWORK_STATE": "notices when the connection changes",
+    "android.permission.REQUEST_INSTALL_PACKAGES": "the daily update (Android still asks to confirm)",
+    "android.permission.POST_NOTIFICATIONS": "fingerprint approval: the prompt from VMOS",
+    "android.permission.FOREGROUND_SERVICE": "fingerprint approval: the listener that stays awake for the prompt",
+    "android.permission.RECEIVE_BOOT_COMPLETED": "fingerprint approval: the listener starts again after the phone restarts",
+    "android.permission.USE_FULL_SCREEN_INTENT": "fingerprint approval: the prompt over the lock screen",
+    "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS": "fingerprint approval: lets the person ask Android not to put the listener to sleep",
+}
+
+
 def test_the_manifest_asks_for_no_more_than_it_uses():
     m = (ROOT / "android/vpn/AndroidManifest.xml").read_text()
     perms = sorted(p for p in __import__("re").findall(r'uses-permission android:name="([^"]+)"', m))
-    assert perms == ["android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES"]      # the last one is for the daily update (Android still asks to confirm)
+    assert perms == sorted(PERMISSIONS)
     assert 'android:minSdkVersion="33"' in m and 'package="org.vmos.vpn"' in m
     assert 'android:allowBackup="false"' in m and 'android:usesCleartextTraffic="false"' in m
     assert 'android:permission="android.permission.BIND_VPN_SERVICE"' in m
-    assert m.count('android:exported="true"') == 1                       # the launcher screen only; the VPN service and the update's result receiver are only for the system
+    assert m.count('android:exported="true"') == 1                       # the launcher screen only; the VPN service, the update's result receiver, the prompt, the listener and the restart receiver are only for the system or for this app
+    assert 'android:name="org.vmos.admin.ApprovalActivity"' in m and 'android:name="org.vmos.admin.ApprovalService"' in m and 'android:name="org.vmos.admin.BootReceiver" android:exported="false"' in m
+    assert 'foregroundServiceType' not in m and 'android:targetSdkVersion="33"' in m      # the build tool here cannot write the Android 14 service types; see android/vpn/build.sh
     assert '<receiver android:name="org.vmos.admin.UpdateResult" android:exported="false" />' in m
     assert "com.tailscale" not in m and "<queries" not in m              # it does not even look for the Tailscale app
 
 
 def test_the_shipped_template_is_a_vpn_app_with_the_tunnel_inside():
     z = zipfile.ZipFile(TEMPLATE)
-    assert sorted(z.namelist()) == ["AndroidManifest.xml", "assets/vmos-app.json", "classes.dex", "res/drawable/ic_launcher.png", "resources.arsc"]
+    assert sorted(z.namelist()) == ["AndroidManifest.xml", "assets/vmos-app.json", "classes.dex", "res/drawable/ic_launcher.png", "res/drawable/ic_stat.png", "resources.arsc"]
     meta = json.loads(z.read("assets/vmos-app.json"))
     assert meta["package"] == "org.vmos.vpn" and meta["code"] >= 1 and meta["name"] and meta["notes"]
     dex = z.read("classes.dex")
-    for needed in (b"Lorg/vmos/wg/Wg;", b"Lorg/vmos/wg/Tunnel;", b"Lorg/vmos/wg/Blake2s;", b"Lorg/vmos/admin/VmosVpnService;", b"Lorg/vmos/admin/VpnActivity;", b"Lorg/vmos/admin/Updater;", b"Lorg/vmos/admin/UpdateResult;", b"PackageInstaller",
+    for needed in (b"Lorg/vmos/wg/Wg;", b"Lorg/vmos/wg/Tunnel;", b"Lorg/vmos/wg/Blake2s;", b"Lorg/vmos/admin/VmosVpnService;", b"Lorg/vmos/admin/VpnActivity;", b"Lorg/vmos/admin/Updater;", b"Lorg/vmos/admin/UpdateResult;", b"PackageInstaller", b"Lorg/vmos/admin/ApprovalService;", b"Lorg/vmos/admin/ApprovalActivity;", b"Lorg/vmos/admin/BootReceiver;", b"Lorg/vmos/admin/Seal;", b"Lorg/vmos/admin/Mailbox;",
                    b"X25519", b"ChaCha20-Poly1305", b"AES/GCM/NoPadding", b"AndroidKeyStore", b"addAllowedApplication", b"protect", b"registerNetworkCallback"):
         assert needed in dex, needed
     assert b"com.tailscale" not in dex and b"Lcom/tailscale" not in dex  # it never looks for or opens the Tailscale app
@@ -46,8 +61,8 @@ def test_the_shipped_template_is_a_vpn_app_with_the_tunnel_inside():
 @pytest.mark.skipif(not shutil.which("aapt"), reason="needs aapt")
 def test_the_shipped_template_declares_what_the_manifest_does():
     out = subprocess.run(["aapt", "dump", "badging", str(TEMPLATE)], capture_output=True, text=True).stdout
-    assert "package: name='org.vmos.vpn'" in out and "sdkVersion:'33'" in out and "targetSdkVersion:'34'" in out
-    assert sorted(l.split("'")[1] for l in out.splitlines() if l.startswith("uses-permission")) == ["android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES"]
+    assert "package: name='org.vmos.vpn'" in out and "sdkVersion:'33'" in out and "targetSdkVersion:'33'" in out
+    assert sorted(l.split("'")[1] for l in out.splitlines() if l.startswith("uses-permission")) == sorted(PERMISSIONS)
     assert f"versionCode='{json.loads(zipfile.ZipFile(TEMPLATE).read('assets/vmos-app.json'))['code']}'" in out      # the number the server compares is the number Android knows
     tree = subprocess.run(["aapt", "dump", "xmltree", str(TEMPLATE), "AndroidManifest.xml"], capture_output=True, text=True).stdout
     assert "android.permission.BIND_VPN_SERVICE" in tree and "org.vmos.admin.VmosVpnService" in tree
@@ -62,7 +77,7 @@ def test_the_shipped_template_is_what_the_sources_build(tmp_path):
     assert r.returncode == 0, r.stderr
     built = zipfile.ZipFile(work / "vmos/phoneapp/vmos-vpn-template.apk")
     shipped = zipfile.ZipFile(TEMPLATE)
-    for name in ("classes.dex", "AndroidManifest.xml", "res/drawable/ic_launcher.png", "assets/vmos-app.json"):
+    for name in ("classes.dex", "AndroidManifest.xml", "res/drawable/ic_launcher.png", "res/drawable/ic_stat.png", "assets/vmos-app.json"):
         assert hashlib.sha256(built.read(name)).hexdigest() == hashlib.sha256(shipped.read(name)).hexdigest(), f"{name} differs: run android/vpn/build.sh"
 
 

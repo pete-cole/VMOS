@@ -18,7 +18,7 @@ NAME=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
 NOTES=$(head -n 1 release-notes.txt | tr -d '"\\')
 mkdir -p "$OUT/assets"
 printf '{"package":"%s","code":%s,"name":"%s","notes":"%s"}\n' "org.vmos.vpn" "$CODE" "$NAME" "$NOTES" > "$OUT/assets/vmos-app.json"
-aapt package -f -M AndroidManifest.xml -S res -A "$OUT/assets" -I "$ANDROID_JAR" -F "$OUT/unsigned.apk" --min-sdk-version 33 --target-sdk-version 34
+aapt package -f -M AndroidManifest.xml -S res -A "$OUT/assets" -I "$ANDROID_JAR" -F "$OUT/unsigned.apk" --min-sdk-version 33 --target-sdk-version 33
 ( cd "$OUT" && aapt add unsigned.apk classes.dex >/dev/null )
 zipalign -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 mkdir -p ../../vmos/phoneapp

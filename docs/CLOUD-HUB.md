@@ -16,6 +16,7 @@ The hub is an **untrusted relay**. The WireGuard tunnel is end to end, phone to 
 | speaks for a phone | Only a valid handshake for that phone's public key moves the phone's address, at most once every two seconds; the WireGuard handshake itself still has to succeed on VMOS, which an outsider cannot do. |
 | steals VMOS's SSH key for the hub | The key can run exactly one command on the hub, which sets public keys and ports and reads status. It cannot run a shell, forward ports or read files (forced command, `restrict`, no TTY, no forwarding). |
 | answers at the hub's address pretending to be the hub | VMOS pins the hub's SSH identity: you compare the fingerprint by eye once; afterwards a different identity is refused before anything is sent. |
+| reads, replays or alters the fingerprint-approval messages in the hub's mailbox (hub 1.1) | Nothing useful. Every message is sealed end to end between one phone and VMOS (see "The mailbox" below); the hub holds ciphertext for at most 150 seconds and cannot make or change one. It can drop messages (the person then types the password) and see when and how big they are. |
 | is the hub and lies to VMOS | VMOS validates every answer (ports, lane names, sizes). A lying hub can make the test fail; it cannot make VMOS do anything. |
 
 What the design does **not** hide: the cloud provider and the hub can see that your phone talks to a hub at some address. It does not protect a phone that is itself compromised.
@@ -54,14 +55,23 @@ Tested here, by programs: the relay on real UDP sockets on loopback (packet rule
 * VMOS keeps **one** WireGuard interface, `vmoshub0`, with one peer per phone, each reaching the hub at its own port. A tunnel that has nothing to say sends no packets, so VMOS sends one empty datagram to each phone it has not heard from for two minutes (the "knock"); this makes the kernel start a handshake and lets the hub learn VMOS's address from a genuine packet.
 * A phone is accepted only if a lane exists for it; removing a phone removes the lane.
 
+## The mailbox (hub 1.1): fingerprint approval
+
+The tunnel is only up while the VPN app is open, so a request from VMOS to a phone that is not in use cannot go through it. For that, hub 1.1 gives each lane a small **mailbox** on the same two UDP ports. The messages are not WireGuard: they are sealed messages (`vmos/sealed.py`: X25519 + HKDF-SHA256 + ChaCha20-Poly1305, one-time sender key, request and answer keys bound to both sides' public keys and the request id), described in [VPN-APP.md](VPN-APP.md), *Fingerprint approval*.
+
+* A datagram is `"VMBX"`, a type (hello, cookie, message, ack, drop), a body and a 16-byte BLAKE2s check keyed by the *public* key of the lane (the VMOS side's datagrams with the phone's public key, the phone side's with VMOS's). The check is not secrecy: it only keeps strangers' junk and random scans out of the queue, as *mac1* does for WireGuard. All secrecy is in the sealed message.
+* A **listener** (the phone's app, or VMOS) says hello every 25 seconds, and the hub answers with a cookie it must echo: only then is its address registered, so a spoofed source address cannot make the hub flood a third party. A message is pushed to a listener that was heard in the last 80 seconds, and **handed over again at every hello until the listener says it is done**, so one lost datagram does not lose a request.
+* At most 4 messages are queued in each direction per lane, for 150 seconds each. After that they are gone. Nothing is written to disk.
+* The mailbox sits inside the lane list VMOS already sets, so removing a phone removes its mailbox. `HUB_VERSION` is 1.1 and VMOS says on the Phone app page that the hub must be updated (`cd VMOS && git pull && sudo ./hub/install.sh`) while it is older; the tunnel is unaffected.
+
 ## Layout
 
 | Part | Files |
 |---|---|
 | Shared packet rules (also copied to the hub) | `vmos/hubproto.py` |
-| Relay | `hub/vmos_relay.py`, `hub/vmos-hub-relay.service` |
+| Relay and mailbox | `hub/vmos_relay.py`, `hub/vmos-hub-relay.service` |
 | Control command (SSH forced command) | `hub/vmos_hub_ctl.py` |
 | Installer | `hub/install.sh` |
 | VMOS side | `vmos/hub.py`, `vmos/hubapi.py`, `vmos/static/js/views/nethub.js` |
-| Tests | `tests/test_hubproto.py`, `test_hub_relay.py`, `test_hub_ctl.py`, `test_hub_install.py`, `test_hub.py`, `test_hub_ui.py` (helpers in `tests/hubkit.py`) |
+| Tests | `tests/test_approvals_core.py`, `test_approvals_flow.py` (mailbox through the real relay), `tests/test_hubproto.py`, `test_hub_relay.py`, `test_hub_ctl.py`, `test_hub_install.py`, `test_hub.py`, `test_hub_ui.py` (helpers in `tests/hubkit.py`) |
 | Guide page | `tools/guide/src/24-net-cloud-hub.md` |

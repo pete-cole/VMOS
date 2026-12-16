@@ -299,6 +299,23 @@ def test_the_wrong_number_the_denial_and_silence_all_leave_the_vault_locked(worl
     assert client.get(f"/api/approve/unlock/{r.json()['token']}").json()["state"] == "expired" and not w.core.vault.unlocked
 
 
+def test_an_answer_that_arrives_after_the_time_is_up_is_not_taken(world):
+    """The housekeeping that marks a request as expired runs every few seconds; an answer in between must not slip through."""
+    w = world
+    switch_on(w)
+    lock_up(w)
+    client, r = unlock_request(w)
+    v = r.json()
+    req = wait_for(w.sim.requests)[0]
+    rid, RE, plain, raw = req
+    ap = w.core.approvals
+    ap.reqs[v["token"]]["exp"] = ap.now() - 1                                                              # the time is up (and the housekeeping has not noticed yet)
+    msg = S.seal_reply(rid, {"ok": True, "s": S.b64(w.sim.s_vol)}, w.sim.pp, w.sim.PP, w.sim.VP, RE)
+    ap.on_reply(w.p.device, msg)
+    assert ap.reqs[v["token"]]["state"] != "approved" and ap.reqs[v["token"]]["secret"] is None
+    assert client.get(f"/api/approve/unlock/{v['token']}").json()["state"] in ("expired", "waiting") and not w.core.vault.unlocked
+
+
 def test_a_secret_that_does_not_open_the_vault_does_not_either(world):
     w = world
     switch_on(w)

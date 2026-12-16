@@ -1,1 +1,1 @@
-Checks once a day for a newer app and offers to update it.
+Fingerprint approval: VMOS asks this phone to unlock the vault or open an admin window.

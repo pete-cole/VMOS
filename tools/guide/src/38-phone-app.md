@@ -135,6 +135,47 @@ The phone gets its own tunnel address (for example 10.78.0.2), its own key and i
 !!! note "While VMOS is locked or the hub is down"
     While VMOS is locked, no phone gets in: unlock VMOS at the computer first. If the Cloud hub is down, no VPN phone can connect, and a new QR code cannot be made. The Tailscale app is unaffected.
 
+## Fingerprint approval (VMOS VPN app)
+
+Instead of typing a password at the computer, you can let your phone approve it. VMOS sends a prompt to the **VMOS VPN** app, the phone shows a notification the way a bank app does when a purchase needs approval, and you answer with your fingerprint. You do not have to open the phone and sign in to see it: the prompt arrives on the lock screen. It works for three things:
+
+* **Unlocking the vault** after a restart, instead of the volume password.
+* **Opening an admin window** (15 minutes, 30 minutes, 1 hour or 24 hours), instead of the admin password.
+* **Keeping the console unlocked** for the same lengths.
+
+The passwords still work everywhere. If the prompt does not arrive, type the password as before.
+
+![Asking the phone to unlock the vault](shot:84-phone-unlock-code)
+
+**Switch it on, once per phone**
+
+1. On this page, in **3 Paired phones**, find the phone (it must be a **VMOS VPN app** phone, and the Cloud hub must show **Connected**). Press **Switch on fingerprint approval** and type the **admin password**.
+2. Within **five minutes**, open the **VMOS VPN** app on that phone and tap **Turn on** in the bar at the bottom (the app also offers it by itself). The phone asks to show notifications, then for your fingerprint or screen lock, and makes its two secrets.
+3. The row now says **Fingerprint approval: On**. The app asks once whether it may run without battery limits: say **Allow**, so that Android does not put it to sleep and a prompt arrives at once.
+
+An app installed before this feature needs the daily update first (the app offers it), and the cloud machine must run hub version 1.1: see [Cloud hub](topic:net-cloud-hub), *Keeping the hub up to date*.
+
+**What an approval looks like**
+
+1. On the computer, press **Unlock with my phone** on the sign-in page, or **Approve on my phone** in the key button's *Admin and lock windows* box. VMOS shows a two-digit number.
+
+![Asking the phone to open an admin window](shot:86-phone-admin-code)
+
+2. The phone shows a notification from VMOS. Tap it (on a locked phone it can open by itself). It shows three numbers: tap **the one VMOS is showing**. This is so that a prompt you did not start cannot be approved by reflex.
+3. The phone asks for your fingerprint (or the PIN, pattern or password you use to unlock the phone, where it does not offer the fingerprint there). VMOS opens a few seconds later.
+
+A wrong number, **No, this was not me** or a request nobody answers within two minutes approves nothing. Each ask is logged in the activity log (*unlock via phone*), and so is each refusal.
+
+**What stays safe**
+
+* Request and answer travel **encrypted in both directions**, from VMOS to the app and back, through your cloud machine. It only carries them: it cannot read, change or invent either. Each request is sealed to this one phone's key and each answer to VMOS's, so no other phone, and nobody on the way, can answer.
+* The vault is opened with a **secret made on the phone** and kept behind the phone's screen lock inside Android. VMOS keeps only a wrapped copy of the vault's key and never the secret. The volume secret opens the vault; the admin secret opens admin windows. The one for the vault cannot open an admin window and the other way round.
+* **Remove** on the phone's row, **Switch off**, or *Turn off* in the app take it away on both sides. Changing a password does not cut a phone off: switch the phone off or remove it. If the phone's screen lock is removed, Android erases the secret and the phone has to be switched on again.
+* VMOS needs to be running for any of this to work; it is, even while the vault is locked.
+
+!!! note "What to expect"
+    A phone that has been asleep for a long time can hear the prompt late, because Android limits what apps do in the background. Allowing the app to run without battery limits makes this rare. The prompt waits at the cloud machine for two and a half minutes, and VMOS asks for the password instead when you press **Cancel**. The notification and fingerprint steps depend on your phone's Android version and maker, so try it once with the phone in your hand before you rely on it.
+
 ## The firewall rule (the Tailscale app)
 
 VMOS keeps one small firewall table for this. On the Tailscale connection, a connection to the VMOS web port is accepted only from the addresses of paired phones, in both directions. While a QR code is waiting, your own Android phones on Tailscale that are not paired yet may also reach that port, so that they can download the app and pair. The page lists them under the QR code and in the firewall card, and the window closes as soon as the code is used, cancelled or has run out. IPv6 on that port is closed. Everything else Tailscale carries (for example SSH) is left as it is. With the switch off, or with no phone paired, the port is closed to everything on Tailscale.
