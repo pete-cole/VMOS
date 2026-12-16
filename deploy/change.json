@@ -1,24 +1,18 @@
 {
- "id": "c-20261216-232736",
- "title": "Storage on the Performance page, and an Update button for the Hot Staging Zone",
- "summary": "The Performance page now shows how big the disk is, how much is free and what is using it, with a Clean up system storage button. The Developers page gets an Update the Hot Staging Zone button, so a preview no longer needs the update command on the server.",
+ "id": "c-20261216-235126",
+ "title": "Weekly backups: once a week, last two weeks kept",
+ "summary": "Backups now happen once a week and cannot pile up after a restart. Backups older than two weeks are merged into the next one and removed, so the folder stops growing. A backup that would fill the disk is refused with a clear message.",
  "changes": [
-  "New Storage section on the Performance page: total, in use and available, with a bar that turns orange and then red as the disk fills",
-  "A list of what is using the disk, and the machines listed biggest first",
-  "Clean up system storage: you tick what to clear, approve with the admin password, and a machine is only erased after a second question. Backups, your people, settings and the activity log are never cleared",
-  "New Update the Hot Staging Zone button on the Developers page: it brings the waiting preview into the Hot Staging Zone without the update command, and does not touch the live site",
-  "The guide explains both, and how to give the server a bigger disk"
+  "A backup that did not finish is not started again for six hours (restarts used to start a new full backup each time)",
+  "Backups older than two weeks, and unfinished ones, are merged into the next backup and removed; nothing is lost",
+  "A backup that would leave the disk almost full is refused and noted in the Activity log",
+  "The Backups list marks unfinished sets, and the restore commands only use finished ones"
  ],
  "pages": [
   {
    "title": "Performance",
    "route": "performance",
    "shot": "deploy/previews/performance.png"
-  },
-  {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
   }
  ]
 }
