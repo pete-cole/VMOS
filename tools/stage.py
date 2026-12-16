@@ -77,14 +77,19 @@ def _shoot(pages, out_dir, shots):
         r = ctx.request.post(site.url + "/api/unlock", data=json.dumps({"volume_password": VOL}), headers={"X-VMOS": "1", "Content-Type": "application/json"})
         if r.status != 200:
             raise SystemExit("the demo site would not unlock")
+        ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'later'); } catch (e) {}")        # no "Welcome to VMOS" question over the picture
         pg = ctx.new_page()
         for route, title in pages:
             pg.goto(site.url + (route if route.startswith("/") else f"/#/{route}"))
             pg.wait_for_load_state("networkidle")
             pg.wait_for_timeout(900)
+            try:                                                                              # pages that read the server first (Performance) are shown with their numbers in
+                pg.wait_for_function("!/Reading memory|Collecting the first|Measuring the disk/.test(document.body.innerText)", timeout=5000)
+            except Exception:
+                pass
             name = slug(route if not route.startswith("/") else route.strip("/") or "home")
             f = out_dir / f"{name}.png"
-            pg.screenshot(path=str(f))
+            pg.screenshot(path=str(f), full_page=True)                                       # the whole page, not only the top of it
             im = Image.open(f).convert("RGB")
             for width in (1280, 1100, 960, 800):                                      # keep the picture small enough to travel with the commit
                 if width < im.width:
