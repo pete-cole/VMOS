@@ -274,6 +274,76 @@ export function mount() {
     }
   }
 
+  // ---- the configuration file: this server's setup in one file, to carry to a new server ------------------------------------------------------------------
+  let cfgNote = null;
+  const b64 = (bytes) => { let t = ""; for (let i = 0; i < bytes.length; i += 0x8000) t += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(t); };
+  function configCard() {
+    const ro = st.staging_mode, machines = (st.config && st.config.machines) || 0;
+    const why = ro ? "This is the Hot Staging Zone, a preview. Saving and restoring only work on the live site." : "";
+    const restoreWhy = why || (!st.helper ? "The update helper is not installed on this server yet, and restoring needs it." : machines ? `This server already has ${machines} machine${machines === 1 ? "" : "s"}. Restore onto a new server that has none.` : "");
+    const n = cfgNote && cfgNote.info;
+    return h("div", { class: "card", id: "dv-config" },
+      h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Move this setup to another server")),
+      h("p", { class: "lead", style: { marginTop: "6px" } }, "Save this server's setup in one file on your own computer, and restore it on a new server to make that one a copy: the people and their passwords, roles, the paired phones, the firewall, VPN and cloud hub settings, the GitHub key and the server's certificate. Machines, templates, backups and restore points are not in it."),
+      h("div", { class: "row", style: { gap: "12px", marginTop: "12px", alignItems: "center", flexWrap: "wrap" } },
+        h("button", { class: "btn primary", id: "dv-cfg-backup", disabled: ro, title: why, onclick: (e) => backupConfig(e.currentTarget) }, icon("download", 17), "Backup Current Config"),
+        h("button", { class: "btn", id: "dv-cfg-restore", disabled: !!restoreWhy, title: restoreWhy, onclick: restoreDialog }, icon("upload", 17), "Restore Config from Backup"),
+        restoreWhy && !ro ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, restoreWhy) : null),
+      n ? h("div", { class: `dv-note ${n.certificate ? "" : "bad"}`, id: "dv-cfg-note" }, icon(n.certificate ? "check" : "alert", 16), h("div", {},
+        h("b", {}, `Saved ${cfgNote.name}. `), `${n.people} ${n.people === 1 ? "person" : "people"}, ${n.roles} role${n.roles === 1 ? "" : "s"}, ${n.phones} paired phone${n.phones === 1 ? "" : "s"}. `,
+        n.certificate ? `The certificate is included${n.ca_key ? ", with its authority's key" : ""}. ${n.certificate_note || ""} ` : `The certificate is NOT included: ${n.certificate_note} Phones that check it will have to be paired again. `,
+        `Keep the file safe: it can be opened only with this server's volume password.`)) : null);
+  }
+  async function backupConfig(btn) {
+    btn.disabled = true;
+    try {
+      const r = await fetch("/api/dev/config/backup", { method: "POST", headers: { "X-VMOS": "1", "Content-Type": "application/json" }, body: "{}", credentials: "same-origin" });
+      if (!r.ok) { let j = {}; try { j = await r.json(); } catch { /* no body */ } const e = new Error(j.error || r.statusText); e.code = j.code; throw e; }
+      const info = JSON.parse(r.headers.get("X-VMOS-Config") || "{}");
+      const name = (/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "") || [])[1] || "vmos-config.vmosconf";
+      const url = URL.createObjectURL(await r.blob());
+      const a = h("a", { href: url, download: name }); document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+      cfgNote = { name, info }; draw();
+    } catch (e) { if (e.code === "dev-locked") gate("The Developers page locked itself. Type the admin password again."); else err(e); }
+    btn.disabled = false;
+  }
+  function restoreDialog() {
+    let token = "";
+    const file = h("input", { type: "file", id: "dv-cfg-file", accept: ".vmosconf,application/octet-stream" });
+    const pw = h("input", { type: "password", id: "dv-cfg-pw", autocomplete: "off", placeholder: "Volume password of the server the file came from", style: { width: "100%" } });
+    const out = h("div", { id: "dv-cfg-out", style: { marginTop: "12px" } });
+    const box = h("input", { type: "checkbox", id: "dv-cfg-ok", onchange: () => stage2() });
+    const m = modal({ title: "Restore configuration from a file", wide: true, body: [
+      h("p", { class: "muted" }, "Choose the file that Backup Current Config saved on your computer, and type the volume password of the server it came from (the file can be opened with nothing else). Nothing is changed until you have seen what is in it and agreed."),
+      h("div", { class: "lbl" }, "The file"), file, h("div", { class: "lbl", style: { marginTop: "10px" } }, "Volume password of the old server"), pw, out],
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Open the file", kind: "primary", icon: "upload", close: false, onclick: check }] });
+    async function check() {
+      const f = file.files[0];
+      if (!f) { toast("Choose the file first.", "error"); return false; }
+      if (!pw.value) { toast("Type the volume password of the old server.", "error"); return false; }
+      try {
+        const r = await api("/api/dev/config/check", { file: b64(new Uint8Array(await f.arrayBuffer())), volume_password: pw.value });
+        pw.value = ""; token = r.token; const s = r.summary;
+        clear(out).append(h("div", { class: "dv-note", style: { marginTop: 0 } }, icon("info", 16), h("div", {},
+          h("b", {}, `Saved ${fmtDate(s.made)}${s.from ? ` on ${s.from}` : ""}. `), `It holds ${s.people} ${s.people === 1 ? "person" : "people"}, ${s.roles} role${s.roles === 1 ? "" : "s"} and ${s.phones} paired phone${s.phones === 1 ? "" : "s"}. `,
+          s.certificate ? "It has the server's certificate, so paired phones keep trusting this server. " : "It has no certificate: this server keeps its own, and paired phones that check the certificate must be paired again. ",
+          (s.left_out.machines || s.left_out.templates) ? `The ${s.left_out.machines} machine${s.left_out.machines === 1 ? "" : "s"} and ${s.left_out.templates} template${s.left_out.templates === 1 ? "" : "s"} of that server are not in it. ` : "",
+          s.roles_with_template ? `${s.roles_with_template} role${s.roles_with_template === 1 ? "" : "s"} built machines from a template: pick a template again on the Roles screen. ` : "")),
+          h("div", { class: "dv-note", style: { marginTop: "10px" } }, icon("alert", 16), h("div", {}, h("b", {}, "What happens. "), "This server's own people, passwords, phones and settings are replaced by the saved ones (the current ones are kept in the vault folder). The site restarts and everyone is signed out. Then you unlock it with the OLD server's volume password, and the old server's admin password is the admin password here too.")),
+          h("label", { class: "dv-approve", for: "dv-cfg-ok" }, box, h("span", {}, "Replace this server's configuration with the file's")));
+        stage2();
+      } catch (e) { err(e); }
+      return false;
+    }
+    function stage2() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Replace the configuration", kind: "danger", icon: "upload", disabled: !box.checked, close: false, onclick: go }]); }
+    async function go() {
+      if (!box.checked || !token) return false;
+      try { const r = await api("/api/dev/config/restore", { token, approved: true }); m.close("yes"); follow("", r.job, "config-write"); } catch (e) { err(e); }
+      return false;
+    }
+  }
+
   // ---- the terminal ------------------------------------------------------------------------------------------------------------------------
   function termCard() {
     const t = st.term;
@@ -393,7 +463,7 @@ export function mount() {
     if (!d || d.state === "idle" || !d.job) return null;
     const recent = d.state === "running" || (d.finished && Date.now() / 1000 - d.finished < (d.state === "failed" ? 86400 : 600));
     if (!recent) return null;
-    const label = d.action === "deploy" ? "Updating the live site" : d.action === "clone" ? "Copying the live site into the Hot Staging Zone" : d.action === "reject" ? "Throwing away the rejected changes" : d.action === "update-staging" ? "Updating the Hot Staging Zone" : "Hot Staging Zone";
+    const label = d.action === "deploy" ? "Updating the live site" : d.action === "clone" ? "Copying the live site into the Hot Staging Zone" : d.action === "reject" ? "Throwing away the rejected changes" : d.action === "update-staging" ? "Updating the Hot Staging Zone" : d.action === "config-write" ? "Restoring the saved configuration" : d.action === "config-read" ? "Reading the certificate" : "Hot Staging Zone";
     return h("div", { class: `card dv-progress ${d.state}` }, h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, label),
       d.state === "running" ? h("span", { class: "chip warn" }, h("span", { class: "spin" }), "Working") : d.state === "done" ? h("span", { class: "chip ok" }, icon("check", 14), "Done") : h("span", { class: "chip bad" }, icon("alert", 14), "Did not finish")),
       h("ol", { class: "dv-steps2" }, d.steps.map((s) => h("li", { class: s.state }, h("span", { class: "dv-mark" }, s.state === "done" ? icon("check", 14) : s.state === "failed" ? icon("x", 14) : s.state === "running" ? h("span", { class: "spin" }) : null), s.title))),
@@ -416,7 +486,7 @@ export function mount() {
       st.blockers.length && !ro ? h("div", { class: "dv-note" }, icon("alert", 16), h("div", {}, st.blockers.join(" "), " Publishing and going back wait until then.")) : null,
       h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
         st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
-      progressCard(), updateCard(), changesCard(), stagingCard(), termCard(), historyCard(), keyCard());
+      progressCard(), updateCard(), changesCard(), stagingCard(), configCard(), termCard(), historyCard(), keyCard());
     if (term && term.state !== "closed") requestAnimationFrame(() => { try { term.fit.fit(); } catch { /* hidden */ } });
   }
 
@@ -456,6 +526,12 @@ export function mount() {
     if (s.state === "done" && s.action === "deploy") {
       if (st) { Object.assign(st.deploy, s, { job: s.job || "x" }); draw(); }
       toast("The live site was updated. Unlock it again with the volume password.", "ok", 7000);
+      setTimeout(() => location.reload(), 2500);
+      return;
+    }
+    if (s.state === "done" && s.action === "config-write") {
+      if (st) { Object.assign(st.deploy, s, { job: s.job || "x" }); draw(); }
+      toast("The configuration is restored. Unlock VMOS with the old server's volume password.", "ok", 7000);
       setTimeout(() => location.reload(), 2500);
       return;
     }

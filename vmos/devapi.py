@@ -2,6 +2,9 @@
 administrator's password to have been typed within the last 20 minutes (the page asks for it when it opens)."""
 from __future__ import annotations
 
+import base64
+import json
+
 from fastapi import Depends, Request, Response, WebSocket
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -31,6 +34,16 @@ class RollbackIn(BaseModel):
 
 
 class UpdateIn(BaseModel):
+    approved: bool = False
+
+
+class ConfigCheckIn(BaseModel):
+    file: str = Field(min_length=8, max_length=70_000_000)                     # the saved file, base64
+    volume_password: str = Field(min_length=1, max_length=200)                 # the volume password of the server it was saved from
+
+
+class ConfigRestoreIn(BaseModel):
+    token: str = Field(min_length=8, max_length=64)
     approved: bool = False
 
 
@@ -154,6 +167,24 @@ def register(app, core, S, CK, ws=None):
     @app.post("/api/dev/rollback", dependencies=G)
     def dev_rollback(b: RollbackIn):
         return dev.rollback(b.id, b.approved)
+
+    @app.post("/api/dev/config/backup", dependencies=G)
+    def dev_config_backup():
+        data, info, name = dev.config_backup()
+        return Response(data, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store",
+                                                                              "X-VMOS-Config": json.dumps(info, separators=(",", ":"))})
+
+    @app.post("/api/dev/config/check", dependencies=G)
+    def dev_config_check(b: ConfigCheckIn):
+        try:
+            raw = base64.b64decode(b.file, validate=True)
+        except ValueError:
+            raise DevError("That file could not be read.") from None
+        return dev.config_check(raw, b.volume_password)
+
+    @app.post("/api/dev/config/restore", dependencies=G)
+    def dev_config_restore(b: ConfigRestoreIn):
+        return dev.config_restore(b.token, b.approved)
 
     @app.post("/api/dev/staging/clone", dependencies=G)
     def dev_clone():

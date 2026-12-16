@@ -29,6 +29,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import configbak
 from .stagemode import build_info
 
 UPDATE_COMMAND = "cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan"
@@ -103,6 +104,8 @@ class Dev:
         self.last_sync = {"at": 0, "error": ""}
         self.busy = False                              # a publish or a rollback is being started
         self.term = None                               # the in-browser terminal (devterm.DevTerm), attached by devapi
+        self.sleep = time.sleep                        # (tests replace it)
+        self._pending_cfg = None                       # a configuration file that was opened and is waiting for the person to confirm: {token, opened, exp}
 
     # ---- places -------------------------------------------------------------------------------------------------------------------
     @property
@@ -390,6 +393,133 @@ class Dev:
         os.replace(tmp, d / "req.json")
         return payload["id"]
 
+    # ---- the configuration file (configbak.py) -------------------------------------------------------------------------------------
+    CONFIG_WAIT_S = 25
+    CONFIG_TTL_S = 300
+
+    def _tls_direct(self) -> dict:
+        out = {}
+        for n in configbak.TLS_FILES:
+            try:
+                p = Path(self.cfg.tls_dir) / n
+                if p.is_file() and p.stat().st_size <= 65536:
+                    out[n] = p.read_bytes()
+            except OSError:
+                pass
+        return out
+
+    def _read_tls(self) -> tuple[dict, str]:
+        """The server's certificate files, and a sentence about what is missing. The root helper reads them (it alone can read the authority's key)."""
+        d = self.ops / "request" / "config-read"
+        note = ""
+        if self.helper_ready() and self.deploy_status()["state"] != "running":
+            try:
+                job = self._request("config-read")
+                end = time.monotonic() + self.CONFIG_WAIT_S
+                st = {}
+                while time.monotonic() < end:
+                    st = self.deploy_status()
+                    if st["job"] == job and st["state"] in ("done", "failed"):
+                        break
+                    self.sleep(0.4)
+                if st.get("job") == job and st.get("state") == "done":
+                    got = {}
+                    for n in configbak.TLS_FILES:
+                        try:
+                            if (d / n).is_file():
+                                got[n] = (d / n).read_bytes()
+                        except OSError:
+                            pass
+                    shutil.rmtree(d, ignore_errors=True)
+                    if got:
+                        return got, ""
+                    note = "This server has no HTTPS certificate (it is set up for this computer only), so there was none to include."
+                else:
+                    note = "The update helper did not read the certificate in time."
+            except DevError as e:
+                note = str(e)
+            finally:
+                shutil.rmtree(d, ignore_errors=True)
+        got = self._tls_direct()
+        if got:
+            return got, "The key of the certificate authority can only be read by the update helper, which did not answer, so it is not in the file."
+        return {}, note or "The certificate was not included: the update helper is not installed and the certificate could not be read."
+
+    def config_backup(self) -> tuple[bytes, dict, str]:
+        """Backup Current Config: the configuration as one file for the person to keep. Returns its bytes, a summary and its name."""
+        self.need_live("Saving the configuration")
+        tls, note = self._read_tls()
+        data, info = configbak.make(self.c, tls, note, self.now())
+        name = time.strftime("vmos-config-%Y%m%d-%H%M%S", time.localtime(self.now())) + ".vmosconf"
+        self.c.audit.log("config.backup", files=info["files"], size=info["size"], certificate=info["certificate"])
+        return data, info, name
+
+    def _restore_ready(self):
+        if not self.helper_ready():
+            raise DevError("The update helper is not installed on this server yet, and restoring needs it (to install the certificate and restart VMOS). Run this once, and then come back:  " + UPDATE_COMMAND)
+        if self.deploy_status()["state"] == "running":
+            raise DevError("An update is already running. Wait for it to finish.")
+        n = len(self.c.index.vms())
+        if n:
+            raise DevError(f"This server already has {n} machine{'s' if n != 1 else ''}. A configuration is restored onto a server that has none (a new one): restoring would replace the list "
+                           "of machines and leave their disks behind. Restore it on a fresh deployment instead.")
+
+    def config_check(self, data: bytes, volume_password: str) -> dict:
+        """Restore Config from Backup, step one: open the file with the old server's volume password and say what is in it. Nothing is changed yet."""
+        self.need_live("Restoring a configuration")
+        self._restore_ready()
+        try:
+            opened = configbak.open_file(data, volume_password)
+        except configbak.ConfigError as e:
+            raise DevError(str(e)) from None
+        token = secrets.token_hex(16)
+        with self.mu:
+            self._pending_cfg = {"token": token, "opened": opened, "exp": self.now() + self.CONFIG_TTL_S}
+        return {"token": token, "summary": configbak.summary(opened)}
+
+    def config_restore(self, token: str, approved: bool) -> dict:
+        """Step two: replace this server's configuration with the file's. The vault is locked first (so nothing running can save over it), the files are written, and the update helper
+        installs the certificate and restarts VMOS."""
+        self.need_live("Restoring a configuration")
+        if not approved:
+            raise DevError("Tick the box to say you want this server's configuration replaced.")
+        with self.mu:
+            p = self._pending_cfg
+            if not p or not secrets.compare_digest(str(token or ""), p["token"]) or p["exp"] < self.now():
+                self._pending_cfg = None
+                raise DevError("The file was opened too long ago. Choose it again.")
+        self._restore_ready()
+        from .core import VMOSError
+        try:
+            self.c.lock()
+        except VMOSError as e:
+            raise DevError(str(e)) from None
+        opened = p["opened"]
+        try:
+            done = configbak.apply(self.cfg.vault_dir, opened, self.now())
+        except OSError as e:
+            raise DevError(f"The files could not be written ({e.strerror or e}). Nothing more was done. The old ones are in the vault folder under config-before-restore-…") from None
+        from .audit import Audit
+        from .crypto import hkdf
+        self.c.audit = Audit(Path(self.cfg.vault_dir) / "audit.log", hkdf(opened["mk"], "audit"))      # anything still running that writes to the log writes to the restored one, with its key
+        a = getattr(self.c, "approvals", None)
+        if a is not None:
+            with a.mu:
+                a.conf = a._load()                                                   # what is in memory is the old server's; the helper restarts VMOS in a moment, but nothing may save it over the file meanwhile
+        stage = self.ops / "request" / "config-write"
+        shutil.rmtree(stage, ignore_errors=True)
+        tls = {k[4:]: v for k, v in opened["files"].items() if k.startswith("tls/")}
+        if tls:
+            (stage / "tls").mkdir(parents=True, mode=0o700)
+            for n, v in tls.items():
+                fd = os.open(stage / "tls" / n, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(v)
+        with self.mu:
+            self._pending_cfg = None
+        job = self._request("config-write")
+        return {"job": job, "kept_in": done["kept_in"], "summary": configbak.summary(opened)}
+
     # ---- history ------------------------------------------------------------------------------------------------------------------------
     def _entries(self) -> list[dict]:
         try:
@@ -501,7 +631,8 @@ class Dev:
                "live": live, "staging": {"installed": stg, "running": self.staging_running() if not cfg.staging else True, "port": cfg.staging_port, "cloned_at": sj.get("cloned_at"), "cloned_from": sj.get("from_commit")},
                "history": hist, "deploy": self.deploy_status(), "blockers": [] if cfg.staging else self.blockers(), "frozen": 0 if cfg.staging else self.frozen(),
                "github": {**self.last_sync, "main": "", "staging": ""}, "pending": {"state": "none"}, "can_publish": False, "why_not": "", "can_reject": False, "why_not_reject": "",
-               "update": {"can": False, "why": ""}, "term": self.term.info() if self.term else None}
+               "update": {"can": False, "why": ""}, "term": self.term.info() if self.term else None,
+               "config": {"machines": len(self.c.index.vms()) if self.c.index else 0}}
         if cfg.staging:
             out["why_not"] = out["why_not_reject"] = "This is the Hot Staging Zone: publishing, rejecting and rolling back only work on the live site."
             out["update"]["why"] = "This is the Hot Staging Zone, a preview. Updating only works on the live site."

@@ -570,3 +570,86 @@ def test_the_site_counts_as_back_only_when_it_reports_the_expected_version(w, mo
     finally:
         srv.shutdown()
     assert dv.answers(1, want) is False                                                                          # nothing is listening
+
+
+# ---- the configuration file: the two things only root can do -------------------------------------------------------------------------------------------------
+PEM_C = b"-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n"
+PEM_K = b"-----BEGIN PRIVATE KEY-----\nMIIEfake\n-----END PRIVATE KEY-----\n"
+CERTS = {"ca.pem": PEM_C, "ca.key": PEM_K, "cert.pem": PEM_C + b"leaf\n", "key.pem": PEM_K + b"leaf\n"}
+
+
+@pytest.fixture
+def tlsw(w, tmp_path):
+    dv = w.dv
+    dv.TLS_DIR = tmp_path / "etc" / "tls"
+    dv.SERVICE_USER = "no-such-user-xyz"
+    dv.TLS_DIR.mkdir(parents=True)
+    w.tls = dv.TLS_DIR
+    return w
+
+
+def test_the_two_configuration_actions_are_requests_like_the_others(w):
+    dv = w.dv
+    for a in ("config-read", "config-write"):
+        w.request(action=a)
+        assert dv.read_request()["action"] == a
+
+
+def test_reading_the_certificate_copies_only_real_pem_files_for_the_web_program_to_pick_up(tlsw):
+    w, dv = tlsw, tlsw.dv
+    for n, v in CERTS.items():
+        (w.tls / n).write_bytes(v)
+    (w.tls / "key.pem").write_bytes(b"not a key")                                                              # not a key: left out
+    (w.tls / "ca.pem").unlink()
+    (w.tls / "ca.pem").symlink_to("/etc/passwd")                                                               # a link: never followed
+    w.request(action="config-read", id="aaaaaaaaaaaa")
+    assert dv.cmd_run() == 0
+    out = w.ops / "request" / "config-read"
+    assert sorted(p.name for p in out.iterdir()) == ["ca.key", "cert.pem"]
+    assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in out.iterdir()) and (out / "ca.key").read_bytes() == PEM_K
+    s = w.status()
+    assert s["state"] == "done" and s["job"] == "aaaaaaaaaaaa" and "2 certificate files" in s["message"]
+    assert w.systemctl_calls() == []                                                                          # nothing is restarted to read
+
+
+def test_writing_the_certificate_installs_it_keeps_the_old_one_and_restarts_vmos(tlsw):
+    w, dv = tlsw, tlsw.dv
+    (w.tls / "cert.pem").write_bytes(b"-----BEGIN CERTIFICATE-----\nOLD\n")
+    (w.tls / "key.pem").write_bytes(b"-----BEGIN PRIVATE KEY-----\nOLD\n")
+    stage = w.ops / "request" / "config-write" / "tls"
+    stage.mkdir(parents=True)
+    for n, v in CERTS.items():
+        (stage / n).write_bytes(v)
+    (stage / "key.pem").write_bytes(b"junk")                                                                   # refused, so the old key.pem stays
+    (stage / "extra.pem").write_bytes(PEM_C)                                                                   # not one of the four names: ignored
+    w.request(action="config-write", id="bbbbbbbbbbbb")
+    assert dv.cmd_run() == 0
+    assert (w.tls / "ca.key").read_bytes() == PEM_K and (w.tls / "cert.pem").read_bytes() == CERTS["cert.pem"] and (w.tls / "key.pem").read_bytes().endswith(b"OLD\n")
+    assert stat.S_IMODE((w.tls / "ca.key").stat().st_mode) == 0o600 and stat.S_IMODE((w.tls / "cert.pem").stat().st_mode) == 0o640 and not (w.tls / "extra.pem").exists()
+    old = list(w.tls.parent.glob("tls.old-*"))
+    assert len(old) == 1 and (old[0] / "cert.pem").read_bytes().endswith(b"OLD\n") and stat.S_IMODE(old[0].stat().st_mode) == 0o700
+    assert not (w.ops / "request" / "config-write").exists()                                                  # what was handed over is removed
+    assert w.systemctl_calls() == ["reset-failed vmos", "restart vmos"]
+    s = w.status()
+    assert s["state"] == "done" and "with its certificate" in s["message"] and "volume password" in s["message"]
+    assert [x["state"] for x in s["steps"]] == ["done", "done", "done"]
+
+
+def test_writing_a_configuration_with_no_certificate_leaves_this_servers_own_and_still_restarts(tlsw):
+    w, dv = tlsw, tlsw.dv
+    (w.tls / "cert.pem").write_bytes(PEM_C)
+    w.request(action="config-write", id="cccccccccccc")
+    assert dv.cmd_run() == 0
+    assert (w.tls / "cert.pem").read_bytes() == PEM_C and not list(w.tls.parent.glob("tls.old-*")) and w.systemctl_calls() == ["reset-failed vmos", "restart vmos"]
+    assert "keeps its own" in w.status()["message"]
+
+
+def test_a_restart_that_fails_is_reported_not_hidden(tlsw):
+    w, dv = tlsw, tlsw.dv
+    w.request(action="config-write", id="dddddddddddd")
+    os.environ["FAKE_SYSTEMCTL_FAIL"] = "vmos"
+    try:
+        assert dv.cmd_run() == 1
+    finally:
+        del os.environ["FAKE_SYSTEMCTL_FAIL"]
+    assert w.status()["state"] == "failed" and "restart" in w.status()["message"]

@@ -143,6 +143,8 @@ All VMOS data sits on one disk. A full disk stops the activity log and can break
 
 ## Moving from an old server {#moving}
 
+The short way: on the old server press **Backup Current Config** on the [Developers](topic:developers) page, and on the new one **Restore Config from Backup** (it brings the people, passwords, phones, hub, firewall, GitHub key and certificate, but no machines). The long way below also brings machines, from backups.
+
 Your people, roles, machine list, hub connection and phone pairings live **inside the encrypted vault**, and every backup carries it. To keep them, do **not** make a new vault in step 3.
 
 1. On the old server copy somewhere safe **every backup set** in `/var/lib/vmos/backups` (all that are there, from the oldest) and the folder `/etc/vmos/tls` (the certificate: with it paired phones keep trusting the server).

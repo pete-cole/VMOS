@@ -41,6 +41,10 @@ STAGING_DATA = Path(E("VMOS_STAGING_DATA", "/var/lib/vmos-staging"))
 STAGING_USER = E("VMOS_STAGING_USER", "vmos-staging")
 STAGING_UNIT = E("VMOS_STAGING_UNIT", "vmos-staging")
 SYSTEMCTL = E("VMOS_SYSTEMCTL", "systemctl")
+LIVE_UNIT = E("VMOS_LIVE_UNIT", "vmos")
+TLS_DIR = Path(E("VMOS_TLS_DIR", "/etc/vmos/tls"))                 # the server's certificate and the key of its authority (the key is readable by root only)
+SERVICE_USER = E("VMOS_SERVICE_USER", "vmos")
+TLS_FILES = ("ca.pem", "ca.key", "cert.pem", "key.pem")
 INSTALL_ARGS = E("VMOS_INSTALL_ARGS", "")
 BASELINE = "a6a5d9a4d634a8b0bc79515b7fdc574771ba027a"          # the last version before the Developers page: where the list of versions begins
 KEEP = 6                                                         # versions kept: the live one, four to go back to, and one spare
@@ -379,7 +383,7 @@ def read_request() -> dict | None:
         d = json.loads(raw)
     except ValueError:
         return {"bad": "not JSON"}
-    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging"):
+    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging", "config-read", "config-write"):
         return {"bad": "not understood"}
     expect = str(d.get("expect") or "")
     if expect and not SHA_RE.match(expect):
@@ -602,12 +606,110 @@ def do_update_staging(req, st: Status, log: Log, conf):
     return " ".join([what, *notes])
 
 
+def _stage() -> Path:
+    return DEVOPS / "request"                                     # the one folder of this helper's that the web program can write to: the two sides pass the certificate files through it
+
+
+def _pem_ok(name: str, data: bytes) -> bool:
+    head = data[:64].lstrip()
+    if name == "ca.pem" or name == "cert.pem":
+        return head.startswith(b"-----BEGIN CERTIFICATE-----")
+    return head.startswith(b"-----BEGIN ") and b"PRIVATE KEY-----" in head
+
+
+def do_config_read(req, st: Status, log: Log, conf):
+    """Backup Current Config: the web program can read the certificate and its key but not the key of the authority that signed it (root only). Copy all four where the web program can
+    read them, for the few seconds it needs to put them in the file it hands to you. It deletes them again straight away."""
+    st.step(0, "Reading the server's certificate")
+    out = _stage() / "config-read"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True, mode=0o700)
+    n = 0
+    for name in TLS_FILES:
+        src = TLS_DIR / name
+        try:
+            if src.is_symlink() or not src.is_file() or src.stat().st_size > 65536:
+                continue
+            data = src.read_bytes()
+        except OSError:
+            continue
+        if not _pem_ok(name, data):
+            continue
+        (out / name).write_bytes(data)
+        os.chmod(out / name, 0o600)
+        n += 1
+    chown_tree(out, SERVICE_USER)
+    log(f"read {n} certificate files from {TLS_DIR}")
+    return f"Read {n} certificate file{'s' if n != 1 else ''}."
+
+
+def do_config_write(req, st: Status, log: Log, conf):
+    """Restore Config from Backup: the web program has put the saved vault files in place and left the saved certificate for this helper. Install it (the old one is kept aside, root only)
+    and restart VMOS, so that it starts with the restored settings."""
+    st.step(0, "Installing the saved certificate")
+    src = _stage() / "config-write" / "tls"
+    files = {}
+    if src.is_dir():
+        for name in TLS_FILES:
+            p = src / name
+            try:
+                if p.is_symlink() or not p.is_file() or p.stat().st_size > 65536:
+                    continue
+                data = p.read_bytes()
+            except OSError:
+                continue
+            if _pem_ok(name, data):
+                files[name] = data
+    if files:
+        if TLS_DIR.exists():
+            old = TLS_DIR.parent / f"{TLS_DIR.name}.old-{time.strftime('%Y%m%d-%H%M%S')}"
+            shutil.copytree(TLS_DIR, old, symlinks=True)
+            for q in [old, *old.rglob("*")]:
+                try:
+                    os.chmod(q, 0o700 if q.is_dir() else 0o600)
+                except OSError:
+                    pass
+            log(f"the old certificate is kept in {old}")
+        TLS_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            gid = pwd.getpwnam(SERVICE_USER).pw_gid
+        except KeyError:
+            gid = None
+        for name, data in files.items():
+            tmp = TLS_DIR / f".{name}.new"
+            tmp.write_bytes(data)
+            if name == "ca.key":
+                os.chmod(tmp, 0o600)                                                   # the authority's key: root only, as the installer makes it
+            else:
+                os.chmod(tmp, 0o640)
+                if gid is not None:
+                    os.chown(tmp, 0, gid)
+            os.replace(tmp, TLS_DIR / name)
+        log(f"installed {', '.join(sorted(files))}")
+    shutil.rmtree(_stage() / "config-write", ignore_errors=True)
+    st.step(1, "Restarting VMOS")
+    systemctl("reset-failed", LIVE_UNIT, log=log)
+    systemctl("restart", LIVE_UNIT, check=True, log=log)
+    st.step(2, "Checking the site is back")
+    port = int(E("VMOS_PORT", "8443"))
+    for _ in range(40):
+        if answers(port, ""):
+            break
+        time.sleep(1.5)
+    else:
+        raise Failure("The configuration is in place, but the site is not answering yet. Look at: journalctl -u vmos -n 40")
+    return ("The saved configuration is in place" + (" with its certificate" if files else " (it had no certificate: this server keeps its own)") +
+            ". Unlock VMOS with the volume password of the server it came from, or approve on your phone.")
+
+
 STEPS = {"deploy": ["Getting the latest version from GitHub", "Checking it is the version you approved", "Updating the VMOS folder (git pull)", "Saving a copy of your settings first",
                     "Installing (the same as the update command)", "Checking the site is back", "Writing down what changed"],
          "clone": ["Checking the live site", "Stopping the Hot Staging Zone", "Copying the live site's people, roles and settings", "Starting the Hot Staging Zone"],
          "restart-staging": ["Restarting the Hot Staging Zone"],
          "reject": ["Checking that the preview is gone from GitHub", "Rebuilding the Hot Staging Zone as a copy of the live version", "Restarting the Hot Staging Zone"],
-         "update-staging": ["Getting the latest changes from GitHub", "Building the changes into the Hot Staging Zone", "Restarting the Hot Staging Zone"]}
+         "update-staging": ["Getting the latest changes from GitHub", "Building the changes into the Hot Staging Zone", "Restarting the Hot Staging Zone"],
+         "config-read": ["Reading the server's certificate"],
+         "config-write": ["Installing the saved certificate", "Restarting VMOS", "Checking the site is back"]}
 
 
 def cmd_run() -> int:
@@ -632,7 +734,8 @@ def cmd_run() -> int:
         log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {req['action']} expect={req['expect'] or '-'} kind={req['kind']}")
         try:
             conf = read_conf()
-            msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging, "reject": do_reject, "update-staging": do_update_staging}[req["action"]](req, st, log, conf)
+            msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging, "reject": do_reject, "update-staging": do_update_staging,
+                   "config-read": do_config_read, "config-write": do_config_write}[req["action"]](req, st, log, conf)
             st.finish(True, msg)
         except Failure as e:
             log(f"FAILED: {e}")

@@ -195,6 +195,36 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 </ol>
 <p>The card shows the exact command it runs: <code>cd ~/VMOS &amp;&amp; git pull &amp;&amp; sudo ./deploy/install.sh --lan</code>. It is run by the same helper that publishes and goes back, and <strong>not</strong> by typing it into the terminal below, because the update restarts VMOS and would cut the terminal off halfway.</p>
 <p>The same cautions as for publishing apply: <strong>shut down any machine that is awake first</strong> (frozen ones are fine), and the page waits while a machine is being handed to a person, files are being written or patches are being installed. If the button is grey, the line next to it says why. It only works on the live site, not in the Hot Staging Zone.</p>
+<h2>Move this setup to another server</h2>
+<p>The card <strong>Move this setup to another server</strong> saves everything that makes this server <em>this</em> server in <strong>one small file</strong> on your own computer, and puts it back on a new server, so the new one is a copy and the old one can be thrown away.</p>
+<p><strong>What the file holds:</strong> the people and their passwords, the roles, the volume and admin passwords, every paired phone (so your phone still unlocks the new server with a fingerprint), the cloud hub, the VPN and the firewall settings, the GitHub key and the terminal key, the activity log, the phone app's signing key, the vulnerability settings and the server's HTTPS certificate with its authority.</p>
+<p><strong>What it leaves out:</strong> machines, templates, backups and restore points (anything large), and what only describes those machines. A role that built people's machines from a template keeps its other settings but has no template any more: pick one again on the Roles screen after you have made a new template.</p>
+<h3>Save it</h3>
+<ol>
+<li>Press <strong>Backup Current Config</strong>.</li>
+<li>A file called <code>vmos-config-&lt;date&gt;.vmosconf</code> is downloaded to your computer. The card says what went into it, and whether the certificate is in it.</li>
+<li>Keep the file safe. It is locked with this server's volume password: nobody can open it without that password, but anyone who has both can become this server.</li>
+</ol>
+<h3>Put it on a new server</h3>
+<ol>
+<li>Install the new server as usual (<a href="first-steps.html">First steps</a>) and make its vault with any two passwords. They are only there to get in, and they are replaced.</li>
+<li>Sign in, open <strong>Developers</strong>, type the admin password.</li>
+<li>Press <strong>Restore Config from Backup</strong>, choose the file and type the volume password <strong>of the old server</strong>. VMOS opens the file and tells you what is in it. Nothing has changed yet.</li>
+<li>Tick the box and press <strong>Replace the configuration</strong>. The new server's own files are kept in the vault folder (<code>config-before-restore-…</code>), the certificate is installed, and VMOS restarts.</li>
+<li>Unlock it with the <strong>old</strong> volume password (or approve on your phone). The old admin password is now the admin password here too.</li>
+</ol>
+<div class="admonition warning">
+<p class="admonition-title">Only one of the two at a time</p>
+<p>The new server uses the old server's keys and its place on the cloud hub, so a paired phone talks to whichever of the two answers. Switch the old one off before the new one is used.</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title">What to know</p>
+<ul>
+<li>Restoring only works on a server that has <strong>no machines yet</strong>. It would otherwise replace the list of machines and leave their disks behind.</li>
+<li>If the new server has a different address from the old one, the certificate still names the old address: a browser may warn about the name. Phones check the certificate itself, so they carry on. Run the installer with <code>--new-cert</code> if you want a certificate for the new address (phones will have to be paired again).</li>
+<li>Not tried on two real servers: this was written from the program and its tests.</li>
+</ul>
+</div>
 <h2>A terminal on the server, inside the page</h2>
 <p>The <strong>Terminal on this server</strong> card opens a black box with light blue text <strong>inside this page</strong> (not in a new window or tab), connected to the Ubuntu server VMOS runs on. Use it to run commands, look at logs or fix something without a separate SSH program.</p>
 <figure><img src="img/37-terminal.jpg" alt="The terminal inside the Developers page" loading="lazy"><figcaption>The terminal inside the Developers page</figcaption></figure>

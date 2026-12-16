@@ -37,9 +37,10 @@ If `git fetch` shows `origin/main` has moved (they published, or rolled back), b
 | Part | Files |
 |---|---|
 | The page | `vmos/static/js/views/developers.js`, `vmos/dev.py` (logic), `vmos/devapi.py` (web API) |
+| Backup / Restore Config (the setup as one file, for a new server) | `vmos/configbak.py` (file), `vmos/dev.py` + `vmos/devapi.py` (buttons), `deploy/devops.py` (`config-read`, `config-write`: the certificate and the restart) |
 | The Hot Staging Zone | `vmos/stagemode.py` (PREVIEW layer, copy of the live site), `deploy/vmos-staging.service`, `deploy/staging.sh` |
 | The root helper (applies approved changes) | `deploy/devops.py`, `deploy/vmos-devops.service`, `deploy/vmos-devops.path` |
 | Update button and terminal (live site only; key in the vault as `devterm:key`; needs `asyncssh`) | `vmos/devterm.py`, `vmos/devapi.py`, `vmos/static/vendor/xterm/` (xterm.js, MIT) |
 | Preview tooling | `tools/stage.py`, `tools/demosite.py` |
-| Tests | `tests/test_dev.py`, `test_devops.py`, `test_staging.py`, `test_install_staging.py`, `test_dev_ui.py`, `test_stage_tool.py`, `test_devterm.py`, `test_devterm_ui.py` |
+| Tests | `tests/test_dev.py`, `test_devops.py`, `test_staging.py`, `test_install_staging.py`, `test_dev_ui.py`, `test_stage_tool.py`, `test_devterm.py`, `test_devterm_ui.py`, `test_configbak.py`, `test_config_ui.py` |
 | Guide page | `tools/guide/src/*-developers.md` (rebuild with `python3 tools/build_guide.py`) |

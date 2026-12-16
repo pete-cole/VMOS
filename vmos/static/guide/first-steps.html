@@ -210,6 +210,7 @@ sudo ./deploy/install.sh --lan --no-tailscale
 <li>Restart the server once on purpose, unlock VMOS, and sign in at <strong>/portal</strong>.</li>
 </ul>
 <h2 id="moving">Moving from an old server</h2>
+<p>The short way: on the old server press <strong>Backup Current Config</strong> on the <a href="developers.html">Developers</a> page, and on the new one <strong>Restore Config from Backup</strong> (it brings the people, passwords, phones, hub, firewall, GitHub key and certificate, but no machines). The long way below also brings machines, from backups.</p>
 <p>Your people, roles, machine list, hub connection and phone pairings live <strong>inside the encrypted vault</strong>, and every backup carries it. To keep them, do <strong>not</strong> make a new vault in step 3.</p>
 <ol>
 <li>On the old server copy somewhere safe <strong>every backup set</strong> in <code>/var/lib/vmos/backups</code> (all that are there, from the oldest) and the folder <code>/etc/vmos/tls</code> (the certificate: with it paired phones keep trusting the server).</li>

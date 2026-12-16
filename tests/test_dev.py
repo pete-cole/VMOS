@@ -676,7 +676,8 @@ def test_the_api_is_closed_until_the_admin_password_is_typed(web, world):
     history(world)
     assert c.get("/api/dev/gate").json() == {"open": False, "staging": False, "phone": False}
     for m, u in (("get", "/api/dev/state"), ("post", "/api/dev/refresh"), ("get", "/api/dev/deploy"), ("post", "/api/dev/key"), ("post", "/api/dev/publish"), ("post", "/api/dev/rollback"), ("post", "/api/dev/reject"),
-                 ("post", "/api/dev/staging/clone"), ("post", "/api/dev/staging/update"), ("get", "/api/dev/pending/shot/0?sha=" + "a" * 40), ("get", "/api/dev/history/h1/shot/0")):
+                 ("post", "/api/dev/staging/clone"), ("post", "/api/dev/staging/update"), ("post", "/api/dev/config/backup"), ("post", "/api/dev/config/check"), ("post", "/api/dev/config/restore"),
+                 ("get", "/api/dev/pending/shot/0?sha=" + "a" * 40), ("get", "/api/dev/history/h1/shot/0")):
         r = getattr(c, m)(u, **({"json": {"sha": "a" * 40, "approved": True, "id": "h1"}} if m == "post" else {}))
         assert r.status_code == 403 and r.json()["code"] == "dev-locked", (u, r.status_code, r.text)
     assert c.post("/api/dev/enter", json={"admin_password": "wrong"}).status_code in (400, 401, 403)
@@ -743,7 +744,8 @@ def test_the_staging_zone_shows_the_page_but_cannot_publish(world, cfg, tmp_path
         assert c.post("/api/dev/enter", json={"admin_password": ADM}).status_code == 200
         st = c.get("/api/dev/state").json()
         assert st["staging_mode"] is True and st["can_publish"] is False and "Hot Staging Zone" in st["why_not"]
-        for u, b in (("/api/dev/publish", {"sha": "a" * 40, "approved": True}), ("/api/dev/rollback", {"id": "h1", "approved": True}), ("/api/dev/reject", {"sha": "a" * 40, "approved": True}), ("/api/dev/key", {}), ("/api/dev/staging/clone", {}), ("/api/dev/staging/update", {})):
+        for u, b in (("/api/dev/publish", {"sha": "a" * 40, "approved": True}), ("/api/dev/rollback", {"id": "h1", "approved": True}), ("/api/dev/reject", {"sha": "a" * 40, "approved": True}), ("/api/dev/key", {}), ("/api/dev/staging/clone", {}), ("/api/dev/staging/update", {}), ("/api/dev/config/backup", {}),
+                     ("/api/dev/config/check", {"file": "AAAAAAAA", "volume_password": "x"}), ("/api/dev/config/restore", {"token": "0" * 16, "approved": True})):
             r = c.post(u, json=b)
             assert r.status_code == 400 and "Hot Staging Zone" in r.json()["error"], u
     finally:

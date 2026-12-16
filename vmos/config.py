@@ -49,10 +49,11 @@ class Config:
     live_app: Path = _p("VMOS_LIVE_APP", "/opt/vmos")                                # where the live program is installed
     staging_app: Path = _p("VMOS_STAGING_APP", "/opt/vmos-staging")                  # where the Hot Staging Zone's program is installed
     staging_port: int = int(os.environ.get("VMOS_STAGING_PORT", 8444))
+    tls_dir: Path = _p("VMOS_TLS_DIR", "/etc/vmos/tls")                              # the HTTPS certificate (the Developers page saves it with the configuration)
     max_snapshots: int = 4
     port_window_s: int = 10
     backup_interval_days: int = int(os.environ.get("VMOS_BACKUP_DAYS", 7))
-    backup_keep_days: int = int(os.environ.get("VMOS_BACKUP_KEEP_DAYS", 14))          # restore points older than this are folded into the oldest one kept
+    backup_keep_days: int = int(os.environ.get("VMOS_BACKUP_KEEP_DAYS", 14))          # backup sets older than this are merged into the oldest one kept
     backup_retry_s: int = int(os.environ.get("VMOS_BACKUP_RETRY_S", 6 * 3600))          # after a backup that did not finish (or was skipped for lack of room), the next try waits this long
     session_idle_s: int = int(os.environ.get("VMOS_SESSION_IDLE_S", 900))
     portal_idle_s: int = int(os.environ.get("VMOS_PORTAL_IDLE_S", 600))        # no input for this long: a user's session locks and their machine freezes

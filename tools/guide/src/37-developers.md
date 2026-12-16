@@ -123,6 +123,36 @@ The card shows the exact command it runs: `cd ~/VMOS && git pull && sudo ./deplo
 
 The same cautions as for publishing apply: **shut down any machine that is awake first** (frozen ones are fine), and the page waits while a machine is being handed to a person, files are being written or patches are being installed. If the button is grey, the line next to it says why. It only works on the live site, not in the Hot Staging Zone.
 
+## Move this setup to another server
+
+The card **Move this setup to another server** saves everything that makes this server *this* server in **one small file** on your own computer, and puts it back on a new server, so the new one is a copy and the old one can be thrown away.
+
+**What the file holds:** the people and their passwords, the roles, the volume and admin passwords, every paired phone (so your phone still unlocks the new server with a fingerprint), the cloud hub, the VPN and the firewall settings, the GitHub key and the terminal key, the activity log, the phone app's signing key, the vulnerability settings and the server's HTTPS certificate with its authority.
+
+**What it leaves out:** machines, templates, backups and restore points (anything large), and what only describes those machines. A role that built people's machines from a template keeps its other settings but has no template any more: pick one again on the Roles screen after you have made a new template.
+
+### Save it
+
+1. Press **Backup Current Config**.
+2. A file called `vmos-config-<date>.vmosconf` is downloaded to your computer. The card says what went into it, and whether the certificate is in it.
+3. Keep the file safe. It is locked with this server's volume password: nobody can open it without that password, but anyone who has both can become this server.
+
+### Put it on a new server
+
+1. Install the new server as usual ([First steps](topic:first-steps)) and make its vault with any two passwords. They are only there to get in, and they are replaced.
+2. Sign in, open **Developers**, type the admin password.
+3. Press **Restore Config from Backup**, choose the file and type the volume password **of the old server**. VMOS opens the file and tells you what is in it. Nothing has changed yet.
+4. Tick the box and press **Replace the configuration**. The new server's own files are kept in the vault folder (`config-before-restore-…`), the certificate is installed, and VMOS restarts.
+5. Unlock it with the **old** volume password (or approve on your phone). The old admin password is now the admin password here too.
+
+!!! warning "Only one of the two at a time"
+    The new server uses the old server's keys and its place on the cloud hub, so a paired phone talks to whichever of the two answers. Switch the old one off before the new one is used.
+
+!!! note "What to know"
+    * Restoring only works on a server that has **no machines yet**. It would otherwise replace the list of machines and leave their disks behind.
+    * If the new server has a different address from the old one, the certificate still names the old address: a browser may warn about the name. Phones check the certificate itself, so they carry on. Run the installer with `--new-cert` if you want a certificate for the new address (phones will have to be paired again).
+    * Not tried on two real servers: this was written from the program and its tests.
+
 ## A terminal on the server, inside the page
 
 The **Terminal on this server** card opens a black box with light blue text **inside this page** (not in a new window or tab), connected to the Ubuntu server VMOS runs on. Use it to run commands, look at logs or fix something without a separate SSH program.
