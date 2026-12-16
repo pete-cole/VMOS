@@ -65,6 +65,7 @@ class Approvals:
         self.sock: socket.socket | None = None
         self.thread: threading.Thread | None = None
         self.stop_ev = threading.Event()
+        self.t0 = mono()                                # when this started: a phone is not judged "not answering" in its first minute
         self._resolved: tuple[float, str, str] = (0.0, "", "")   # (when, host, address)
 
     # ------------------------------------------------------------------------------------------------------------------ settings (readable while the vault is locked)
@@ -112,9 +113,30 @@ class Approvals:
         if not (hc.get("trusted") and hc.get("enabled") and hc.get("host")):
             return "The cloud hub is not switched on. Do that first (VPN page, Cloud hub)."
         v = (getattr(hub, "st", None) or {}).get("version") or ""
-        if v and _vtuple(v) < _vtuple(P.MAILBOX_MIN_VERSION):
+        if not v:                                                            # right after VMOS starts, before the first check of the hub: do not guess (a hub that was never updated would pass)
+            return "VMOS has not read the cloud hub's version yet. Open the VPN page, Cloud hub card, press Test the hub now, then try again."
+        if _vtuple(v) < _vtuple(P.MAILBOX_MIN_VERSION):
             return f"The cloud hub runs version {v}; approvals need {P.MAILBOX_MIN_VERSION} or newer. Update the hub: run its install command again on the cloud machine (VPN page, Cloud hub)."
         return ""
+
+    def hub_hint(self, tail: str = "Sign in with the password instead.") -> str:
+        """What to tell the person when the hub does not confirm VMOS's messages: what is known about the hub's version, and the usual cause."""
+        v = ((getattr(getattr(self.c, "hub", None), "st", None) or {}).get("version")) or ""
+        if v and _vtuple(v) < _vtuple(P.MAILBOX_MIN_VERSION):
+            return f"The cloud hub runs version {v} and phone approval needs {P.MAILBOX_MIN_VERSION}. Update the hub: run its install command again on the cloud machine. {tail}"
+        return f"VMOS cannot reach the cloud hub's phone mailbox right now. The usual cause is a hub that has not been updated to version {P.MAILBOX_MIN_VERSION}. {tail}"
+
+    def mailbox_note(self, did: str) -> str:
+        """For the APP page, for a phone that is switched on: empty while the hub answers VMOS's hellos, else why the phone would not hear a request."""
+        with self.mu:
+            if did not in self.conf["phones"] or self.c.cfg.staging:
+                return ""
+            if not (self.thread and self.thread.is_alive()) or self.mono() - self.t0 < 60:
+                return ""
+            ok_at = (self.peer.get(did) or {}).get("ok_at") or 0.0
+            if ok_at and self.mono() - ok_at < 3 * HELLO_EVERY:
+                return ""
+        return self.hub_hint("Until then the passwords still work.")
 
     def enable(self, dev: dict, body: dict) -> dict:
         """The app finishes switching approvals on. `body`: chan_pub (the app's public key for this pairing), s_vol and s_adm (its two new secrets), each base64 of 32 bytes."""
@@ -254,7 +276,7 @@ class Approvals:
             wait = max(0, int(r["exp"] - self.now()))
             return {"token": r["token"], "state": r["state"], "why": r["why"], "code": r["code"], "purpose": r["purpose"], "minutes": r["minutes"], "phones": sorted(self.conf["phones"][d]["name"] for d in r["phones"] if d in self.conf["phones"]),
                     "reached": bool(r["acked"]), "expires_in": wait if r["state"] == "waiting" else 0,
-                    "hint": "" if r["acked"] or self.mono() - r["sent_at"] < 8 or r["state"] != "waiting" else "VMOS cannot reach the cloud hub right now. Sign in with the password instead."}
+                    "hint": "" if r["acked"] or self.mono() - r["sent_at"] < 8 or r["state"] != "waiting" else self.hub_hint()}
 
     def get(self, token: str, purpose: str | None = None) -> dict:
         with self.mu:
@@ -284,6 +306,7 @@ class Approvals:
             if not self.conf["phones"] or self.c.cfg.staging or (self.thread and self.thread.is_alive()):
                 return
             self.stop_ev.clear()
+            self.t0 = self.mono()
             self.thread = threading.Thread(target=self._run, name="approvals", daemon=True)
             self.thread.start()
 

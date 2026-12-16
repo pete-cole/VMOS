@@ -173,6 +173,8 @@ A wrong number, **No, this was not me** or a request nobody answers within two m
 * **Remove** on the phone's row, **Switch off**, or *Turn off* in the app take it away on both sides. Changing a password does not cut a phone off: switch the phone off or remove it. If the phone's screen lock is removed, Android erases the secret and the phone has to be switched on again.
 * VMOS needs to be running for any of this to work; it is, even while the vault is locked.
 
+**Is it listening?** The bar at the bottom of the app says **Fingerprint approval is on · listening** while the cloud hub answers the phone, and **not reaching the cloud hub** when it does not (this also shows on the app's status screen while VMOS is locked). On this page the phone's row says **On, hub not answering** with the reason. The usual reason is a cloud hub that has not been updated to version 1.1 yet: log in to the cloud machine and run the hub update command from [Cloud hub](topic:net-cloud-hub). The sign-in page says the same when a request was sent and the hub never confirmed it.
+
 !!! note "What to expect"
     A phone that has been asleep for a long time can hear the prompt late, because Android limits what apps do in the background. Allowing the app to run without battery limits makes this rare. The prompt waits at the cloud machine for two and a half minutes, and VMOS asks for the password instead when you press **Cancel**. The notification and fingerprint steps depend on your phone's Android version and maker, so try it once with the phone in your hand before you rely on it.
 

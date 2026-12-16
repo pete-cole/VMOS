@@ -286,7 +286,7 @@ class PhoneApp:
         if not a or d.get("revoked"):
             return {"on": False, "armed": False, "why_not": ""}
         on = a.is_on(d["id"])
-        return {"on": on, "armed": a.armed_for(d["id"]), "why_not": "" if on else (a.hub_ready() if self.st["enabled"] else "Phone access is switched off in VMOS.")}
+        return {"on": on, "armed": a.armed_for(d["id"]), "why_not": "" if on else (a.hub_ready() if self.st["enabled"] else "Phone access is switched off in VMOS."), "note": a.mailbox_note(d["id"]) if on else ""}
 
     def _dev_view(self, d: dict, st: dict) -> dict:
         if d.get("app") == "vpn":

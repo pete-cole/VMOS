@@ -94,6 +94,8 @@ browser ── VMOS (works while the vault is sealed) ──sealed──► hub 
 
 **On the phone** (`android/vpn/src/org/vmos/admin/`): `ApprovalService` (a foreground service that keeps a `Mailbox` pointed at the hub, restarted by `BootReceiver` after a restart or an update), `ApprovalActivity` (the prompt, over the lock screen), `ApprovalStore` and `KeyBox` (keys), `Approver`, `Seal` and `Mailbox` (plain Java, tested on a desktop JDK against the Python side), `Notes` (notification channels, reached by reflection because the build tools only have the Android 6 class library), and the bar at the bottom of `VpnActivity` (Turn on / Turn off). The app targets Android 13 (API 33) because the build tools here cannot write the Android 14 foreground-service types.
 
+**Is it listening?** The phone's bar shows *listening* while the hub has answered its hello in the last 90 seconds (`Mailbox.reachable()`), otherwise *not reaching the cloud hub*. VMOS does the same from its side (`Approvals.mailbox_note`, shown on the Phone app page as *On, hub not answering*, and `hub_hint` on the sign-in page when a request was never confirmed). A hub older than 1.1 drops the mailbox datagrams without a word while still carrying the tunnel, so for this feature a working tunnel says nothing about the mailbox. Switching on is refused while the hub's version is unknown or older than 1.1 (`Approvals.hub_ready`).
+
 **Honest limits.** A phone that has been in deep sleep can hear a request late (Android limits background network use; the battery-optimization exemption the app asks for makes it rare; the person can always press Cancel and type the password). The request waits 150 seconds at the hub and 120 seconds for an answer. Whether the fingerprint sensor itself or the PIN is offered is Android's decision on that phone (the app asks for the screen-lock confirmation Android provides). Google's push service is **not** used, so nothing about the request is visible to Google; it could be added later as a faster wake-up that carries no content.
 
 ## The daily update check (both phone apps)
@@ -103,7 +105,7 @@ So that an app need not be downloaded again for each release, both apps check **
 * The check is `POST /app/api/update {app, code}` with the session cookie. It is not an open path: the service demands the signed-in cookie from every network.
 * The server builds that phone's own app (its pairing information, its install id, this server's fingerprint) and signs it with this server's signer, keeps it for 15 minutes, and offers it at `GET /app/api/update/apk/<code>`. Nothing is built for a phone that is not paired.
 * The phone checks the size (24 MB at most) and the SHA-256 from the offer, that the package name is the app's own, that the version is higher than the installed one and (where Android lets it) the signature, then gives the file to Android's `PackageInstaller`, which asks you to confirm and refuses a file signed by anyone else. The one-time "Install unknown apps" permission for the app is needed.
-* The version information comes from `assets/vmos-app.json` (written by the build scripts from the manifest and `release-notes.txt`). The Tailscale app is now 1.4 (code 5) and this app 1.1 (code 2).
+* The version information comes from `assets/vmos-app.json` (written by the build scripts from the manifest and `release-notes.txt`). The Tailscale app is now 1.4 (code 5) and this app 1.2 (code 3).
 * An app installed **before** this feature has no check and needs one more manual reinstall.
 
 ## What was tested, and what was not

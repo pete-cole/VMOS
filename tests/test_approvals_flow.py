@@ -174,7 +174,7 @@ def test_switching_on_keeps_the_phones_secrets_out_of_vmos(world):
     assert conf["PP"] == S.b64(w.sim.PP) and S.unb64(conf["VP"], 32) == w.sim.VP and conf["port"] == w.rig.vmos_port()
     assert "phone.approvals-on" in audit_events(w.core)
     view = next(d for d in ok(call(w.c, "/api/app", method="GET"))["devices"] if d["id"] == w.p.device)
-    assert view["approvals"] == {"on": True, "armed": False, "why_not": ""}
+    assert view["approvals"] == {"on": True, "armed": False, "why_not": "", "note": ""}
 
 
 def test_it_cannot_be_switched_on_for_the_other_app_or_without_a_signed_in_phone(world):
@@ -199,6 +199,44 @@ def test_it_needs_the_hub_to_be_ready_and_new_enough(world):
     assert call(w.c, f"/api/app/device/{w.p.device}/approvals/arm", admin_password=ADM).status_code == 409
     view = next(d for d in ok(call(w.c, "/api/app", method="GET"))["devices"] if d["id"] == w.p.device)
     assert "not switched on" in view["approvals"]["why_not"]
+
+
+def test_a_hub_whose_version_is_not_known_yet_does_not_pass_as_new_enough(world):
+    """Right after VMOS starts nothing has read the hub's version. A hub that was never updated must not be switched on by accident."""
+    w = world
+    w.core.hub.st = {"version": ""}
+    r = call(w.c, f"/api/app/device/{w.p.device}/approvals/arm", admin_password=ADM)
+    assert r.status_code == 409 and "not read the cloud hub's version" in r.json()["error"] and "Test the hub now" in r.json()["error"]
+    view = next(d for d in ok(call(w.c, "/api/app", method="GET"))["devices"] if d["id"] == w.p.device)
+    assert "not read the cloud hub's version" in view["approvals"]["why_not"]
+    w.core.hub.st = {"version": "1.1"}
+    ok(call(w.c, f"/api/app/device/{w.p.device}/approvals/arm", admin_password=ADM))                 # known and new enough: fine
+
+
+def test_a_hub_that_does_not_answer_is_explained_on_the_app_page_and_on_the_unlock_page(world):
+    w = world
+    switch_on(w)
+    ap, did = w.core.approvals, w.p.device
+    ap.t0 = ap.mono() - 300
+    assert ap.mailbox_note(did) == ""                                                                      # the hub answers VMOS's hellos
+    ap.peer[did]["ok_at"] = 0.0                                                                            # ... until it does not (an old hub drops what it does not know)
+    note = ap.mailbox_note(did)
+    assert "phone mailbox" in note and "1.1" in note and "passwords still work" in note
+    w.core.hub.st = {"version": "1.0"}
+    ap.peer[did]["ok_at"] = 0.0
+    assert "runs version 1.0" in ap.mailbox_note(did) and "Update the hub" in ap.mailbox_note(did)
+    view = next(d for d in ok(call(w.c, "/api/app", method="GET"))["devices"] if d["id"] == did)
+    assert view["approvals"]["on"] and "runs version 1.0" in view["approvals"]["note"]
+    ap.t0 = ap.mono()                                                                                      # the first minute after a start is not judged
+    ap.peer[did]["ok_at"] = 0.0
+    assert ap.mailbox_note(did) == ""
+    assert "runs version 1.0" in ap.hub_hint() and "Sign in with the password" in ap.hub_hint()
+    lock_up(w)
+    client, r = unlock_request(w)
+    tok = r.json()["token"]
+    ap.reqs[tok]["acked"], ap.reqs[tok]["sent_at"] = False, ap.mono() - 20                                 # the hub never confirmed the message
+    hint = client.get(f"/api/approve/unlock/{tok}").json()["hint"]                                         # (locking makes VMOS forget what it knew of the hub)
+    assert "phone mailbox" in hint and "not been updated to version 1.1" in hint and "Sign in with the password" in hint
 
 
 def test_switching_off_in_vmos_or_in_the_app_removes_the_vault_copies(world):

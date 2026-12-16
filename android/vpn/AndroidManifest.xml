@@ -2,8 +2,8 @@
 <!-- The VMOS VPN phone app: opens the VMOS admin console through its own WireGuard tunnel (no Tailscale). Everything it needs is built in; there are no outside libraries. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.vmos.vpn"
-    android:versionCode="2"
-    android:versionName="1.1">
+    android:versionCode="3"
+    android:versionName="1.2">
 
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="33" />
 

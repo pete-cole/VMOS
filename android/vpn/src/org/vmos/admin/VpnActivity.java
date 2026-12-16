@@ -802,18 +802,30 @@ public class VpnActivity extends Activity {
         }
     }
 
+    /** While the app is on the screen the bar's "listening" part is looked at again every few seconds (the hub's answer to the phone's hello comes and goes). */
+    private final Runnable barTick = new Runnable() {
+        public void run() {
+            if (approvals != null && approvals.on()) paintBar();
+            ui.postDelayed(this, 5000);
+        }
+    };
+
     private void paintBar() {
         runOnUiThread(new Runnable() {
             public void run() {
-                if (approvals == null || client == null || !webShown || fullView != null || !paired()) {
+                // shown with the page, and also on the status screen when fingerprint approval is on (VMOS locked: the app cannot sign in, but it can still hear VMOS, and this says whether it does)
+                if (approvals == null || client == null || fullView != null || !paired() || (!webShown && !approvals.on())) {
                     bar.setVisibility(View.GONE);
                     return;
                 }
                 bar.setVisibility(View.VISIBLE);
                 boolean on = approvals.on();
                 if (on) {
-                    barText.setText("Fingerprint approval is on" + (batteryRestricted() ? " · tap here: battery tip" : ""));
-                    barText.setTextColor(GOOD);
+                    Mailbox m = Mailbox.current();
+                    boolean hearing = m != null && m.reachable();               // the cloud hub has answered this phone's hello in the last 90 seconds
+                    barText.setText(hearing ? "Fingerprint approval is on · listening" + (batteryRestricted() ? " · tap: battery tip" : "")
+                            : "Fingerprint approval is on · not reaching the cloud hub (is it updated to 1.1?)");
+                    barText.setTextColor(hearing ? GOOD : WARN);
                     barBtn.setText("Turn off");
                 } else {
                     barText.setText(serverArmed ? "VMOS is ready to turn on fingerprint approval" : "Fingerprint approval is off");
@@ -1039,6 +1051,8 @@ public class VpnActivity extends Activity {
     protected void onResume() {
         super.onResume();
         paintBar();
+        ui.removeCallbacks(barTick);
+        ui.postDelayed(barTick, 5000);
         VpnState.touch();
         ui.removeCallbacks(toucher);
         ui.postDelayed(toucher, 2000);
@@ -1069,6 +1083,7 @@ public class VpnActivity extends Activity {
 
     @Override
     protected void onPause() {
+        ui.removeCallbacks(barTick);
         if (!authing) pausedAt = System.currentTimeMillis();
         ui.removeCallbacks(refresher);
         ui.removeCallbacks(toucher);

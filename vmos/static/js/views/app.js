@@ -213,7 +213,7 @@ export function mount() {
   function approvalBlock(p) {
     const a = p.approvals || { on: false, armed: false, why_not: "" };
     const head = (chip, text) => h("div", { class: "row", style: { gap: "8px" } }, h("b", { class: "hint" }, "Fingerprint approval"), h("span", { class: `chip ${chip}` }, text));
-    if (a.on) return h("div", { class: "appappr", style: { marginTop: "8px" } }, head("ok", "On"), h("div", { class: "hint" }, "This phone asks for your fingerprint to unlock the vault and to open admin windows. The passwords still work."),
+    if (a.on) return h("div", { class: "appappr", style: { marginTop: "8px" } }, head(a.note ? "warn" : "ok", a.note ? "On, hub not answering" : "On"), a.note ? h("div", { class: "err" }, a.note) : null, h("div", { class: "hint" }, "This phone asks for your fingerprint to unlock the vault and to open admin windows. The passwords still work."),
       h("button", { class: "btn sm", type: "button", style: { marginTop: "6px" }, onclick: () => offApprovals(p, false) }, "Switch off"));
     if (a.armed) return h("div", { class: "appappr", style: { marginTop: "8px" } }, head("warn", "Waiting for the app"), h("div", { class: "hint" }, "Open the VMOS VPN app on this phone and tap ", h("b", {}, "Turn on fingerprint approval"), ". You have five minutes."),
       h("button", { class: "btn sm", type: "button", style: { marginTop: "6px" }, onclick: () => offApprovals(p, true) }, "Cancel"));

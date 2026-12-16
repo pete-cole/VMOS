@@ -1,1 +1,1 @@
-Fingerprint approval: VMOS asks this phone to unlock the vault or open an admin window.
+Fingerprint approval now shows whether this phone can hear VMOS through the cloud hub.

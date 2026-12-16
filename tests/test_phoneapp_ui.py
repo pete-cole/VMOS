@@ -408,10 +408,17 @@ def test_fingerprint_approval_is_switched_on_with_the_admin_password_then_finish
     assert calls(page, "/api/app/device/p_5e6f7a8b/approvals/off")
 
 
+def test_a_phone_that_is_on_but_whose_hub_does_not_answer_says_so(page):
+    one_vpn_phone(page, {"on": True, "armed": False, "why_not": "", "note": "The cloud hub runs version 1.0 and phone approval needs 1.1. Update the hub. Until then the passwords still work."})
+    t = page.inner_text(".appphone .appappr")
+    assert "On, hub not answering" in t and "runs version 1.0" in t and "passwords still work" in t
+    shot(page, "8b-approval-hub-silent")
+
+
 def test_a_phone_with_fingerprint_approval_on_can_have_it_switched_off_after_a_question(page):
     one_vpn_phone(page, {"on": True, "armed": False, "why_not": ""})
     t = page.inner_text(".appphone .appappr")
-    assert "On" in t and "asks for your fingerprint" in t and "The passwords still work" in t
+    assert "On" in t and "asks for your fingerprint" in t and "The passwords still work" in t and "not answering" not in t       # the hub answers: no warning
     shot(page, "9-approval-on")
     page.click(".appphone .appappr button:has-text('Switch off')")
     page.wait_for_selector("dialog[open]")
