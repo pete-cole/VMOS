@@ -1,9 +1,10 @@
 import { h, clear, fmtBytes } from "../dom.js";
 import { api } from "../api.js";
 import { active } from "../store.js";
+import { mountStorage } from "./storage.js";
 
 // How hard the server is working: one square per logical processor core (yellow while it works, like the lit window in the VMOS mark),
-// a memory graph (black, yellow grid) and the list of who holds the memory. The server samples every couple of seconds and keeps about 20 minutes.
+// a memory graph (black, yellow grid), the list of who holds the memory and (views/storage.js) the disk: how full, who uses it and a clean-up button. The server samples every couple of seconds and keeps about 20 minutes.
 const SPANS = [[60, "1 minute"], [300, "5 minutes"], [1200, "20 minutes"]];
 const KEEP = 1200;
 const POLL = 2000;
@@ -59,7 +60,7 @@ export function mount() {
   const graph = h("div", { class: "pbox" }, document.importNode(svg, true));
   const gsvg = graph.firstChild;
   const segs = h("div", { class: "seg", role: "group", "aria-label": "How far back the graph goes" }, SPANS.map(([s, t]) => h("button", { type: "button", "aria-pressed": String(s === span), "data-span": s, onclick: () => { span = s; segs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.span === span))); draw(); } }, t)));
-  const uses = h("div", { class: "uses" });
+  const uses = h("div", { class: "uses", id: "mem-uses" });
 
   function paintMemory(m) {
     clear(stats).append(
@@ -130,13 +131,15 @@ export function mount() {
     } catch { /* it tries again in a moment; a locked vault is handled by the page that signs in again */ } finally { busy = false; }
   }
 
+  const stor = mountStorage();
   const el = h("div", { class: "stack", style: { gap: "22px" } },
-    h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Performance"), h("p", {}, "How hard the server is working right now: which processor cores are busy, how much memory is in use and which program holds it."))),
+    h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Performance"), h("p", {}, "How hard the server is working right now: which processor cores are busy, how much memory is in use and which program holds it, and how full the disk is and what is filling it."))),
     h("div", { class: "pgrid" },
       h("div", { class: "card" }, h("h3", {}, "Processor"), cpuHead, grid, cpuNote),
       h("div", { class: "card" }, h("div", { class: "row", style: { justifyContent: "space-between", flexWrap: "wrap", gap: "10px", marginBottom: "10px" } }, h("h3", { style: { margin: 0 } }, "Memory"), segs), stats, graph, readout)),
-    h("div", { class: "card" }, uses));
+    h("div", { class: "card" }, uses),
+    stor.el);
   load(); timer = setInterval(() => { if (!document.hidden) load(); }, POLL);
   if (window.ResizeObserver) { ro = new ResizeObserver(() => draw()); ro.observe(graph); }
-  return { el, destroy() { clearInterval(timer); if (ro) ro.disconnect(); } };
+  return { el, destroy() { clearInterval(timer); stor.destroy(); if (ro) ro.disconnect(); } };
 }

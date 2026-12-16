@@ -19,6 +19,7 @@ from .index import Index
 from .maint import MaintError, Maintenance
 from .nbd import Export, NbdServer
 from .perf import Perf
+from .storage import Storage
 from .selftest import NAME as SELFTEST_NAME
 from .runtime import Runtime, find_ovmf
 from .vault import AuthError, Vault
@@ -52,6 +53,7 @@ class VMOS:
         self.buffers = prefetch.Buffers()
         self.maint = Maintenance(self)                 # changes to a machine that is switched off (updates, files), made from the host
         self.perf = Perf()                             # how busy the processor cores and the memory are, and a short history of both (the Performance page)
+        self.storage = Storage(self)                   # how full the disk is, what is using it, and what can be cleared (the Performance page)
         self._waiting_mu = threading.Lock()            # one write of waiting files at a time
         self.console = None
         self.selftest_job = None

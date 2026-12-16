@@ -34,6 +34,11 @@ class Pw(BaseModel):
     admin_password: str = ""        # empty is allowed only while this console's admin window is open (see adminwin.py); otherwise the server asks for it
 
 
+class CleanIn(BaseModel):
+    ids: list[str] = []
+    admin_password: str = ""      # empty is allowed only while this console's admin window is open
+
+
 class InitIn(BaseModel):
     volume_password: str
     admin_password: str
@@ -763,6 +768,14 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.get("/api/performance", dependencies=S)
     def performance(since: float = 0.0):
         return core.performance(since)
+
+    @app.get("/api/storage", dependencies=S)
+    def storage(refresh: bool = False):
+        return core.storage.report(force=refresh)
+
+    @app.post("/api/storage/clean", dependencies=S)
+    def storage_clean(b: CleanIn):
+        return core.storage.clean(b.ids, b.admin_password)
 
     @app.get("/api/journey", dependencies=S)
     def journey():

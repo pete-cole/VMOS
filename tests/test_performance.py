@@ -301,11 +301,11 @@ def test_the_memory_graph_is_black_with_yellow_grid_lines_a_total_a_used_and_an_
 
 
 def test_the_list_names_who_holds_the_memory_and_the_machine_is_marked_awake(page):
-    rows = page.evaluate("""() => [...document.querySelectorAll('.urow')].map((r) => [r.className, r.querySelector('.who b').textContent, r.querySelector('.amt').textContent])""")
+    rows = page.evaluate("""() => [...document.querySelectorAll('#mem-uses .urow')].map((r) => [r.className, r.querySelector('.who b').textContent, r.querySelector('.amt').textContent])""")
     assert rows[0][1] == "Windows Server" and rows[0][0].startswith("urow machine") and rows[0][2] == "3.5 GB"
     assert [r[1] for r in rows] == ["Windows Server", "VMOS", "firefox", "System and drivers", "Available"]
     assert page.evaluate("getComputedStyle(document.querySelector('.urow.machine .who b'), '::after').content") == '"awake"'
-    assert "given 4.0 GB" in page.inner_text(".urow.machine")
+    assert "given 4.0 GB" in page.inner_text("#mem-uses .urow.machine")
 
 
 def test_it_asks_only_for_what_is_new_and_the_pointer_reads_a_moment_off_the_graph(page):
@@ -329,3 +329,152 @@ def test_choosing_how_far_back_the_graph_goes_changes_its_time_axis(page):
     assert "−50s" in labels() and "−5m" not in labels()
     page.click("button[data-span='1200']")
     assert "−20m" in labels() or "−15m" in labels()
+
+
+# ---- the disk (Storage): the same page, a made-up disk of 512 GB with 126 GB used ---------------------------------------------------
+def see(page, sel):
+    return page.evaluate("(s) => [...document.querySelectorAll(s)].map((e) => e.innerText.replace(/\\s+/g, ' ').trim())", sel)
+
+
+def open_clean(page):
+    page.click("#storage-clean")
+    page.wait_for_selector("dialog.modal[open] .cleanlist")
+
+
+def approve(page, pw="admin-pw-1"):
+    page.fill("dialog.modal.admin input[type=password]", pw)
+    page.click("dialog.modal.admin .mf .btn.admin")
+
+
+def test_the_storage_section_shows_total_used_and_available_and_what_is_using_the_disk(page):
+    page.wait_for_selector("#storage-card .urow")
+    head = page.inner_text("#storage-card .pstats").replace("\n", " ")
+    assert head.startswith("Total storage 512 GB In use 126 GB") and "Available 386 GB" in head
+    rows = page.evaluate("[...document.querySelectorAll('#storage-card .urow')].map((r) => [r.dataset.key, r.querySelector('.who b').innerText, r.querySelector('.amt').textContent])")
+    assert [r[0] for r in rows] == ["disks", "backups", "library", "cache", "outside"]
+    assert rows[0][2] == "60 GB" and rows[-1][1] == "Everything else on this disk" and rows[-1][2] == "45 GB"
+    assert "another disk" in page.inner_text("#storage-card .urow.elsewhere")                               # not counted against this disk
+    assert page.get_attribute("#storage-card .dbar", "aria-label") == "126 GB used of 512 GB, 386 GB available"
+    assert page.locator("#storage-card .note").count() == 0                                                  # plenty of room: no warning
+    w = page.evaluate("(() => { const b = document.querySelector('#storage-card .dbar'); return b.firstChild.getBoundingClientRect().width / b.getBoundingClientRect().width })()")
+    assert 0.24 < w < 0.26                                                                                   # the bar is filled as far as the disk is (126 of 512)
+
+
+def test_a_row_links_to_the_page_where_it_can_be_dealt_with_and_the_machines_are_listed_biggest_first(page):
+    page.wait_for_selector("#storage-card .urow")
+    assert page.get_attribute("#storage-card .urow[data-key=backups] a", "href") == "#/security"
+    page.click("#storage-card details summary")
+    rows = see(page, "#storage-card .mrow")
+    assert rows[0].startswith("Old test") and "unchanged for 80 days" in rows[0] and "Can be erased from Machines." in rows[0]
+    assert rows[1].startswith("Windows Server") and "It is awake now." in rows[1] and "changed today" in rows[1]
+
+
+def test_a_nearly_full_disk_is_flagged_and_says_what_clearing_would_free(page):
+    page.wait_for_selector("#storage-card .urow")
+    page.evaluate("window.stor.level = 'low'; window.stor.available = 40 * (1 << 30)")
+    page.click("#storage-card .uhead .btn")
+    page.wait_for_selector("#storage-card .note.warn")
+    assert "getting full" in page.inner_text("#storage-card .note") and "Only 40 GB is left" in page.inner_text("#storage-card .note") and "1.2 GB" in page.inner_text("#storage-card .note")
+    page.evaluate("window.stor.level = 'critical'; window.stor.available = 1 << 30")
+    page.click("#storage-card .uhead .btn")
+    page.wait_for_selector("#storage-card .note.bad")
+    assert page.get_attribute("#storage-card .dbar", "class") == "dbar critical"
+
+
+def test_the_disk_is_read_on_its_own_slower_clock_not_with_every_memory_reading(page):
+    page.wait_for_selector("#storage-card .urow")
+    page.wait_for_function("window.calls.length >= 2", timeout=8000)
+    assert len(page.evaluate("window.scalls")) == 1 and page.evaluate("window.scalls[0]") == "/api/storage"
+    page.click("#storage-card .uhead .btn")
+    page.wait_for_function("window.scalls.length === 2")
+    assert page.evaluate("window.scalls[1]") == "/api/storage?refresh=true"
+
+
+def test_the_clean_up_button_follows_the_list_and_only_the_leftovers_are_ticked_for_you(page):
+    page.wait_for_selector("#storage-card .urow")
+    assert page.inner_text("#storage-clean").strip() == "Clean up system storage"
+    assert page.evaluate("document.querySelector('#storage-clean').compareDocumentPosition(document.querySelector('#storage-card .uses')) & Node.DOCUMENT_POSITION_PRECEDING") != 0     # after the list
+    open_clean(page)
+    ticked = page.evaluate("[...document.querySelectorAll('.cleanlist input')].map((c) => [c.dataset.id, c.checked])")
+    assert ticked == [["temp", True], ["leftover:abc", False], ["image:ubuntu.iso", False], ["machine:old1", False]]
+    assert [t for t in see(page, ".cgroup b")] == ["Safe to clear", "Have a look first", "Erases a machine for good"]
+    assert page.inner_text(".ctotal").strip() == "You will free about 1.2 GB"
+    page.check("#cl-image\\:ubuntu\\.iso")
+    assert page.inner_text(".ctotal").strip() == "You will free about 5.7 GB"
+    assert "Clear 2 things" in page.inner_text("dialog.modal .mf")
+    page.uncheck("#cl-temp"); page.uncheck("#cl-image\\:ubuntu\\.iso")
+    assert page.is_disabled("dialog.modal .mf .btn.primary")                                                  # nothing chosen, nothing to press
+
+
+def test_clearing_asks_for_the_admin_password_then_sends_only_what_was_ticked_and_says_what_was_freed(page):
+    page.wait_for_selector("#storage-card .urow")
+    open_clean(page)
+    page.click("dialog.modal .mf .btn.primary")
+    page.wait_for_selector("dialog.modal.admin")
+    approve(page)
+    page.wait_for_function("window.cleaned.length === 1")
+    assert page.evaluate("window.cleaned[0]") == {"ids": ["temp"], "admin_password": "admin-pw-1"}
+    page.wait_for_selector(".toast.ok")
+    assert page.inner_text(".toast.ok").strip() == "Freed 1.0 GB."
+    page.wait_for_function("document.querySelectorAll('dialog.modal[open]').length === 0")
+    page.wait_for_function("window.scalls.at(-1) === '/api/storage?refresh=true'")                              # measured again afterwards
+
+
+def test_a_machine_is_erased_only_after_a_second_question_and_the_password(page):
+    page.wait_for_selector("#storage-card .urow")
+    open_clean(page)
+    page.uncheck("#cl-temp"); page.check("#cl-machine\\:old1")
+    page.click("dialog.modal .mf .btn.primary")
+    page.wait_for_selector("dialog.modal .mf .btn.danger")
+    q = page.inner_text("dialog.modal:last-of-type")
+    assert "“Old test”" in q and "cannot be brought back" in q
+    assert page.evaluate("window.cleaned.length") == 0                                                       # asked, not yet done
+    page.click("dialog.modal .mf .btn.danger")
+    page.wait_for_selector("dialog.modal.admin")
+    approve(page)
+    page.wait_for_function("window.cleaned.length === 1")
+    assert page.evaluate("window.cleaned[0].ids") == ["machine:old1"]
+
+
+def test_saying_no_to_the_erase_question_clears_nothing(page):
+    page.wait_for_selector("#storage-card .urow")
+    open_clean(page)
+    page.check("#cl-machine\\:old1")
+    page.click("dialog.modal .mf .btn.primary")
+    page.wait_for_selector("dialog.modal .mf .btn.danger")
+    page.click("dialog.modal:last-of-type .mf .btn.ghost")
+    page.wait_for_function("document.querySelectorAll('dialog.modal[open]').length === 1")
+    assert page.evaluate("window.cleaned.length") == 0 and page.locator("dialog.modal.admin").count() == 0
+
+
+def test_what_could_not_be_cleared_is_named_with_its_reason_and_the_rest_still_goes(page):
+    page.wait_for_selector("#storage-card .urow")
+    open_clean(page)
+    page.check("#cl-image\\:ubuntu\\.iso")
+    page.click("dialog.modal .mf .btn.primary")
+    approve(page)
+    page.wait_for_selector(".toast.error")
+    t = page.inner_text(".toast.error")
+    assert "Freed 1.0 GB" in t and "Installer disc ubuntu.iso" in t and "It is in use by a machine." in t
+    assert page.evaluate("window.cleaned[0].ids") == ["temp", "image:ubuntu.iso"]
+
+
+def test_a_wrong_password_is_explained_in_the_dialog_and_it_stays_open(page):
+    page.wait_for_selector("#storage-card .urow")
+    page.evaluate("window.cleanFail = 'That admin password is not right.'")
+    open_clean(page)
+    page.click("dialog.modal .mf .btn.primary")
+    approve(page, "nope")
+    page.wait_for_selector(".cleanlist .err")
+    assert page.inner_text(".cleanlist .err") == "That admin password is not right."
+    assert page.locator("dialog.modal[open] .cleanlist").count() == 1 and not page.is_disabled("dialog.modal .mf .btn.primary")
+
+
+def test_with_nothing_to_clear_the_dialog_says_so_and_only_closes(page):
+    page.wait_for_selector("#storage-card .urow")
+    page.evaluate("window.stor.items = []")
+    page.click("#storage-card .uhead .btn")
+    page.wait_for_function("document.querySelector('#storage-card .stfoot .hint').innerText.startsWith('Nothing is waiting')")
+    open_clean(page)
+    assert "nothing to clear" in page.inner_text(".cleanlist").lower()
+    assert see(page, "dialog.modal .mf .btn") == ["Close"]

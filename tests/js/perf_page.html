@@ -9,8 +9,37 @@ window.calls = [];
 window.cores = [100, 0, 12, 31, 55, 3, 80, 25, 0, 0, 64, 99, 7, 1, 45, 18];
 const hist = [];
 for (let i = 0; i < 400; i++) { const used = Math.round((3.0 + 1.5 * i / 400) * GB); hist.push([now - (399 - i) * 3, 20, used, total - used]); }
-window.fetch = async (url) => {
-  url = String(url); window.calls.push(url);
+// The disk: 512 GB, 126 GB used. The clean-up list is what the server would offer; a test can change window.stor before pressing "Measure again".
+window.scalls = []; window.cleaned = [];
+const mk = (id, label, detail, gb, risk, def = false) => ({ id, label, detail, bytes: Math.round(gb * GB), risk, default: def });
+window.stor = { level: "ok", available: 386 * GB, items: [
+  mk("temp", "Unfinished downloads and temporary files", "3 pieces of downloads that did not finish", 1.2, "safe", true),
+  mk("leftover:abc", "Leftover folder of a machine that is gone", "Not in the machine list, untouched for 3 days", 0.8, "review"),
+  mk("image:ubuntu.iso", "Installer disc ubuntu.iso", "Downloaded 90 days ago. It can be downloaded again.", 4.5, "review"),
+  mk("machine:old1", "Erase the machine “Old test”", "Unchanged for 80 days. Everything in it is erased and cannot be brought back.", 30, "erase")] };
+window.cleanFail = null;
+const report = () => { const S = window.stor, used = 512 * GB - S.available; return { time: now, path: "/var/lib/vmos/vault", total: 512 * GB, used, available: S.available, level: S.level,
+  uses: [{ key: "disks", label: "Machine disks", bytes: 60 * GB, hint: "2 machines. What each has written to its disk.", kind: "machines", link: "machines", elsewhere: false },
+    { key: "backups", label: "Weekly backups", bytes: 12 * GB, hint: "3 sets. They build on each other.", kind: "backups", link: "security", elsewhere: false },
+    { key: "library", label: "Image library", bytes: 9 * GB, hint: "Installer discs you downloaded.", kind: "library", link: "machines", elsewhere: false },
+    { key: "cache", label: "Vulnerability database", bytes: 1 * GB, hint: "Public advisories.", kind: "cache", link: "security", elsewhere: true },
+    { key: "outside", label: "Everything else on this disk", bytes: used - 81 * GB, hint: "Ubuntu itself, programs and logs.", kind: "outside", link: "", elsewhere: false }],
+  machines: [{ id: "old1", name: "Old test", state: "off", bytes: 30 * GB, disk: 28 * GB, restore: 2 * GB, disc: 0, frozen: 0, other: 0, last_change: now - 80 * 86400, idle_days: 80, private: false, template: false, can_erase: true, why_not: "" },
+    { id: "w1", name: "Windows Server", state: "running", bytes: 30 * GB, disk: 25 * GB, restore: 3 * GB, disc: 2 * GB, frozen: 0, other: 0, last_change: now, idle_days: 0, private: false, template: false, can_erase: false, why_not: "It is awake now." }],
+  cleanup: { items: window.stor.items, safe_bytes: window.stor.items.filter((i) => i.risk === "safe").reduce((a, i) => a + i.bytes, 0) },
+  thresholds: { low: 51 * GB, critical: 10 * GB } }; };
+const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+window.fetch = async (url, o) => {
+  url = String(url);
+  if (url.startsWith("/api/storage/clean")) {
+    const b = JSON.parse(o.body); window.cleaned.push(b);
+    if (window.cleanFail) return json({ error: window.cleanFail }, 403);
+    const done = b.ids.filter((i) => i !== "image:ubuntu.iso"), failed = b.ids.includes("image:ubuntu.iso") ? [{ id: "image:ubuntu.iso", why: "It is in use by a machine." }] : [];
+    window.stor.items = window.stor.items.filter((i) => !done.includes(i.id));
+    return json({ done, failed, freed: done.length * GB, report: report() });
+  }
+  if (url.startsWith("/api/storage")) { window.scalls.push(url); return json(report()); }
+  window.calls.push(url);
   const since = +(url.split("since=")[1] || 0), last = hist[hist.length - 1];
   const used = last[2];
   const body = { time: last[0], interval: 1.9, cpu: { cores: window.cores, busy: 40, load: [1.5, 1.2, 0.9], model: "Test CPU", count: window.cores.length },
