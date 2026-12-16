@@ -1,18 +1,21 @@
 #!/bin/bash
-# VMOS installer for Ubuntu 22.04/24.04 and Debian 12.   sudo ./deploy/install.sh [--local | --lan] [--no-tailscale]
+# VMOS installer for Ubuntu 22.04/24.04 and Debian 12.   sudo ./deploy/install.sh [--local | --lan] [--no-tailscale] [--new-cert]
 #   --local  only this computer opens the console (use an SSH tunnel to reach it from elsewhere)   [default on a first install when not asked; later runs keep what is set]
 #   --lan    other computers on your network, and the VMOS phone app, can open it, over HTTPS with a certificate generated here.
 #            It also installs Tailscale and lets VMOS control it, which is all the phone app needs from this computer.
 #   --no-tailscale   with --lan: leave Tailscale alone (no phone app)
+#   --new-cert       with --lan: make a new HTTPS certificate (the old one is kept aside). Phones paired earlier must be paired again.
+#                    The certificate names this computer and each of its addresses; more names:  sudo VMOS_CERT_NAMES="vmos.lan 10.0.0.9" ./deploy/install.sh --lan --new-cert
 set -euo pipefail
 if [ -t 1 ]; then B=$'\e[1m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; C=$'\e[36m'; D=$'\e[2m'; N=$'\e[0m'; else B=; G=; Y=; R=; C=; D=; N=; fi
 ok(){ echo "  ${G}✓${N} $*"; }; warn(){ echo "  ${Y}!${N} $*"; }; die(){ echo "  ${R}✗ $*${N}" >&2; exit 1; }; step(){ echo; echo "${B}$*${N}"; }
-MODE=""; TAILSCALE=1; for a in "$@"; do case "$a" in --lan) MODE=lan;; --local) MODE=local;; --no-tailscale) TAILSCALE=0;; -h|--help) sed -n '2,7p' "$0"; exit 0;; *) die "Unknown option $a";; esac; done
+MODE=""; TAILSCALE=1; NEWCERT=0; for a in "$@"; do case "$a" in --lan) MODE=lan;; --local) MODE=local;; --no-tailscale) TAILSCALE=0;; --new-cert) NEWCERT=1;; -h|--help) sed -n '2,8p' "$0"; exit 0;; *) die "Unknown option $a";; esac; done
 [ "$(id -u)" = 0 ] || die "Please run with sudo:  sudo ./deploy/install.sh"
 [ "$(uname -m)" = x86_64 ] || die "VMOS needs an x86-64 computer."
 SRC=$(cd "$(dirname "$0")/.." && pwd); ENVF=/etc/vmos/vmos.env; PORT=8443
 . "$SRC/deploy/tailscale.sh"
 . "$SRC/deploy/staging.sh"
+. "$SRC/deploy/cert.sh"
 echo "${B}VMOS installer${N}"
 # Running it again (an update) keeps the way VMOS is already set up, instead of quietly switching it back to "only this computer".
 KEEP=""; if [ -f "$ENVF" ] && grep -qE '^VMOS_HOST=(0\.0\.0\.0|::)' "$ENVF" && grep -qE '^VMOS_TLS_CERT=.' "$ENVF"; then KEEP=lan; fi
@@ -91,18 +94,26 @@ IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"
 setenv VMOS_IMAGES /var/lib/vmos/images
 if [ "$MODE" = lan ]; then
   install -d -m 0750 -g vmos /etc/vmos/tls
-  if [ ! -f /etc/vmos/tls/cert.pem ]; then
-    openssl req -x509 -newkey rsa:3072 -nodes -days 825 -subj "/CN=${HOST}" -addext "subjectAltName=DNS:${HOST},DNS:localhost,IP:${IP:-127.0.0.1},IP:127.0.0.1" -keyout /etc/vmos/tls/key.pem -out /etc/vmos/tls/cert.pem 2>/dev/null
-    chgrp vmos /etc/vmos/tls/*.pem; chmod 640 /etc/vmos/tls/*.pem
+  CERTHINT=""
+  if [ "$NEWCERT" = 1 ] && [ -f /etc/vmos/tls/cert.pem ]; then      # asked for: keep the old pair aside (root only), then make a new one
+    OLDC=/etc/vmos/tls.old-$(date +%Y%m%d-%H%M%S); cp -a /etc/vmos/tls "$OLDC"; chmod -R go-rwx "$OLDC"
+    warn "A new certificate is being made. The old one is kept in $OLDC. Phones paired earlier check this certificate's fingerprint, so they must be paired again."
+  fi
+  if [ "$NEWCERT" = 1 ] || [ ! -f /etc/vmos/tls/cert.pem ]; then
+    make_cert /etc/vmos/tls || die "The HTTPS certificate could not be made."
+  elif cert_is_old /etc/vmos/tls/cert.pem; then
+    CERTHINT=1       # made by an older installer: kept, because phones paired with it would stop working if it changed without being asked
   fi
   setenv VMOS_HOST 0.0.0.0; setenv VMOS_TLS_CERT /etc/vmos/tls/cert.pem; setenv VMOS_TLS_KEY /etc/vmos/tls/key.pem
-  ok "HTTPS certificate created for ${HOST} (${IP:-?})"; SCHEME=https; SHOW="${IP:-$HOST}"
+  if [ -f /etc/vmos/tls/ca.pem ]; then FP=$(cert_fingerprint /etc/vmos/tls/ca.pem); else FP=$(cert_fingerprint /etc/vmos/tls/cert.pem); fi      # what a PC is asked to trust
+  ok "HTTPS certificate for ${HOST} (${IP:-?})"; SCHEME=https; SHOW="${IP:-$HOST}"
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow ${PORT}/tcp >/dev/null && ok "Firewall (ufw): opened port ${PORT}"; fi
   # The phone app: Tailscale on this server, running, and allowed to be controlled by VMOS. (Signing in to Tailscale is done on VMOS's APP page.)
   if [ "$TAILSCALE" = 1 ]; then setup_tailscale; else warn "Tailscale left alone (--no-tailscale): the phone app will not work."; fi
 else
   setenv VMOS_HOST 127.0.0.1; sed -i -E '/^VMOS_TLS_(CERT|KEY)=/d' "$ENVF"; SCHEME=http; SHOW=127.0.0.1
   ok "Local only: reachable from this computer (and through an SSH tunnel)"
+  [ "$NEWCERT" = 1 ] && warn "--new-cert only applies with --lan (this computer only has no certificate). Ignored."
   [ "$TAILSCALE" = 1 ] && echo "  ${D}The phone app needs  sudo ./deploy/install.sh --lan  (it opens VMOS to your network over HTTPS and sets up Tailscale).${N}"
 fi
 CODE=""
@@ -148,7 +159,13 @@ echo "  ${B}Open this address in your web browser:${N}"
 echo
 echo "      ${C}${B}${SCHEME}://${SHOW}:${PORT}${N}"
 echo
-if [ "$MODE" = lan ]; then echo "  ${D}Your browser will warn that the certificate is not from a known authority. That is expected:${N}"; echo "  ${D}the certificate was created on this server. Choose Advanced, then Continue (details in docs/START-HERE.html).${N}"; echo; fi
+if [ "$MODE" = lan ]; then
+  echo "  ${D}The certificate was made on this server, so a browser warns about it the first time (Advanced, then Continue).${N}"
+  echo "  ${D}To stop the warning on a Windows PC, open  ${SCHEME}://${SHOW}:${PORT}/trust  and follow the steps there. Its fingerprint, to compare:${N}"
+  echo "      ${FP:-}"
+  if [ -n "${CERTHINT:-}" ]; then echo "  ${Y}!${N} ${D}This certificate comes from an older installer and is not meant to be trusted on a PC. For one that is:  sudo ./deploy/install.sh --lan --new-cert  (phones paired earlier must be paired again)${N}"; fi
+  echo
+fi
 [ "$MODE" = local ] && echo "  ${D}From another computer, first run:  ssh -L ${PORT}:127.0.0.1:${PORT} you@this-server   then open  http://127.0.0.1:${PORT}${N}" && echo
 if [ "$MODE" = lan ] && [ "$TAILSCALE" = 1 ] && command -v tailscale >/dev/null 2>&1; then echo "  ${B}Phone app:${N} sign in, then open ${B}APP${N} at the top of the console (next to Guide). Switch it on, press Sign in to Tailscale and make a QR code."; echo; fi
 if [ -n "$CODE" ]; then echo "  ${B}Setup code (the page asks for it once):${N}   ${Y}${B}${CODE}${N}"; echo; fi

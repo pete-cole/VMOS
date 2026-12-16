@@ -6,7 +6,7 @@ lead: First-time setup, unlocking after a restart, signing in as a person or adm
 
 When VMOS is new, the first page is the setup. It takes about three minutes.
 
-1. Open `https://<server-ip>:8443/`. The browser warns about the certificate: choose **Advanced**, then **Continue**.
+1. Open `https://<server-ip>:8443/`. The browser warns about the certificate: choose **Advanced**, then **Continue**. (To stop that warning for good on a Windows PC, see [Stop the browser warning](topic:signin).)
 2. VMOS checks the server. Fix anything red first (the page shows how). Amber warnings can wait: you can fix them later under [System](topic:system).
 3. Type the **setup code** printed in the terminal when VMOS was installed. It stops anyone else on your network from creating the vault first.
 4. Choose the **volume password** (opens your data every time VMOS starts) and the **admin password** (approves things with consequences). They must be different and must not contain each other.
@@ -48,6 +48,23 @@ Everyone signs in at `https://<server-ip>:8443/portal`.
 3. Your machine is copied from your role's template and sealed with your key. A progress bar shows. You can leave the page open.
 
 ![First sign-in](shot:23-portal-first)
+
+## Stop the browser warning on a Windows PC
+
+The warning appears because VMOS made its own HTTPS certificate on the server, so no browser knows it. You can tell a PC once that it is the right one, and the warning is gone on that PC for good.
+
+1. On the unlock or sign-in page, under the box, press **Trust this server on your PC**. (Or open `https://<server-ip>:8443/trust`.) The page works before anything is set up, and while the vault is sealed.
+2. Press **Download vmos-trust.cer**. Compare the fingerprint on the page with the one the installer printed at the end, or run the command the page shows on the server.
+3. Open PowerShell and paste the commands the page gives you (press **Copy**). They check the file against the fingerprint, and only then trust it. Windows asks you to confirm: choose **Yes**.
+4. Close every browser window and open VMOS again. Chrome and Edge now show the padlock.
+
+The page also shows the same steps with the mouse, how to undo it, and what to do in Firefox, which keeps its own list.
+
+!!! note "What you are trusting"
+    The installer makes a small certificate authority for this server, and one server certificate signed by it. The authority's key stays on the server, where only root can read it; the server certificate names this computer, its `.mshome.net` and `.local` names and each of its addresses. If you open VMOS with an address the certificate does not name, the page says so and shows the one command that adds it.
+
+!!! note "A new server certificate"
+    `sudo ./deploy/install.sh --lan --new-cert` makes a new server certificate (for example when the server's address changed, or to add a name: `sudo VMOS_CERT_NAMES="vmos.lan" ./deploy/install.sh --lan --new-cert`). PCs that already trust the authority keep trusting it. **Phones paired earlier check the server certificate's fingerprint, so they must be paired again.**
 
 ## Lock and sign out
 

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlparse
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .blockstore import IntegrityError
@@ -20,7 +20,7 @@ from .core import VMOS, VMOSError
 from .crypto import PolicyError
 from .phoneapp.service import OPEN_PATHS, VPN_OPEN_PATHS, is_phone_net, is_vpn
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
-from . import approveapi, selftest, syscheck
+from . import approveapi, selftest, syscheck, trust
 from .adminwin import CHOICES as WINDOW_CHOICES
 from .vault import AuthError, LockedOut, WINDOW_KEY
 from .stagemode import build_info
@@ -371,6 +371,19 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.get("/")
     def home():
         return FileResponse(STATIC / "index.html")
+
+    # The certificate, for a PC that should stop warning about it (vmos/trust.py). Public like the guide: it is the certificate every visitor is shown anyway, never the key.
+    @app.get("/trust", response_class=HTMLResponse)
+    def trust_page(request: Request):
+        path = os.environ.get("VMOS_TLS_CERT", "")
+        return HTMLResponse(trust.page(trust.info(path, request.headers.get("host", "")) if path else None))
+
+    @app.get("/trust/" + trust.FILE_NAME)
+    def trust_file():
+        raw = trust.der(os.environ.get("VMOS_TLS_CERT", "") or "/nonexistent")
+        if raw is None:
+            raise HTTPException(404, "VMOS is not using HTTPS here, so there is no certificate to download.")
+        return Response(raw, media_type="application/x-x509-ca-cert", headers={"Content-Disposition": f'attachment; filename="{trust.FILE_NAME}"'})
 
     def _secure(request: Request):
         host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")

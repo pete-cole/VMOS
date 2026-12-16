@@ -48,3 +48,23 @@ def test_a_new_preview_can_be_sent_after_the_last_one_was_rejected(tmp_path):
     again = stage(repo, "Second preview")
     assert again.returncode == 0, again.stderr + again.stdout
     assert git(origin, "rev-parse", "staging") == git(repo, "rev-parse", "HEAD") and git(origin, "rev-parse", "main") == live
+
+
+def test_a_picture_of_the_trust_page_shows_a_real_certificate_and_leaves_the_environment_as_it_was(tmp_path):
+    """/trust talks about the server's certificate, which the throw-away demo site does not have: the tool makes one (as the installer does) just for the picture."""
+    pytest = __import__("pytest")
+    pytest.importorskip("PIL.Image")
+    pw = pytest.importorskip("playwright.sync_api")
+    sys.path.insert(0, str(ROOT / "tools"))
+    import stage
+    os.environ.pop("VMOS_TLS_CERT", None)
+    try:
+        shots = stage.shoot([("/trust", "Trust this server")], tmp_path)
+    except Exception as e:                                                      # pragma: no cover
+        if "Executable doesn't exist" in str(e) or "browser" in str(e).lower():
+            pytest.skip(f"no browser: {e}")
+        raise
+    assert shots == [{"title": "Trust this server", "route": "trust", "shot": "deploy/previews/trust.png"}]
+    assert (tmp_path / "trust.png").stat().st_size > 20000
+    assert "VMOS_TLS_CERT" not in os.environ
+    assert pw

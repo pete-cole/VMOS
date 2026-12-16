@@ -13,7 +13,7 @@ VMOS runs several computers ("machines") on one server. Every machine is stored 
 ## Sign in
 
 1. In a browser, open `https://<server-ip>:8443/portal` (replace `<server-ip>` with the server's address).
-2. Your browser warns that the certificate is not trusted. That is expected: VMOS made its own certificate. Choose **Advanced**, then **Continue**.
+2. Your browser warns that the certificate is not trusted. That is expected: VMOS made its own certificate. Choose **Advanced**, then **Continue**. (To stop that warning for good on a Windows PC, see [Stop the browser warning](topic:signin).)
 3. Type your user name and password.
 
 ![The sign-in page](shot:22-portal-signin)

@@ -52,6 +52,13 @@ Open the printed address in any browser on the laptop, for example `https://192.
 
 - **Your browser will warn** that the certificate is not from a known authority. That is expected: the certificate was made on the server.
   Choose *Advanced* → *Continue*. (The connection is still encrypted.)
+- **To stop that warning on a Windows PC, once:** open `https://<address>:8443/trust` (the link is under the unlock and sign-in boxes) and follow the page: download the file,
+  compare its fingerprint with the one the installer printed, and paste the PowerShell commands. The installer makes a small certificate authority for the server
+  (`/etc/vmos/tls/ca.pem`, its key `ca.key` readable by root only) and a server certificate signed by it (`cert.pem`, `key.pem`) that names the host, `host.mshome.net`, `host.local`,
+  `localhost` and each address of the computer. Chrome and Edge do not accept a plain self-signed certificate as trusted, so the PC trusts the authority.
+  A second run of the installer keeps both. `sudo ./deploy/install.sh --lan --new-cert` makes a new server certificate under the same authority (PCs keep trusting it) and keeps the old
+  files in `/etc/vmos/tls.old-<date>`; `VMOS_CERT_NAMES="vmos.lan 10.0.0.9"` adds names or addresses. **The phone app pins the server certificate's fingerprint**, so phones paired
+  before a new certificate must be paired again.
 - **Finding the address later:** in Ubuntu run `hostname -I`. With Hyper-V's *Default Switch* the address can change after a restart; Windows can usually also
   reach the VM by name, as `https://<ubuntu-hostname>.mshome.net:8443`. For a fixed address, give the VM a static IP or use an *External* virtual switch.
 - **From inside Ubuntu itself** (its own browser): `https://127.0.0.1:8443` with `--lan`, or `http://127.0.0.1:8443` with `--local`.

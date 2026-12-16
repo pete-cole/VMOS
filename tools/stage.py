@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -50,10 +51,26 @@ def slug(s: str) -> str:
 
 def shoot(pages: list[tuple[str, str]], out_dir: Path) -> list[dict]:
     """A picture of each page, taken from a real copy of the program on made-up data (a throw-away vault, no machines running)."""
+    shots = []
+    keep = os.environ.get("VMOS_TLS_CERT")
+    if any(r.rstrip("/") == "/trust" for r, _ in pages):                                   # the Trust page talks about a certificate: make a throw-away one (as the installer does) for the picture
+        tls = tempfile.mkdtemp(prefix="vmos-demo-tls-")
+        subprocess.run(["bash", "-c", f". {ROOT}/deploy/cert.sh && make_cert {tls}"], check=True, capture_output=True,
+                       env={**os.environ, "VMOS_CERT_HOST": "vmos-demo", "VMOS_CERT_IPS": "192.168.1.50"})
+        os.environ["VMOS_TLS_CERT"] = f"{tls}/cert.pem"
+    try:
+        return _shoot(pages, out_dir, shots)
+    finally:
+        if keep is None:
+            os.environ.pop("VMOS_TLS_CERT", None)
+        else:
+            os.environ["VMOS_TLS_CERT"] = keep
+
+
+def _shoot(pages, out_dir, shots):
     from PIL import Image
     from playwright.sync_api import sync_playwright
     from demosite import VOL, Site
-    shots = []
     with Site() as site, sync_playwright() as p:
         b = p.chromium.launch()
         ctx = b.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True, device_scale_factor=1)

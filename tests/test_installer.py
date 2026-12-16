@@ -109,7 +109,7 @@ def test_the_installer_script_has_no_syntax_errors_and_calls_the_tailscale_step_
     text = INSTALL.read_text()
     assert '. "$SRC/deploy/tailscale.sh"' in text
     lan = text[text.index('if [ "$MODE" = lan ]; then\n  install -d'):text.index("else\n  setenv VMOS_HOST 127.0.0.1")]
-    assert "setup_tailscale" in lan and "VMOS_HOST 0.0.0.0" in lan and "VMOS_TLS_CERT /etc/vmos/tls/cert.pem" in lan and "openssl req" in lan
+    assert "setup_tailscale" in lan and "VMOS_HOST 0.0.0.0" in lan and "VMOS_TLS_CERT /etc/vmos/tls/cert.pem" in lan and "make_cert" in lan
     local = text[text.index("else\n  setenv VMOS_HOST 127.0.0.1"):text.index("CODE=\"\"")]
     assert "setup_tailscale" not in local                                                    # a computer that only opens VMOS locally gets no VPN software it did not ask for
     assert "--no-tailscale) TAILSCALE=0" in text and 'if [ "$TAILSCALE" = 1 ]; then setup_tailscale' in text

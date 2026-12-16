@@ -54,6 +54,7 @@ setup_staging() {
     if grep -qE '^VMOS_TLS_CERT=.' "$ENVF" && [ -f $ETCDIR/tls/cert.pem ]; then
       install -d -m 0750 -g vmos-staging "$ETCDIR/staging-tls"
       install -m 0640 -g vmos-staging $ETCDIR/tls/cert.pem $ETCDIR/staging-tls/cert.pem; install -m 0640 -g vmos-staging $ETCDIR/tls/key.pem $ETCDIR/staging-tls/key.pem
+      if [ -f $ETCDIR/tls/ca.pem ]; then install -m 0640 -g vmos-staging $ETCDIR/tls/ca.pem $ETCDIR/staging-tls/ca.pem; fi      # the authority's certificate only, for the page /trust: never its key
       echo "VMOS_TLS_CERT=$ETCDIR/staging-tls/cert.pem"; echo "VMOS_TLS_KEY=$ETCDIR/staging-tls/key.pem"
     fi
   } > "$e.new"
