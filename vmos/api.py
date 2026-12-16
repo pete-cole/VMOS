@@ -20,7 +20,7 @@ from .core import VMOS, VMOSError
 from .crypto import PolicyError
 from .phoneapp.service import OPEN_PATHS, VPN_OPEN_PATHS, is_phone_net, is_vpn
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
-from . import selftest, syscheck
+from . import approveapi, selftest, syscheck
 from .adminwin import CHOICES as WINDOW_CHOICES
 from .vault import AuthError, LockedOut, WINDOW_KEY
 from .stagemode import build_info
@@ -366,7 +366,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         except (PortalAuth, PortalLocked, PortalMustChange):
             pass
         return {"version": __import__("vmos").__version__, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
-                "unlocked": valid_token(tok), "secure": _secure(request), "person": person, "staging": bool(core.cfg.staging), "build": build_info()}
+                "unlocked": valid_token(tok), "secure": _secure(request), "person": person, "phone_approval": bool(getattr(core, "approvals", None) and core.approvals.available()), "staging": bool(core.cfg.staging), "build": build_info()}
 
     @app.get("/api/system/check")
     def sys_check(request: Request):
@@ -421,6 +421,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def _window_view(tok):
         v = core.windows.status(tok)
         v["normal_minutes"] = max(1, core.cfg.session_idle_s // 60)
+        v["phone_approval"] = bool(getattr(core, "approvals", None) and core.approvals.available())      # a paired phone can approve a window with a fingerprint
         return v
 
     @app.get("/api/window", dependencies=S)
@@ -1182,5 +1183,11 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     devapi.register(app, core, S, CK, {"guard": dev_ws_guard, "alive": alive, "touch": valid_token})
     vulnapi.register(app, core, S)
     phoneapi.register(app, core, S)
+    if not core.cfg.staging:                      # fingerprint approval works while the vault is locked, so it is made here, with the app, not when the vault opens
+        from .approvals import Approvals
+        if getattr(core, "approvals", None) is None:
+            core.approvals = Approvals(core)
+        core.approvals.ensure_running()
+    approveapi.register(app, core, S, CK, _login, _window_view, _cookie)
 
     return app

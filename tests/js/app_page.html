@@ -31,6 +31,8 @@ window.fetch = async (url, o) => {
     return json({ id: i.id, url: `https://${via}:8443/app/i/TOKEN` + i.id, apk_url: `https://${via}:8443/app/i/TOKEN${i.id}/VMOS.apk`, qr: QR, expires: i.expires, label: i.label, host: via, tailscale: ts, app: kind }); }
   if (url.startsWith("/api/app/invite/") && url.endsWith("/cancel")) { S.invites = S.invites.filter((i) => i.id !== url.split("/")[4]); return json({ ok: true }); }
   if (url.endsWith("/remove")) { const id = url.split("/")[4]; S.devices = S.devices.filter((d) => d.id !== id); S.firewall.plan.devices = S.firewall.plan.devices.filter((d) => d.id !== id); S.vpn.phones = S.vpn.phones.filter((d) => d.id !== id); return json({ ok: true }); }
+  if (url.endsWith("/approvals/arm")) { const d = S.devices.find((x) => x.id === url.split("/")[4]); if (d.approvals.why_not) return json({ error: d.approvals.why_not }, 409); d.approvals.armed = true; return json({ ok: true, expires_in: 300 }); }
+  if (url.endsWith("/approvals/off")) { const d = S.devices.find((x) => x.id === url.split("/")[4]); d.approvals = { on: false, armed: false, why_not: "" }; return json({ ok: true }); }
   if (url.endsWith("/bind")) { const id = url.split("/")[4], d = S.devices.find((x) => x.id === id); d.ip = body.ip; d.state = "ready"; d.rule = `Allow ${d.ip} to reach VMOS on port 8443, in and out, on tailscale0`; S.firewall.plan.devices.push({ id, ip: d.ip }); return json({ ok: true }); }
   return json({ error: "not found" }, 404);
 };

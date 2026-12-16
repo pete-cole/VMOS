@@ -381,3 +381,53 @@ def test_the_page_explains_the_daily_update_check(page):
     page.click("summary:has-text('What to know before you rely on it')")
     t = page.inner_text("#root")
     assert "once a day" in t and "Update now or Later" in t and "24 hours" in t and "signed with this server's key" in t
+
+
+def one_vpn_phone(page, approvals):
+    page.evaluate("""(approvals) => { const S = window.S; S.enabled = true; S.vpn.ready = true; S.vpn.hub_host = '130.61.140.128';
+      S.vpn.applied = { up: true, error: '', phones: 1 }; S.vpn.phones = [{ id: 'p_5e6f7a8b', ip: '10.78.0.2' }];
+      S.devices = [{ id: 'p_5e6f7a8b', name: 'Pixel 8', created: 1, last_seen: Date.now() / 1000, ip: '', node: '', state: 'ready', note: '', online: true, account: '', install: 'bbbb', auth: true, hw: true, app: 'vpn', vpn_ip: '10.78.0.2', approvals,
+        rule: 'Allow 10.78.0.2 to reach VMOS on port 8443, inside the hub tunnel (vmoshub0), and nothing else' }]; }""", approvals)
+    page.wait_for_selector(".appphone", timeout=8000)
+
+
+def test_fingerprint_approval_is_switched_on_with_the_admin_password_then_finished_in_the_app(page):
+    one_vpn_phone(page, {"on": False, "armed": False, "why_not": ""})
+    t = page.inner_text(".appphone .appappr")
+    assert "Fingerprint approval" in t and "Off" in t and "like a bank app" in t
+    page.click(".appphone button:has-text('Switch on fingerprint approval')")
+    page.wait_for_selector("dialog[open] input[type=password]")
+    assert "not an open admin window" in page.inner_text("dialog[open]") and page.locator("dialog[open] select").count() == 0      # the real password, no "stop asking" choice
+    approve(page)
+    page.wait_for_selector(".appphone .appappr :text('Waiting for the app')", timeout=8000)
+    assert "tap Turn on fingerprint approval" in page.inner_text(".appphone .appappr") and "five minutes" in page.inner_text(".appphone .appappr")
+    assert calls(page, "/api/app/device/p_5e6f7a8b/approvals/arm")[-1]["body"] == {"admin_password": "test-admin-pw"}
+    shot(page, "8-approval-waiting")
+    page.click(".appphone .appappr button:has-text('Cancel')")
+    page.wait_for_selector(".appphone .appappr :text('Off')", timeout=8000)
+    assert calls(page, "/api/app/device/p_5e6f7a8b/approvals/off")
+
+
+def test_a_phone_with_fingerprint_approval_on_can_have_it_switched_off_after_a_question(page):
+    one_vpn_phone(page, {"on": True, "armed": False, "why_not": ""})
+    t = page.inner_text(".appphone .appappr")
+    assert "On" in t and "asks for your fingerprint" in t and "The passwords still work" in t
+    shot(page, "9-approval-on")
+    page.click(".appphone .appappr button:has-text('Switch off')")
+    page.wait_for_selector("dialog[open]")
+    assert "deletes its copy of the keys" in page.inner_text("dialog[open]") and not calls(page, "/api/app/device/p_5e6f7a8b/approvals/off")
+    page.click("dialog[open] button:has-text('Cancel')")
+    page.wait_for_selector("dialog[open]", state="detached")
+    assert not calls(page, "/api/app/device/p_5e6f7a8b/approvals/off")                                   # asking is not doing
+    page.click(".appphone .appappr button:has-text('Switch off')")
+    page.click("dialog[open] button:has-text('Switch off')")
+    page.wait_for_selector(".appphone .appappr :text('Off')", timeout=8000)
+    assert calls(page, "/api/app/device/p_5e6f7a8b/approvals/off")[-1]["body"] == {}                     # tightening needs no password
+
+
+def test_when_the_hub_cannot_carry_approvals_the_page_says_why_and_the_button_waits(page):
+    why = "The cloud hub runs version 1.0; approvals need 1.1 or newer. Update the hub: run its install command again on the cloud machine (VPN page, Cloud hub)."
+    one_vpn_phone(page, {"on": False, "armed": False, "why_not": why})
+    assert why in page.inner_text(".appphone .appappr")
+    assert page.locator(".appphone .appappr button:has-text('Switch on fingerprint approval')").is_disabled()
+    assert not calls(page, "/api/app/device/p_5e6f7a8b/approvals/arm")

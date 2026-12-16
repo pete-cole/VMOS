@@ -16,7 +16,8 @@ import ipaddress
 import re
 
 PROTO = 1                                            # the version of the conversation between VMOS and the hub (VMOS refuses a hub that speaks another)
-HUB_VERSION = "1.0"                                  # the version of the hub program itself (shown on the Firewall page)
+HUB_VERSION = "1.1"                                  # the version of the hub program itself (shown on the Firewall page). 1.1 added the mailbox on each lane (approvals from the phone)
+MAILBOX_MIN_VERSION = "1.1"                          # the first hub version that carries the phone approval mailbox
 DEFAULT_PORTS = (51800, 51899)                       # UDP ports the relay uses: one pair per lane
 MAX_JSON = 16384                                     # the most the control command reads
 LANE_ID = re.compile(r"^[A-Za-z0-9_-]{1,24}\Z")
@@ -81,6 +82,49 @@ def with_mac1(body: bytes, kind: int, receiver_pub: bytes) -> bytes:
     if len(body) != cut:
         raise ProtoError("That is not the right length for this message.")
     return body + hashlib.blake2s(body, key=_mac1_key(receiver_pub), digest_size=16).digest() + b"\0" * 16
+
+
+# ---- the mailbox on a lane (phone approvals) --------------------------------------------------------------------------------------------------------------
+# A lane also carries a small store-and-forward mailbox in each direction, for the sealed messages of the phone approval feature (see vmos/approvals.py). The hub still holds no key and
+# reads nothing: it moves opaque sealed messages between "the phone listening on the lane's phone port" and "VMOS listening on its vmos port", keeps a few for two minutes, and
+# checks only the outside: the magic, the type, the length and a 16-byte check made from a PUBLIC key of the lane (like WireGuard's mac1, it keeps scanners out; it is not a secret).
+# A sender may not spoof its way into being a listener: a listener is registered only after it has echoed a cookie made for its own address.
+MB_MAGIC = b"VMBX"
+MB_HELLO, MB_COOKIE, MB_MSG, MB_ACK, MB_DROP = 1, 2, 3, 4, 5
+MB_MAX_MSG = 900                                     # the most one sealed message may weigh (a datagram that fits any path without being cut)
+MB_QUEUE = 4                                         # messages kept per direction
+MB_TTL_S = 150                                       # how long a message is kept for a listener that is not there
+MB_LISTEN_S = 80                                     # a listener that has not said hello for this long is not pushed to (it picks the messages up with its next hello)
+MB_TAG = 8
+
+
+def mb_key(pub: bytes) -> bytes:
+    return hashlib.blake2s(b"vmbx----" + pub).digest()
+
+
+def mb_pack(typ: int, body: bytes, check_pub: bytes | None) -> bytes:
+    """A mailbox datagram. `check_pub` is the public key the receiving hub checks it against (None for the hub's own answers, which carry no check)."""
+    head = MB_MAGIC + bytes([typ]) + body
+    return head + (hashlib.blake2s(head, key=mb_key(check_pub), digest_size=16).digest() if check_pub is not None else b"")
+
+
+def mb_unpack(pkt: bytes, check_pub: bytes | None) -> tuple[int, bytes] | None:
+    """(type, body) of a well-formed mailbox datagram, else None. With `check_pub` the 16-byte check must verify."""
+    if len(pkt) < 5 or len(pkt) > 5 + MB_MAX_MSG + 16 or pkt[:4] != MB_MAGIC:
+        return None
+    if check_pub is None:
+        return pkt[4], pkt[5:]
+    if len(pkt) < 5 + 16:
+        return None
+    head, tag = pkt[:-16], pkt[-16:]
+    if not hmac.compare_digest(hashlib.blake2s(head, key=mb_key(check_pub), digest_size=16).digest(), tag):
+        return None
+    return head[4], head[5:]
+
+
+def mb_tag(msg: bytes) -> bytes:
+    """The short name the two ends use for a message when one says "that one is done"."""
+    return hashlib.sha256(msg).digest()[:MB_TAG]
 
 
 # ---- lanes ------------------------------------------------------------------------------------------------------------------------------------------------

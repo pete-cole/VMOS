@@ -4,6 +4,10 @@
  admin  password --Argon2id--> KEK_a --unwraps--> Ed25519 admin signing key (policy, Non-Deletion flags, overrides)
 
 The two never derive from each other, and MK cannot produce an admin signature.
+
+A phone that has been switched on for fingerprint approval (approvals.py) holds two more secrets of its own, S_vol and S_adm (32 random bytes each, never kept by VMOS), and the header keeps
+two more wrapped copies for it: MK under a key made from S_vol, the admin signing key under a key made from S_adm. They are separate on purpose: approving a volume unlock on the phone
+releases S_vol only, approving an admin window releases S_adm only, so the two-credential model holds. Removing the phone removes its two copies.
 """
 import json
 import os
@@ -46,7 +50,7 @@ class Vault:
         self.cfg, self.hp = cfg, cfg.vault_dir / "header.json"
         self.mk = None
         self.admin_pub = None
-        self._fails = {"vol": [], "admin": []}
+        self._fails = {"vol": [], "admin": [], "phone": []}
         self._lock = threading.Lock()
 
     def exists(self):
@@ -130,6 +134,82 @@ class Vault:
             except InvalidTag:
                 self._fails["admin"].append(time.time())
                 raise AuthError("wrong admin password")
+            return Ed25519PrivateKey.from_private_bytes(raw)
+
+    # ---- phone keys: an alternative way to open the two wrapped keys, released by a fingerprint on a paired phone (approvals.py)
+    @staticmethod
+    def _slot_key(secret: bytes, what: str, did: str) -> bytes:
+        if not isinstance(secret, (bytes, bytearray)) or len(secret) != 32:
+            raise AuthError("the phone's secret is not valid")
+        return hkdf(bytes(secret), f"vmos-phone-slot {what} {did}")
+
+    def phone_slots(self) -> list[str]:
+        """The phones that can open the vault (their device ids). Readable while the vault is locked."""
+        try:
+            return sorted(self._hdr().get("phone_slots", {}))
+        except (OSError, ValueError):
+            return []
+
+    def add_phone_slot(self, did: str, s_vol: bytes, s_adm: bytes, admin_key: Ed25519PrivateKey):
+        """Give a phone its two wrapped copies. Needs the vault open (MK in hand) and the admin key (the caller has just checked the admin password)."""
+        if not self.mk:
+            raise AuthError("vault locked")
+        raw = admin_key.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())
+        h = self._hdr()
+        if admin_key.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw).hex() != h["admin_pub"]:
+            raise AuthError("that is not this vault's admin key")
+        h.setdefault("phone_slots", {})[did] = {
+            "vol": wrap(self._slot_key(s_vol, "vol", did), self.mk, b"mk-phone:" + did.encode()).hex(),
+            "adm": wrap(self._slot_key(s_adm, "adm", did), raw, b"admin-phone:" + did.encode()).hex(), "at": int(time.time())}
+        self._save(h)
+
+    def remove_phone_slot(self, did: str) -> bool:
+        h = self._hdr()
+        if did not in h.get("phone_slots", {}):
+            return False
+        del h["phone_slots"][did]
+        self._save(h)
+        return True
+
+    def _phone_slot(self, did: str, which: str) -> bytes:
+        slot = self._hdr().get("phone_slots", {}).get(did)
+        if not slot or which not in slot:
+            raise AuthError("that phone cannot open the vault")
+        return bytes.fromhex(slot[which])
+
+    def unlock_phone(self, did: str, s_vol: bytes):
+        """Open the vault with a phone's volume secret (the same result as the volume password)."""
+        with self._lock:
+            self._throttle("phone")
+            h = self._hdr()
+            try:
+                self.mk = unwrap(self._slot_key(s_vol, "vol", did), self._phone_slot(did, "vol"), b"mk-phone:" + did.encode())
+            except InvalidTag:
+                self._fails["phone"].append(time.time())
+                raise AuthError("the phone's secret does not open the vault")
+            self.admin_pub = h["admin_pub"]
+
+    def check_phone_volume(self, did: str, s_vol: bytes):
+        """Another console signs in to a vault that is already open: the phone's secret must open its copy of the master key, and it must be the key that is in use."""
+        with self._lock:
+            self._throttle("phone")
+            try:
+                mk = unwrap(self._slot_key(s_vol, "vol", did), self._phone_slot(did, "vol"), b"mk-phone:" + did.encode())
+            except InvalidTag:
+                self._fails["phone"].append(time.time())
+                raise AuthError("the phone's secret does not open the vault")
+            if not self.mk or mk != self.mk:
+                raise AuthError("the phone's secret does not open the vault")
+
+    def admin_key_phone(self, did: str, s_adm: bytes) -> Ed25519PrivateKey:
+        """The admin signing key for ONE operation, opened with a phone's admin secret (the same result as the admin password)."""
+        with self._lock:
+            self._throttle("phone")
+            try:
+                raw = unwrap(self._slot_key(s_adm, "adm", did), self._phone_slot(did, "adm"), b"admin-phone:" + did.encode())
+            except InvalidTag:
+                self._fails["phone"].append(time.time())
+                raise AuthError("the phone's secret does not open the admin key")
             return Ed25519PrivateKey.from_private_bytes(raw)
 
     def sign(self, admin_pw: str, msg: bytes) -> str:

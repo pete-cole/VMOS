@@ -40,6 +40,7 @@ class VMOS:
         self.mu = threading.RLock()
         self.runtime = runtime or Runtime(self.cfg)
         self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = None
+        self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
         self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
         self.vmkeys: dict[str, bytearray] = {}        # per-machine keys, only while an owner is signed in and the machine is awake
         self.provisions: dict[str, dict] = {}         # person id -> progress of building their machine from a template
@@ -70,6 +71,21 @@ class VMOS:
         self.vault.unlock(vol_pw)
         self._open()
         self.audit.log("vault.unlock")
+
+    def unlock_phone(self, did, s_vol):
+        """Open the vault with a paired phone's volume secret (released by its fingerprint) instead of the volume password. Another console signing in to an open vault only has the secret checked."""
+        if self.vault.unlocked:
+            self.vault.check_phone_volume(did, s_vol)
+            return
+        self.vault.unlock_phone(did, s_vol)
+        self._open()
+        self.audit.log("vault.unlock", via="phone", phone=did)
+
+    def admin_phone(self, did, s_adm, action, **detail):
+        """The admin signing key from a paired phone's admin secret, with the approval written to the audit log, as `admin` does for the password."""
+        key = self.vault.admin_key_phone(did, s_adm)
+        self.audit.log("admin.ok", action=action, via="phone", phone=did, **detail)
+        return key
 
     def _open(self):
         c, v = self.cfg, self.vault

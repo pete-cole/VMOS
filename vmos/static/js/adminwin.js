@@ -5,9 +5,10 @@
 import { h, icon, toast, modal, askAdmin, adminHook } from "./dom.js";
 import { api, bus } from "./api.js";
 import { guideUrl } from "./guide.js";
+import { phonePanel } from "./phoneapprove.js";
 
 const LABEL = { 15: "15 minutes", 30: "30 minutes", 60: "1 hour", 1440: "24 hours" };
-const state = { admin: { open: false, until: 0, minutes: 0 }, lock: { open: false, until: 0, minutes: 0 }, choices: [15, 30, 60, 1440], normal: 15 };
+const state = { admin: { open: false, until: 0, minutes: 0 }, lock: { open: false, until: 0, minutes: 0 }, choices: [15, 30, 60, 1440], normal: 15, phone: false };
 const watchers = new Set();
 const fire = () => watchers.forEach((f) => f());
 export const onWindow = (f) => { watchers.add(f); return () => watchers.delete(f); };
@@ -24,11 +25,29 @@ function take(v) {
   for (const k of ["admin", "lock"]) state[k] = { open: !!v[k].open, minutes: v[k].minutes || 0, until: v[k].open ? Date.now() + v[k].left_s * 1000 : 0 };
   state.choices = v.choices || state.choices;
   state.normal = v.normal_minutes || 15;
+  state.phone = !!v.phone_approval;                                            // a paired phone can approve with a fingerprint (the password always still works)
   fire();
 }
 export async function refreshWindows() { try { take(await api("/api/window")); } catch { /* signed out, or the server is away */ } }
 export async function startWindow(kind, minutes, pw) {
   try { take(await api("/api/window/start", { kind, minutes, admin_password: pw })); return true; } catch (e) { toast(e.message, "error"); return false; }
+}
+/** Open a window by fingerprint on the paired phone: a small dialog with the number to pick on the phone. Resolves to true when the window is open. */
+export function phoneWindow(kind, minutes) {
+  return new Promise((res) => {
+    let panel;
+    const m = modal({ title: "Approve on your phone", kind: "admin", body: [h("p", { class: "muted", style: { marginBottom: "10px" } }, kind === "admin" ? `Open the admin window for ${LABEL[minutes]}.` : `Keep this console unlocked for ${LABEL[minutes]}.`),
+      panel = phonePanel({
+        start: () => api("/api/approve/window", { kind, minutes }),
+        poll: (t) => api(`/api/approve/window/${t}`),
+        onEnd: (r) => {
+          if (r.ok) { take(r.res.window); toast(kind === "admin" ? `Admin window open for ${LABEL[minutes]}.` : `This console stays unlocked for ${LABEL[minutes]}.`, "ok", 4500); res(true); }
+          else { toast(r.why, "error", 6000); res(false); }
+          m.close("end");
+        } })],
+      actions: [{ label: "Close", kind: "ghost", value: "no" }] });
+    m.done.then((v) => { if (v !== "end") panel.cancel(); });
+  });
 }
 export async function endWindow(kind = "all") {
   try { take(await api("/api/window/end", { kind })); return true; } catch (e) { toast(e.message, "error"); return false; }
@@ -46,6 +65,8 @@ bus.addEventListener("locked", () => { state.admin = { open: false, until: 0, mi
 adminHook.open = adminOpen;
 adminHook.start = (minutes, pw) => startWindow("admin", minutes, pw).then((ok) => { if (ok) toast(`Admin changes will not ask for the password for ${LABEL[minutes]}.`, "ok", 5000); return ok; });
 adminHook.choices = state.choices.map((m) => [m, LABEL[m]]);
+adminHook.phoneOk = () => state.phone;
+adminHook.phone = (minutes) => phoneWindow("admin", minutes);
 
 /** The key button in the top bar. It says when a window is open and how long is left, and opens the dialog. */
 export function windowButton() {
@@ -82,15 +103,16 @@ export function openWindows() {
       if (pw == null) return;
       if (await startWindow(kind, mins, pw)) toast(isAdmin ? `Admin window open for ${LABEL[mins]}.` : `This console stays unlocked for ${LABEL[mins]}.`, "ok", 4500);
     } }, icon("key", 16), isAdmin ? "Open admin window" : "Keep unlocked");
+    const phone = state.phone && !on ? h("button", { class: "btn", type: "button", onclick: () => phoneWindow(kind, pick[kind]) }, icon("phone", 16), "Approve on my phone") : null;
     return h("section", { class: `card winCard ${on ? "open" : ""}`, "aria-label": head },
       h("div", { class: "row", style: { marginBottom: "6px" } }, h("h3", { style: { flex: 1 } }, head), on ? h("span", { class: "chip admin" }, icon("key", 13), "Open") : h("span", { class: "chip faint" }, "Normal")),
       on ? h("p", {}, isAdmin ? ["Open for ", timeSpan(kind), " more. Admin changes from this console do not ask for the password."] : ["Open for ", timeSpan(kind), " more. This console stays unlocked even if you walk away."])
          : h("p", { class: "muted" }, normal),
       on ? h("div", { class: "row", style: { marginTop: "12px" } }, h("button", { class: "btn", onclick: async () => { if (await endWindow(kind)) toast("Back to normal.", "ok", 3000); } }, icon("lock", 16), "Back to normal"))
-         : h("div", { class: "row", style: { marginTop: "12px", flexWrap: "nowrap" } }, h("div", { style: { flex: 1, minWidth: 0 } }, sel), start));
+         : h("div", { class: "row", style: { marginTop: "12px", flexWrap: "nowrap" } }, h("div", { style: { flex: 1, minWidth: 0 } }, sel), start, phone));
   };
   const render = () => {
-    const sig = `${live(state.admin)}${live(state.lock)}${state.normal}`;
+    const sig = `${live(state.admin)}${live(state.lock)}${state.normal}${state.phone}`;
     if (sig === shown) { body.querySelectorAll("[data-left]").forEach((el) => { el.textContent = clockText(left(el.dataset.left)); }); return; }
     shown = sig;
     body.replaceChildren(

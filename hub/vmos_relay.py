@@ -5,6 +5,9 @@ Each phone has a "lane": a pair of UDP ports on this machine. A phone sends to t
 your router) sends to the second. The relay copies each packet from one side to the other. The tunnel itself is between the phone and VMOS (WireGuard, with keys that never come
 here), so a break-in on this machine gives an attacker nothing to read and no way into VMOS: at worst the connection is cut.
 
+Each lane also carries a small mailbox for the phone approval feature: sealed messages (it cannot read them) are kept for two minutes and handed to whichever of the two ends is listening.
+A listener is registered only after it echoes a cookie made for its own address, and every mailbox datagram carries a 16-byte check made from a public key of the lane.
+
 What the relay still checks, only to keep junk out and the lanes steady:
   * a packet must have the shape of a WireGuard message (type, length, and for the two handshake messages the "mac1" field);
   * the VMOS side of a lane only counts when it comes from the address VMOS last connected from over SSH (the control command records it);
@@ -16,6 +19,8 @@ Standard library only. Runs as its own unprivileged user, on ports above 1024, a
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import signal
@@ -80,7 +85,9 @@ class Lane:
         self.phone_seen = self.vmos_seen = self.last_switch = None
         self.phone_tr = self.vmos_tr = None                    # the two sockets
         self.bucket = Bucket(pps)
-        self.n = {"phone_in": 0, "phone_out": 0, "vmos_in": 0, "vmos_out": 0, "bytes_up": 0, "bytes_down": 0, "junk": 0, "limited": 0, "foreign": 0, "no_peer": 0, "held": 0}
+        self.mb_listen = {"phone": None, "vmos": None}           # side -> [address, when it last said hello]
+        self.mb_q = {"phone": [], "vmos": []}                    # side -> [(message, when it arrived)] waiting for that side
+        self.n = {"mb_in": 0, "mb_out": 0, "mb_bad": 0, "phone_in": 0, "phone_out": 0, "vmos_in": 0, "vmos_out": 0, "bytes_up": 0, "bytes_down": 0, "junk": 0, "limited": 0, "foreign": 0, "no_peer": 0, "held": 0}
 
     def view(self, now):
         age = lambda t: None if t is None else round(now - t, 1)         # noqa: E731
@@ -102,6 +109,9 @@ class Side(asyncio.DatagramProtocol):
 
     def datagram_received(self, data, addr):
         try:
+            if data[:4] == P.MB_MAGIC:
+                self.relay.mailbox(self.lane, self.side, data, addr, time.monotonic())
+                return
             (self.from_phone if self.side == "phone" else self.from_vmos)(data, addr, time.monotonic())
         except Exception:                                         # one bad packet must never stop the relay
             self.lane.n["junk"] += 1
@@ -160,6 +170,7 @@ class Side(asyncio.DatagramProtocol):
 
 class Relay:
     def __init__(self):
+        self.cookie_key = os.urandom(32)                           # makes the cookies; new at every start, so an old cookie is useless
         self.lanes: dict[str, Lane] = {}
         self.conf = read_conf()
         self.global_bucket = Bucket(self.conf["pps"] * 8)
@@ -167,6 +178,57 @@ class Relay:
         self.lanes_stamp = None
         self.started = time.time()
         self.loop = None
+
+    # ---- the mailbox of a lane
+    def cookie(self, addr, now_s=None, back=0) -> bytes:
+        minute = int((time.time() if now_s is None else now_s) // 60) - back
+        return hmac.new(self.cookie_key, f"{addr[0]}|{addr[1]}|{minute}".encode(), hashlib.sha256).digest()[:16]
+
+    def mailbox(self, ln, side, data, addr, now):
+        """One mailbox datagram that arrived on `side`'s port of lane `ln`. Nothing is answered unless it is well formed and carries the lane's check."""
+        other = "vmos" if side == "phone" else "phone"
+        tr = ln.phone_tr if side == "phone" else ln.vmos_tr
+        got = P.mb_unpack(data, ln.vmos_pub if side == "phone" else ln.phone_pub)       # a phone's datagram is checked with VMOS's public key, VMOS's with the phone's (as WireGuard's mac1)
+        if got is None or tr is None:
+            ln.n["mb_bad"] += 1
+            return
+        if not ln.bucket.take(now) or not self.global_bucket.take(now):
+            ln.n["limited"] += 1
+            return
+        typ, body = got
+        ln.n["mb_in"] += 1
+        wall = time.time()
+        for q in ln.mb_q.values():                                  # what is too old goes
+            q[:] = [(m, t) for (m, t) in q if now - t < P.MB_TTL_S]
+        if typ == P.MB_HELLO:
+            if len(body) != 16 or not any(hmac.compare_digest(body, self.cookie(addr, wall, b)) for b in (0, 1)):
+                tr.sendto(P.mb_pack(P.MB_COOKIE, self.cookie(addr, wall), None), addr)          # not proven to be at that address yet: here is the cookie to send back
+                return
+            ln.mb_listen[side] = [addr, now]
+            tr.sendto(P.mb_pack(P.MB_ACK, bytes([min(len(ln.mb_q[side]), 255)]), None), addr)
+            for m, _ in ln.mb_q[side]:
+                tr.sendto(P.mb_pack(P.MB_MSG, m, None), addr)
+                ln.n["mb_out"] += 1
+        elif typ == P.MB_MSG:
+            if not 1 <= len(body) <= P.MB_MAX_MSG:
+                ln.n["mb_bad"] += 1
+                return
+            q = ln.mb_q[other]
+            if not any(m == body for m, _ in q):
+                q.append((body, now))
+                del q[:-P.MB_QUEUE]
+            there = ln.mb_listen[other]
+            sent = 0
+            otr = ln.vmos_tr if other == "vmos" else ln.phone_tr
+            if there and otr is not None and now - there[1] < P.MB_LISTEN_S:
+                otr.sendto(P.mb_pack(P.MB_MSG, body, None), there[0])
+                ln.n["mb_out"] += 1
+                sent = 1
+            tr.sendto(P.mb_pack(P.MB_ACK, bytes([sent]), None), addr)
+        elif typ == P.MB_DROP:
+            me = ln.mb_listen[side]
+            if len(body) == P.MB_TAG and me and me[0] == addr:           # only the listener may say a message of its own is done
+                ln.mb_q[side] = [(m, t) for (m, t) in ln.mb_q[side] if P.mb_tag(m) != body]
 
     def vmos_ip_ok(self) -> bool:
         return bool(self.vmos_ip) and time.time() - self.vmos_ip_at < VMOS_IP_FRESH_S

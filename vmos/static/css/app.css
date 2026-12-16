@@ -260,6 +260,12 @@ textarea.input{height:auto;padding:10px 12px;line-height:1.45;resize:vertical}
 .winbtn.on{border-color:color-mix(in srgb,var(--admin) 60%,transparent);color:var(--admin);background:color-mix(in srgb,var(--admin) 12%,transparent);font-variant-numeric:tabular-nums}
 .winCard.open{border-color:color-mix(in srgb,var(--admin) 55%,transparent)}
 .winCard b{font-variant-numeric:tabular-nums}
+/* Fingerprint approval on a paired phone: the number to pick on the phone, shown big */
+.orline{display:flex;align-items:center;gap:12px;margin:18px 0 12px;color:var(--faint);font-size:13px}.orline::before,.orline::after{content:"";flex:1;height:1px;background:var(--line)}
+.phoneunlock{display:grid;gap:10px}.phoneunlock .ok{color:var(--ok);font-weight:600}
+.phonewait{display:grid;gap:12px;padding:16px;border:1px solid color-mix(in srgb,var(--admin) 45%,transparent);border-radius:14px;background:var(--surface);text-align:center}
+.pcodewrap{display:grid;gap:4px;justify-items:center}
+.pcode{font-size:56px;line-height:1.05;font-weight:750;letter-spacing:.06em;font-variant-numeric:tabular-nums;color:var(--admin)}
 @media (max-width:1100px){.winbtn:not(.on) .wl{display:none}.winbtn:not(.on){width:34px;padding:0;justify-content:center}}
 @media (max-width:760px){.winbtn:not(.on){width:38px;height:38px;border-radius:12px}.winbtn.on{height:38px;max-width:46vw;overflow:hidden;text-overflow:ellipsis}}
 /* Performance: one square per core (the lit window of the mark), a black memory graph with yellow grid lines, and who holds the memory */

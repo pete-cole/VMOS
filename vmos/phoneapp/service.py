@@ -45,6 +45,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from ..fw import phonevpn as PV
 from ..vuln.store import Store
 from . import apk as A
+from ..approvals import ApprovalError
 from .tailscale import Tailscale, tailnet_v4
 
 TEMPLATE = Path(__file__).with_name("vmos-admin-template.apk")
@@ -274,7 +275,18 @@ class PhoneApp:
         removed = bool(d.get("revoked"))
         return {"id": d["id"], "name": d["name"], "created": d["created"], "last_seen": d.get("last_seen", 0), "ip": "", "node": "", "state": "removed" if removed else "ready", "note": d.get("note", ""),
                 "online": not removed and now - d.get("last_seen", 0) < 120, "account": "", "install": d["install"][:8], "auth": bool(d.get("auth")), "hw": bool(d.get("hw")), "app": "vpn", "vpn_ip": d.get("vpn_ip", ""),
-                "rule": "" if removed else f"Allow {d.get('vpn_ip', '')} to reach VMOS on port {self.c.cfg.port}, inside the hub tunnel ({PV.IFNAME}), and nothing else"}
+                "approvals": self._appr_state(d), "rule": "" if removed else f"Allow {d.get('vpn_ip', '')} to reach VMOS on port {self.c.cfg.port}, inside the hub tunnel ({PV.IFNAME}), and nothing else"}
+
+    def _appr(self):
+        return getattr(self.c, "approvals", None)
+
+    def _appr_state(self, d: dict) -> dict:
+        """Fingerprint approval for one VPN phone, for the APP page: on, switched on in VMOS and waiting for the tap in the app, or off (with the reason it cannot be turned on, if any)."""
+        a = self._appr()
+        if not a or d.get("revoked"):
+            return {"on": False, "armed": False, "why_not": ""}
+        on = a.is_on(d["id"])
+        return {"on": on, "armed": a.armed_for(d["id"]), "why_not": "" if on else (a.hub_ready() if self.st["enabled"] else "Phone access is switched off in VMOS.")}
 
     def _dev_view(self, d: dict, st: dict) -> dict:
         if d.get("app") == "vpn":
@@ -562,6 +574,13 @@ class PhoneApp:
                     changed = True
             if changed:
                 self._save()
+            a = self._appr()
+            if a is not None:
+                try:
+                    hub = getattr(self.c, "hub", None)
+                    a.sync({d["id"]: d.get("lane") or {} for d in self._vpn_devices()}, (hub.conf().get("host", "") if hub else ""))
+                except Exception:                                                      # the settings file is only a copy: never let it hold up the hub
+                    pass
         return changed
 
     def _push_lanes(self):
@@ -780,6 +799,9 @@ class PhoneApp:
             if not d:
                 raise PhoneError("That phone is not in the list.", 404, "unknown")
             was_vpn = d.get("app") == "vpn" and not d.get("revoked")
+            a = self._appr()
+            if a is not None:
+                a.remove(did, "phone removed")                                  # its two wrapped copies of the vault keys go with it
             d["revoked"], d["ip"] = True, ""
             if d.get("app") == "vpn":
                 d["psk"], d["vpn_ip"], d["lane"] = "", "", {}                  # the key and the address are gone with the phone
@@ -911,6 +933,52 @@ class PhoneApp:
             pass
         finally:
             s.close()
+
+    # ------------------------------------------------------------------------------------------------------------------ fingerprint approval (approvals.py)
+    def _vpn_pass(self, cookie, ip) -> dict:
+        d = self._pass(cookie, ip)
+        if d.get("app") != "vpn":
+            raise PhoneError("Fingerprint approval is only for the VMOS VPN app.", 400, "wrong-app")
+        if self._appr() is None:
+            raise PhoneError("Fingerprint approval is not available here.", 400, "staging")
+        return d
+
+    def approvals_arm(self, did: str, admin_pw: str = "") -> dict:
+        """The administrator, at VMOS, allows this phone to switch fingerprint approval on (needs the real admin password, never an open window): the app has five minutes to finish."""
+        a = self._appr()
+        d = self._device(did)
+        if a is None or d.get("app") != "vpn":
+            raise PhoneError("Fingerprint approval is only for phones paired with the VMOS VPN app.", 400, "wrong-app")
+        why = a.hub_ready()
+        if why:
+            raise PhoneError(why, 409, "hub")
+        key = self.c.admin(admin_pw or None, "phone.approvals.arm", strict=True, device=did)
+        a.arm(did, key)
+        return {"ok": True, "expires_in": 300}
+
+    def approvals_off(self, did: str) -> dict:
+        a = self._appr()
+        if a is None or did not in self.st["devices"]:
+            raise PhoneError("That phone is not in the list.", 404, "unknown")
+        a.remove(did, "switched off in VMOS")                                   # tightening needs no password
+        return {"ok": True}
+
+    def approvals_enable(self, body: dict, ip: str, cookie: str | None) -> dict:
+        d = self._vpn_pass(cookie, ip)
+        try:
+            return self._appr().enable(d, body)
+        except ApprovalError as e:
+            raise PhoneError(str(e), e.status, e.code) from None
+
+    def approvals_state(self, ip: str, cookie: str | None) -> dict:
+        d = self._vpn_pass(cookie, ip)
+        a = self._appr()
+        return {"ok": True, "on": a.is_on(d["id"]), "armed": a.armed_for(d["id"]), "why_not": "" if a.is_on(d["id"]) else a.hub_ready()}
+
+    def approvals_disable(self, ip: str, cookie: str | None) -> dict:
+        d = self._vpn_pass(cookie, ip)
+        self._appr().remove(d["id"], "switched off in the app")
+        return {"ok": True}
 
     # ------------------------------------------------------------------------------------------------------------------ updates of the app itself
     def _pass(self, cookie: str | None, ip: str) -> dict:

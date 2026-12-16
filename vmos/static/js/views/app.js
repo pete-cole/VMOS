@@ -199,13 +199,34 @@ export function mount() {
     if (!(await confirmDialog({ title: `Remove “${p.name}”?`, message: p.app === "vpn" ? "Its tunnel key and address are removed and its lane on the hub is closed. Its app stops working at once. To use a phone again you scan a new QR code." : "Its firewall rule is removed and its app stops working at once. To use a phone again you scan a new QR code.", confirm: "Remove the phone", danger: true }))) return;
     act("Remove this phone.", (pw) => post(`/api/app/device/${p.id}/remove`, pw), "Phone removed.");
   } }, icon("trash", 15), "Remove");
+  /** Fingerprint approval for one VPN phone: switched on here with the admin password, finished in the app, switched off here or in the app (server side: vmos/approvals.py). */
+  async function armApprovals(p) {
+    const pw = await askAdmin(`Switch on fingerprint approval for “${p.name}”. This needs the admin password itself, not an open admin window.`, { force: true, choose: false }); if (pw == null) return;
+    try { await post(`/api/app/device/${p.id}/approvals/arm`, pw); toast("Now open the VMOS VPN app on that phone and tap Turn on fingerprint approval. You have five minutes.", "ok", 9000); } catch (e) { toast(e.message, "error"); }
+    reload(true).catch(() => {});
+  }
+  async function offApprovals(p, waiting) {
+    if (!waiting && !(await confirmDialog({ title: "Switch off fingerprint approval?", message: `“${p.name}” can no longer unlock the vault or open admin windows. VMOS deletes its copy of the keys that this phone opened. The passwords work as before. Switching it on again needs the admin password and the app.`, confirm: "Switch off", danger: true }))) return;
+    try { await api(`/api/app/device/${p.id}/approvals/off`, {}); toast(waiting ? "Cancelled." : "Fingerprint approval is off for this phone.", "ok"); } catch (e) { toast(e.message, "error"); }
+    reload(true).catch(() => {});
+  }
+  function approvalBlock(p) {
+    const a = p.approvals || { on: false, armed: false, why_not: "" };
+    const head = (chip, text) => h("div", { class: "row", style: { gap: "8px" } }, h("b", { class: "hint" }, "Fingerprint approval"), h("span", { class: `chip ${chip}` }, text));
+    if (a.on) return h("div", { class: "appappr", style: { marginTop: "8px" } }, head("ok", "On"), h("div", { class: "hint" }, "This phone asks for your fingerprint to unlock the vault and to open admin windows. The passwords still work."),
+      h("button", { class: "btn sm", type: "button", style: { marginTop: "6px" }, onclick: () => offApprovals(p, false) }, "Switch off"));
+    if (a.armed) return h("div", { class: "appappr", style: { marginTop: "8px" } }, head("warn", "Waiting for the app"), h("div", { class: "hint" }, "Open the VMOS VPN app on this phone and tap ", h("b", {}, "Turn on fingerprint approval"), ". You have five minutes."),
+      h("button", { class: "btn sm", type: "button", style: { marginTop: "6px" }, onclick: () => offApprovals(p, true) }, "Cancel"));
+    return h("div", { class: "appappr", style: { marginTop: "8px" } }, head("", "Off"), a.why_not ? h("div", { class: "hint" }, a.why_not) : h("div", { class: "hint" }, "Get a prompt on this phone, like a bank app, instead of typing the volume password or an admin password."),
+      h("button", { class: "btn sm", type: "button", disabled: !!a.why_not, style: { marginTop: "6px" }, onclick: () => armApprovals(p) }, icon("key", 15), "Switch on fingerprint approval"));
+  }
   function vpnRow(p) {
     return h("div", { class: "appphone" }, h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, h("span", { class: "appico sm" }, icon("phone", 20)),
       h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "row", style: { gap: "8px" } }, h("b", {}, p.name), h("span", { class: "chip ok" }, "Paired"), h("span", { class: "chip" }, "VMOS VPN app"), h("span", { class: `chip ${p.online ? "lit" : ""}` }, p.online ? "Connected now" : "Not connected now"),
         h("span", { class: `chip ${p.auth ? "ok" : "warn"}`, title: p.auth ? "The key can only be used after the fingerprint or screen lock." : "This phone's key is not locked." }, p.auth ? "Fingerprint lock" : "No fingerprint lock")),
         !p.auth && d.require_auth ? h("div", { class: "hint" }, "This phone was paired without the lock. Remove it and pair it again to lock it.") : null,
         h("div", { class: "hint" }, `Tunnel address ${p.vpn_ip} · last seen ${ago(p.last_seen)}`),
-        p.rule ? h("div", { class: "hint apprule" }, icon("shield", 14), p.rule) : null, p.note ? h("div", { class: "err" }, p.note) : null),
+        p.rule ? h("div", { class: "hint apprule" }, icon("shield", 14), p.rule) : null, p.note ? h("div", { class: "err" }, p.note) : null, approvalBlock(p)),
       removeBtn(p)));
   }
   function paintPhones() {
@@ -265,7 +286,7 @@ export function mount() {
   const key = (n) => JSON.stringify(n === "top" ? [d.enabled, d.devices.length] : n === "warn" ? [d.https, d.listen, d.template, d.templates, d.firewall.applied.ok, d.firewall.applied.error, d.vpn] : n === "ts" ? [d.tailscale, signing]
     : n === "invite" ? [d.enabled, d.require_auth, d.block_screenshots, d.enrolling, d.https.ok, d.template, d.addresses, mine().map((i) => [i.id, i.state])]
     : n === "vpn" ? [d.enabled, d.https.ok, d.templates, d.vpn && [d.vpn.ready, d.vpn.hub_host], d.addresses, d.versions, vpnCodes().map((i) => [i.id, i.state])]
-    : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.auth, p.hw, p.app, p.vpn_ip, d.require_auth, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.vpn, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
+    : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.auth, p.hw, p.app, p.vpn_ip, p.approvals, d.require_auth, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.vpn, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
   function paint(force) {
     for (const n of Object.keys(part)) {
       const k = key(n);

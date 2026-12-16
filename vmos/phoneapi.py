@@ -116,6 +116,14 @@ def register(app, core, S):
     def app_bind(did: str, b: BindIn):
         return svc().bind(did, b.ip, b.admin_password)
 
+    @app.post("/api/app/device/{did}/approvals/arm", dependencies=S)
+    def app_appr_arm(did: str, b: Pw):
+        return svc().approvals_arm(did, b.admin_password)
+
+    @app.post("/api/app/device/{did}/approvals/off", dependencies=S)
+    def app_appr_off(did: str):
+        return svc().approvals_off(did)
+
     @app.post("/api/app/device/{did}/remove", dependencies=S)
     def app_remove(did: str, b: Pw):
         return svc().remove(did, b.admin_password)
@@ -178,6 +186,18 @@ def register(app, core, S):
     @app.post("/app/api/enroll")
     def app_enroll(request: Request, body: dict = Body(...)):
         return svc().enroll(small(body), ip_of(request))
+
+    @app.post("/app/api/approvals/enable")
+    def app_appr_enable(request: Request, body: dict = Body(...)):
+        return svc().approvals_enable(small(body), ip_of(request), request.cookies.get("vmos_dev"))
+
+    @app.post("/app/api/approvals/state")
+    def app_appr_state(request: Request):
+        return svc().approvals_state(ip_of(request), request.cookies.get("vmos_dev"))
+
+    @app.post("/app/api/approvals/disable")
+    def app_appr_disable(request: Request):
+        return svc().approvals_disable(ip_of(request), request.cookies.get("vmos_dev"))
 
     @app.post("/app/api/challenge")
     def app_challenge(request: Request, body: dict = Body(...)):
