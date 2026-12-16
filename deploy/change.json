@@ -1,14 +1,12 @@
 {
- "id": "c-20261216-130341",
- "title": "Fingerprint approval from your phone",
- "summary": "In the VMOS VPN phone app you can switch on fingerprint approval. VMOS then sends a prompt to your phone, like a bank app, to unlock the vault or to open an admin window for 15 minutes, 30 minutes, 1 hour or 24 hours. You tap the number VMOS shows, touch the fingerprint sensor, and VMOS opens. The passwords still work if the prompt does not arrive. Everything between VMOS and the phone is encrypted in both directions and tied to that one phone. The cloud hub needs its update to version 1.1, and the phone app updates to 1.1.",
+ "id": "c-20261216-133335",
+ "title": "Fingerprint approval says when the hub is not answering",
+ "summary": "A follow-up to the fingerprint approval from your phone. If the cloud hub is not updated to version 1.1, or does not answer, the sign-in page, the Phone app page and the phone app now say so in plain words instead of just waiting. The phone app (1.2) shows listening or not reaching the cloud hub in its bottom bar, also while VMOS is locked. Switching it on is no longer allowed while VMOS has not read the hub's version.",
  "changes": [
-  "New: Unlock with my phone on the sign-in page",
-  "New: Approve on my phone in the key button's admin and lock windows, and in the admin password question",
-  "New: Switch on fingerprint approval for each VMOS VPN phone on the Phone app page",
-  "New: the VMOS VPN app 1.1 shows the prompt, asks for the number and the fingerprint, and answers",
-  "Cloud hub 1.1: a short-lived sealed mailbox for each phone",
-  "How-To Guide: new section and pictures"
+  "The sign-in page names the likely cause when the hub never confirms a request",
+  "The Phone app page shows On, hub not answering, with the reason",
+  "The phone app 1.2 shows listening or not reaching the cloud hub",
+  "Switching on needs the hub's version to be known and 1.1 or newer"
  ],
  "pages": [
   {
