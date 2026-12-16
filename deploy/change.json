@@ -1,23 +1,22 @@
 {
- "id": "c-20261216-135713",
- "title": "Fingerprint opens the Developers page, and the phone says when it cannot hear VMOS",
- "summary": "The Developers page gets an Approve on my phone button: match the number, give your fingerprint, and it opens without the admin password (the password still works). The phone app becomes version 1.3. When the cloud hub is too old or not answering, the sign-in page and the Phone app page now say so instead of a vague message. The Activity log now says how long each unlock took and which pages were slow to answer.",
+ "id": "c-20261216-160348",
+ "title": "VMOS tells your phone when a new phone app is ready",
+ "summary": "When a new VMOS VPN phone app is on this server, VMOS now tells the phone by itself instead of waiting for its once-a-day check. The phone shows a notification, you tap it and confirm the install. The Phone app page shows which app version each phone runs.",
  "changes": [
-  "Developers page: Approve on my phone opens it with a fingerprint (phone app 1.3 and later)",
-  "Phone app 1.3: tells VMOS what it can answer, and its bar says whether it can hear VMOS",
-  "Sign-in page and Phone app page say plainly when the cloud hub is not answering or needs updating",
-  "Activity log: each unlock shows how long the password check and the opening took, and slow pages are noted"
+  "The phone is told through the cloud hub as soon as a newer phone app is ready (phones with fingerprint approval on)",
+  "Each paired phone shows its app version and whether an update is waiting, with a Send the update notice again button",
+  "New phone app 1.4 also carries the fingerprint button for the Developers page"
  ],
  "pages": [
-  {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
-  },
   {
    "title": "Phone app",
    "route": "app",
    "shot": "deploy/previews/app.png"
+  },
+  {
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
