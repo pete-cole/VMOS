@@ -12,7 +12,7 @@ import android.os.Build;
 final class Notes {
     private Notes() {}
 
-    static final String ASK = "vmos-appr-ask", LISTEN = "vmos-appr-listen";
+    static final String ASK = "vmos-appr-ask", LISTEN = "vmos-appr-listen", UPDATES = "vmos-app-updates";
 
     static void channels(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
@@ -24,6 +24,9 @@ final class Notes {
             cc.getMethod("enableVibration", boolean.class).invoke(ask, true);
             Object listen = cc.getConstructor(String.class, CharSequence.class, int.class).newInstance(LISTEN, "Waiting for requests", 2);   // IMPORTANCE_LOW: quiet
             cc.getMethod("setDescription", String.class).invoke(listen, "Shown while this phone waits for VMOS to ask for approval");
+            Object upd = cc.getConstructor(String.class, CharSequence.class, int.class).newInstance(UPDATES, "App updates", 3);                // IMPORTANCE_DEFAULT: a sound, no full-screen pop-up
+            cc.getMethod("setDescription", String.class).invoke(upd, "VMOS tells you when a newer version of this app is ready");
+            NotificationManager.class.getMethod("createNotificationChannel", cc).invoke(nm, upd);
             NotificationManager.class.getMethod("createNotificationChannel", cc).invoke(nm, ask);
             NotificationManager.class.getMethod("createNotificationChannel", cc).invoke(nm, listen);
         } catch (Exception e) {

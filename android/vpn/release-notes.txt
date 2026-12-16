@@ -1,1 +1,1 @@
-Fingerprint approval can also open the Developers page, and shows whether this phone can hear VMOS.
+VMOS now tells this phone when an app update is ready, and shows which version this phone runs.

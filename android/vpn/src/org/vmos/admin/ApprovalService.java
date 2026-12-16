@@ -128,9 +128,60 @@ public class ApprovalService extends Service implements Mailbox.Listener {
                 java.util.Arrays.fill(pp, (byte) 0);
             }
             if (!store.firstSight(a.rid)) return;                        // handed over again by the hub; the prompt is already there (or was answered)
+            if (Approver.UPDATE.equals(a.purpose)) {
+                heardUpdate(a, sealed);
+                return;
+            }
             show(a, sealed);
         } catch (Exception e) {
             Diag.log("could not read a request: " + e);
+        }
+    }
+
+    /**
+     * VMOS says a newer copy of this app is ready. Nothing is installed from here and nothing in the notice is trusted beyond "go and ask the server": the notification opens the app, which
+     * asks the server as it does every day (pinned certificate, size and checksum, signed by the server's key) and then Android asks the person to confirm. The phone answers that it heard,
+     * and which version it runs, so that VMOS stops telling it; if it already runs that version or a newer one there is no notification at all.
+     */
+    private void heardUpdate(Approver.Ask a, byte[] sealed) {
+        int have = 0;
+        try {
+            have = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception e) {
+            Diag.log("could not read this app's version: " + e);
+        }
+        if (have > 0 && have < a.newCode) {
+            Intent i = new Intent(this, VpnActivity.class).putExtra("update_now", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(this, 7002, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder b = Notes.builder(this, Notes.UPDATES).setContentTitle("VMOS app update ready")
+                    .setContentText("Version " + (a.newName.length() > 0 ? a.newName : "" + a.newCode) + " is ready on your VMOS server. Tap to update.").setAutoCancel(true).setContentIntent(pi);
+            ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(7002, b.build());
+            Diag.log("VMOS says an update is ready: " + a.newName + " (" + a.newCode + "), this app is " + have);
+        } else {
+            Diag.log("VMOS says an update is ready, but this app is already " + have);
+        }
+        try {
+            byte[] pp = store.chanPrivate(), PP = store.chanPublic(), VP = store.vmosPublic();
+            final byte[] ans = Approver.replyNotice(a, pp, PP, VP, have, new java.security.SecureRandom());
+            java.util.Arrays.fill(pp, (byte) 0);
+            final Mailbox m = mb;
+            if (m != null) {
+                m.drop(sealed);                                          // so the hub stops handing the notice over
+                new Thread(new Runnable() {
+                    public void run() {
+                        for (int n = 0; n < 3; n++) {                    // three times: one datagram can be lost (a repeat is ignored by VMOS)
+                            m.send(ans);
+                            try {
+                                Thread.sleep(n == 0 ? 900 : 2000);
+                            } catch (InterruptedException e) {
+                                return;
+                            }
+                        }
+                    }
+                }, "vmos-notice-reply").start();
+            }
+        } catch (Exception e) {
+            Diag.log("could not answer the update notice: " + e);
         }
     }
 

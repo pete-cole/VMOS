@@ -34,7 +34,10 @@ ARM_TTL = 300                               # seconds between "switch it on" in 
 MAX_KEEP = 24                               # requests remembered (finished ones are only kept long enough to be read)
 WINDOW_MINUTES = (15, 30, 60, 1440)         # the same choices as the admin window (adminwin.py)
 PURPOSES = ("unlock", "admin", "lock", "dev")            # dev: open the Developers page (the phone app must say it knows how: CAPS below)
-CAPS = ("dev",)                                           # what an app can say it understands, in its state call (app 1.3 knows "dev")
+CAPS = ("dev", "upd")                                     # what an app can say it understands, in its state call (app 1.3 knows "dev"; app 1.4 also "upd": an "update is ready" notice)
+NOTICE_EVERY = 300                          # seconds between tries of an update notice that the phone has not acknowledged (a message waits at the hub only 150 seconds)
+NOTICE_FOR = 86400                          # after a day of trying, the app's own daily check is left to do it
+NOTICE_TTL = 150
 
 
 class ApprovalError(Exception):
@@ -67,6 +70,11 @@ class Approvals:
         self.thread: threading.Thread | None = None
         self.stop_ev = threading.Event()
         self.t0 = mono()                                # when this started: a phone is not judged "not answering" in its first minute
+        self.notices: dict[bytes, tuple] = {}           # request id of an update notice -> (device id, app code it told about, its answer key, when sent)
+        self.notice_state: dict[str, dict] = {}         # device id -> {"code", "first", "last"} of the notice being tried
+        self.template_path = None                       # the phone app file this server offers (the VPN one); tests point it elsewhere
+        self._tmpl: tuple = (None, None)
+        self._upd_at = 0.0
         self._resolved: tuple[float, str, str] = (0.0, "", "")   # (when, host, address)
 
     # ------------------------------------------------------------------------------------------------------------------ settings (readable while the vault is locked)
@@ -96,14 +104,114 @@ class Approvals:
     def can(self, purpose: str) -> bool:
         return self.available() and bool(self.phones_for(purpose))
 
-    def set_caps(self, did: str, caps) -> None:
-        """What the app says it understands (from its state call). Kept with the phone's settings so that it is known while the vault is locked."""
-        keep = sorted({c for c in (caps if isinstance(caps, list) else []) if isinstance(c, str) and c in CAPS})
+    def set_caps(self, did: str, caps=None, ver=None, name=None) -> None:
+        """What the app says it understands and which version it is (from its state call). Kept with the phone's settings so that it is known while the vault is locked."""
         with self.mu:
             p = self.conf["phones"].get(did)
-            if p is not None and (p.get("caps") or []) != keep:
-                p["caps"] = keep
+            if p is None:
+                return
+            changed = False
+            if caps is not None:
+                keep = sorted({c for c in (caps if isinstance(caps, list) else []) if isinstance(c, str) and c in CAPS})
+                if (p.get("caps") or []) != keep:
+                    p["caps"], changed = keep, True
+            if isinstance(ver, int) and not isinstance(ver, bool) and 0 < ver < 2 ** 31 and p.get("ver") != ver:
+                p["ver"], changed = ver, True
+            if isinstance(name, str):
+                nm = "".join(ch for ch in name if ch.isalnum() or ch in ".-")[:20]
+                if nm and p.get("ver_name") != nm:
+                    p["ver_name"], changed = nm, True
+            if changed:
                 self._save()
+
+    # ------------------------------------------------------------------------------------------------------------------ telling a phone that its app can be updated
+    def latest(self) -> dict | None:
+        """The newest VMOS VPN app this server offers ({code, name}), read from the app file itself (it does not need the vault)."""
+        from .phoneapp.service import TEMPLATE_VPN, template_meta
+        path = Path(self.template_path or TEMPLATE_VPN)
+        try:
+            key = (str(path), path.stat().st_mtime)
+        except OSError:
+            return None
+        if self._tmpl[0] != key:
+            self._tmpl = (key, template_meta(path))
+        return self._tmpl[1]
+
+    def app_info(self, did: str, ver_hint: int = 0, name_hint: str = "") -> dict:
+        """What the APP page says about the app on one phone: which version, whether a newer one is on this server, and whether the phone has been told. (The hints are what the phone's
+        own record knows when approval is off and this has no entry for it.)"""
+        meta = self.latest()
+        with self.mu:
+            p = self.conf["phones"].get(did)
+            ver, caps = max(int((p or {}).get("ver") or 0), ver_hint), (p or {}).get("caps") or []
+            name = (p or {}).get("ver_name") or name_hint
+            acked = int((p or {}).get("upd_acked") or 0)
+        out = {"ver": ver, "ver_name": name, "latest": meta["code"] if meta else 0, "latest_name": meta["name"] if meta else "", "can_notice": False}
+        if not meta:
+            return dict(out, state="unknown")
+        if ver >= meta["code"]:
+            return dict(out, state="current")
+        if p is None:
+            return dict(out, state="unlistened" if ver else "unknown")       # approval is off: nothing on the phone listens, so only its own daily check can tell it
+        if "upd" not in caps:
+            return dict(out, state="too-old" if ver else "unknown")          # an app that cannot be told learns of the update itself, once a day
+        st = "told" if acked >= meta["code"] else "ready"
+        return dict(out, state=st, can_notice=True)
+
+    def notify_update(self, did: str) -> dict:
+        """The button: tell this phone now that an update is ready (again, if it was told before)."""
+        meta = self.latest()
+        with self.mu:
+            p = self.conf["phones"].get(did)
+            if p is None or self.c.cfg.staging:
+                raise ApprovalError("Fingerprint approval is not on for that phone, so VMOS has no way to send it a notice.", 404, "unknown")
+            if not meta:
+                raise ApprovalError("This VMOS has no phone app to offer.", 409, "no-app")
+            if int(p.get("ver") or 0) >= meta["code"]:
+                raise ApprovalError("This phone's app is already up to date.", 409, "current")
+            if "upd" not in (p.get("caps") or []):
+                raise ApprovalError("The app on this phone is too old to be told. It offers the update itself once a day, the first time it connects.", 409, "old-app")
+            why = self.hub_ready()
+            if why:
+                raise ApprovalError(why, 409, "hub")
+            p.pop("upd_acked", None)
+            self._save()
+            now = self.mono()
+            self.notice_state[did] = {"code": meta["code"], "first": now, "last": now}
+            self._send_notice(did, meta)
+        self.ensure_running()
+        return {"ok": True}
+
+    def _send_notice(self, did: str, meta: dict):
+        p = self.conf["phones"][did]
+        rid = os.urandom(16)
+        plain = {"p": "update", "v": meta["code"], "name": meta["name"], "ttl": NOTICE_TTL, "t": int(self.now())}
+        msg, re = S.seal_request(rid, plain, S.unb64(p["vp"], 32), S.unb64(p["VP"], 32), S.unb64(p["PP"], 32))
+        self.notices[rid] = (did, meta["code"], re, self.mono())
+        self._send(did, P.MB_MSG, msg)
+
+    def _update_tick(self):
+        """Every few seconds: a phone whose app can be told about updates and is older than the one on this server is told, again every five minutes until it says it has heard, for up to a day."""
+        now = self.mono()
+        if now - self._upd_at < 20:
+            return
+        self._upd_at = now
+        meta = self.latest()
+        if not meta:
+            return
+        with self.mu:
+            for rid in [r for r, n in self.notices.items() if now - n[3] > NOTICE_TTL + 30]:
+                self.notices.pop(rid, None)
+            for did, p in list(self.conf["phones"].items()):
+                if "upd" not in (p.get("caps") or []) or max(int(p.get("ver") or 0), int(p.get("upd_acked") or 0)) >= meta["code"]:
+                    continue
+                st = self.notice_state.get(did)
+                if not st or st["code"] != meta["code"]:
+                    st = self.notice_state[did] = {"code": meta["code"], "first": now, "last": -1e9}
+                if now - st["first"] > NOTICE_FOR or now - st["last"] < NOTICE_EVERY or now - self.peer.get(did, {}).get("ok_at", -1e9) > 120:
+                    continue                                                    # (the last one: the hub is not answering VMOS right now, so a message would only wait)
+                st["last"] = now
+                self._send_notice(did, meta)
 
     def names(self) -> list[str]:
         return [p["name"] for p in self.conf["phones"].values()]
@@ -197,6 +305,7 @@ class Approvals:
             had = self.conf["phones"].pop(did, None) is not None
             self.armed.pop(did, None)
             self.peer.pop(did, None)
+            self.notice_state.pop(did, None)
             if had:
                 self._save()
             slot = self.c.vault.remove_phone_slot(did)
@@ -398,6 +507,7 @@ class Approvals:
                     st = self.peer.get(did)
                     if st is None or self.mono() - st["hello_at"] >= HELLO_EVERY:
                         self._hello(did)
+                self._update_tick()
                 try:
                     data, addr = self.sock.recvfrom(2048)
                 except socket.timeout:
@@ -447,6 +557,7 @@ class Approvals:
         with self.mu:
             hit = self.by_rid.get(rid)
             if not hit:
+                self._on_notice_reply(did, rid, msg)
                 return
             r, d, re = hit
             if d != did or r["state"] != "waiting" or r["exp"] < self.now():
@@ -472,3 +583,22 @@ class Approvals:
                 self.by_rid.pop(rid, None)
                 if not r["phones"]:
                     self._close(r, "denied", why)
+
+    def _on_notice_reply(self, did: str, rid: bytes, msg: bytes):
+        """The phone's answer to an update notice: it has heard (and says which version it runs). Called with the lock held."""
+        n = self.notices.get(rid)
+        p = self.conf["phones"].get(did)
+        if not n or n[0] != did or not p:
+            return
+        try:
+            plain = S.open_reply(msg, n[2], S.unb64(p["PP"], 32), S.unb64(p["VP"], 32))
+        except S.SealError:
+            return
+        if plain.get("ok") is not True:
+            return
+        self.notices.pop(rid, None)
+        p["upd_acked"] = max(int(p.get("upd_acked") or 0), n[1])
+        ver = plain.get("ver")
+        if isinstance(ver, int) and not isinstance(ver, bool) and 0 < ver < 2 ** 31:
+            p["ver"] = ver
+        self._save()

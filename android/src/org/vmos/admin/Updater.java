@@ -58,8 +58,17 @@ final class Updater {
 
     /** Called after every successful sign-in. Does nothing unless a day has passed since the last check or the last "Later". Never blocks the caller. */
     void check(final String base, final String pass) {
+        run(base, pass, false);
+    }
+
+    /** The same, without waiting for the day to pass: VMOS told this phone that an update is ready (the person tapped the notification). */
+    void checkNow(final String base, final String pass) {
+        run(base, pass, true);
+    }
+
+    private void run(final String base, final String pass, final boolean now_) {
         final long now = System.currentTimeMillis();
-        if (busy || !UpdateInfo.due(now, prefs.getLong(NEXT, 0))) return;
+        if (busy || (!now_ && !UpdateInfo.due(now, prefs.getLong(NEXT, 0)))) return;
         busy = true;
         new Thread(new Runnable() {
             public void run() {
@@ -76,6 +85,11 @@ final class Updater {
                     next(System.currentTimeMillis() + UpdateInfo.DAY);
                     if (u == null) {
                         Diag.log("update check: this app is the newest one");
+                        if (now_) act.runOnUiThread(new Runnable() {
+                            public void run() {
+                                Toast.makeText(act, "This app is already the newest one.", Toast.LENGTH_LONG).show();
+                            }
+                        });
                         return;
                     }
                     Diag.log("update check: version " + u.name + " (" + u.code + ") is available");

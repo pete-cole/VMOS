@@ -290,3 +290,23 @@ def test_the_java_phone_opens_the_developers_page_request_with_the_admin_secret(
     assert finish(t, req)["state"] == "approved"
     did, secret = t.ap.take(req)
     assert secret == t.s_adm and t.core.vault.admin_key_phone(did, secret) is not None
+
+
+def test_the_java_phone_hears_an_update_notice_and_says_which_version_it_runs(trip, tmp_path):
+    import json
+    import zipfile
+    t = trip
+    tpl = tmp_path / "app-9.apk"
+    with zipfile.ZipFile(tpl, "w") as z:
+        z.writestr("assets/vmos-app.json", json.dumps({"package": "org.vmos.vpn", "code": 9, "name": "9.9", "notes": ""}))
+    t.ap.template_path = tpl
+    t.ap.set_caps(t.did, ["dev", "upd"], ver=5, name="1.4")
+    assert t.ap.app_info(t.did)["state"] == "ready"
+    t.ap._upd_at = 0.0
+    t.ap._update_tick()
+    said = t.phone.expect("NOTICE ")
+    assert "v=9 " in said and "name=9.9 " in said and "ttl=150" in said
+    assert t.phone.expect("SENT ") == "SENT notice"                                    # (no number, no fingerprint: nothing is asked of the person)
+    assert wait_for(lambda: t.ap.conf["phones"][t.did].get("upd_acked") == 9, 10)
+    assert t.ap.conf["phones"][t.did]["ver"] == 3                                     # the phone said which version it really runs
+    assert t.ap.app_info(t.did)["state"] == "told"                                    # it has heard; it has not updated yet (3 is older than 9)

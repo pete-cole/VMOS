@@ -220,13 +220,32 @@ export function mount() {
     return h("div", { class: "appappr", style: { marginTop: "8px" } }, head("", "Off"), a.why_not ? h("div", { class: "hint" }, a.why_not) : h("div", { class: "hint" }, "Get a prompt on this phone, like a bank app, instead of typing the volume password or an admin password."),
       h("button", { class: "btn sm", type: "button", disabled: !!a.why_not, style: { marginTop: "6px" }, onclick: () => armApprovals(p) }, icon("key", 15), "Switch on fingerprint approval"));
   }
+  /** The app on a VPN phone: its version, and whether a newer one is ready (VMOS tells the phone by itself when it can; the button tells it again). Server side: vmos/approvals.py, app_info. */
+  async function sendNotice(p) {
+    try { await api(`/api/app/device/${p.id}/update-notice`, {}); toast("The phone has been told. It shows a notification: tap it and confirm the install.", "ok", 7000); } catch (e) { toast(e.message, "error"); }
+    reload(true).catch(() => {});
+  }
+  function appverBlock(p) {
+    const v = p.appver;
+    if (!v || !v.latest) return null;
+    const now = v.ver_name ? `version ${v.ver_name}` : v.ver ? `an older version (code ${v.ver})` : "";
+    const say = { current: ["ok", "Up to date", `Version ${v.ver_name || v.latest_name}. Nothing to update.`],
+      ready: ["warn", `Update ${v.latest_name} is ready`, "VMOS is telling the phone. It shows a notification: tap it and confirm the install."],
+      told: ["warn", `Update ${v.latest_name} is ready`, "The phone has been told and shows a notification. Tap it and confirm the install."],
+      "too-old": ["warn", `Update ${v.latest_name} is ready`, `This phone runs ${now}, which cannot be told. It offers the update itself once a day, the first time it connects.`],
+      unlistened: ["warn", `Update ${v.latest_name} is ready`, `This phone runs ${now}. It offers the update itself once a day, the first time it connects. With fingerprint approval on, VMOS can tell it at once.`],
+      unknown: ["", "Version not known yet", "The app tells VMOS its version the next time it connects."] }[v.state] || ["", "", ""];
+    return h("div", { class: "appappr appver", style: { marginTop: "8px" } }, h("div", { class: "row", style: { gap: "8px" } }, h("b", { class: "hint" }, "App"), say[1] ? h("span", { class: `chip ${say[0]}` }, say[1]) : null),
+      say[2] ? h("div", { class: "hint" }, say[2]) : null,
+      v.can_notice ? h("button", { class: "btn sm", type: "button", style: { marginTop: "6px" }, onclick: () => sendNotice(p) }, icon("download", 15), "Send the update notice again") : null);
+  }
   function vpnRow(p) {
     return h("div", { class: "appphone" }, h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, h("span", { class: "appico sm" }, icon("phone", 20)),
       h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "row", style: { gap: "8px" } }, h("b", {}, p.name), h("span", { class: "chip ok" }, "Paired"), h("span", { class: "chip" }, "VMOS VPN app"), h("span", { class: `chip ${p.online ? "lit" : ""}` }, p.online ? "Connected now" : "Not connected now"),
         h("span", { class: `chip ${p.auth ? "ok" : "warn"}`, title: p.auth ? "The key can only be used after the fingerprint or screen lock." : "This phone's key is not locked." }, p.auth ? "Fingerprint lock" : "No fingerprint lock")),
         !p.auth && d.require_auth ? h("div", { class: "hint" }, "This phone was paired without the lock. Remove it and pair it again to lock it.") : null,
         h("div", { class: "hint" }, `Tunnel address ${p.vpn_ip} · last seen ${ago(p.last_seen)}`),
-        p.rule ? h("div", { class: "hint apprule" }, icon("shield", 14), p.rule) : null, p.note ? h("div", { class: "err" }, p.note) : null, approvalBlock(p)),
+        p.rule ? h("div", { class: "hint apprule" }, icon("shield", 14), p.rule) : null, p.note ? h("div", { class: "err" }, p.note) : null, approvalBlock(p), appverBlock(p)),
       removeBtn(p)));
   }
   function paintPhones() {
@@ -286,7 +305,7 @@ export function mount() {
   const key = (n) => JSON.stringify(n === "top" ? [d.enabled, d.devices.length] : n === "warn" ? [d.https, d.listen, d.template, d.templates, d.firewall.applied.ok, d.firewall.applied.error, d.vpn] : n === "ts" ? [d.tailscale, signing]
     : n === "invite" ? [d.enabled, d.require_auth, d.block_screenshots, d.enrolling, d.https.ok, d.template, d.addresses, mine().map((i) => [i.id, i.state])]
     : n === "vpn" ? [d.enabled, d.https.ok, d.templates, d.vpn && [d.vpn.ready, d.vpn.hub_host], d.addresses, d.versions, vpnCodes().map((i) => [i.id, i.state])]
-    : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.auth, p.hw, p.app, p.vpn_ip, p.approvals, d.require_auth, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.vpn, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
+    : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.auth, p.hw, p.app, p.vpn_ip, p.approvals, p.appver, d.require_auth, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.vpn, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
   function paint(force) {
     for (const n of Object.keys(part)) {
       const k = key(n);

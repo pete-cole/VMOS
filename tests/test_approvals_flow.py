@@ -638,3 +638,155 @@ def test_the_volume_secret_does_not_open_the_developers_page_and_another_console
     assert other.get(f"/api/approve/dev/{v['token']}").status_code == 404                                  # cannot pick up this console's approval
     assert call(other, "/api/dev/gate", method="GET").json()["open"] is False
     assert poll(w.c, f"/api/approve/dev/{v['token']}").json()["state"] == "done"
+
+
+# ---- telling a phone that a newer app is ready -------------------------------------------------------------------------------------------------
+def fake_app(tmp_path, code, name="9.9"):
+    """A phone app file like the one this server offers: all that matters here is the version note inside it."""
+    import zipfile
+    p = tmp_path / f"app-{code}.apk"
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("assets/vmos-app.json", json.dumps({"package": "org.vmos.vpn", "code": code, "name": name, "notes": ""}))
+    return p
+
+
+def tell_app(w, caps=("dev", "upd"), ver=5, name="1.4"):
+    return w.cl.post("/app/api/approvals/state", json={"caps": list(caps), "ver": ver, "ver_name": name}, headers=H, cookies={"vmos_dev": w.sim.tok})
+
+
+def tick(w):
+    ap = w.core.approvals
+    ap._upd_at = 0.0
+    ap.peer.setdefault(w.p.device, {"cookie": b"", "hello_at": 0.0, "ok_at": 0.0})["ok_at"] = ap.mono()          # the hub is answering
+    ap._update_tick()
+
+
+def notices(w):
+    return [r for r in w.sim.requests() if r[2].get("p") == "update"]
+
+
+def row(w):
+    return next(d for d in ok(call(w.c, "/api/app", method="GET"))["devices"] if d["id"] == w.p.device)
+
+
+def test_a_phone_that_can_be_told_is_told_of_a_newer_app_and_not_again_once_it_has_heard(world, tmp_path):
+    w = world
+    switch_on(w)
+    ap = w.core.approvals
+    ap.template_path = fake_app(tmp_path, 9)
+    assert tell_app(w).json()["ok"]
+    assert row(w)["appver"]["state"] == "ready" and row(w)["appver"]["ver"] == 5 and row(w)["appver"]["ver_name"] == "1.4" and row(w)["appver"]["latest_name"] == "9.9"
+    tick(w)
+    got = wait_for(lambda: notices(w))
+    assert got, "the phone was never told"
+    rid, RE, plain, raw = got[0]
+    assert plain["v"] == 9 and plain["name"] == "9.9" and plain["ttl"] == 150 and set(plain) == {"p", "v", "name", "ttl", "t"}               # a version and a name: no address, nothing to follow
+    w.sim.to_hub(w.rig.P.MB_MSG, S.seal_reply(rid, {"ok": True, "ver": 5}, w.sim.pp, w.sim.PP, w.sim.VP, RE))                                # "heard it, I run code 5"
+    w.sim.to_hub(w.rig.P.MB_DROP, w.rig.P.mb_tag(raw))
+    assert wait_for(lambda: json.loads((w.core.cfg.vault_dir / "approvals.json").read_text())["phones"][w.p.device].get("upd_acked") == 9)
+    assert row(w)["appver"]["state"] == "told"
+    ap.notice_state[w.p.device]["last"] -= 400                                                                                       # (five minutes pass)
+    tick(w)
+    time.sleep(1.5)
+    assert notices(w) == []                                                                                                           # it has heard: not told again
+    ap.template_path = fake_app(tmp_path, 10, "10.0")                                                                                 # a newer app is put on the server
+    tick(w)
+    got = wait_for(lambda: notices(w))
+    assert got and got[0][2]["v"] == 10                                                                                               # and it is told about that one
+
+
+def test_a_notice_nobody_answered_is_sent_again_after_five_minutes_and_not_before(world, tmp_path):
+    w = world
+    switch_on(w)
+    ap = w.core.approvals
+    ap.template_path = fake_app(tmp_path, 9)
+    tell_app(w)
+    tick(w)
+    first = wait_for(lambda: notices(w))
+    assert first
+    w.sim.to_hub(w.rig.P.MB_DROP, w.rig.P.mb_tag(first[0][3]))                                                                        # the app has taken it off the hub (it does not answer)
+    tick(w)
+    time.sleep(1.5)
+    assert notices(w) == []                                                                                                           # not before
+    ap.notice_state[w.p.device]["last"] -= 301
+    tick(w)
+    second = wait_for(lambda: notices(w))
+    assert second and second[0][0] != first[0][0]                                                                                     # after: a new notice with its own id
+    w.sim.to_hub(w.rig.P.MB_DROP, w.rig.P.mb_tag(second[0][3]))
+    ap.notice_state[w.p.device].update(first=ap.mono() - 86401, last=-1e9)                                                          # a day of trying
+    tick(w)
+    time.sleep(1.5)
+    assert notices(w) == []                                                                                                           # then it is left to the app's own daily check
+
+
+def test_an_app_that_cannot_be_told_or_is_up_to_date_is_not_sent_a_notice(world, tmp_path):
+    w = world
+    switch_on(w)
+    ap = w.core.approvals
+    ap.template_path = fake_app(tmp_path, 9)
+    tell_app(w, caps=("dev",), ver=4, name="1.3")                                                                                     # knows "dev", not "upd"
+    tick(w)
+    time.sleep(1.5)
+    assert notices(w) == []
+    assert row(w)["appver"]["state"] == "too-old" and row(w)["appver"]["can_notice"] is False
+    r = call(w.c, f"/api/app/device/{w.p.device}/update-notice")
+    assert r.status_code == 409 and r.json()["code"] == "old-app" and "once a day" in r.json()["error"]
+    tell_app(w, ver=9, name="9.9")                                                                                                    # now it can be told, and runs the newest
+    tick(w)
+    time.sleep(1.5)
+    assert notices(w) == [] and row(w)["appver"]["state"] == "current"
+    r = call(w.c, f"/api/app/device/{w.p.device}/update-notice")
+    assert r.status_code == 409 and r.json()["code"] == "current"
+
+
+def test_the_button_tells_the_phone_again_even_after_it_has_heard(world, tmp_path):
+    w = world
+    switch_on(w)
+    ap = w.core.approvals
+    ap.template_path = fake_app(tmp_path, 9)
+    tell_app(w)
+    tick(w)
+    first = wait_for(lambda: notices(w))
+    rid, RE, plain, raw = first[0]
+    w.sim.to_hub(w.rig.P.MB_MSG, S.seal_reply(rid, {"ok": True, "ver": 5}, w.sim.pp, w.sim.PP, w.sim.VP, RE))
+    w.sim.to_hub(w.rig.P.MB_DROP, w.rig.P.mb_tag(raw))
+    assert wait_for(lambda: row(w)["appver"]["state"] == "told")
+    assert row(w)["appver"]["can_notice"] is True
+    ok(call(w.c, f"/api/app/device/{w.p.device}/update-notice"))
+    again = wait_for(lambda: [n for n in notices(w) if n[0] != rid])
+    assert again and again[0][2]["v"] == 9                                                                                              # a new notice, with its own id
+    assert row(w)["appver"]["state"] == "ready"                                                                                       # not "told" until the phone says so again
+    assert "phone.update-notice" in audit_events(w.core)
+
+
+def test_an_answer_to_a_notice_only_counts_from_the_phone_it_was_sent_to(world, tmp_path):
+    w = world
+    switch_on(w)
+    ap = w.core.approvals
+    ap.template_path = fake_app(tmp_path, 9)
+    tell_app(w)
+    tick(w)
+    rid, RE, plain, raw = wait_for(lambda: notices(w))[0]
+    stranger_pp, stranger_PP = S.new_pair()
+    w.sim.to_hub(w.rig.P.MB_MSG, S.seal_reply(rid, {"ok": True, "ver": 99}, stranger_pp, stranger_PP, w.sim.VP, RE))                  # sealed by a key that is not this phone's
+    w.sim.to_hub(w.rig.P.MB_MSG, S.seal_reply(os.urandom(16), {"ok": True, "ver": 99}, w.sim.pp, w.sim.PP, w.sim.VP, RE))              # an answer to a notice that was never sent
+    w.sim.to_hub(w.rig.P.MB_MSG, S.seal_reply(rid, {"ok": False, "why": "denied"}, w.sim.pp, w.sim.PP, w.sim.VP, RE))                  # not an "I heard"
+    time.sleep(2)
+    conf = json.loads((w.core.cfg.vault_dir / "approvals.json").read_text())["phones"][w.p.device]
+    assert conf.get("upd_acked") is None and conf["ver"] == 5
+
+
+def test_the_apps_version_is_learnt_from_its_daily_check_too_and_switching_off_forgets_the_notice(world, tmp_path):
+    w = world
+    r = w.cl.post("/app/api/update", json={"app": "vpn", "code": 3}, headers=H, cookies={"vmos_dev": w.sim.tok})
+    assert r.status_code == 200, r.text
+    v = row(w)["appver"]
+    assert v["ver"] == 3 and v["state"] in ("unlistened", "unknown") and v["can_notice"] is False                                       # approval is off: only its own daily check can tell it
+    switch_on(w)
+    w.core.approvals.template_path = fake_app(tmp_path, 9)
+    tell_app(w)
+    tick(w)
+    assert wait_for(lambda: notices(w))
+    ok(call(w.c, f"/api/app/device/{w.p.device}/approvals/off"))
+    assert w.p.device not in w.core.approvals.notice_state
+    assert row(w)["appver"]["state"] in ("unlistened", "current")

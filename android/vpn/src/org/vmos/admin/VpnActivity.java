@@ -76,6 +76,7 @@ public class VpnActivity extends Activity {
     private VpnStore store;
     private Client client;
     private Updater updater;                                // once a day, the first time the app connects: is there a newer app?
+    private boolean updateNow;                              // opened from the "update ready" notification: ask at the first sign-in without waiting for the day
     private ApprovalStore approvals;                        // fingerprint approval: what this phone keeps for it
 
     private FrameLayout root;
@@ -126,6 +127,7 @@ public class VpnActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         prefs = getSharedPreferences("vmos", MODE_PRIVATE);
+        updateNow = getIntent() != null && getIntent().getBooleanExtra("update_now", false);
         build();
         try {
             cfg = new JSONObject(readAsset("vmos-enroll.json"));
@@ -577,7 +579,14 @@ public class VpnActivity extends Activity {
         passToken = token;
         passBase = where;
         step(2, "✓", GOOD, "VMOS: connected");
-        if (updater != null) updater.check(where, token);
+        if (updater != null) {
+            if (updateNow) {                                                         // the person tapped "VMOS app update ready": ask the server now, not tomorrow
+                updateNow = false;
+                updater.checkNow(where, token);
+            } else {
+                updater.check(where, token);
+            }
+        }
         runOnUiThread(new Runnable() {
             public void run() {
                 String old = base;
@@ -778,6 +787,13 @@ public class VpnActivity extends Activity {
             JSONArray caps = new JSONArray();
             for (String c : Approver.CAPS) caps.put(c);
             mine.put("caps", caps);                                                  // what this version can answer: VMOS asks only for that
+            try {
+                android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                mine.put("ver", pi.versionCode);                                     // which version this is: the APP page shows it, and VMOS tells this phone when a newer one is ready
+                mine.put("ver_name", pi.versionName == null ? "" : pi.versionName);
+            } catch (Exception e) {
+                Diag.log("could not read this app's version: " + e);
+            }
             Client.Result r = ApprovalApi.call(passBase, passToken, pin, "state", mine);
             if (r.ok) {
                 serverArmed = r.data.optBoolean("armed", false);

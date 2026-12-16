@@ -275,7 +275,18 @@ class PhoneApp:
         removed = bool(d.get("revoked"))
         return {"id": d["id"], "name": d["name"], "created": d["created"], "last_seen": d.get("last_seen", 0), "ip": "", "node": "", "state": "removed" if removed else "ready", "note": d.get("note", ""),
                 "online": not removed and now - d.get("last_seen", 0) < 120, "account": "", "install": d["install"][:8], "auth": bool(d.get("auth")), "hw": bool(d.get("hw")), "app": "vpn", "vpn_ip": d.get("vpn_ip", ""),
-                "approvals": self._appr_state(d), "rule": "" if removed else f"Allow {d.get('vpn_ip', '')} to reach VMOS on port {self.c.cfg.port}, inside the hub tunnel ({PV.IFNAME}), and nothing else"}
+                "approvals": self._appr_state(d), "appver": self._appver(d), "rule": "" if removed else f"Allow {d.get('vpn_ip', '')} to reach VMOS on port {self.c.cfg.port}, inside the hub tunnel ({PV.IFNAME}), and nothing else"}
+
+    def _appver(self, d: dict) -> dict:
+        """The app on a phone, for its row on the APP page: its version, the newest one this server offers, and whether the phone has been told."""
+        a = self._appr()
+        if d.get("revoked"):
+            return {"state": "unknown", "ver": 0, "ver_name": "", "latest": 0, "latest_name": "", "can_notice": False}
+        if a is not None:
+            return a.app_info(d["id"], int(d.get("app_code") or 0), str(d.get("app_name") or ""))
+        meta = template_meta(self.templates["vpn"]) or {}
+        have = int(d.get("app_code") or 0)
+        return {"state": "current" if meta and have >= meta["code"] else "unknown", "ver": have, "ver_name": str(d.get("app_name") or ""), "latest": meta.get("code", 0), "latest_name": meta.get("name", ""), "can_notice": False}
 
     def _appr(self):
         return getattr(self.c, "approvals", None)
@@ -970,11 +981,39 @@ class PhoneApp:
         except ApprovalError as e:
             raise PhoneError(str(e), e.status, e.code) from None
 
+    def _note_version(self, d: dict, ver, name=None):
+        """Which version of the app a phone says it runs (from its state call or its daily update check), for the APP page."""
+        if not isinstance(ver, int) or isinstance(ver, bool) or not 0 < ver < 2 ** 31:
+            return
+        nm = "".join(ch for ch in name if ch.isalnum() or ch in ".-")[:20] if isinstance(name, str) else ""
+        with self.mu:
+            if d.get("app_code") != ver or (nm and d.get("app_name") != nm):
+                d["app_code"] = ver
+                if nm:
+                    d["app_name"] = nm
+                self._dirty = True
+
+    def update_notice(self, did: str) -> dict:
+        """The button on a phone's row: tell that phone now that an update of its app is ready."""
+        a = self._appr()
+        d = self.st["devices"].get(did)
+        if a is None or not d or d.get("revoked") or d.get("app") != "vpn":
+            raise PhoneError("That phone is not a VMOS VPN app phone in this list.", 404, "unknown")
+        try:
+            out = a.notify_update(did)
+        except ApprovalError as e:
+            raise PhoneError(str(e), e.status, e.code) from None
+        self._audit("phone.update-notice", device=did)
+        return out
+
     def approvals_state(self, ip: str, cookie: str | None, body: dict | None = None) -> dict:
         d = self._vpn_pass(cookie, ip)
         a = self._appr()
-        if a.is_on(d["id"]) and isinstance(body, dict) and "caps" in body:
-            a.set_caps(d["id"], body.get("caps"))                         # what this version of the app can answer
+        if isinstance(body, dict):
+            ver, name = body.get("ver"), body.get("ver_name")
+            self._note_version(d, ver, name)
+            if a.is_on(d["id"]):
+                a.set_caps(d["id"], body.get("caps") if "caps" in body else None, ver, name)       # what this version of the app can answer, and which version it is
         return {"ok": True, "on": a.is_on(d["id"]), "armed": a.armed_for(d["id"]), "why_not": "" if a.is_on(d["id"]) else a.hub_ready()}
 
     def approvals_disable(self, ip: str, cookie: str | None) -> dict:
@@ -1007,6 +1046,7 @@ class PhoneApp:
             have = int(body.get("code"))
         except (TypeError, ValueError):
             raise PhoneError("The app did not say which version it is.", 400, "bad-request") from None
+        self._note_version(d, have if 0 < have < 2 ** 31 else None)
         meta = template_meta(self.templates[kind])
         if not meta or not 0 < have < 2 ** 31 or meta["code"] <= have:
             return {"ok": True, "available": False}

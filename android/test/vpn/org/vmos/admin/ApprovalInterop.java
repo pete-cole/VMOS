@@ -95,6 +95,15 @@ public class ApprovalInterop {
                 continue;
             }
             if (!seen.add(Crypto.hex(k.rid))) continue;                    // handed over again at the next hello: already known
+            if (Approver.UPDATE.equals(k.purpose)) {                         // a notice: no question to the person, the app only says it heard (and which version it runs)
+                System.out.println("NOTICE v=" + k.newCode + " name=" + k.newName + " ttl=" + k.ttl);
+                System.out.flush();
+                mb.send(Approver.replyNotice(k, pp, PP, VP, 3, rnd));
+                mb.drop(msg);
+                System.out.println("SENT notice");
+                System.out.flush();
+                continue;
+            }
             System.out.println("ASK p=" + k.purpose + " code=" + k.code + " choices=" + String.join(",", k.choices) + " min=" + k.minutes + " ip=" + k.ip + " host=" + k.host);
             System.out.flush();
             String cmd = in.readLine();

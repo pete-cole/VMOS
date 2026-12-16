@@ -67,6 +67,17 @@ The first time, Android also asks to **allow this app to install updates** ("Ins
 
 The update is built by **this server** for that one phone and signed with this server's own key, exactly like the first download, so a copy from anywhere else cannot replace the app. If a check fails (for example the server is locked), the app tries again an hour later.
 
+### The phone is told as soon as an update is ready (VMOS VPN app 1.4 and later)
+
+When you publish a new phone app on this server, VMOS does not wait for the daily check. A phone with **fingerprint approval** switched on is told through the cloud hub, and shows the notification **VMOS app update ready**. Tap it, sign in as usual, and **Update now** is offered at once. Android still asks you to confirm the install: nothing is installed by itself.
+
+The phone's row on this page says which version the phone runs and whether an update is waiting. If the notice was missed, **Send the update notice again** sends it once more. VMOS tries again by itself every five minutes for up to a day, and stops as soon as the phone has answered.
+
+A phone without fingerprint approval, or one that is not reaching the cloud hub, is not told: it finds the update at its own daily check, as before.
+
+!!! note "The first update to 1.4"
+    An app older than 1.4 cannot receive the notice, so it needs **one** normal update through its daily check. That update brings 1.4. From then on new versions are announced by themselves.
+
 !!! note "Apps installed before updates existed"
     An app installed before this feature has no update check, so it needs **one more reinstall**: make a new QR code and install over the app. After that, new versions arrive through the update message and the app does not have to be downloaded again.
 

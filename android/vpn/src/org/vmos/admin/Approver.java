@@ -16,16 +16,18 @@ import org.vmos.wg.B64;
 final class Approver {
     private Approver() {}
 
-    static final String UNLOCK = "unlock", ADMIN = "admin", LOCK = "lock", DEV = "dev";
+    static final String UNLOCK = "unlock", ADMIN = "admin", LOCK = "lock", DEV = "dev", UPDATE = "update";
 
-    /** What this version of the app can answer, told to VMOS in the state call (VMOS asks an app only for what it has said it understands). */
-    static final String[] CAPS = {DEV};
+    /** What this version of the app can answer, told to VMOS in the state call (VMOS asks an app only for what it has said it understands): "dev" is the Developers page, "upd" an "update is ready" notice. */
+    static final String[] CAPS = {DEV, "upd"};
 
     static final class Ask {
         byte[] rid, re, raw;
         String purpose = "", code = "", ip = "", host = "";
         String[] choices = new String[0];
         int minutes, ttl = 120;
+        int newCode;                                                    // an update notice: the version code of the app VMOS has ready
+        String newName = "";
 
         /** The admin secret answers an admin, lock window or Developers page request; the volume secret answers an unlock. */
         boolean usesAdminSecret() {
@@ -65,6 +67,13 @@ final class Approver {
         a.re = o.re;
         a.raw = sealed;
         a.purpose = j.optString("p", "");
+        if (UPDATE.equals(a.purpose)) {                                 // not an approval: no number, no fingerprint, it only says that a newer app is ready. What the app does about it is its own business (it asks the server).
+            a.newCode = j.optInt("v", 0);
+            if (a.newCode <= 0) throw new Seal.SealException("an update notice without a version");
+            a.newName = plainText(j.optString("name", ""), 20);
+            a.ttl = Math.max(10, Math.min(300, j.optInt("ttl", 150)));
+            return a;
+        }
         if (!(UNLOCK.equals(a.purpose) || ADMIN.equals(a.purpose) || LOCK.equals(a.purpose) || DEV.equals(a.purpose))) throw new Seal.SealException("a request for something this app does not know");
         a.code = j.optString("code", "");
         if (!twoDigits(a.code)) throw new Seal.SealException("the request has no number to pick");
@@ -85,6 +94,18 @@ final class Approver {
         a.ip = plainText(j.optString("ip", ""), 45);
         a.host = plainText(j.optString("host", ""), 40);
         return a;
+    }
+
+    /** The sealed answer to an update notice: heard it, and this is the version this app is. */
+    static byte[] replyNotice(Ask a, byte[] pp, byte[] PP, byte[] VP, int installed, SecureRandom rnd) throws Seal.SealException {
+        JSONObject j = new JSONObject();
+        try {
+            j.put("ok", true);
+            j.put("ver", installed);
+        } catch (JSONException e) {
+            throw new Seal.SealException("could not write the answer");
+        }
+        return Seal.sealReply(a.rid, j.toString(), pp, PP, VP, a.re, rnd);
     }
 
     /** The sealed answer: approved with the secret, or not approved ("denied", "wrong"). */

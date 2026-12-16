@@ -383,11 +383,11 @@ def test_the_page_explains_the_daily_update_check(page):
     assert "once a day" in t and "Update now or Later" in t and "24 hours" in t and "signed with this server's key" in t
 
 
-def one_vpn_phone(page, approvals):
-    page.evaluate("""(approvals) => { const S = window.S; S.enabled = true; S.vpn.ready = true; S.vpn.hub_host = '130.61.140.128';
+def one_vpn_phone(page, approvals, appver=None):
+    page.evaluate("""([approvals, appver]) => { const S = window.S; S.enabled = true; S.vpn.ready = true; S.vpn.hub_host = '130.61.140.128';
       S.vpn.applied = { up: true, error: '', phones: 1 }; S.vpn.phones = [{ id: 'p_5e6f7a8b', ip: '10.78.0.2' }];
-      S.devices = [{ id: 'p_5e6f7a8b', name: 'Pixel 8', created: 1, last_seen: Date.now() / 1000, ip: '', node: '', state: 'ready', note: '', online: true, account: '', install: 'bbbb', auth: true, hw: true, app: 'vpn', vpn_ip: '10.78.0.2', approvals,
-        rule: 'Allow 10.78.0.2 to reach VMOS on port 8443, inside the hub tunnel (vmoshub0), and nothing else' }]; }""", approvals)
+      S.devices = [{ id: 'p_5e6f7a8b', name: 'Pixel 8', created: 1, last_seen: Date.now() / 1000, ip: '', node: '', state: 'ready', note: '', online: true, account: '', install: 'bbbb', auth: true, hw: true, app: 'vpn', vpn_ip: '10.78.0.2', approvals, appver,
+        rule: 'Allow 10.78.0.2 to reach VMOS on port 8443, inside the hub tunnel (vmoshub0), and nothing else' }]; }""", [approvals, appver])
     page.wait_for_selector(".appphone", timeout=8000)
 
 
@@ -438,3 +438,34 @@ def test_when_the_hub_cannot_carry_approvals_the_page_says_why_and_the_button_wa
     assert why in page.inner_text(".appphone .appappr")
     assert page.locator(".appphone .appappr button:has-text('Switch on fingerprint approval')").is_disabled()
     assert not calls(page, "/api/app/device/p_5e6f7a8b/approvals/arm")
+
+
+def test_a_phone_with_an_app_update_waiting_says_so_and_the_button_tells_it_again(page):
+    on = {"on": True, "armed": False, "why_not": ""}
+    one_vpn_phone(page, on, {"state": "told", "ver": 5, "ver_name": "1.4", "latest": 9, "latest_name": "9.9", "can_notice": True})
+    t = page.inner_text(".appphone .appver")
+    assert "Update 9.9 is ready" in t and "Tap it and confirm the install" in t
+    shot(page, "10-app-update-ready")
+    assert not calls(page, "/api/app/device/p_5e6f7a8b/update-notice")                                  # looking is not doing
+    page.click(".appphone .appver button:has-text('Send the update notice again')")
+    page.wait_for_selector(".appphone .appver :text('VMOS is telling the phone')", timeout=8000)
+    assert calls(page, "/api/app/device/p_5e6f7a8b/update-notice")[-1]["body"] == {}                      # no password: it only sends a notice, the phone still asks the person
+
+
+def test_a_phone_with_the_newest_app_says_it_is_up_to_date_and_has_no_button(page):
+    one_vpn_phone(page, {"on": True, "armed": False, "why_not": ""}, {"state": "current", "ver": 9, "ver_name": "9.9", "latest": 9, "latest_name": "9.9", "can_notice": False})
+    t = page.inner_text(".appphone .appver")
+    assert "Up to date" in t and "Version 9.9" in t
+    assert page.locator(".appphone .appver button").count() == 0
+
+
+def test_an_app_too_old_to_be_told_is_said_plainly_and_offers_no_button(page):
+    one_vpn_phone(page, {"on": False, "armed": False, "why_not": ""}, {"state": "too-old", "ver": 4, "ver_name": "1.3", "latest": 9, "latest_name": "9.9", "can_notice": False})
+    t = page.inner_text(".appphone .appver")
+    assert "Update 9.9 is ready" in t and "version 1.3" in t and "once a day" in t
+    assert page.locator(".appphone .appver button").count() == 0
+
+
+def test_a_server_that_does_not_know_the_apps_version_says_nothing_about_it(page):
+    one_vpn_phone(page, {"on": False, "armed": False, "why_not": ""}, None)
+    assert page.locator(".appphone .appver").count() == 0

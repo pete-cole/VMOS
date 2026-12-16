@@ -120,6 +120,10 @@ def register(app, core, S):
     def app_appr_arm(did: str, b: Pw):
         return svc().approvals_arm(did, b.admin_password)
 
+    @app.post("/api/app/device/{did}/update-notice", dependencies=S)
+    def app_update_notice(did: str):
+        return svc().update_notice(did)
+
     @app.post("/api/app/device/{did}/approvals/off", dependencies=S)
     def app_appr_off(did: str):
         return svc().approvals_off(did)
