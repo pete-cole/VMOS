@@ -10,6 +10,9 @@ VMOS runs several computers ("machines") on one server. Every machine is stored 
 * **The "Guide" button next to it downloads this whole guide as one PDF**, to read offline or print.
 * The pages are written as short numbered steps. Pictures show what you should see. Orange or red notes at the top of a picture appear only when something on the server is not set up (for example WireGuard is not installed); they are not something you did wrong.
 
+!!! tip "Setting up a new server?"
+    Follow [New server: first steps](topic:first-steps). It goes from the first page to your own administrator, the cloud hub and your phone.
+
 ## Sign in
 
 1. In a browser, open `https://<server-ip>:8443/portal` (replace `<server-ip>` with the server's address).

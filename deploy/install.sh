@@ -3,7 +3,7 @@
 #   --local  only this computer opens the console (use an SSH tunnel to reach it from elsewhere)   [default on a first install when not asked; later runs keep what is set]
 #   --lan    other computers on your network, and the VMOS phone app, can open it, over HTTPS with a certificate generated here.
 #            It also installs Tailscale and lets VMOS control it, which is all the phone app needs from this computer.
-#   --no-tailscale   with --lan: leave Tailscale alone (no phone app)
+#   --no-tailscale   with --lan: leave Tailscale alone (the older Tailscale phone app will not work; the VMOS VPN app does not need it)
 #   --new-cert       with --lan: make a new HTTPS certificate (the old one is kept aside). Phones paired earlier must be paired again.
 #                    The certificate names this computer and each of its addresses; more names:  sudo VMOS_CERT_NAMES="vmos.lan 10.0.0.9" ./deploy/install.sh --lan --new-cert
 set -euo pipefail
@@ -109,7 +109,7 @@ if [ "$MODE" = lan ]; then
   ok "HTTPS certificate for ${HOST} (${IP:-?})"; SCHEME=https; SHOW="${IP:-$HOST}"
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow ${PORT}/tcp >/dev/null && ok "Firewall (ufw): opened port ${PORT}"; fi
   # The phone app: Tailscale on this server, running, and allowed to be controlled by VMOS. (Signing in to Tailscale is done on VMOS's APP page.)
-  if [ "$TAILSCALE" = 1 ]; then setup_tailscale; else warn "Tailscale left alone (--no-tailscale): the phone app will not work."; fi
+  if [ "$TAILSCALE" = 1 ]; then setup_tailscale; else warn "Tailscale left alone (--no-tailscale): the older Tailscale phone app will not work. The VMOS VPN app does not need it."; fi
 else
   setenv VMOS_HOST 127.0.0.1; sed -i -E '/^VMOS_TLS_(CERT|KEY)=/d' "$ENVF"; SCHEME=http; SHOW=127.0.0.1
   ok "Local only: reachable from this computer (and through an SSH tunnel)"
@@ -167,8 +167,19 @@ if [ "$MODE" = lan ]; then
   echo
 fi
 [ "$MODE" = local ] && echo "  ${D}From another computer, first run:  ssh -L ${PORT}:127.0.0.1:${PORT} you@this-server   then open  http://127.0.0.1:${PORT}${N}" && echo
-if [ "$MODE" = lan ] && [ "$TAILSCALE" = 1 ] && command -v tailscale >/dev/null 2>&1; then echo "  ${B}Phone app:${N} sign in, then open ${B}APP${N} at the top of the console (next to Guide). Switch it on, press Sign in to Tailscale and make a QR code."; echo; fi
+if [ "$MODE" = lan ] && [ "$TAILSCALE" = 1 ] && command -v tailscale >/dev/null 2>&1; then echo "  ${B}Tailscale phone app (the older one):${N} sign in, then open ${B}APP${N} at the top of the console (next to Guide). Switch it on, press Sign in to Tailscale and make a QR code."; echo; fi
 if [ -n "$CODE" ]; then echo "  ${B}Setup code (the page asks for it once):${N}   ${Y}${B}${CODE}${N}"; echo; fi
-echo "  The page guides you through the rest: a check of this computer, two passwords, and a quick test."
+if [ -n "$CODE" ]; then
+  # A new vault: say what to do next, in order. The same steps, with what to click, are in docs/FIRST-STEPS.md and the guide page "New server: first steps".
+  echo "  ${B}First steps, in order${N}   ${D}(the whole walkthrough, with what to click:  ${SRC}/docs/FIRST-STEPS.md)${N}"
+  echo "    1. Open the address above and press ${B}Get started${N}: a check of this computer, your two passwords, and a quick test."
+  echo "    2. ${B}People${N}, ${B}Add a person${N}: make your own administrator, then sign in at /portal."
+  echo "    3. ${B}Share & network${N}, ${B}VPN${N}, ${B}Cloud hub${N}: connect your cloud relay (Oracle)."
+  echo "    4. ${B}APP${N} (top right): switch Phone access on and make a ${B}VMOS VPN${N} QR code for your phone."
+  echo "    5. ${B}DEV${N} (top right): Make the GitHub key, so VMOS can update itself."
+  echo
+else
+  echo "  The page guides you through the rest: a check of this computer, two passwords, and a quick test."
+fi
 echo "  ${D}Everyone signs in at  ${SCHEME}://${SHOW}:${PORT}/portal   (after a restart, unlock once at the address above).${N}"
 echo "  ${D}Optional, for a locked-down web-browser-only machine:  sudo ./tools/kiosk/build.sh   (about 15 minutes). Guide: docs/DEPLOY.md${N}"

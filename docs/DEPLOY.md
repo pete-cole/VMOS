@@ -3,6 +3,8 @@
 This is the whole path from a fresh Ubuntu to "people sign in at one address and land on their own machine".
 It assumes the setup you described: **Ubuntu 22.04 desktop running in Hyper-V on a Windows laptop**, VMOS installed inside that Ubuntu.
 
+**Starting again on a new, empty server?** Follow [First steps on a new server](FIRST-STEPS.md): it takes you from the first page through your own administrator account, the Oracle cloud hub and pairing your phone, with what to click at each step. The sections below are the reference for each part.
+
 Two words used throughout:
 
 - **The server** is the Ubuntu machine VMOS is installed on (your Hyper-V VM).
