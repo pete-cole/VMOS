@@ -212,7 +212,7 @@ sudo ./deploy/install.sh --lan --no-tailscale
 <h2 id="moving">Moving from an old server</h2>
 <p>Your people, roles, machine list, hub connection and phone pairings live <strong>inside the encrypted vault</strong>, and every backup carries it. To keep them, do <strong>not</strong> make a new vault in step 3.</p>
 <ol>
-<li>On the old server copy somewhere safe <strong>every backup set</strong> in <code>/var/lib/vmos/backups</code> (from the first one) and the folder <code>/etc/vmos/tls</code> (the certificate: with it paired phones keep trusting the server).</li>
+<li>On the old server copy somewhere safe <strong>every backup set</strong> in <code>/var/lib/vmos/backups</code> (all that are there, from the oldest) and the folder <code>/etc/vmos/tls</code> (the certificate: with it paired phones keep trusting the server).</li>
 <li>Do steps 0 and 1 on the new server. Skip step 3.</li>
 <li>Put the backups on the new server and follow <strong>Restore from a backup</strong> in <a href="sec-account.html">Passwords &amp; backups</a>. Type your <strong>old volume password</strong>. The old vault stays as <code>vault-old</code> until you delete it.</li>
 <li>Put <code>/etc/vmos/tls</code> back and run <code>sudo ./deploy/install.sh --lan</code> again. Without it the server gets a new certificate: do step 2 again, and pair the phones again.</li>

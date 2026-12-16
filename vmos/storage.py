@@ -8,7 +8,7 @@ What VMOS offers to clear is deliberately short, and every item says what it is:
   * folders in the vault that belong to no machine in the list (nothing can open them; reviewed first, because a restored older list would make them belong to a machine again),
   * machines that have not changed for a long time (erased for good, never pre-ticked, never a machine that belongs to a person or is a template),
   * big files in the image library (installer discs; never pre-ticked).
-The weekly backups are only ever shown: they are differences built on each other, so removing one breaks every later one. Nothing outside VMOS's own folders is touched; what is
+The weekly backups are only ever shown here: they are differences built on each other, so removing one by hand breaks every later one (VMOS itself folds old ones together, keeping the last two weeks). Nothing outside VMOS's own folders is touched; what is
 outside (Ubuntu, logs, programs) is shown as one line with the commands that clean it.
 """
 from __future__ import annotations
@@ -205,7 +205,7 @@ class Storage:
             row("discs", "Install discs kept inside machines", part("disc"), "Each machine keeps a sealed copy of the disc it was installed from. Eject it from the machine once the system is installed.", "machines", "machines", R["vms"]),
             row("frozen", "Frozen memory", part("frozen"), "Memory saved when a machine was frozen. Used up when it resumes.", "machines", "machines", R["vms"]),
             row("other", "Other machine data", part("other"), "Thumbnails, edited-file copies and the like.", "machines", "", R["vms"]),
-            row("backups", "Weekly backups", alloc(R["backups"]), f"{sets} set{'s' if sets != 1 else ''}. They build on each other: keep every one, and copy them to another disk.", "backups", "security", R["backups"]),
+            row("backups", "Weekly backups", alloc(R["backups"]), f"{sets} set{'s' if sets != 1 else ''}. One a week; they build on each other, so VMOS keeps the last two weeks and merges older ones into the oldest it keeps. Copy them to another disk.", "backups", "security", R["backups"]),
             row("library", "Image library", lib_b, "Installer discs and disk images you downloaded or uploaded.", "library", "machines", R["images"]),
             row("parts", "Unfinished downloads", part_b, "Pieces of downloads that did not finish.", "temp", "", R["images"]),
             row("cache", "Vulnerability database and system list", alloc(R["cache"]), "Public advisories, downloaded again when needed.", "cache", "security", R["cache"]),

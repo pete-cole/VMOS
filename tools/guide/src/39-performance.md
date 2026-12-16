@@ -49,7 +49,7 @@ Below the bar, **What is using the storage** lists what takes up the room, bigge
 | **Restore points** | The saved states you can go back to. They are pruned automatically; the list of machines below shows which machine holds how many. |
 | **Install discs kept inside machines** | Each machine keeps a sealed copy of the disc it was installed from. Once the system is installed you can eject it from the machine's page, which gives the room back. |
 | **Frozen memory** | Memory saved when a machine was frozen. It is used up when the machine resumes. |
-| **Weekly backups** | The backup sets. They build on each other, so every one is kept, and VMOS never clears them from this page. Copy them to another disk for safety. |
+| **Weekly backups** | The backup sets: one a week, each holding only what changed since the one before. VMOS keeps the last two weeks and merges older sets into the oldest one it keeps, so you do not clear them from this page. Copy them to another disk for safety. |
 | **Image library** | Installer discs and disk images you downloaded or uploaded. |
 | **Unfinished downloads** | Pieces of downloads that did not finish. |
 | **Vulnerability database, web-filter lists, the Developers copy of the code, the tool for opening switched-off machines** | Things VMOS downloaded or made itself. They are small, and they are made again when needed. |
@@ -75,7 +75,7 @@ The items come in three kinds:
 The window adds up **You will free about** as you tick. When it is done, a message says how much was freed; anything that could not be cleared is named with the reason, and the rest still goes ahead. The numbers are measured again right away.
 
 !!! note "What the button never touches"
-    Weekly backups, the vault's records (your people, settings and the activity log), the vulnerability database, the web-filter lists and the Developers copy of the code are never cleared from here, and neither is anything outside the vault. If the disk is full and the list has nothing left to offer, the remedies are to copy the weekly backups to another disk and remove them from the server's backup folder by hand, to remove machines you no longer need from **Machines**, or to give the server a bigger disk (the next section).
+    Weekly backups, the vault's records (your people, settings and the activity log), the vulnerability database, the web-filter lists and the Developers copy of the code are never cleared from here, and neither is anything outside the vault. If the disk is full and the list has nothing left to offer, the remedies are to copy the weekly backups to another disk (VMOS already merges away anything older than two weeks), to remove machines you no longer need from **Machines**, or to give the server a bigger disk (the next section).
 
 ## Giving the server a bigger disk
 

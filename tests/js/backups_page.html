@@ -1,0 +1,14 @@
+<!doctype html><html data-theme="dark"><meta charset="utf-8"><title>backups card test</title>
+<link rel="stylesheet" href="/css/app.css">
+<div id="toasts"></div>
+<main class="page" id="root"></main>
+<script type="module">
+// The server's answers are faked by the test (Playwright routes); the real Passwords & backups code runs.
+import { S } from "/js/store.js";
+S.vms = []; S.shared = []; S.active = null;
+const mod = await import("/js/views/account.js");
+window.view = mod.mount("account");
+window.log = mod.mount("log");
+document.getElementById("root").append(window.view.el, window.log.el);
+window.ready = true;
+</script>

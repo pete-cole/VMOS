@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from . import catalog as _catalog, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
+from . import backups as _backups, catalog as _catalog, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
 from .accounts import Accounts, make_password
 from .adminwin import Windows
 from .audit import Audit
@@ -53,6 +53,7 @@ class VMOS:
         self.buffers = prefetch.Buffers()
         self.maint = Maintenance(self)                 # changes to a machine that is switched off (updates, files), made from the host
         self.perf = Perf()                             # how busy the processor cores and the memory are, and a short history of both (the Performance page)
+        self._tidy_mu = threading.Lock()                # one folding of old backup sets at a time
         self.storage = Storage(self)                   # how full the disk is, what is using it, and what can be cleared (the Performance page)
         self._waiting_mu = threading.Lock()            # one write of waiting files at a time
         self.console = None
@@ -1518,13 +1519,70 @@ class VMOS:
                 "restore_point": manual, "backup": bool(self.index.kv_get("last_backup"))}
 
     def backups_list(self):
+        """Newest first. "complete" is false for a set that was interrupted: it is no restore point, and it is folded into the next set the next time backups are tidied."""
         out = []
         if self.cfg.backup_dir.exists():
-            for p in sorted(self.cfg.backup_dir.iterdir(), reverse=True):
-                if p.is_dir():
-                    size = sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
-                    out.append({"name": p.name, "size": size, "mtime": p.stat().st_mtime})
+            for b in reversed(_backups.list_sets(self.cfg.backup_dir, sizes=True)):
+                out.append({"name": b["name"], "size": b["bytes"], "mtime": b["time"], "complete": b["complete"]})
         return out
+
+    def tidy_backups(self, now=None):
+        """Keep the last backup_keep_days days of backup sets: fold older ones (and interrupted ones) into the oldest set that stays. Only files in the backup folder are touched; nothing
+        here needs the vault, so it can run while the site is in use. Returns what was done."""
+        d = self.cfg.backup_dir
+        if not d.exists():
+            return {"removed": [], "folded": 0, "freed": 0, "skipped": ""}
+        r = _backups.tidy(d, time.time() if now is None else now, self.cfg.backup_keep_days, _backups.backup_free(d))
+        if r["removed"] or r["skipped"]:
+            self.audit.log("backup.tidied", removed=len(r["removed"]), freed=r["freed"], skipped=r["skipped"], keep_days=self.cfg.backup_keep_days)
+        return r
+
+    def _tidy_in_background(self):
+        """One tidy at a time, off the scheduler's thread: folding the oldest set into the next one reads and writes a whole disk's worth of data."""
+        if not self._tidy_mu.acquire(blocking=False):
+            return
+        def run():
+            try:
+                self.tidy_backups()
+            except Exception as e:
+                if self.audit:
+                    self.audit.log("backup.tidy_failed", err=str(e)[:300])
+            finally:
+                self._tidy_mu.release()
+        threading.Thread(target=run, name="backup-tidy", daemon=True).start()
+
+    def _backup_need(self, only=None):
+        """About how much room the next backup will take: the changed sectors of every disk, plus the restore-point logs, edited-file copies and the index."""
+        need = 0
+        for vm in self.index.vms():
+            if only is not None and vm["id"] not in only:
+                continue
+            if not self.key_is_loaded(vm["id"]):
+                continue
+            vd = self._vmdir(vm["id"])
+            for disk in ("disk0", "cdrom", "unattend", "nvram"):
+                if (vd / disk / "disk.xts").exists():
+                    need += self._store(vm["id"], disk).dirty_bytes()
+            need += _backups.tree_bytes(vd / "disk0" / "snap") + _backups.tree_bytes(vd / "overlay")
+            try:
+                need += (vd / "disk0" / "meta.enc").stat().st_size
+            except OSError:
+                pass
+        try:
+            need += (self.cfg.vault_dir / "index.enc").stat().st_size
+        except OSError:
+            pass
+        return need
+
+    def _backup_room(self, only=None):
+        """Refuse a backup that would fill the disk. A backup that runs the disk out of room takes the whole server down with it."""
+        self.cfg.backup_dir.mkdir(parents=True, exist_ok=True)
+        du = shutil.disk_usage(self.cfg.backup_dir)
+        need, reserve = self._backup_need(only), max(2 << 30, du.total // 33)
+        if du.free - need < reserve:
+            gb = lambda b: f"{b / (1 << 30):.1f} GB"                            # noqa: E731
+            raise VMOSError(f"There is not enough room for a backup: it needs about {gb(need)} and the disk has {gb(du.free)} free (VMOS keeps {gb(reserve)} free so the server cannot fill up). "
+                            "Free some space first (Performance, Storage) or move the backups to a bigger disk.")
 
     # ---- files waiting for a machine ----------------------------------------------------------------------------
     def retry_waiting(self):
@@ -1840,6 +1898,7 @@ class VMOS:
     def backup(self, only=None, actor=None):
         """only: back up just these machines (a person backing up their own). Private machines are skipped unless their key is loaded."""
         with self.mu:
+            self._backup_room(only)
             dest = self.cfg.backup_dir / (time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}")
             dest.mkdir(parents=True)
             n, skipped = 0, []
@@ -1862,13 +1921,30 @@ class VMOS:
             self.index.save()
             shutil.copy2(self.cfg.vault_dir / "index.enc", dest / "index.enc")   # already ciphertext
             shutil.copy2(self.cfg.vault_dir / "header.json", dest / "header.json")
-            # differential chain: never prune individual sets (that would break restore). Archive whole chains offline.
+            # a differential chain: a set is never simply deleted (that would break restore). Old ones are folded into the oldest set that stays (tidy_backups).
             self.audit.log("backup.done", dir=dest.name, sectors=n, skipped=len(skipped), actor=actor or "operator")
-            return {"dir": dest.name, "sectors": n, "skipped": skipped}
+        self._tidy_in_background()
+        return {"dir": dest.name, "sectors": n, "skipped": skipped}
+
+    def _scheduled_backup(self, now):
+        """The weekly backup: due when the last FINISHED one is more than backup_interval_days old, and not tried again for backup_retry_s after an attempt that did not finish.
+        Returns True when a backup was made."""
+        with self.mu:
+            lb, tried = float(self.index.kv_get("last_backup", 0)), float(self.index.kv_get("backup_try", 0))
+            if now - lb <= self.cfg.backup_interval_days * 86400 or now - tried <= self.cfg.backup_retry_s:
+                return False
+            self.index.kv_set("backup_try", now)                      # written down BEFORE the copy: a backup that is killed half way must not start over at the next start
+            self.index.save()
+            try:
+                self.backup(actor="schedule")
+            except VMOSError as e:
+                self.audit.log("backup.skipped", why=str(e)[:300])
+                return False
+            return True
 
     def _scheduler(self):
         last_save = time.time()
-        last_fw = last_vuln = 0.0
+        last_fw = last_vuln = last_tidy = 0.0
         while not self._stop.wait(5):
             try:
                 if self.vuln and self.cfg.vuln_auto and time.time() - last_vuln >= 30:      # the daily vulnerability check, and reading the awake machine now and then
@@ -1895,9 +1971,11 @@ class VMOS:
                     if vid and time.time() - last_save >= self.cfg.autosave_s:  # (checked every 5 s)
                         self._store(vid).take_snapshot("auto")
                         last_save = time.time()
-                    lb = float(self.index.kv_get("last_backup", 0))
-                    if time.time() - lb > self.cfg.backup_interval_days * 86400:
-                        self.backup()
+                    now = time.time()
+                    self._scheduled_backup(now)
+                    if now - last_tidy >= 3600:
+                        last_tidy = now
+                        self._tidy_in_background()
             except RotationBlocked as e:
                 self.audit.log("snapshot.rotation_blocked", snap=e.snap_id)   # needs admin attention; never silently drops
             except Exception as e:

@@ -85,7 +85,7 @@ Argon2 cost, how long a person's session may sit idle before it locks (`VMOS_POR
 
 ## Backups and restore
 
-Backups run weekly (and on demand): only changed blocks are copied, still encrypted. They form a chain: keep every set from the first one.
+Backups run once a week (and on demand): only changed blocks are copied, still encrypted. They form a chain, so use the sets together, oldest first. VMOS keeps the last two weeks (`VMOS_BACKUP_KEEP_DAYS`, default 14): older sets are merged into the next one and removed, so the oldest set that stays holds everything before it. A backup that did not finish is not retried for six hours (`VMOS_BACKUP_RETRY_S`) and one that would leave the disk almost full is refused. Keep every set that is in the folder, and copy them to another disk.
 Restoring replaces the whole vault, so it is a terminal job; **Security → Backups → How do I restore?** shows the exact commands with your real backup names.
 
 ## Tests

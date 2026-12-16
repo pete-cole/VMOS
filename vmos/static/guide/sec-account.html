@@ -104,15 +104,15 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <li>Press the save button (type the admin password where asked). A message says it worked. After a volume password change, use the new one next time you unlock.</li>
 </ol>
 <h2>Back up</h2>
-<p>Only what changed since the last backup is copied, and it is copied <strong>encrypted</strong>. VMOS also does this weekly by itself.</p>
+<p>Only what changed since the last backup is copied, and it is copied <strong>encrypted</strong>. VMOS also does this by itself <strong>once a week</strong>. If a weekly backup is interrupted (the server restarts in the middle of it, say), VMOS waits six hours before trying again, so restarts cannot pile up one unfinished backup after another. It also refuses to start a backup that would leave the disk almost full, and says so in the Activity log.</p>
 <ol>
 <li>Press <strong>Back up now</strong>.</li>
 <li>When it finishes it says how many changed blocks were backed up, and which machines were <strong>left out because they are private to their owners</strong> (back those up from their own side or keep their recovery code safe).</li>
-<li>The list shows each backup with its date and size.</li>
+<li>The list shows each backup with its date and size. One that says <strong>unfinished</strong> was stopped half way; what it saved is not lost, it is merged into the next backup.</li>
 </ol>
 <div class="admonition warning">
 <p class="admonition-title">A backup is a chain</p>
-<p>Each backup contains only what changed since the one before. <strong>Keep every set, starting from the first one.</strong> Copy them somewhere else too, such as another disk: a backup on the same server does not survive losing the server.</p>
+<p>Each backup contains only what changed since the one before, so the sets are used together, oldest first. VMOS keeps <strong>the last two weeks</strong> by itself: once a set is older than two weeks it is merged into the next one and removed, so the oldest set that stays always holds everything before it. Nothing is lost that way, and the folder stops growing without end. <strong>Keep every set that is in the list.</strong> Copy them somewhere else too, such as another disk: a backup on the same server does not survive losing the server.</p>
 </div>
 <h2>Restore from a backup</h2>
 <p>Restoring replaces the whole vault, so it is done from a terminal on the server, not from the browser.</p>

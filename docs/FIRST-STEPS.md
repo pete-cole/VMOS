@@ -154,7 +154,7 @@ All VMOS data is on the server's one disk. A full disk stops VMOS from writing i
 
 If you want the **same people, roles, machine list, hub connection and phone pairings**, do not make a new vault in step 3. They are all stored inside the encrypted vault, which backups carry (`index.enc` and `header.json`).
 
-1. On the old server, copy somewhere safe: **every backup set** in `/var/lib/vmos/backups` (all of them, starting from the first), and the folder `/etc/vmos/tls` (it holds the server certificate; with it, paired phones keep trusting the server).
+1. On the old server, copy somewhere safe: **every backup set** in `/var/lib/vmos/backups` (all that are there, from the oldest; VMOS keeps the last two weeks and merges older ones into the oldest it keeps), and the folder `/etc/vmos/tls` (it holds the server certificate; with it, paired phones keep trusting the server).
 2. Do steps 0 and 1 on the new server. Skip step 3.
 3. Put the backups on the new server and follow **Security → Passwords & backups → Restore from a backup**. It shows the exact commands for your backup names. You type your **old volume password**. The old vault is kept as `vault-old` until you delete it.
 4. Put `/etc/vmos/tls` back and run `sudo ./deploy/install.sh --lan` again, so the server uses the same certificate. Without it the server gets a new certificate: your PC needs step 2 again and phones must be paired again.

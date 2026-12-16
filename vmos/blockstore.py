@@ -326,6 +326,11 @@ class DiskStore:
             return dst.dir
 
     # ---- differential backup ---------------------------------------------------------------------------------------
+    def dirty_bytes(self):
+        """How big the next differential backup of this disk will be."""
+        with self.lock:
+            return int.from_bytes(self.dirty, "little").bit_count() * REC
+
     def export_diff(self, out):
         with self.lock:
             self.flush()

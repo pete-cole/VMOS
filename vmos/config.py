@@ -52,6 +52,8 @@ class Config:
     max_snapshots: int = 4
     port_window_s: int = 10
     backup_interval_days: int = int(os.environ.get("VMOS_BACKUP_DAYS", 7))
+    backup_keep_days: int = int(os.environ.get("VMOS_BACKUP_KEEP_DAYS", 14))          # restore points older than this are folded into the oldest one kept
+    backup_retry_s: int = int(os.environ.get("VMOS_BACKUP_RETRY_S", 6 * 3600))          # after a backup that did not finish (or was skipped for lack of room), the next try waits this long
     session_idle_s: int = int(os.environ.get("VMOS_SESSION_IDLE_S", 900))
     portal_idle_s: int = int(os.environ.get("VMOS_PORTAL_IDLE_S", 600))        # no input for this long: a user's session locks and their machine freezes
     portal_max_s: int = int(os.environ.get("VMOS_PORTAL_MAX_S", 43200))        # a user's session ends after this long, whatever they are doing
