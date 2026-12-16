@@ -39,6 +39,7 @@ class Config:
     fw_wait_s: int = int(os.environ.get("VMOS_FW_WAIT_S", 20))
     filter_dir_env: str = os.environ.get("VMOS_FILTER_DIR", "")            # where the downloaded web-filter lists are kept (blank = next to the cache)
     autosave_s: int = int(os.environ.get("VMOS_AUTOSAVE_S", 300))
+    slow_request_s: float = float(os.environ.get("VMOS_SLOW_S", 3))             # a page that takes this long to start answering is noted in the activity log
     vuln_auto: bool = os.environ.get("VMOS_VULN_AUTO", "1") != "0"                  # the daily vulnerability check and reading the awake machine now and then
     maint: bool = os.environ.get("VMOS_MAINT", "1") != "0"                          # change a switched-off machine from the host (updates, files) with libguestfs
     guestfs_dir: Path = _p("VMOS_GUESTFS", "/var/lib/vmos/guestfs-appliance")           # the small Linux libguestfs starts to open a switched-off machine's disk; made once by the installer

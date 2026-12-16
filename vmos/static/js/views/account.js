@@ -8,7 +8,7 @@ function describe(e) {
   const vm = (id) => (S.vms.find((v) => v.id === id) || {}).name || "a machine";
   const A = { "file.commit": "saving an edit", "vm.delete": "deleting a machine", transfer: "sending a file between machines", "gateway.window": "opening a network window", "snapshot.protect": "locking a restore point", "snapshot.unprotect": "unlocking a restore point", "snapshot.override": "discarding a locked restore point", "audit.read": "reading this log" };
   switch (e.event) {
-    case "vault.init": return ["shield", "Vault created", ""]; case "vault.unlock": return ["unlock", "Vault unlocked", ""];
+    case "vault.init": return ["shield", "Vault created", ""]; case "vault.unlock": return ["unlock", `Vault unlocked${e.via === "phone" ? " with the phone" : ""}${e.key_s == null ? "" : ` (checking the password ${e.key_s} s, opening ${e.open_s} s${e.step ? `, slowest part: ${e.step}` : ""})`}`, ""]; case "slow.request": return ["info", `A page took ${e.secs} seconds to start answering: ${e.path}`, ""];
     case "vm.create": return ["plus", `Machine “${e.name}” created`, ""]; case "vm.import": return ["download", "A disk image was imported", ""];
     case "vm.open": return ["play", `${vm(e.vm)} ${e.resumed ? "resumed" : "started"}`, ""]; case "vm.suspend": return ["pause", `${vm(e.vm)} frozen`, ""]; case "vm.stop": return ["power", `${vm(e.vm)} powered off`, ""];
     case "vm.update": return ["sliders", `${vm(e.vm)} settings changed`, ""];

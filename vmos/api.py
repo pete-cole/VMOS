@@ -283,6 +283,22 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             return ph.gate(ip, cookie, path)
         return None if any(path == o or path.startswith(o) for o in (VPN_OPEN_PATHS if is_vpn(ip) else OPEN_PATHS)) else "VMOS is locked."
 
+    slow_seen: dict[str, float] = {}
+
+    def note_slow(path: str, secs: float):
+        """A page that took long to start answering goes in the activity log (its address without anything after a "?", and how long), at most once a minute for the same address, so that a slow screen
+        can be found instead of guessed at. Signing in is not counted: the unlock event has its own timings."""
+        p, t = path[:80], time.monotonic()
+        if path in ("/api/unlock", "/api/init") or not core.audit or t - slow_seen.get(p, -1e9) < 60:
+            return
+        if len(slow_seen) > 200:
+            slow_seen.clear()
+        slow_seen[p] = t
+        try:
+            core.audit.log("slow.request", path=p, secs=round(secs, 1))
+        except Exception:
+            pass
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.method not in ("GET", "HEAD") and request.headers.get("x-vmos") != "1":
@@ -293,10 +309,14 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         tok = request.cookies.get(CK)
         key = core.windows.admin_key(tok) if tok and alive(tok) else None   # this console's open admin window, for this one request only
         ctx = WINDOW_KEY.set(key)
+        t0 = time.monotonic()
         try:
             r = await call_next(request)
         finally:
             WINDOW_KEY.reset(ctx)
+        took = time.monotonic() - t0
+        if took >= core.cfg.slow_request_s:
+            note_slow(request.url.path, took)
         r.headers.update({"Cache-Control": "no-cache" if request.url.path.startswith(PUBLIC_FILES) else "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
                           "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
         return r
