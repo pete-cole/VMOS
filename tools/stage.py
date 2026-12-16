@@ -154,8 +154,9 @@ def main() -> int:
     lease = f"--force-with-lease=refs/heads/{BRANCH}:{known}" if known else f"--force-with-lease=refs/heads/{BRANCH}:"
     git("push", "-q", lease, "origin", f"HEAD:refs/heads/{BRANCH}")                         # never "main": the administrator publishes with the Developers page
     print(f"Preview pushed to the {BRANCH} branch ({head[:7]}): {manifest['title']}")
-    print("Tell the administrator to run:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan")
-    print("then look at the Hot Staging Zone on the Developers page, and press Push to GitHub when happy.")
+    print("Tell the administrator to press Refresh and then Update the Hot Staging Zone on the Developers page")
+    print("(or, if the live site does not have that button yet, or the progress card says the preview needs more, to run:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan)")
+    print("then look at the Hot Staging Zone, and press Push to GitHub when happy.")
     return 0
 
 

@@ -92,7 +92,7 @@ def request_file(site):
     return site.ops / "request" / "req.json"
 
 
-def play_helper(site, steps_seconds=1.2, ok=True, message="The new version is live. Unlock the site with the volume password."):
+def play_helper(site, steps_seconds=1.2, ok=True, message="The new version is live. Unlock the site with the volume password.", on_done=None):
     """What the root helper does: take the request, report progress, and (here) say it is done. Returns the thread."""
     def go():
         for _ in range(200):
@@ -113,6 +113,8 @@ def play_helper(site, steps_seconds=1.2, ok=True, message="The new version is li
         time.sleep(steps_seconds)
         for s in st["steps"]:
             s["state"] = "done" if ok else s["state"]
+        if on_done:
+            on_done()
         st.update(state="done" if ok else "failed", message=message, finished=int(time.time()), updated=int(time.time()))
         if not ok:
             st["steps"][2]["state"] = "failed"
@@ -251,6 +253,64 @@ def test_rejecting_asks_first_needs_the_tick_removes_the_preview_from_github_and
     helper.join(5)
     pg.wait_for_selector("text=Nothing is waiting")
     assert not pg.query_selector("button:has-text('Reject these changes')") and not pg.query_selector("button:has-text('Push to GitHub')")
+    assert pg.errors == []
+
+
+def zone_shows(site, sha):
+    (Path(site.cfg.staging_app) / "VERSION.json").write_text(json.dumps({"commit": sha, "subject": "x", "at": 1, "branch": "staging" if sha == site.repo.staging else "main", "pending": sha == site.repo.staging}))
+
+
+def test_a_preview_the_zone_does_not_show_yet_is_brought_in_with_a_button_instead_of_the_update_command(browser, world):
+    zone_shows(world, world.repo.main[4])                                                                          # the zone still shows the live version: the preview has not been built into it
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    t = pg.inner_text("main")
+    assert "These changes are not in the Hot Staging Zone yet" in t and "GitHub has newer changes than the Hot Staging Zone is showing" in t
+    assert pg.locator("main .dv-update").count() == 2 and all(pg.locator("main .dv-update").nth(i).is_enabled() for i in range(2))
+    pg.click("text=Or run the update command on the server")                                                      # the command is still there for when it is wanted
+    assert "git pull && sudo ./deploy/install.sh --lan" in pg.inner_text("main")
+    assert not request_file(world).exists()                                                                          # looking is not asking
+    helper = play_helper(world, steps_seconds=0.8, message="The Hot Staging Zone is now showing the changes waiting for you (abc1234).", on_done=lambda: zone_shows(world, world.repo.staging))
+    pg.locator("main .dv-update").first.click()
+    pg.wait_for_selector("text=Updating the Hot Staging Zone")
+    req = json.loads(request_file(world).read_text()) if request_file(world).exists() else None
+    assert req is None or req["action"] == "update-staging"                                                          # the helper may already have taken it
+    pg.wait_for_selector(".toast:has-text('now showing the changes waiting for you')", timeout=20000)
+    helper.join(5)
+    pg.wait_for_function("() => !document.querySelector('main').innerText.includes('These changes are not in the Hot Staging Zone yet')")
+    assert "GitHub has newer changes" not in pg.inner_text("main") and pg.is_enabled("button:has-text('Push to GitHub')")
+    assert git(world.repo.origin, "for-each-ref", "refs/heads/staging") and world.repo.rev("main") == world.repo.main[4]     # nothing was published or thrown away
+    assert pg.errors == []
+
+
+def test_the_update_button_asks_the_helper_for_exactly_one_thing_and_nothing_else_moves(browser, world):
+    zone_shows(world, world.repo.main[4])
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    before = git(world.repo.origin, "for-each-ref", "refs/heads")
+    pg.locator("main .dv-update").first.click()
+    for _ in range(100):
+        if request_file(world).exists():
+            break
+        time.sleep(0.05)
+    req = json.loads(request_file(world).read_text())
+    assert req["action"] == "update-staging" and set(req) == {"id", "action", "at"}
+    assert git(world.repo.origin, "for-each-ref", "refs/heads") == before
+    assert pg.is_disabled("main .dv-update >> nth=0")                                                                # not a second time while the first is running
+    assert pg.errors == []
+
+
+def test_without_the_update_helper_the_button_is_off_and_says_why(browser, world):
+    import shutil
+    shutil.rmtree(world.ops / "request")
+    zone_shows(world, world.repo.main[4])
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    assert pg.is_disabled("main .dv-update >> nth=0")
+    assert "run the update command on the server once" in pg.get_attribute("main .dv-update >> nth=0", "title")
     assert pg.errors == []
 
 

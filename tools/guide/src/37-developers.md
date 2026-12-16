@@ -9,7 +9,7 @@ If you have set up [fingerprint approval](topic:phone-app) on your phone (VMOS V
 ## How a change reaches your site
 
 1. Changes to VMOS are **never made live by themselves**. When there is something new, it is put on GitHub as a **preview**, not as the live version.
-2. You are told to run one command on the server. It brings the preview onto the **Hot Staging Zone**: a second copy of VMOS with the word **PREVIEW** written across every page, so nobody can mistake it for the real thing.
+2. You press **Update the Hot Staging Zone** on this page. It brings the preview onto the **Hot Staging Zone**: a second copy of VMOS with the word **PREVIEW** written across every page, so nobody can mistake it for the real thing.
 3. You try the changes there. If you find a problem, you report it, and a corrected preview replaces the old one.
 4. When you are happy, you press **Push to GitHub** on this page. The preview becomes the live version, and the server updates itself.
 5. If you are **not** happy and do not want the changes at all, you press **Reject these changes**. The preview is thrown away, and the Hot Staging Zone goes back to being a copy of the live site. Nothing live changes.
@@ -19,13 +19,17 @@ If you have set up [fingerprint approval](topic:phone-app) on your phone (VMOS V
 
 ## Look at the preview
 
-The command to run on the server is:
+When Claude has sent a preview, open the **Developers** page and press **Refresh**. **Waiting for your approval** shows the preview. A note says *These changes are not in the Hot Staging Zone yet*: press **Update the Hot Staging Zone** (the same button is in the **Hot Staging Zone** card).
+
+The button asks the update helper to get what is waiting on GitHub, build it into the Hot Staging Zone and restart the Hot Staging Zone. It takes a short while, a progress card shows each step, and the page checks GitHub again when it is done. **The live site is not touched**, and it does not matter if a machine is awake.
+
+Two kinds of preview need more than the button, and the progress card says so when it is the case: a preview that needs **different Python packages** than the live site, and a preview that changes the **installer's own files**. For those, run the update command on the server once (it is also under **Or run the update command on the server** on this page, and you need it the very first time, before the helper exists):
 
 ```
 cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan
 ```
 
-It is the same command you already use to update VMOS. When it finishes, open the **Developers** page.
+When the preview is in the Hot Staging Zone, the note goes away.
 
 **Waiting for your approval** describes the preview in plain words: what it is called, what was added or changed, how many files it touches, and a picture of each page it changed. Press a picture to see it larger.
 
@@ -153,12 +157,12 @@ Inside the terminal you are signed in already; nothing asks for a password. Comm
 
 | What you see | What it means |
 |---|---|
-| *The update helper is not installed on this server yet* | Run the command above once. The helper is installed by it. |
+| *The update helper is not installed on this server yet* | Run the update command (above) on the server once. The helper is installed by it. The **Update the Hot Staging Zone** button stays grey until then. |
 | *Make the GitHub key first…* | Do the steps under **Connect GitHub**. Publishing and rejecting both need it. |
 | *The preview on GitHub is not the one you were looking at* (when rejecting) | A newer preview arrived, or someone already removed it. Press **Refresh** and look at what is waiting now. Nothing was deleted. |
 | *GitHub would not let the key delete the preview branch* | The branch called *staging* is protected on GitHub. Delete it there yourself, then press **Refresh**. |
 | After **Reject**, the Hot Staging Zone still shows the old changes | The rebuild did not finish (the progress card says why). Run the command above on the server: it rebuilds the Hot Staging Zone from the live version. |
-| *The Hot Staging Zone is not showing these changes* | Run the command on the server, then press **Refresh** and look at the preview before you publish. |
+| *The Hot Staging Zone is not showing these changes* | Press **Update the Hot Staging Zone**, and look at the preview before you publish. If the progress card says the preview needs more (packages or installer files), run the update command on the server instead. |
 | *The live site is not on the latest version of GitHub's main branch* | Run the command on the server, then publish. |
 | *The update helper did not start* | On the server: `systemctl status vmos-devops.path`. |
 | An update **did not finish** | Press **Show the details** for the log. The site keeps running its old version until the installer succeeds. |

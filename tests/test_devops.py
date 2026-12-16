@@ -114,6 +114,8 @@ def test_a_request_is_only_ever_data_checked_against_strict_patterns(w):
     assert dv.read_request() is None
     w.request(action="reject")
     assert dv.read_request() == {"id": "0123456789ab", "action": "reject", "expect": "", "kind": "publish", "restored_from": ""}
+    w.request(action="update-staging")
+    assert dv.read_request()["action"] == "update-staging"
     for bad in ({"id": "short"}, {"id": "0123456789ab; rm -rf /"}, {"action": "shell"}, {"expect": "$(reboot)"}, {"expect": "A" * 40}, {"kind": "other"}, {"restored_from": "../../x"}, {"restored_from": "a b"}):
         w.request(**bad)
         assert "bad" in dv.read_request(), bad
@@ -447,6 +449,96 @@ def test_rejecting_without_a_way_to_reach_github_leaves_the_zone_alone_and_says_
     st = w.status()
     assert st["state"] == "failed" and "could not reach GitHub" in st["message"] and "install.sh --lan" in st["message"]
     assert (w.stg / "vmos" / "__init__.py").read_text() == "x = 'preview'\n" and w.systemctl_calls() == []
+
+
+# ---- the "Update the Hot Staging Zone" button -------------------------------------------------------------------------------------------------------------------
+def test_updating_the_zone_builds_the_waiting_preview_into_it_and_restarts_it_without_touching_the_live_site(w):
+    dv = w.dv
+    (w.live / "requirements.txt").write_text("fastapi\n")
+    (w.sdata / "vault").mkdir(parents=True)
+    (w.sdata / "vault" / "header.json").write_text("{}")
+    dv.cmd_stage_build(w.co)                                                                                           # the zone as the last update command left it: a copy of the live version
+    assert (w.stg / "vmos" / "__init__.py").read_text() == "x = 1\n"
+    prev = push_preview(w, "fresh")                                                                                    # Claude sends a preview afterwards; the server has not heard of it yet
+    assert git(w.co, "rev-parse", "--verify", "--quiet", "origin/staging", check=False) == ""
+    w.request(action="update-staging", id="222222222222")
+    assert dv.cmd_run() == 0
+    st = w.status()
+    assert st["state"] == "done" and st["action"] == "update-staging" and [s["title"] for s in st["steps"]] == ["Getting the latest changes from GitHub", "Building the changes into the Hot Staging Zone", "Restarting the Hot Staging Zone"]
+    assert all(s["state"] == "done" for s in st["steps"]) and prev[:7] in st["message"] and "now showing the changes waiting for you" in st["message"]
+    v = json.loads((w.stg / "VERSION.json").read_text())
+    assert v["commit"] == prev and v["pending"] is True and (w.stg / "vmos" / "__init__.py").read_text() == "x = 'fresh'\n"
+    assert (w.stg / "run.sh").read_text() == f"#!/bin/sh\nexec {w.live}/venv/bin/python -m vmos serve\n" and os.access(w.stg / "run.sh", os.X_OK)
+    assert w.systemctl_calls() == ["reset-failed vmos-staging", "restart vmos-staging"]                                # only the zone restarted
+    assert not w.marker.exists() and not (w.live / "VERSION.json").exists() and git(w.co, "rev-parse", "HEAD") == w.base          # the live site and its folder were not touched
+
+
+def test_updating_the_zone_when_nothing_waits_makes_it_a_copy_of_the_live_version(w):
+    dv = w.dv
+    start_zone(w)                                                                                                      # a preview is showing...
+    delete_preview(w)                                                                                                  # ...and has since been deleted on GitHub
+    w.request(action="update-staging", id="222222222222")
+    assert dv.cmd_run() == 0
+    st = w.status()
+    assert st["state"] == "done" and "Nothing new is waiting" in st["message"]
+    assert json.loads((w.stg / "VERSION.json").read_text())["pending"] is False and (w.stg / "vmos" / "__init__.py").read_text() == "x = 1\n"
+
+
+def test_updating_a_zone_that_was_never_started_builds_it_and_says_how_to_start_it(w):
+    dv = w.dv
+    (w.live / "requirements.txt").write_text("fastapi\n")
+    push_preview(w)
+    w.request(action="update-staging", id="222222222222")
+    assert dv.cmd_run() == 0
+    st = w.status()
+    assert st["state"] == "done" and w.systemctl_calls() == [] and "Copy the live site into it" in st["message"] and "now showing the changes" in st["message"]
+    assert (w.stg / "vmos" / "__init__.py").read_text() == "x = 'preview'\n"
+
+
+def test_updating_the_zone_says_when_the_preview_needs_more_than_the_button_can_do(w):
+    dv = w.dv
+    (w.live / "requirements.txt").write_text("fastapi\n")
+    (w.sdata / "vault").mkdir(parents=True)
+    (w.sdata / "vault" / "header.json").write_text("{}")
+    git(w.pusher, "checkout", "-q", "-B", "staging", "main")
+    w.commit("preview", {"vmos/__init__.py": "x = 2\n", "requirements.txt": "fastapi\nnewlib\n", "deploy/install.sh": "#!/bin/sh\necho new\n", "deploy/change.json": "{}\n", "deploy/previews/a.png": "png"})
+    git(w.pusher, "push", "-q", "-f", "origin", "staging")
+    git(w.pusher, "checkout", "-q", "main")
+    w.request(action="update-staging", id="222222222222")
+    assert dv.cmd_run() == 0
+    m = w.status()["message"]
+    assert "different Python packages" in m and "installer's own files" in m                                          # told, rather than left to find out when something does not work
+
+
+def test_a_preview_that_changes_only_its_own_description_and_pictures_does_not_claim_to_change_the_installer(w):
+    dv = w.dv
+    (w.live / "requirements.txt").write_text("fastapi\n")
+    git(w.pusher, "checkout", "-q", "-B", "staging", "main")
+    w.commit("preview", {"vmos/__init__.py": "x = 3\n", "deploy/change.json": "{}\n", "deploy/previews/a.png": "png"})
+    git(w.pusher, "push", "-q", "-f", "origin", "staging")
+    git(w.pusher, "checkout", "-q", "main")
+    w.request(action="update-staging", id="222222222222")
+    assert dv.cmd_run() == 0
+    assert "installer" not in w.status()["message"] and "packages" not in w.status()["message"]
+
+
+def test_updating_the_zone_without_a_way_to_reach_github_leaves_it_alone(w):
+    dv = w.dv
+    start_zone(w)
+    git(w.co, "remote", "set-url", "origin", str(w.tmp / "nowhere.git"))
+    w.request(action="update-staging", id="222222222222")
+    assert dv.cmd_run() == 1
+    st = w.status()
+    assert st["state"] == "failed" and "could not reach GitHub" in st["message"]
+    assert (w.stg / "vmos" / "__init__.py").read_text() == "x = 'preview'\n" and w.systemctl_calls() == []
+
+
+def test_a_zone_that_will_not_restart_after_an_update_is_reported(w, monkeypatch):
+    dv = w.dv
+    start_zone(w)
+    monkeypatch.setenv("FAKE_SYSTEMCTL_FAIL", "vmos-staging")
+    w.request(action="update-staging", id="222222222222")
+    assert dv.cmd_run() == 1 and w.status()["state"] == "failed" and "systemctl" in w.status()["message"]
 
 
 def test_a_zone_that_will_not_restart_is_reported(w, monkeypatch):

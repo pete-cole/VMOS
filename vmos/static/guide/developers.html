@@ -98,7 +98,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <h2>How a change reaches your site</h2>
 <ol>
 <li>Changes to VMOS are <strong>never made live by themselves</strong>. When there is something new, it is put on GitHub as a <strong>preview</strong>, not as the live version.</li>
-<li>You are told to run one command on the server. It brings the preview onto the <strong>Hot Staging Zone</strong>: a second copy of VMOS with the word <strong>PREVIEW</strong> written across every page, so nobody can mistake it for the real thing.</li>
+<li>You press <strong>Update the Hot Staging Zone</strong> on this page. It brings the preview onto the <strong>Hot Staging Zone</strong>: a second copy of VMOS with the word <strong>PREVIEW</strong> written across every page, so nobody can mistake it for the real thing.</li>
 <li>You try the changes there. If you find a problem, you report it, and a corrected preview replaces the old one.</li>
 <li>When you are happy, you press <strong>Push to GitHub</strong> on this page. The preview becomes the live version, and the server updates itself.</li>
 <li>If you are <strong>not</strong> happy and do not want the changes at all, you press <strong>Reject these changes</strong>. The preview is thrown away, and the Hot Staging Zone goes back to being a copy of the live site. Nothing live changes.</li>
@@ -106,10 +106,12 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 </ol>
 <figure><img src="img/37-developers.jpg" alt="The Developers page" loading="lazy"><figcaption>The Developers page</figcaption></figure>
 <h2>Look at the preview</h2>
-<p>The command to run on the server is:</p>
+<p>When Claude has sent a preview, open the <strong>Developers</strong> page and press <strong>Refresh</strong>. <strong>Waiting for your approval</strong> shows the preview. A note says <em>These changes are not in the Hot Staging Zone yet</em>: press <strong>Update the Hot Staging Zone</strong> (the same button is in the <strong>Hot Staging Zone</strong> card).</p>
+<p>The button asks the update helper to get what is waiting on GitHub, build it into the Hot Staging Zone and restart the Hot Staging Zone. It takes a short while, a progress card shows each step, and the page checks GitHub again when it is done. <strong>The live site is not touched</strong>, and it does not matter if a machine is awake.</p>
+<p>Two kinds of preview need more than the button, and the progress card says so when it is the case: a preview that needs <strong>different Python packages</strong> than the live site, and a preview that changes the <strong>installer's own files</strong>. For those, run the update command on the server once (it is also under <strong>Or run the update command on the server</strong> on this page, and you need it the very first time, before the helper exists):</p>
 <pre><code>cd ~/VMOS &amp;&amp; git pull &amp;&amp; sudo ./deploy/install.sh --lan
 </code></pre>
-<p>It is the same command you already use to update VMOS. When it finishes, open the <strong>Developers</strong> page.</p>
+<p>When the preview is in the Hot Staging Zone, the note goes away.</p>
 <p><strong>Waiting for your approval</strong> describes the preview in plain words: what it is called, what was added or changed, how many files it touches, and a picture of each page it changed. Press a picture to see it larger.</p>
 <h3>The Hot Staging Zone</h3>
 <ol>
@@ -233,7 +235,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <tbody>
 <tr>
 <td><em>The update helper is not installed on this server yet</em></td>
-<td>Run the command above once. The helper is installed by it.</td>
+<td>Run the update command (above) on the server once. The helper is installed by it. The <strong>Update the Hot Staging Zone</strong> button stays grey until then.</td>
 </tr>
 <tr>
 <td><em>Make the GitHub key first…</em></td>
@@ -253,7 +255,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 </tr>
 <tr>
 <td><em>The Hot Staging Zone is not showing these changes</em></td>
-<td>Run the command on the server, then press <strong>Refresh</strong> and look at the preview before you publish.</td>
+<td>Press <strong>Update the Hot Staging Zone</strong>, and look at the preview before you publish. If the progress card says the preview needs more (packages or installer files), run the update command on the server instead.</td>
 </tr>
 <tr>
 <td><em>The live site is not on the latest version of GitHub's main branch</em></td>

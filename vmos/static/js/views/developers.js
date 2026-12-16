@@ -99,15 +99,23 @@ export function mount() {
     return h("div", { class: "card" },
       h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Hot Staging Zone"), chip),
       h("p", { class: "lead", style: { marginTop: "6px" } }, "A separate copy of VMOS that runs the changes waiting for you, on its own address, with PREVIEW across every page. It starts with a copy of your live people, roles and settings (never what is inside your machines), and nothing you do there reaches the live site, your network or your phone app."),
-      inst ? h("p", { class: "muted" }, `It is showing: ${inst.short} · ${inst.subject || "—"} ${inst.pending ? "(changes waiting for you)" : "(same as the live site)"}`) : h("p", { class: "muted" }, "It has not been built yet. Run the update command on the server (below)."),
+      inst ? h("p", { class: "muted" }, `It is showing: ${inst.short} · ${inst.subject || "—"} ${inst.pending ? "(changes waiting for you)" : "(same as the live site)"}`) : h("div", {}, h("p", { class: "muted" }, "It has not been built yet."), !ro ? [h("div", { style: { margin: "8px 0" } }, updateBtn()), orRun()] : null),
       s.cloned_at ? h("p", { class: "hint" }, `Live site copied in: ${fmtDate(s.cloned_at)}.`) : null,
-      behind ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, h("b", {}, "GitHub has newer changes than the Hot Staging Zone is showing. "), "On the server, run this, then press Refresh:", cmdBox())) : null,
+      behind ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, h("b", {}, "GitHub has newer changes than the Hot Staging Zone is showing. "), "Press Update the Hot Staging Zone to bring them in.")) : null,
       !ro ? h("div", { class: "row", style: { gap: "10px", marginTop: "14px", flexWrap: "wrap" } },
+        updateBtn(behind),
         h("a", { class: `btn primary ${s.running ? "" : "disabled"}`, href: stagingUrl(), target: "_blank", rel: "noopener", "aria-disabled": s.running ? null : "true", onclick: (e) => { if (!s.running) { e.preventDefault(); toast("It is not running yet. Press “Copy the live site into it” first.", "info"); } } }, icon("share", 17), "Open the Hot Staging Zone"),
         h("button", { class: "btn", onclick: cloneDialog }, icon("copy", 17), s.cloned_at ? "Copy the live site into it again" : "Copy the live site into it"),
         s.running ? h("button", { class: "btn ghost", onclick: async () => { try { const r = await api("/api/dev/staging/restart", {}); follow("", r.job, "restart-staging"); } catch (e) { err(e); } } }, icon("refresh", 17), "Restart it") : null,
         h("span", { class: "hint", style: { alignSelf: "center" } }, "The first time, your browser warns about the certificate for this address, as it did for the live one. Choose Advanced, then Continue.")) : null);
   }
+
+  /** The "Update the Hot Staging Zone" button: the helper gets GitHub's branches, builds the waiting preview into the Hot Staging Zone and restarts it (the same thing the update command does for the zone, without touching the live site). */
+  async function updateZone() {
+    try { const r = await api("/api/dev/staging/update", {}); follow("", r.job, "update-staging"); } catch (e) { err(e); }
+  }
+  const updateBtn = (primary = true) => h("button", { class: `btn dv-update ${primary ? "primary" : ""}`, disabled: !st.helper || st.deploy.state === "running", title: st.helper ? "" : "The update helper is not installed yet: run the update command on the server once.", onclick: updateZone }, icon("download", 17), "Update the Hot Staging Zone");
+  const orRun = () => h("details", { class: "dv-more", style: { marginTop: "8px" } }, h("summary", {}, "Or run the update command on the server"), cmdBox());
 
   function cmdBox() {
     return h("div", { class: "codebox", style: { marginTop: "8px" } }, st.command, h("button", { class: "btn sm ghost", "aria-label": "Copy the update command", onclick: () => copyText(st.command) }, icon("copy", 15)));
@@ -126,7 +134,7 @@ export function mount() {
   function changesCard() {
     const p = st.pending, ro = st.staging_mode;
     const body = [h("h3", {}, "Waiting for your approval")];
-    if (p.state === "none") body.push(h("p", { class: "lead" }, "Nothing is waiting. When Claude has changes for you to try, they appear here after you run the update command on the server, and you can look at them in the Hot Staging Zone before anything goes live."));
+    if (p.state === "none") body.push(h("p", { class: "lead" }, "Nothing is waiting. When Claude has changes for you to try, they appear here after you press Refresh, and you can look at them in the Hot Staging Zone before anything goes live."));
     else if (p.state === "stale") body.push(h("p", { class: "lead" }, p.message), h("div", { class: "row", style: { gap: "12px", marginTop: "12px", alignItems: "center", flexWrap: "wrap" } },
       h("button", { class: "btn", disabled: !st.can_reject || ro, title: st.why_not_reject || "", onclick: rejectDialog }, icon("trash", 17), "Remove this old preview"),
       st.why_not_reject ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, st.why_not_reject) : null));
@@ -145,7 +153,7 @@ export function mount() {
         h("button", { class: "btn", disabled: !st.can_reject || ro, title: st.why_not_reject || "Throw these changes away without publishing them", onclick: rejectDialog }, icon("trash", 17), "Reject these changes"),
         why ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, why) : null,
         !st.can_reject && st.why_not_reject && st.why_not_reject !== why && !ro ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, `Reject: ${st.why_not_reject}`) : null));
-      if (!p.installed_matches && !ro) body.push(h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, "To look at these changes, run this on the server, then press Refresh:", cmdBox())));
+      if (!p.installed_matches && !ro) body.push(h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, "These changes are not in the Hot Staging Zone yet. Press Update the Hot Staging Zone, then open the pages below to look at them.", h("div", { style: { marginTop: "10px" } }, updateBtn()), orRun())));
     }
     return h("div", { class: "card" }, body);
   }
@@ -385,7 +393,7 @@ export function mount() {
     if (!d || d.state === "idle" || !d.job) return null;
     const recent = d.state === "running" || (d.finished && Date.now() / 1000 - d.finished < (d.state === "failed" ? 86400 : 600));
     if (!recent) return null;
-    const label = d.action === "deploy" ? "Updating the live site" : d.action === "clone" ? "Copying the live site into the Hot Staging Zone" : d.action === "reject" ? "Throwing away the rejected changes" : "Hot Staging Zone";
+    const label = d.action === "deploy" ? "Updating the live site" : d.action === "clone" ? "Copying the live site into the Hot Staging Zone" : d.action === "reject" ? "Throwing away the rejected changes" : d.action === "update-staging" ? "Updating the Hot Staging Zone" : "Hot Staging Zone";
     return h("div", { class: `card dv-progress ${d.state}` }, h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, label),
       d.state === "running" ? h("span", { class: "chip warn" }, h("span", { class: "spin" }), "Working") : d.state === "done" ? h("span", { class: "chip ok" }, icon("check", 14), "Done") : h("span", { class: "chip bad" }, icon("alert", 14), "Did not finish")),
       h("ol", { class: "dv-steps2" }, d.steps.map((s) => h("li", { class: s.state }, h("span", { class: "dv-mark" }, s.state === "done" ? icon("check", 14) : s.state === "failed" ? icon("x", 14) : s.state === "running" ? h("span", { class: "spin" }) : null), s.title))),
@@ -451,7 +459,7 @@ export function mount() {
       setTimeout(() => location.reload(), 2500);
       return;
     }
-    await load();
+    await load(s.action === "update-staging");                 // after an update of the Hot Staging Zone, ask GitHub again so that the page knows what the zone now shows
     if (st) { Object.assign(st.deploy, s, { job: s.job || st.deploy.job || "x" }); draw(); }
     toast(s.message || (s.state === "done" ? "Done." : "That did not finish."), s.state === "done" ? "ok" : "error", 6000);
   }

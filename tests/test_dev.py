@@ -344,6 +344,35 @@ def test_publish_without_the_helper_or_in_the_staging_zone_says_so(world, tmp_pa
             call()
 
 
+def test_updating_the_staging_zone_is_one_request_to_the_helper_and_is_written_in_the_activity_log(world):
+    d, core = world.dev, world.core
+    assert request(world) is None
+    out = d.update_staging()
+    req = request(world)
+    assert req["action"] == "update-staging" and req["id"] == out["job"] and set(req) == {"id", "action", "at"}                  # data only: the helper decides what it means
+    assert any("dev.staging.update" in str(e) and out["job"] in str(e) for e in core.audit.read(20))
+
+
+def test_updating_the_staging_zone_does_not_wait_for_a_quiet_site_and_waits_for_a_running_update(world):
+    d, core = world.dev, world.core
+    vm = core.create_vm("Desk", 0.01, 256, 1)
+    core.runtime.vm = vm["id"]                                                                                         # a machine is awake: the live site is not restarted by this, so it may go ahead
+    assert d.blockers()
+    d.update_staging()
+    assert request(world)["action"] == "update-staging"
+    (world.ops / "request" / "req.json").unlink()
+    (world.ops / "status.json").write_text(json.dumps({"state": "running", "action": "deploy", "job": "abc", "updated": world.clock["t"], "steps": []}))
+    with pytest.raises(DevError, match="already running"):
+        d.update_staging()
+    assert request(world) is None
+
+
+def test_updating_the_staging_zone_without_the_helper_says_so(world):
+    shutil.rmtree(world.ops / "request")
+    with pytest.raises(DevError, match="helper is not installed"):
+        world.dev.update_staging()
+
+
 def test_a_running_update_blocks_another_request(world):
     d, r = world.dev, world.repo
     (world.ops / "status.json").write_text(json.dumps({"state": "running", "action": "deploy", "job": "abc", "updated": world.clock["t"], "steps": []}))
@@ -647,7 +676,7 @@ def test_the_api_is_closed_until_the_admin_password_is_typed(web, world):
     history(world)
     assert c.get("/api/dev/gate").json() == {"open": False, "staging": False, "phone": False}
     for m, u in (("get", "/api/dev/state"), ("post", "/api/dev/refresh"), ("get", "/api/dev/deploy"), ("post", "/api/dev/key"), ("post", "/api/dev/publish"), ("post", "/api/dev/rollback"), ("post", "/api/dev/reject"),
-                 ("post", "/api/dev/staging/clone"), ("get", "/api/dev/pending/shot/0?sha=" + "a" * 40), ("get", "/api/dev/history/h1/shot/0")):
+                 ("post", "/api/dev/staging/clone"), ("post", "/api/dev/staging/update"), ("get", "/api/dev/pending/shot/0?sha=" + "a" * 40), ("get", "/api/dev/history/h1/shot/0")):
         r = getattr(c, m)(u, **({"json": {"sha": "a" * 40, "approved": True, "id": "h1"}} if m == "post" else {}))
         assert r.status_code == 403 and r.json()["code"] == "dev-locked", (u, r.status_code, r.text)
     assert c.post("/api/dev/enter", json={"admin_password": "wrong"}).status_code in (400, 401, 403)
@@ -714,7 +743,7 @@ def test_the_staging_zone_shows_the_page_but_cannot_publish(world, cfg, tmp_path
         assert c.post("/api/dev/enter", json={"admin_password": ADM}).status_code == 200
         st = c.get("/api/dev/state").json()
         assert st["staging_mode"] is True and st["can_publish"] is False and "Hot Staging Zone" in st["why_not"]
-        for u, b in (("/api/dev/publish", {"sha": "a" * 40, "approved": True}), ("/api/dev/rollback", {"id": "h1", "approved": True}), ("/api/dev/reject", {"sha": "a" * 40, "approved": True}), ("/api/dev/key", {}), ("/api/dev/staging/clone", {})):
+        for u, b in (("/api/dev/publish", {"sha": "a" * 40, "approved": True}), ("/api/dev/rollback", {"id": "h1", "approved": True}), ("/api/dev/reject", {"sha": "a" * 40, "approved": True}), ("/api/dev/key", {}), ("/api/dev/staging/clone", {}), ("/api/dev/staging/update", {})):
             r = c.post(u, json=b)
             assert r.status_code == 400 and "Hot Staging Zone" in r.json()["error"], u
     finally:

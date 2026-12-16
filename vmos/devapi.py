@@ -163,6 +163,10 @@ def register(app, core, S, CK, ws=None):
     def dev_staging_restart():
         return dev.restart_staging()
 
+    @app.post("/api/dev/staging/update", dependencies=G)
+    def dev_staging_update():
+        return dev.update_staging()
+
     @app.get("/api/dev/pending/shot/{n}", dependencies=G)
     def dev_pending_shot(n: int, sha: str):
         return Response(dev.pending_shot(n, sha), media_type="image/png")

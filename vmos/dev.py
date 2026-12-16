@@ -483,6 +483,13 @@ class Dev:
         self.c.audit.log("dev.staging.restart", job=jid)
         return {"job": jid}
 
+    def update_staging(self):
+        """The "Update the Hot Staging Zone" button: have the helper get GitHub's branches, build the preview waiting there into the Hot Staging Zone and restart it. The live site is not touched."""
+        self.need_live("Updating the Hot Staging Zone")
+        jid = self._request("update-staging")
+        self.c.audit.log("dev.staging.update", job=jid)
+        return {"job": jid}
+
     # ---- everything the page shows -------------------------------------------------------------------------------------------------
     def state(self) -> dict:
         cfg, rm = self.cfg, self.remote()

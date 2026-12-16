@@ -9,8 +9,8 @@ to GitHub and leaves one small request file in /var/lib/vmos-devops/request/. sy
 then writes down what changed (the Developers page's list of versions to go back to) and says how it went in /var/lib/vmos-devops/status.json for the page to show.
 
 What a request may ask for is fixed here: "deploy" (update the checkout to GitHub's main, optionally insisting on one exact commit, and install it), "clone" (copy the live site's
-people, roles and settings into the Hot Staging Zone), "restart-staging" and "reject" (after the Developers page has deleted the preview branch on GitHub: forget it here, rebuild the
-Hot Staging Zone as a copy of the live version and restart it; the live site is never touched). Nothing in a request is ever run as a command: its fields are checked against strict patterns and
+people, roles and settings into the Hot Staging Zone), "restart-staging", "update-staging" (get GitHub's branches, build the preview waiting there into the Hot Staging Zone and restart it) and "reject"
+(after the Developers page has deleted the preview branch on GitHub: forget it here, rebuild the Hot Staging Zone as a copy of the live version and restart it; the live site is never touched). Nothing in a request is ever run as a command: its fields are checked against strict patterns and
 used only as data. The folders it works in come from the installer's own conf.json, which only root can write.
 
 Also used by the installer:  devops.py install-record --src DIR   and   devops.py stage-build --src DIR
@@ -379,7 +379,7 @@ def read_request() -> dict | None:
         d = json.loads(raw)
     except ValueError:
         return {"bad": "not JSON"}
-    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject"):
+    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging"):
         return {"bad": "not understood"}
     expect = str(d.get("expect") or "")
     if expect and not SHA_RE.match(expect):
@@ -536,18 +536,13 @@ def do_restart_staging(req, st: Status, log: Log, conf):
     return "The Hot Staging Zone was restarted."
 
 
-def do_reject(req, st: Status, log: Log, conf):
-    """The Developers page has already deleted the preview branch on GitHub. Forget it here, make the Hot Staging Zone's program a copy of the live version, and restart it."""
-    co = Checkout(conf)
-    finish = "  Run the update command on the server to finish:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan"
-    st.step(0, "Checking that the preview is gone from GitHub")
-    r = co.git("fetch", "--quiet", "--prune", "origin", check=False, timeout=180)
-    log(r.stdout + r.stderr)
-    if r.returncode != 0:
-        raise Failure("This server could not reach GitHub, so the Hot Staging Zone was left as it was." + finish)
-    if co.rev("origin/staging"):
-        raise Failure("GitHub has a preview waiting again (a newer one was sent after you rejected the old one). The Hot Staging Zone was left as it was." + finish)
-    st.step(1, "Rebuilding the Hot Staging Zone as a copy of the live version")
+UPDATE_HINT = "  Run the update command on the server to finish:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan"
+
+
+def _rebuild_staging(conf, st: Status, log: Log, label: str):
+    """Steps 1 and 2 of "reject" and "update-staging": make the Hot Staging Zone's program from GitHub (the preview if there is one that carries on from the live version, otherwise
+    a copy of the live version), put its start-up script back, and restart it when it has been started before. Returns (what was built, whether it was restarted)."""
+    st.step(1, label)
     out = cmd_stage_build(Path(conf["checkout"]))
     log(f"built {out['commit'][:7]} pending={out['pending']} own_venv={out['own_venv']}")
     own = STAGING_APP / "venv" / "bin" / "python"
@@ -561,15 +556,58 @@ def do_reject(req, st: Status, log: Log, conf):
     if (STAGING_DATA / "vault" / "header.json").is_file():
         systemctl("reset-failed", STAGING_UNIT, log=log)
         systemctl("restart", STAGING_UNIT, check=True, log=log)
+        return out, True
+    return out, False
+
+
+def do_reject(req, st: Status, log: Log, conf):
+    """The Developers page has already deleted the preview branch on GitHub. Forget it here, make the Hot Staging Zone's program a copy of the live version, and restart it."""
+    co = Checkout(conf)
+    st.step(0, "Checking that the preview is gone from GitHub")
+    r = co.git("fetch", "--quiet", "--prune", "origin", check=False, timeout=180)
+    log(r.stdout + r.stderr)
+    if r.returncode != 0:
+        raise Failure("This server could not reach GitHub, so the Hot Staging Zone was left as it was." + UPDATE_HINT)
+    if co.rev("origin/staging"):
+        raise Failure("GitHub has a preview waiting again (a newer one was sent after you rejected the old one). The Hot Staging Zone was left as it was." + UPDATE_HINT)
+    out, started = _rebuild_staging(conf, st, log, "Rebuilding the Hot Staging Zone as a copy of the live version")
+    if started:
         return "The rejected changes are gone. The Hot Staging Zone is a copy of the live version again."
     return "The rejected changes are gone. The Hot Staging Zone has not been started yet: press “Copy the live site into it” to start it."
+
+
+def do_update_staging(req, st: Status, log: Log, conf):
+    """The "Update the Hot Staging Zone" button: what the update command does for the Hot Staging Zone, without touching the live site. Gets GitHub's branches, builds the preview waiting
+    there (if it carries on from the live version) into the Hot Staging Zone and restarts it."""
+    co = Checkout(conf)
+    st.step(0, "Getting the latest changes from GitHub")
+    r = co.git("fetch", "--quiet", "--prune", "origin", check=False, timeout=180)
+    log(r.stdout + r.stderr)
+    if r.returncode != 0:
+        raise Failure("This server could not reach GitHub, so the Hot Staging Zone was left as it was.")
+    out, started = _rebuild_staging(conf, st, log, "Building the changes into the Hot Staging Zone")
+    notes = []
+    if out["pending"]:
+        what = f"The Hot Staging Zone is now showing the changes waiting for you ({out['commit'][:7]})."
+        if out["own_venv"]:
+            notes.append("They need different Python packages than the live site, and this button cannot install packages. If the Hot Staging Zone does not start, run the update command on the server.")
+        head = co.rev("HEAD")
+        changed = co.out("diff", "--name-only", head, out["commit"], "--", "deploy", ":(exclude)deploy/change.json", ":(exclude)deploy/previews", check=False) if head else ""
+        if changed:
+            notes.append("They also change the installer's own files, and only the update command applies those.")
+    else:
+        what = "Nothing new is waiting on GitHub, so the Hot Staging Zone is a copy of the live version."
+    if not started:
+        notes.append("The Hot Staging Zone has not been started yet: press “Copy the live site into it” to start it.")
+    return " ".join([what, *notes])
 
 
 STEPS = {"deploy": ["Getting the latest version from GitHub", "Checking it is the version you approved", "Updating the VMOS folder (git pull)", "Saving a copy of your settings first",
                     "Installing (the same as the update command)", "Checking the site is back", "Writing down what changed"],
          "clone": ["Checking the live site", "Stopping the Hot Staging Zone", "Copying the live site's people, roles and settings", "Starting the Hot Staging Zone"],
          "restart-staging": ["Restarting the Hot Staging Zone"],
-         "reject": ["Checking that the preview is gone from GitHub", "Rebuilding the Hot Staging Zone as a copy of the live version", "Restarting the Hot Staging Zone"]}
+         "reject": ["Checking that the preview is gone from GitHub", "Rebuilding the Hot Staging Zone as a copy of the live version", "Restarting the Hot Staging Zone"],
+         "update-staging": ["Getting the latest changes from GitHub", "Building the changes into the Hot Staging Zone", "Restarting the Hot Staging Zone"]}
 
 
 def cmd_run() -> int:
@@ -594,7 +632,7 @@ def cmd_run() -> int:
         log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {req['action']} expect={req['expect'] or '-'} kind={req['kind']}")
         try:
             conf = read_conf()
-            msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging, "reject": do_reject}[req["action"]](req, st, log, conf)
+            msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging, "reject": do_reject, "update-staging": do_update_staging}[req["action"]](req, st, log, conf)
             st.finish(True, msg)
         except Failure as e:
             log(f"FAILED: {e}")
