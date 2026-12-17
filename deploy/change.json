@@ -1,13 +1,14 @@
 {
- "id": "c-20261217-123108",
- "title": "Directory: your own Active Directory",
- "summary": "A new Directory page sets up an Active Directory service inside VMOS, with no Windows Server needed. Seven plain steps lead from the first check to joining your Windows and Linux computers, with a help bubble on every field, .local names allowed for testing, and a security watch that checks for new flaws and updates the server.",
+ "id": "c-20261217-131508",
+ "title": "Directory: always on, Mac join, guided tour",
+ "summary": "The Active Directory now keeps running when VMOS locks, restarts or updates, and comes back by itself at your first unlock after the whole server restarts. The Directory page has an animated guided tour at the top (set it up, connect Windows, Linux and Mac computers, run it day to day), the same tour is at the top of its Guide page, and Mac computers now have their own join steps.",
  "changes": [
-  "New Directory page with a step-by-step set-up and a dashboard once it is running",
-  "Runs in its own sealed machine with an encrypted disk and no Internet access",
-  "Ready-made steps to join Windows and Linux computers, with copy buttons",
-  "Watches for new Samba flaws, warns when a fix is not out yet, and updates it when it is",
-  "New guide page: Directory"
+  "The directory keeps running when VMOS locks, restarts or is updated",
+  "After the whole server is shut down it starts again by itself at your first unlock",
+  "Switching it off needs your admin password",
+  "Mac computers can join: a new Mac tab with the exact steps",
+  "An animated guided tour at the top of the Directory page and of its Guide page",
+  "A slow database check no longer shows a false warning"
  ],
  "pages": [
   {
