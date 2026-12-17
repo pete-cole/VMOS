@@ -13,7 +13,11 @@ from pathlib import Path
 
 from .catalog import NetError, open_url
 
-URL = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
+BASE = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/"
+# Tried in this order until one works: the release the Proxmox project points people to (the "stable" link is older and has known disk-speed problems with Windows Server 2025),
+# then Red Hat's own "latest" and "stable" links. Red Hat publishes all of them from the same place.
+URLS = (BASE + "archive-virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso", BASE + "latest-virtio/virtio-win.iso", BASE + "stable-virtio/virtio-win.iso")
+URL = URLS[-1]
 NAME = "virtio-win.iso"
 MAX_BYTES = 2 << 30
 NEEDED = ("netkvm", "viogpudo")                      # folders the disc must have, or it is not the drivers disc
@@ -89,8 +93,8 @@ class Drivers:
             j = dict(self.job)
         if j["state"] in ("idle", "done", "error") and self.ready():
             i = self.info()
-            return {**j, "state": "ready", "size": self.path.stat().st_size, "sha256": i.get("sha256", ""), "at": i.get("at", 0), "source": URL}
-        return {**j, "source": URL}
+            return {**j, "state": "ready", "size": self.path.stat().st_size, "sha256": i.get("sha256", ""), "at": i.get("at", 0), "source": i.get("url") or URL, "folder": str(self.dir)}
+        return {**j, "source": URL, "folder": str(self.dir)}
 
     def busy(self) -> bool:
         return self.job["state"] in ("downloading", "verifying")
@@ -110,47 +114,66 @@ class Drivers:
         with self.mu:
             self.job.update(kw)
 
+    def _fetch(self, url, part):
+        """One download of the disc from one address into `part`. Returns (bytes, sha256). Raises NetError (or an OSError) when it cannot be had."""
+        with open_url(url, timeout=30) as r:
+            total = int(r.headers.get("Content-Length") or 0)
+            if total > MAX_BYTES:
+                raise NetError("The drivers disc is larger than 2 GB, which is more than it should be.")
+            self._set(total=total, got=0)
+            free = os.statvfs(self.dir).f_bavail * os.statvfs(self.dir).f_frsize
+            if total and free < total + (1 << 29):
+                raise NetError(f"Not enough free space for the Windows drivers disc: {total / (1 << 20):.0f} MB is needed and {free / (1 << 20):.0f} MB is free.")
+            h, got, tl, last = hashlib.sha256(), 0, time.time(), 0
+            with open(part, "wb") as f:
+                while True:
+                    if self._cancel.is_set():
+                        raise NetError("Cancelled.")
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    got += len(chunk)
+                    if got > MAX_BYTES:
+                        raise NetError("The download is larger than 2 GB; stopping.")
+                    f.write(chunk)
+                    h.update(chunk)
+                    now = time.time()
+                    if now - tl >= 1:
+                        self._set(got=got, speed=int((got - last) / (now - tl)))
+                        tl, last = now, got
+            if total and got != total:
+                raise NetError(f"The download ended early ({got} of {total} bytes). Try again.")
+        self._set(got=got, state="verifying", speed=0)
+        why = looks_like_drivers_disc(part)
+        if why:
+            raise NetError(why + " Nothing was kept.")
+        return got, h.hexdigest()
+
     def _run(self):
         part = self.dir / (".dl-" + NAME + ".part")
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
-            with open_url(URL, timeout=30) as r:
-                total = int(r.headers.get("Content-Length") or 0)
-                if total > MAX_BYTES:
-                    raise NetError("The drivers disc is larger than 2 GB, which is more than it should be.")
-                self._set(total=total)
-                free = os.statvfs(self.dir).f_bavail * os.statvfs(self.dir).f_frsize
-                if total and free < total + (1 << 29):
-                    raise NetError(f"Not enough free space for the Windows drivers disc: {total / (1 << 20):.0f} MB is needed and {free / (1 << 20):.0f} MB is free.")
-                h, got, tl, last = hashlib.sha256(), 0, time.time(), 0
-                with open(part, "wb") as f:
-                    while True:
-                        if self._cancel.is_set():
-                            raise NetError("Cancelled.")
-                        chunk = r.read(1 << 20)
-                        if not chunk:
-                            break
-                        got += len(chunk)
-                        if got > MAX_BYTES:
-                            raise NetError("The download is larger than 2 GB; stopping.")
-                        f.write(chunk)
-                        h.update(chunk)
-                        now = time.time()
-                        if now - tl >= 1:
-                            self._set(got=got, speed=int((got - last) / (now - tl)))
-                            tl, last = now, got
-                if total and got != total:
-                    raise NetError(f"The download ended early ({got} of {total} bytes). Try again.")
-            self._set(got=got, state="verifying", speed=0)
-            why = looks_like_drivers_disc(part)
-            if why:
-                raise NetError(why + " Nothing was kept.")
-            os.chmod(part, 0o644)
-            os.replace(part, self.path)
-            (self.dir / (NAME + ".json")).write_text(json.dumps({"sha256": h.hexdigest(), "at": int(time.time()), "url": URL, "size": got}))
-            self._set(state="done", got=got)
+            why = []
+            for url in URLS:
+                try:
+                    self._set(state="downloading", speed=0)
+                    got, digest = self._fetch(url, part)
+                except (NetError, OSError) as e:
+                    msg = str(e) or type(e).__name__
+                    if self._cancel.is_set():
+                        raise NetError("Cancelled.")
+                    if msg not in why:
+                        why.append(msg)
+                    part.unlink(missing_ok=True)
+                    continue
+                os.chmod(part, 0o644)
+                os.replace(part, self.path)
+                (self.dir / (NAME + ".json")).write_text(json.dumps({"sha256": digest, "at": int(time.time()), "url": url, "size": got}))
+                self._set(state="done", got=got)
+                return
+            raise NetError(" ".join(why))
         except Exception as e:
-            self._set(state="error", error=(str(e) or type(e).__name__)[:300], speed=0)
+            self._set(state="error", error=(str(e) or type(e).__name__)[:400], speed=0)
         finally:
             part.unlink(missing_ok=True)
 

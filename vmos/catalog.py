@@ -30,10 +30,25 @@ class NetError(Exception):
 
 
 # ---- safe fetching -----------------------------------------------------------------------------------------------------
+def upgrade_https(url: str) -> str:
+    """A server that sits behind another one often answers a redirect with http:// because it does not know the visitor came by https. VMOS never fetches over plain http,
+    so the same address is asked for over https instead (a server that really has no https then fails with a clear 'could not reach')."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "http" or not u.hostname:
+        return url
+    host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
+    try:
+        port = u.port
+    except ValueError:
+        return url
+    return urllib.parse.urlunsplit(("https", host if port in (None, 80) else f"{host}:{port}", u.path, u.query, u.fragment))
+
+
 def check_url(url: str):
     u = urllib.parse.urlsplit(url)
     if u.scheme != "https" or not u.hostname:
-        raise NetError("Only https:// links are allowed.")
+        shown = urllib.parse.urlunsplit((u.scheme, u.netloc.rpartition("@")[2], u.path, "", ""))[:100]
+        raise NetError(f"Only https:// links are allowed (the link was {shown or 'empty'}).")
     try:
         infos = socket.getaddrinfo(u.hostname, None)
     except OSError:
@@ -46,7 +61,11 @@ def check_url(url: str):
 
 class _Redirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        check_url(newurl)
+        try:
+            check_url(newurl)
+        except NetError:
+            newurl = upgrade_https(newurl)             # plain http is never fetched: the same address is asked for over https instead
+            check_url(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 

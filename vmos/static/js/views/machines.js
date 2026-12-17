@@ -7,7 +7,7 @@ import { thumb, menuButton, stateInfo, emptyState, recoveryBox } from "./common.
 import { api } from "../api.js";
 import { askAdmin } from "../dom.js";
 import { capacityPanel } from "./capacity.js";
-import { createMachineDialog, libraryDialog, openMachine, suspendActive, shutdownActive, deleteMachine, machineSettingsDialog, improvedDisplayDialog, installDoneDialog, OS_NAME } from "../actions.js";
+import { createMachineDialog, libraryDialog, openMachine, suspendActive, shutdownActive, deleteMachine, machineSettingsDialog, improvedDisplayDialog, displayHelperDialog, installDoneDialog, OS_NAME } from "../actions.js";
 
 export function mount() {
   const grid = h("div", { class: "grid gauto" });
@@ -53,6 +53,7 @@ export function mount() {
       if (v.drivers) {
         drv.append(icon("disc", 15), h("span", { style: { flex: 1 } }, v.display === "virtio" ? "Windows drivers disc attached · improved display on" : v.has_cdrom ? "Windows drivers disc attached: VMOS adds the drivers while Windows sets up" : "Windows drivers disc attached"));
         if (v.display !== "virtio" && !v.has_cdrom) drv.append(h("button", { class: "btn sm", title: "Lets Windows change the screen size. Needs the Windows drivers VMOS added during setup.", onclick: () => improvedDisplayDialog(cur) }, "Improved display…"));
+        if (!v.has_cdrom) drv.append(h("button", { class: "btn sm", title: "For a Windows that is already installed: puts a small drive into the running machine that installs the display driver, so the screen size can be changed.", onclick: () => displayHelperDialog(cur) }, "Install display driver…"));
       }
       drv.style.display = v.drivers ? "" : "none";
       clear(actions);

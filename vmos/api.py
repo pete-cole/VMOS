@@ -179,6 +179,10 @@ class DropFinish(BaseModel):
     names: list[str] = Field(min_length=1, max_length=200)
 
 
+class HelperAsk(BaseModel):
+    vm: str | None = Field(default=None, pattern=r"^[0-9a-f]{6,32}$")
+
+
 class UploadFinish(Pw):
     volume: str = Field(min_length=1, max_length=24)
     folder: str = Field(min_length=1, max_length=4096)
@@ -666,6 +670,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/drop/{batch}/finish", dependencies=S)
     def drop_finish(batch: str, b: DropFinish):
         return core.drop_finish(batch, b.names)
+
+    @app.post("/api/drop/display-helper", dependencies=S)
+    def drop_display_helper(b: HelperAsk):
+        return core.drop_display_helper(expect=b.vm)
 
     @app.delete("/api/drop/{batch}", dependencies=S)
     def drop_cancel(batch: str):

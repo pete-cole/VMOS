@@ -254,7 +254,7 @@ export function machineSettingsDialog(vm) {
       const d = await api("/api/drivers");
       const pct = d.total ? ` ${Math.floor((100 * d.got) / d.total)}%` : "";
       drvText.textContent = d.state === "ready" ? `On this server (${fmtBytes(d.size)}), shared by every Windows machine.${d.sha256 ? ` Fingerprint (SHA-256) ${d.sha256.slice(0, 16)}…` : ""}` : d.state === "downloading" ? `Downloading…${pct}` : d.state === "verifying" ? "Checking the download…"
-        : d.state === "error" ? `Could not download it: ${d.error}` : "Not on this server yet. It is a one-time download of about 0.7 GB.";
+        : d.state === "error" ? `Could not download it: ${d.error}${d.folder ? ` You can also copy a file named virtio-win.iso into ${d.folder} on the server.` : ""}` : "Not on this server yet. It is a one-time download of about 0.7 GB.";
       drvGet.style.display = d.state === "idle" || d.state === "error" ? "" : "none";
       if (d.state === "downloading" || d.state === "verifying") timer = setTimeout(drvLook, 2000);
     } catch { /* the page is closing or the server is busy: say nothing */ }
@@ -265,9 +265,9 @@ export function machineSettingsDialog(vm) {
     h("div", { class: "field" }, h("label", {}, "CPUs ", cpuOut), h("input", { class: "range", type: "range", min: 1, max: Math.max(2, Math.min(16, S.overview?.cpus || 8)), step: 1, value: st.cpus, disabled: locked, oninput: (e) => { st.cpus = +e.target.value; cpuOut.textContent = st.cpus; } })),
     h("div", { class: "field" }, h("label", {}, "Hardware type"), seg),
     h("div", { class: "field" }, h("label", {}, "Network"), net, h("p", { class: "hint", style: { marginTop: "6px" } }, "Connected machines use the zone shown under Share & network. A machine with no network at all cannot reach the internet, this server or other machines.")),
-    h("div", { class: "field" }, h("label", {}, "Display"), disp, h("p", { class: "hint", style: { marginTop: "6px" } }, "Standard works everywhere but keeps Windows at one screen size. Improved lets Windows change it (Settings, System, Display), once the Windows drivers are inside Windows. If the screen stays black after switching, set it back to Standard.")),
+    h("div", { class: "field" }, h("label", {}, "Display"), disp, h("p", { class: "hint", style: { marginTop: "6px" } }, "Standard works everywhere but keeps Windows at one screen size. Improved lets Windows change it (Settings, System, Display) and follow the size of this window, once the Windows drivers are inside Windows. If the screen stays black after switching, set it back to Standard.")),
     h("div", { class: "field" }, h("label", { class: "check", for: "sdrv", style: { display: "flex", gap: "8px", alignItems: "center" } }, drvBox, "Windows drivers disc (an extra CD drive)"), h("div", { class: "row", style: { gap: "10px", marginTop: "4px" } }, drvText, drvGet),
-      h("p", { class: "hint", style: { marginTop: "6px" } }, "New Windows machines get it automatically and VMOS adds the drivers while Windows sets up. For a Windows that is already installed, tick this, start the machine, open the disc named virtio-win in File Explorer and run virtio-win-guest-tools, then switch the display to Improved."))],
+      h("p", { class: "hint", style: { marginTop: "6px" } }, "New Windows machines get it automatically and VMOS adds the drivers while Windows sets up. For a Windows that is already installed: tick this, set Display to Improved, save, start the machine, then press “Install display driver…” on its card."))],
     actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save", kind: "primary", close: false, onclick: async () => {
       try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, internet: st.internet, drivers: st.drivers, display: st.display }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
   drvLook();
@@ -281,6 +281,30 @@ export function improvedDisplayDialog(vm) {
     if (!yes) return;
     try { await api(`/api/vms/${vm.id}`, { display: "virtio" }, "PATCH"); await refreshCore(); toast("Done. The improved display is used the next time the machine starts.", "ok", 7000); } catch (e) { toast(e.message, "error"); }
   });
+}
+
+/* An installed Windows: send the display-driver helper into the awake machine as a small drive, then say what to do with it. */
+export function displayHelperDialog(vm) {
+  const up = S.awake.includes(vm.id);
+  const fix = [];
+  if (!vm.drivers) fix.push("Shut the machine down, open its settings, tick the Windows drivers disc and save.");
+  if (vm.display !== "virtio") fix.push("Shut the machine down, open its settings, set Display to Improved and save.");
+  if (!up) fix.push("Start the machine and sign in to Windows.");
+  const send = async (e, m) => {
+    try {
+      const r = await api("/api/drop/display-helper", { vm: vm.id });
+      toast(`Sent. A drive named ${r.drive || "VMOS_DROP"} is now in Windows.`, "ok", 8000);
+      clear(m.body).append(h("p", {}, "The helper is in the machine now. In Windows:"), steps(["Open File Explorer, then This PC, then the drive named VMOS_DROP.", "Double-click “Install display driver”, and answer Yes when Windows asks.", "Wait for the window to say it is finished, press Enter, then restart Windows.", "After the restart the screen follows the size of this window, and Settings, System, Display can change it too."]));
+      m.setActions([{ label: "Done", kind: "primary" }]);
+    } catch (err) { toast(err.message, "error", 9000); }
+    return false;
+  };
+  const steps = (list) => h("ol", { style: { margin: "6px 0 0 20px", display: "grid", gap: "6px" } }, list.map((t) => h("li", {}, t)));
+  const m = modal({ title: "Install the Windows display driver", body: [
+    h("p", { class: "muted" }, `This puts a small drive into ${vm.name} that installs the display driver and the screen-size service from the Windows drivers disc. Nothing is downloaded; Windows checks the signature on every driver itself.`),
+    fix.length ? h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "8px 12px", margin: "8px 0", display: "block" } }, "First: ", steps(fix)) : null],
+  actions: [{ label: "Close", kind: "ghost" }, { label: "Send the helper into Windows", kind: "primary", close: false, disabled: !up || !vm.drivers, onclick: send }] });
+  return m;
 }
 
 /* ---------- install disc ---------- */

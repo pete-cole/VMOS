@@ -1752,6 +1752,24 @@ class VMOS:
                        files=[{"name": n, "bytes": s, "sha256": h} for (n, s), h in zip(files, digests)][:50])
         return {"vm": vid, "drive": _drop.LABEL, "files": [{"name": n, "size": s} for n, s in files]}
 
+    def drop_display_helper(self, actor=None, expect=None):
+        """For a Windows that is already installed: plug the display-driver helper (a double-click file and its script, see unattend.py) into the awake machine as a small drive.
+        It installs the drivers from the Windows drivers disc, so that disc has to be attached to the machine."""
+        vid = self.drop_target(actor, expect)
+        if not self.index.kv_get(f"drivers:{vid}"):
+            raise VMOSError("This machine has no Windows drivers disc. Shut it down, open its settings, tick the Windows drivers disc, and start it again.")
+        batch = uuid.uuid4().hex[:16]
+        d = self._drop_dir(vid) / "in" / batch
+        files = _unattend.helper_files()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            for i, (_, data) in enumerate(files):
+                (d / f"{i:03d}.part").write_bytes(data)
+        except BaseException:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+        return self.drop_finish(batch, [n for n, _ in files], actor=actor, expect=expect)
+
     def drop_cancel(self, batch, actor=None, expect=None):
         if re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
             vid = expect if expect is not None else self.runtime.active

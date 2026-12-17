@@ -107,3 +107,34 @@ def test_a_windows_machine_card_offers_the_improved_display_once_installed(brows
     card.locator("button:has-text('Improved display')").click()
     assert pg.locator("dialog:has-text('Use the improved display?')").is_visible()
     assert not pg.errors
+
+
+def test_an_installed_windows_can_be_sent_the_display_driver_helper_once_it_is_awake(browser, site):
+    pg = open_machines(browser, site)
+    vms = pg.evaluate("fetch('/api/vms').then(r => r.json())")["vms"]
+    win = {**vms[0], "id": "w1", "name": "Windows11", "profile": "compat", "drivers": True, "display": "virtio", "has_cdrom": 0, "offline": False, "state": "dormant"}
+    state = {"awake": False}
+    pg.route("**/api/vms", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(
+        {"vms": [{**win, "state": "running" if state["awake"] else "dormant"}], "active": "w1" if state["awake"] else None, "awake": ["w1"] if state["awake"] else [], "last": None})) if r.request.method == "GET" else r.continue_())
+    pg.reload()
+    pg.wait_for_selector(".mcard")
+    card = pg.locator(".mcard").first
+    card.locator("button:has-text('Install display driver')").click()
+    dlg = pg.locator("dialog[aria-label='Install the Windows display driver']")
+    dlg.wait_for()
+    assert "Start the machine and sign in to Windows" in dlg.inner_text() and "Display to Improved" not in dlg.inner_text()        # it is on Improved already; it only has to be running
+    assert dlg.locator("button:has-text('Send the helper into Windows')").is_disabled()
+    dlg.locator("button:has-text('Close')").click()
+    state["awake"] = True
+    pg.reload()
+    pg.wait_for_selector(".mcard")
+    sent = []
+    pg.route("**/api/drop/display-helper", lambda r: (sent.append(r.request.post_data_json), r.fulfill(status=200, content_type="application/json", body=json.dumps({"vm": "w1", "drive": "VMOS_DROP", "files": [{"name": "Install display driver.cmd", "size": 1}]})))[1])
+    pg.locator(".mcard").first.locator("button:has-text('Install display driver')").click()
+    dlg = pg.locator("dialog[aria-label='Install the Windows display driver']")
+    dlg.wait_for()
+    assert "First:" not in dlg.inner_text()
+    dlg.locator("button:has-text('Send the helper into Windows')").click()
+    expect(dlg).to_contain_text("Double-click")
+    assert sent == [{"vm": "w1"}] and "VMOS_DROP" in dlg.inner_text()
+    assert not pg.errors

@@ -257,7 +257,7 @@ async function console_(st) {
     say("Opening the link to your machine's display…"); stage = "opening the link to your machine's display";
     stopWatch = watchStall(25000, () => up, () => { if (my === gen) cov("The screen is not answering", `It stopped while ${stage}. (${facts()})`, h("button", { class: "btn primary", onclick: () => { shown = null; poll(); } }, icon("refresh", 16), "Try again")); });
     rfb = new RFB(screen, `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/portal/console/ws`, { credentials: { password: con.password }, wsProtocols: ["binary"] });
-    rfb.scaleViewport = true; rfb.resizeSession = false; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 7; rfb.compressionLevel = 2;
+    rfb.scaleViewport = true; rfb.resizeSession = true; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 7; rfb.compressionLevel = 2;
     rfb.addEventListener("connect", () => { up = true; if (stopWatch) stopWatch(); cover.style.display = "none"; rfb.focus(); });
     rfb.addEventListener("credentialsrequired", () => { stage = "signing in to your machine's display"; say("Signing in to your machine's display…"); rfb.sendCredentials({ password: con.password }); });
     rfb.addEventListener("securityfailure", (e) => cov("The screen refused the connection", e.detail.reason || "Authentication failed.", h("button", { class: "btn primary", onclick: () => { shown = null; poll(); } }, "Try again")));

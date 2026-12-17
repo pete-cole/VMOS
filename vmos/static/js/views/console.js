@@ -61,7 +61,7 @@ export function mount() {
       say("Opening the link to the machine's display…"); stage = "opening the link to the machine's display";
       stopWatch = watchStall(25000, () => up, () => { if (my === token) cov("The screen is not answering", `It stopped while ${stage}. (${facts()})`, h("button", { class: "btn primary", onclick: () => connect(vm) }, icon("refresh", 16), "Try again")); });
       rfb = new RFB(screen, `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/console/ws?vm=${encodeURIComponent(vm.id)}`, { credentials: { password: con.password }, wsProtocols: ["binary"] });
-      rfb.scaleViewport = true; rfb.resizeSession = false; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 7; rfb.compressionLevel = 2;
+      rfb.scaleViewport = true; rfb.resizeSession = true; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 7; rfb.compressionLevel = 2;
       rfb.addEventListener("connect", () => { up = true; if (stopWatch) stopWatch(); cover.style.display = "none"; rfb.focus(); });
       rfb.addEventListener("credentialsrequired", () => { stage = "signing in to the machine's display"; say("Signing in to the machine's display…"); rfb.sendCredentials({ password: con.password }); });
       rfb.addEventListener("securityfailure", (e) => cov("The screen refused the connection", e.detail.reason || "Authentication failed.", h("button", { class: "btn primary", onclick: () => connect(vm) }, "Try again")));

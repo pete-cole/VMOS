@@ -131,10 +131,90 @@ def test_the_setup_disc_carries_the_script_and_only_plain_ascii():
     for folder in ("w11", "w10", "2k25", "2k22"):                                   # the folders of the virtio-win disc that Windows 11, 10 and Server 2022 / 2025 use
         assert f"'{folder}'" in text
     assert "exit 0" in text and "catch" in text                                     # whatever goes wrong, setup carries on
+    assert "vgpusrv.exe" in text and "'-i'" not in text and "vgpusrv.exe') -i" in text      # the small service that makes the screen follow the window is installed too
+    assert "param([switch]$Show)" in text and "-Verb RunAs" in text                  # run by hand it asks for administrator rights itself, and waits so the result can be read
+    assert not re.search(r"https?:|invoke-webrequest|downloadfile|curl|wget", text, re.I)    # nothing is fetched from the internet by a script that runs as the system
     iso = pycdlib.PyCdlib()
     iso.open_fp(io.BytesIO(unattend.build_iso(False)))
     assert [c.file_identifier() for c in iso.list_children(iso_path="/") if c.file_identifier() not in (b".", b"..", b"\x00", b"\x01")] == [b"AUTOUNAT.XML;1"]
     iso.close()
+
+
+def test_the_helper_for_an_installed_windows_is_the_same_script_with_a_file_to_double_click():
+    files = dict(unattend.helper_files())
+    assert list(files) == ["Install display driver.cmd", "vmos-drivers.ps1"] and files["vmos-drivers.ps1"] == unattend.DRIVERS_SCRIPT.encode("ascii")
+    cmd = files["Install display driver.cmd"].decode("ascii")
+    assert "%~dp0vmos-drivers.ps1" in cmd and "-Show" in cmd and "\r\n" in cmd
+
+
+def test_the_script_text_is_balanced_so_a_slip_cannot_stop_windows_from_reading_it():
+    """PowerShell is not available here, so this only counts brackets and quotes. It cannot tell whether Windows runs the script; it can tell that nothing was left open."""
+    text = unattend.DRIVERS_SCRIPT
+    depth = {"(": 0, "{": 0, "[": 0}
+    closes = {")": "(", "}": "{", "]": "["}
+    for line in text.splitlines():
+        if line.strip().startswith("#"):
+            continue
+        quoted = False
+        for ch in line:
+            if ch == "'":
+                quoted = not quoted
+            elif not quoted and ch in depth:
+                depth[ch] += 1
+            elif not quoted and ch in closes:
+                depth[closes[ch]] -= 1
+                assert depth[closes[ch]] >= 0, line
+        assert not quoted, line
+    assert depth == {"(": 0, "{": 0, "[": 0}
+
+
+def test_a_server_that_redirects_to_plain_http_is_asked_again_over_https():
+    from vmos import catalog
+    assert catalog.upgrade_https("http://fedorapeople.org/groups/x/virtio-win.iso?a=1") == "https://fedorapeople.org/groups/x/virtio-win.iso?a=1"
+    assert catalog.upgrade_https("http://mirror.example:80/x.iso") == "https://mirror.example/x.iso"
+    assert catalog.upgrade_https("https://already.example/x.iso") == "https://already.example/x.iso"
+    assert catalog.upgrade_https("ftp://x.example/a") == "ftp://x.example/a"                     # anything else is left for check_url to refuse
+    with pytest.raises(catalog.NetError, match=r"link was ftp://x.example/a"):
+        catalog.check_url("ftp://x.example/a")
+    with pytest.raises(catalog.NetError, match="Only https"):
+        catalog.check_url("http://user:secret@x.example/a?token=1")
+    try:
+        catalog.check_url("http://user:secret@x.example/a?token=1")
+    except catalog.NetError as e:
+        assert "secret" not in str(e) and "token" not in str(e)                                  # the message never repeats a password or a query
+
+
+def test_the_next_address_is_tried_when_one_fails_and_the_reasons_are_kept(cfg, tmp_path, monkeypatch):
+    good = drivers_iso(tmp_path / "g.iso").read_bytes()
+    asked = []
+
+    def open_url(url, timeout=30):
+        asked.append(url)
+        if url == drivers.URLS[0]:
+            raise drivers.NetError("fedorapeople.org answered \u201c404 Not Found\u201d.")
+        if url == drivers.URLS[1]:
+            raise drivers.NetError("Only https:// links are allowed (the link was http://example.org/virtio-win.iso).")
+        return Reply(good)
+    d = drivers.Drivers(cfg)
+    monkeypatch.setattr(drivers, "open_url", open_url)
+    d.start = lambda: REAL_START(d)
+    d.start()
+    for t in __import__("threading").enumerate():
+        if t.name == "drivers-download":
+            t.join(20)
+    st = d.status()
+    assert st["state"] == "ready" and asked == list(drivers.URLS) and st["source"] == drivers.URLS[2] and d.path.read_bytes() == good
+    assert st["folder"] == str(cfg.images_dir / "drivers")
+    # when every address fails, all the reasons are shown (so the real one is never hidden behind the last)
+    d2 = drivers.Drivers(cfg.__class__(**{**cfg.__dict__, "images_dir": tmp_path / "none"}))
+    monkeypatch.setattr(drivers, "open_url", lambda url, timeout=30: (_ for _ in ()).throw(drivers.NetError("404 for " + url[-12:] if "archive" in url else "Only https:// links are allowed (the link was http://x/).")))
+    d2.start = lambda: REAL_START(d2)
+    d2.start()
+    for t in __import__("threading").enumerate():
+        if t.name == "drivers-download":
+            t.join(20)
+    err = d2.status()["error"]
+    assert d2.status()["state"] == "error" and "404" in err and "Only https:// links are allowed" in err and err.count("Only https") == 1
 
 
 def test_the_drivers_disc_and_the_display_reach_qemu(cfg):
@@ -155,7 +235,7 @@ def test_an_offline_machine_gets_no_network_and_no_zone_port(cfg, monkeypatch):
     seen = {}
     r = Runtime(cfg)
     cfg.net_mode = "tap"
-    monkeypatch.setattr(Runtime, "_launch", lambda self, vm, sock, ram, key, vnc, rvm, net, netdev=None: seen.update(net=net) or {"vnc": "x"})
+    monkeypatch.setattr(Runtime, "_launch", lambda self, vm, sock, ram, key, vnc, rvm, net, netdev=None, export_prefix="": seen.update(net=net) or {"vnc": "x"})
     r.start({"id": "v1", "profile": "compat", "mem": 1024, "cpus": 1, "offline": True}, "/s")
     assert seen["net"] == "none"
     cmd = build_cmd(cfg, {"id": "v1", "profile": "compat", "mem": 1024, "cpus": 1}, "/s", "/q", 0, "/r", net="none")

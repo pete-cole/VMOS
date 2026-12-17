@@ -3,7 +3,7 @@
 It holds a Windows Setup answer file (`autounattend.xml`, which Setup finds on any attached disc) that switches off Windows 11's TPM / Secure Boot / RAM / CPU checks
 (the same four registry values people set by hand with Shift+F10), and one more thing: while Windows is being set up (the "specialize" step, before the first sign-in, running
 as the system) it runs `vmos-drivers.ps1` from this same disc, which copies the drivers from the Windows drivers disc (drivers.py) into Windows. Windows checks the signature of
-every driver itself. Everything else in Setup stays interactive, and nothing is left installed in the machine except those drivers.
+every driver itself. Everything else in Setup stays interactive, and nothing is left installed in the machine except those drivers and the small screen-size service that goes with the display driver.
 """
 import io
 
@@ -15,16 +15,29 @@ COMP = 'processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language
 
 
 # Run by Windows during setup. Plain ASCII on purpose: Windows PowerShell reads a file without a byte-order mark as the local code page.
-DRIVERS_SCRIPT = r"""# VMOS: adds the Windows drivers from the virtio-win disc to this Windows. Runs once during setup. Safe to run again (right-click, Run with PowerShell, as administrator).
+DRIVERS_SCRIPT = r"""# VMOS: adds the Windows drivers from the virtio-win disc to this Windows, the display driver among them, and the small service that lets the screen follow the size of the VMOS window. Runs once during setup. Safe to run again.
+param([switch]$Show)
 $ErrorActionPreference = 'Continue'
 $log = Join-Path $env:SystemRoot 'Temp\vmos-drivers.log'
-function Say($m) { try { Add-Content -Path $log -Value ('{0}  {1}' -f (Get-Date -Format s), $m) } catch { } }
+function Say($m) {
+  try { Add-Content -Path $log -Value ('{0}  {1}' -f (Get-Date -Format s), $m) } catch { }
+  if ($Show) { Write-Host $m }
+}
+function Finish() {
+  if ($Show) { Write-Host ''; Read-Host 'Press Enter to close this window' | Out-Null }
+  exit 0
+}
+$me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if ($Show -and -not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -Show' -f $PSCommandPath)
+  exit 0
+}
 try {
   $root = $null
   foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
     if ($d.DriveType -eq 'CDRom' -and $d.IsReady -and (Test-Path ($d.Name + 'NetKVM')) -and (Test-Path ($d.Name + 'viogpudo'))) { $root = $d.Name; break }
   }
-  if (-not $root) { Say 'No Windows drivers disc found, so nothing was added.'; exit 0 }
+  if (-not $root) { Say 'No Windows drivers disc found, so nothing was added. In VMOS, open the machine settings, tick the Windows drivers disc, and start the machine again.'; Finish }
   $build = [Environment]::OSVersion.Version.Build
   $type = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ProductOptions' -ErrorAction SilentlyContinue).ProductType
   if ($type -eq 'WinNT') { if ($build -ge 22000) { $os = @('w11', 'w10') } else { $os = @('w10') } }
@@ -43,9 +56,50 @@ try {
       }
     }
   }
+  # The display driver alone gives Windows a list of screen sizes. A small service that comes with it (vgpusrv.exe) makes Windows follow the size of the VMOS window by itself.
+  $svc = $null
+  foreach ($o in $os) {
+    $p = Join-Path $root ('viogpudo\' + $o + '\amd64\vgpusrv.exe')
+    if (Test-Path $p) { $svc = $p; break }
+  }
+  if (-not $svc) {
+    $f = Get-ChildItem -Path (Join-Path $root 'viogpudo') -Recurse -Filter 'vgpusrv.exe' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'amd64' } | Select-Object -First 1
+    if ($f) { $svc = $f.FullName }
+  }
+  if (-not $svc) {
+    $f = Get-ChildItem -Path (Join-Path $env:SystemRoot 'System32\DriverStore\FileRepository') -Recurse -Filter 'vgpusrv.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($f) { $svc = $f.FullName }
+  }
+  if ($svc) {
+    $to = Join-Path $env:ProgramFiles 'VMOS\viogpu'
+    New-Item -ItemType Directory -Path $to -Force | Out-Null
+    foreach ($f in Get-ChildItem -Path (Split-Path $svc) -File -ErrorAction SilentlyContinue) {
+      if ($f.Extension -eq '.exe' -or $f.Extension -eq '.dll') { Copy-Item -Path $f.FullName -Destination $to -Force }
+    }
+    $out = & (Join-Path $to 'vgpusrv.exe') -i 2>&1 | Out-String
+    Say ('Screen size service: ' + (($out -replace '\s+', ' ').Trim()))
+    foreach ($s in Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*VioGpu*' -or $_.Name -like '*viogpu*' }) {
+      if ($s.Status -ne 'Running') { try { Start-Service -Name $s.Name } catch { Say ('Could not start ' + $s.Name + ': ' + $_.Exception.Message) } }
+    }
+  } else {
+    Say 'The screen size service (vgpusrv.exe) was not found on the drivers disc.'
+  }
+  $gpu = Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_1AF4*' -and $_.PNPClass -eq 'Display' }
+  if ($gpu) { Say ('Display adapter: ' + $gpu.Name + ' (' + $gpu.Status + '). Restart Windows so that it is used.') }
+  else { Say 'This machine has no VirtIO display adapter yet. In VMOS, shut the machine down, open its settings, set Display to Improved, and run this again.' }
 } catch { Say ('Stopped: ' + $_.Exception.Message) }
-exit 0
+Finish
 """.replace("\n", "\r\n")
+
+# For a Windows that is already installed: the same script, with a file to double-click. VMOS plugs these into the running machine as a small disc (the file-drop disc, see drop.py).
+HELPER_CMD = "@echo off\r\ntitle VMOS: install the Windows display driver\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0vmos-drivers.ps1\" -Show\r\n"
+HELPER_NAME = "Install display driver.cmd"
+
+
+def helper_files() -> list:
+    """[(file name, bytes)] for the helper disc of an installed Windows."""
+    return [(HELPER_NAME, HELPER_CMD.encode("ascii")), ("vmos-drivers.ps1", DRIVERS_SCRIPT.encode("ascii"))]
+
 
 # What Setup runs (the path of a command is limited to 259 characters, so no more than the search for the disc is written here).
 # Only plain text: no percent signs, ampersands or angle brackets, which an answer file would have to treat specially.
