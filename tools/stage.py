@@ -70,28 +70,34 @@ def shoot(pages: list[tuple[str, str]], out_dir: Path) -> list[dict]:
 def _shoot(pages, out_dir, shots):
     from PIL import Image
     from playwright.sync_api import sync_playwright
-    from demosite import ADM, VOL, Site
+    from demosite import VOL, Site
     with Site() as site, sync_playwright() as p:
         b = p.chromium.launch()
         ctx = b.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True, device_scale_factor=1)
         r = ctx.request.post(site.url + "/api/unlock", data=json.dumps({"volume_password": VOL}), headers={"X-VMOS": "1", "Content-Type": "application/json"})
         if r.status != 200:
             raise SystemExit("the demo site would not unlock")
-        if any(r == "databases" for r, _ in pages):                                       # the Databases page opens with the admin password: open it for the picture, like a person would
-            ctx.request.post(site.url + "/api/db/enter", data=json.dumps({"admin_password": ADM}), headers={"X-VMOS": "1", "Content-Type": "application/json"})
         ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'later'); } catch (e) {}")        # no "Welcome to VMOS" question over the picture
         pg = ctx.new_page()
+        dbsite = dbctx = None
         for route, title in pages:
-            pg.goto(site.url + (route if route.startswith("/") else f"/#/{route}"))
-            pg.wait_for_load_state("networkidle")
-            pg.wait_for_timeout(900)
+            where, page = site, pg
+            if route == "databases":                                                      # behind the admin password, and only worth a picture once the database server and a sample database exist: made in preview mode
+                if dbsite is None:
+                    dbsite, dbctx = _databases_site(b, tempfile.mkdtemp(prefix="vmos-demo-db-"))
+                where, page = dbsite, dbctx.new_page()
+            page.goto(where.url + (route if route.startswith("/") else f"/#/{route}"))
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(900)
             try:                                                                              # pages that read the server first (Performance) are shown with their numbers in
-                pg.wait_for_function("!/Reading memory|Collecting the first|Measuring the disk/.test(document.body.innerText)", timeout=5000)
+                page.wait_for_function("!/Reading memory|Collecting the first|Measuring the disk/.test(document.body.innerText)", timeout=5000)
             except Exception:
                 pass
+            if page is not pg:                                                                # this copy runs in preview mode: its diagonal PREVIEW lettering would hide the page in the picture (the page's own "Preview" label stays)
+                page.evaluate("for (const id of ['vmos-preview-mark', 'vmos-preview-badge', 'vmos-preview-css']) { const e = document.getElementById(id); if (e) e.remove(); }")
             name = slug(route if not route.startswith("/") else route.strip("/") or "home")
             f = out_dir / f"{name}.png"
-            pg.screenshot(path=str(f), full_page=True)                                       # the whole page, not only the top of it
+            page.screenshot(path=str(f), full_page=True)                                       # the whole page, not only the top of it
             im = Image.open(f).convert("RGB")
             for width in (1280, 1100, 960, 800):                                      # keep the picture small enough to travel with the commit
                 if width < im.width:
@@ -102,8 +108,37 @@ def _shoot(pages, out_dir, shots):
             else:
                 im.quantize(128).save(f, "PNG", optimize=True)
             shots.append({"title": title, "route": route.lstrip("/") if route.startswith("/") else route, "shot": f"deploy/previews/{name}.png"})
+            if page is not pg:
+                page.close()
+        if dbsite is not None:
+            dbsite.stop()
         b.close()
     return shots
+
+
+def _databases_site(b, tmp):
+    """A second throw-away copy in the Hot Staging Zone's preview mode, signed in, with the Databases page opened and a database server and two sample databases made in it (made-up answers)."""
+    from demosite import ADM, VOL, Site
+    hdr = {"X-VMOS": "1", "Content-Type": "application/json"}
+    site = Site(Path(tmp) / "dbsite", staging=True)
+    site.start()
+    ctx = b.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True, device_scale_factor=1)
+    ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'later'); } catch (e) {}")
+    post = lambda path, body: ctx.request.post(site.url + path, data=json.dumps(body), headers=hdr)           # noqa: E731
+    if post("/api/unlock", {"volume_password": VOL}).status != 200 or post("/api/db/enter", {"admin_password": ADM}).status != 200:
+        raise SystemExit("the demo site would not open the Databases page")
+    post("/api/db/server", {"admin_password": ADM, "form": {}})
+    for _ in range(100):                                                                      # the pretend set-up takes a few seconds
+        st = ctx.request.get(site.url + "/api/db/status", headers=hdr).json()
+        if st.get("phase") == "ready":
+            break
+        time.sleep(0.3)
+    vms = st.get("machines") or []
+    if vms:
+        post("/api/db/databases", {"admin_password": ADM, "form": {"engine": "mariadb", "app": "wordpress", "mode": "vm", "vid": vms[0]["vid"], "name": "wordpress", "label": f"WordPress on {vms[0]['name']}",
+                                                                      "schedule": {"on": True, "every": "week", "day": 6, "time": "03:30", "level": "quick"}}})
+    post("/api/db/databases", {"admin_password": ADM, "form": {"engine": "postgres", "mode": "later", "name": "reports", "label": "Reports, for a machine I will set up later"}})
+    return site, ctx
 
 
 def main() -> int:
