@@ -145,6 +145,26 @@ def disc_layout(path) -> dict:
     return out
 
 
+def is_windows_disc(path) -> bool:
+    """True for a Windows installer disc (Windows 10 or 11, or a Server): it holds sources\\boot.wim and bootmgr, or its volume label is Microsoft's (CCCOMA_X64FRE_EN-US_DV9 and the like).
+    Only the first 24 MB are read: the directory of a Microsoft disc is written before the files."""
+    import re
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24 << 20)
+    except OSError:
+        return False
+    low = head.lower()
+
+    def has(word: str) -> bool:
+        w = word.encode()
+        return w in low or word.encode("utf-16-le") in low or word.encode("utf-16-be") in low        # Joliet and UDF store names in different ways
+    if has("boot.wim") and (has("bootmgr") or has("install.wim") or has("install.esd")):
+        return True
+    label = head[16 * 2048 + 40:16 * 2048 + 72].decode("latin1", "replace").strip()
+    return bool(re.search(r"(?i)^(CCCOMA|CCSA|SSS|SERVER|WIN(DOWS)?[_\d]).*(X64|X86|A64)FRE|^(CCCOMA|CCSA|CPBA|SSS)_(X64|X86|A64)FRE", label))
+
+
 def firmware_for(path) -> str:
     """"uefi" when the disc cannot start with old-style BIOS but can with UEFI; otherwise "bios" (the default, and what every Linux disc here uses)."""
     try:

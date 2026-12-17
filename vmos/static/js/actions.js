@@ -27,6 +27,7 @@ export async function openMachine(vm) {
     go("console");
     if (r.network_note) toast(r.network_note, "error");
     if (r.resume_note) toast(r.resume_note, "error");
+    if (r.accel_note) toast(r.accel_note, "error", 15000);
     if (prev) toast(`${prev.name} was frozen exactly as you left it.`, "info");
   } catch (e) { toast(e.message, "error"); } finally { w.remove(); }
 }
@@ -212,6 +213,7 @@ export function createMachineDialog() {
       const base = { name: st.name.trim(), mem_mb: st.mem, cpus: st.cpus, profile: st.profile };
       const vm = st.source === "disk" ? await api("/api/vms/import", { ...base, image: st.image }) : await api("/api/vms", { ...base, size_gb: st.disk, iso_image: st.source === "iso" ? st.image : null, owner: st.owner || null, recovery: !!(st.owner && st.recovery) });
       await refreshCore(); refreshExtra().catch(() => {}); m.close("ok");
+      if (vm.adjusted && vm.adjusted.length) toast(`That is a Windows disc, so VMOS set the machine up for Windows: ${vm.adjusted.join(", ")}.`, "info", 14000);
       const next = modal({ title: "Your machine is ready", body: [h("div", { class: "row", style: { gap: "14px", marginBottom: "10px" } }, mark(40, 4), h("div", {}, h("b", {}, vm.name), h("div", { class: "hint" }, `${vm.cpus} CPU${vm.cpus > 1 ? "s" : ""} · ${(vm.mem / 1024).toFixed(1)} GB memory · ${OS_NAME[vm.profile]}`))),
         vm.recovery_code ? recoveryBox(vm.recovery_code) : null,
         st.owner ? h("p", { class: "muted", style: { marginTop: "10px" } }, "It is private: the person signs in at the portal to start it. You cannot open it from here.") : h("p", { class: "muted" }, st.source === "iso" || st.source === "online" ? "Start it and the installer will boot from the CD. Follow the installer's steps inside the machine's screen. When it asks to restart, restart it." : "Start it to see it run.")],

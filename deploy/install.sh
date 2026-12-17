@@ -60,6 +60,13 @@ fi
 step "2/7  Creating the VMOS user and folders"
 id vmos >/dev/null 2>&1 || useradd --system --home /var/lib/vmos --shell /usr/sbin/nologin vmos
 getent group kvm >/dev/null && usermod -aG kvm vmos || true
+# Windows 10 and 11 machines can blue-screen (SYSTEM_THREAD_EXCEPTION_NOT_HANDLED) when they read a processor register that KVM does not know. With this switch KVM answers 0, as a processor
+# without that register would, instead of raising an error that Windows cannot handle. It is a setting of the server's KVM, remembered across restarts and switched on at once.
+if [ -d /etc/modprobe.d ]; then
+  printf '# Written by the VMOS installer (deploy/install.sh): lets Windows machines read registers KVM does not know without a blue screen.\noptions kvm ignore_msrs=1 report_ignored_msrs=0\n' > /etc/modprobe.d/vmos-kvm.conf
+  [ -w /sys/module/kvm/parameters/ignore_msrs ] && echo 1 > /sys/module/kvm/parameters/ignore_msrs || true
+  [ -w /sys/module/kvm/parameters/report_ignored_msrs ] && echo 0 > /sys/module/kvm/parameters/report_ignored_msrs || true
+fi
 install -d -o vmos -g vmos -m 0700 /var/lib/vmos /var/lib/vmos/vault /var/lib/vmos/backups
 install -d -o vmos -g vmos -m 0750 /var/lib/vmos/images
 install -d -m 0755 /var/lib/vmos/directory /var/lib/vmos/directory/images     # the directory service's system discs: made by root (the update helper), read-only for the web program, so a flaw in the web program can never change what the directory server boots from

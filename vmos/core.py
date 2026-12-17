@@ -828,6 +828,29 @@ class VMOS:
             if iso_path and (why := fetcher.not_installer(iso_path)):
                 raise VMOSError(why)
             fw = firmware if firmware in ("bios", "uefi") else (fetcher.firmware_for(iso_path) if iso_path else "bios")
+            fw = firmware if firmware in ("bios", "uefi") else (fetcher.firmware_for(iso_path) if iso_path else "bios")
+            adjusted = []
+            if iso_path and fetcher.is_windows_disc(iso_path):
+                # A Windows installer needs a machine built for it, whatever was chosen on the screen: Windows 11 only supports UEFI firmware and wants 4 GB, 2 processors and 64 GB, and the
+                # classic devices (the profile) that its installer has drivers for. The setup disc skips the TPM and Secure Boot checks, which VMOS machines cannot meet.
+                if profile != "compat":
+                    profile = "compat"
+                    adjusted.append("the Windows device set (classic SATA disk, Intel network, standard graphics)")
+                if fw != "uefi":
+                    fw = "uefi"
+                    adjusted.append("UEFI firmware")
+                if mem_mb < 4096:
+                    mem_mb = 4096
+                    adjusted.append("4 GB of memory")
+                if cpus < 2:
+                    cpus = 2
+                    adjusted.append("2 processors")
+                if size_gb < 64:
+                    size_gb = 64
+                    adjusted.append("a 64 GB disk")
+                if not bypass:
+                    bypass = True
+                    adjusted.append("the setup disc that skips the TPM and Secure Boot checks")
             if fw == "uefi" and not find_ovmf():
                 raise VMOSError("This installer can only start with UEFI firmware, and it is not installed on this server. Run: sudo apt install ovmf   then try again.")
             size = int(size_gb * (1 << 30))
@@ -839,7 +862,7 @@ class VMOS:
                 raise VMOSError("not enough free space on the vault drive")
             vid = uuid.uuid4().hex[:10]
             if not owner:
-                return self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw)
+                return {**self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw), **({"adjusted": adjusted} if adjusted else {})}
             self.accounts.get(owner)                               # a machine for a person: its own random key, given to them alone
             dek = os.urandom(32)
             self.vmkeys[vid] = bytearray(dek)
@@ -849,7 +872,7 @@ class VMOS:
                 vm = self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw)
                 self.audit.log("vm.private", vm=vid, owner=owner, recovery=bool(recovery))
                 self.index.save()
-                return {**vm, **({"recovery_code": code} if code else {})}
+                return {**vm, **({"recovery_code": code} if code else {}), **({"adjusted": adjusted} if adjusted else {})}
             except Exception:
                 self._purge_vm(vid)                                # never leave a half-made private machine behind
                 raise

@@ -77,14 +77,37 @@ def find_ovmf(cfg=None):
     return None
 
 
+def kvm_usable() -> bool:
+    """Whether hardware virtualization can really be used (the device exists and this program may open it)."""
+    return os.access("/dev/kvm", os.R_OK | os.W_OK)
+
+
+# Windows machines (the "compat" profile). Windows 11 is far less forgiving than Linux about what the processor looks like, and "-cpu max" hands the machine every feature the
+# server's own processor offers, including ones a nested or hybrid-core processor reports only half of. That is a known cause of the blue screen SYSTEM_THREAD_EXCEPTION_NOT_HANDLED
+# (0x7E) while Windows 11 is starting or installing. A fixed, ordinary processor (a 2015 Intel Core, which every Windows 11 requirement is met by), plus the timer and spin-lock help
+# that Windows itself asks a hypervisor for (the same four switches libvirt sets for every Windows guest), behaves the same on any server. It needs hardware virtualization.
+WIN_CPU = "Skylake-Client-noTSX-IBRS"
+WIN_HV = "hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time"
+
+
+def cpu_plan(vm, kvm: bool) -> dict:
+    """The accelerator, processor and processor layout for this machine. Windows machines get the fixed processor when hardware virtualization is available (software emulation
+    only ever offers what it can imitate, so it keeps "max" there). One socket with all the cores: Windows Home runs on a single socket, so a processor per socket would leave it one."""
+    if vm.get("profile") != "compat":
+        return {"accel": ["-accel", "kvm", "-accel", "tcg"], "cpu": "max", "smp": str(vm["cpus"]), "kvm": kvm}
+    n = int(vm["cpus"])
+    return {"accel": ["-accel", "kvm"] if kvm else ["-accel", "tcg"], "cpu": f"{WIN_CPU},{WIN_HV}" if kvm else "max", "smp": f"{n},sockets=1,cores={n},threads=1", "kvm": kvm}
+
+
 def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=False, net=None, netdev=None):
     """profile 'virtio' (default): fast paravirtual devices - Linux, BSD, most modern systems.
        profile 'compat': SATA disk + Intel NIC + standard VGA - what Windows installers and older systems can use without extra drivers."""
     compat = vm.get("profile") == "compat"
-    c = [cfg.qemu_bin, "-name", vm["id"], "-pidfile", f"{cfg.run_dir}/{vm['id']}.pid", "-accel", "kvm", "-accel", "tcg", "-machine", "q35,pflash0=fwcode,pflash1=fwvars" if vm.get("uefi") else "q35", "-cpu", "max",
-         "-m", str(vm["mem"]), "-smp", str(vm["cpus"]), "-device", "VGA" if compat else "virtio-vga", "-display", "none",
+    plan = cpu_plan(vm, kvm_usable())
+    c = [cfg.qemu_bin, "-name", vm["id"], "-pidfile", f"{cfg.run_dir}/{vm['id']}.pid", *plan["accel"], "-machine", "q35,pflash0=fwcode,pflash1=fwvars" if vm.get("uefi") else "q35", "-cpu", plan["cpu"],
+         "-m", str(vm["mem"]), "-smp", plan["smp"], "-device", "VGA" if compat else "virtio-vga", "-display", "none",
          "-vnc", f"127.0.0.1:{vnc_display},password=on", "-qmp", f"unix:{qmp_path},server=on,wait=off",
-         "-rtc", "base=localtime" if compat else "base=utc",
+         "-rtc", ("base=localtime,driftfix=slew" if plan["kvm"] else "base=localtime") if compat else "base=utc",
          "-blockdev", f"driver=nbd,node-name=d0,server.type=unix,server.path={nbd_sock},export=disk0",
          "-device", "ide-hd,drive=d0,bus=ide.0,bootindex=1" if compat else "virtio-blk-pci,drive=d0,bootindex=1",
          "-device", "qemu-xhci", "-device", "usb-tablet"]
@@ -117,6 +140,15 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
     if incoming:
         c += ["-incoming", "defer"]
     return c
+
+
+def accel_note() -> str:
+    """Why a Windows machine is about to run slowly and may crash, and what to do about it (shown when it starts)."""
+    if os.path.exists("/dev/kvm"):
+        return ("Hardware virtualization exists on this server but VMOS isn't allowed to use it, so this Windows machine runs in very slow software emulation and may crash. "
+                "Run:  sudo usermod -aG kvm vmos && sudo systemctl restart vmos")
+    return ("This server has no hardware virtualization, so this Windows machine runs in very slow software emulation, and Windows 11 may crash (blue screen) or take hours to install. "
+            "If the server is a Hyper-V machine, shut it down and run on the Windows computer, in PowerShell as Administrator:  Set-VMProcessor -VMName <name of the server> -ExposeVirtualizationExtensions $true  then start it again.")
 
 
 def kill_stale_qemu(run_dir):
@@ -186,6 +218,8 @@ class Runtime:
             else:
                 raise
         info["network_note"] = note
+        if vm.get("profile") == "compat" and not kvm_usable():
+            info["accel_note"] = accel_note()
         return info
 
     def _launch(self, vm, nbd_sock, ram_state, key, vnc_display, rvm, net, netdev=None):
