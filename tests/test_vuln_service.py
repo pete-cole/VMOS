@@ -170,24 +170,60 @@ def test_a_persons_private_machine_is_never_read_by_the_administrator(lab):
         lab.svc.check("all")                                                                                    # the old "wake every machine" check is gone
 
 
-def test_while_one_machine_is_being_read_nobody_can_pull_machines_about(lab):
+def test_a_disk_reading_never_makes_anyone_wait_to_start_stop_or_switch_a_machine(lab):
+    """Reading a disk is only reading: starting, stopping or switching machines is let through at once, and the reading stops where it is (it can be run again)."""
+    import threading
     a = lab.machine("Alpha", K.SimLinux())
     b = lab.machine("Bravo", K.SimLinux())
-    gate = lab.rt.machines[b].gate = __import__("threading").Event()
+    for act in (lambda: lab.core.open_vm(a), lambda: lab.core.suspend_active(), lambda: lab.core.stop_active(), lambda: lab.core.shutdown_active()):
+        gate = lab.rt.machines[b].gate = threading.Event()
+        lab.svc.scan(b)
+        end = time.time() + 6
+        while not lab.core.bay_hold and time.time() < end:
+            time.sleep(0.01)
+        h = lab.core.bay_hold
+        assert h and h["read"] and h["vid"] == b and "Bravo" in h["what"]                                        # the machine being read is marked: it cannot be deleted, copied or handed over meanwhile
+        t0 = time.time()
+        act()                                                                                                    # no "try again in a few minutes"
+        assert time.time() - t0 < 10
+        j = lab.wait()
+        assert j["state"] == "cancelled" and lab.core.bay_hold is None and "stopped so that a machine could be started" in " ".join(j["log"])
+        gate.set()
+        if lab.core.runtime.active is None:
+            lab.core.open_vm(a)                                                                                  # (the next step wants one machine awake)
+    lab.rt.machines[b].gate = None
+    j = lab.run(lambda: lab.svc.scan(b))                                                                         # the reading can be run again, and works
+    assert j["state"] == "done" and lab.svc.machines() and lab.core.bay_hold is None
+
+
+def test_a_reading_that_was_stopped_for_a_machine_does_not_put_the_old_machine_back(lab):
+    """The check used to put "the machine that was open before" back when it ended; if someone had switched machines meanwhile that pulled their machine away."""
+    import threading
+    a = lab.machine("Alpha", K.SimLinux())
+    b = lab.machine("Bravo", K.SimLinux())
+    lab.core.open_vm(a)
+    gate = lab.rt.machines[b].gate = threading.Event()
     lab.svc.scan(b)
     end = time.time() + 6
     while not lab.core.bay_hold and time.time() < end:
         time.sleep(0.01)
-    assert lab.core.bay_hold and "Bravo" in lab.core.bay_hold["what"]
-    for act in (lambda: lab.core.open_vm(a), lambda: lab.core.suspend_active(), lambda: lab.core.stop_active(), lambda: lab.core.shutdown_active()):
-        with pytest.raises(VMOSError, match="security check is using the machine bay"):
-            act()
-    with pytest.raises(VulnError, match="still running"):
-        lab.svc.check("awake")
+    lab.core.open_vm(b)
+    lab.wait()
     gate.set()
-    j = lab.wait()
-    assert j["state"] == "done" and lab.core.bay_hold is None
-    lab.core.open_vm(a)                                                                                         # free again
+    assert lab.core.runtime.active == b and lab.core.is_running(b)
+    j = lab.run(lambda: lab.svc.check("awake"))                                                                  # and a whole check does not switch back either
+    assert j["state"] == "done" and lab.core.runtime.active == b
+
+
+def test_installing_updates_still_holds_the_machine_bay_for_everyone(lab):
+    a = lab.machine("Alpha", K.SimLinux())
+    lab.core.bay_hold = {"vid": "", "name": "", "what": "installing updates"}                                    # what a patch run sets: not a reading, so nothing steps aside
+    with pytest.raises(VMOSError, match="security check is using the machine bay"):
+        lab.core.open_vm(a)
+    with pytest.raises(VMOSError, match="security check is using the machine bay"):
+        lab.core.shutdown_active()
+    lab.core.bay_hold = None
+    lab.core.open_vm(a)
 
 
 def test_a_machine_that_cannot_be_read_is_reported_and_does_not_stop_the_others(lab):

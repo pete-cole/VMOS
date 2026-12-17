@@ -90,6 +90,20 @@ class Cancelled(Exception):
     pass
 
 
+class _Interruptible:
+    """A machine's disk as the reader sees it, with one difference: every read first asks whether the check was told to stop, so even a long reading of a big disk ends within a moment."""
+    def __init__(self, store, stop):
+        self._s, self._stop = store, stop
+
+    @property
+    def size(self):
+        return self._s.size
+
+    def read(self, off, ln):
+        self._stop()
+        return self._s.read(off, ln)
+
+
 def default_settings() -> dict:
     return {"daily": True, "hour": 3, "restore_point": True, "restart_after": True, "min_notify": "medium", "nvd_key": "", "winjob_launcher": "auto",
             "email": N.clean_email({}), "hook": N.clean_hook({}), "aliases": []}
@@ -115,6 +129,7 @@ class VulnService(PatchMixin):
         self.job = None
         self._thread = None
         self._cancel = threading.Event()
+        self._yielded = False                                 # the reading was stopped because someone wanted to start, stop or switch a machine
         self._stopped = False
         self.started = now()
         self.retry_at = 0.0
@@ -306,6 +321,7 @@ class VulnService(PatchMixin):
             if self.job and self.job["state"] == "running":
                 raise VulnError(f"{self.job['title']} is still running. Wait for it to finish, or cancel it.")
             self._cancel.clear()
+            self._yielded = False
             job = self.job = {"id": secrets.token_hex(4), "kind": kind, "title": title, "state": "running", "started": self.now(), "finished": 0, "steps": [], "log": [], "pct": 0, "result": None, "error": "", "detail": detail or {}, "data_rev": 0}
             self._thread = threading.Thread(target=self._run, args=(job, fn), daemon=True)
             self._thread.start()
@@ -388,6 +404,21 @@ class VulnService(PatchMixin):
         self._job_what = what
         self.c.bay_hold = {"vid": "", "name": "", "what": what}
 
+    def _hold_read(self, vid, name):
+        """While one machine's disk is being read it cannot be deleted, copied or handed over. Starting, stopping or switching machines is NOT held back: whoever wants to is let
+        through at once, and the reading stops (see _yield_bay)."""
+        self._job_what = ""
+        self.c.bay_hold = {"vid": vid, "name": name, "what": f"checking “{name}”", "read": True, "yield": self._yield_bay}
+
+    def _yield_bay(self, timeout=20):
+        """Called (from another thread) when someone wants to start, stop or switch a machine while a disk is being read: the reading stops where it is and lets go.
+        It can be run again afterwards. Returns when the machine bay is free, or after `timeout` seconds."""
+        self._yielded = True
+        self._cancel.set()
+        end = time.time() + timeout
+        while time.time() < end and (self.c.bay_hold or {}).get("read"):
+            time.sleep(0.02)
+
     def _release(self):
         w = self._job_what
         self.c.bay_hold = {"vid": "", "name": "", "what": w} if w else None
@@ -449,9 +480,16 @@ class VulnService(PatchMixin):
             self._say(job, step, f"Reading the disk of “{t['name']}”…", 20)
         fp = self._disk_fp(t["vid"])                                       # taken before the reading: a write that lands meanwhile makes the next check read again
         try:
-            raw = offline.read_machine(self.c._store(t["vid"]))
+            raw = offline.read_machine(_Interruptible(self.c._store(t["vid"]), self._check_cancel))
+        except Cancelled:
+            raise
         except offline.Unreadable as e:
+            self._check_cancel()                                           # a reading that was stopped can look like an unreadable disk: it is reported as stopped
             raise VulnError(str(e))
+        except Exception:
+            self._check_cancel()
+            raise
+        self._check_cancel()
         try:
             rep = I.clean_report(raw, now=self.now())
         except ValueError as e:
@@ -868,26 +906,23 @@ class VulnService(PatchMixin):
     def scan(self, vid):
         """Read one machine now. Its disk is read from outside, so no password is needed and nothing is started."""
         if vid == HOST:
-            return self._start("scan", "Reading this server", lambda job: self._after_scan(job, lambda: self._scan_host(job), None, ""), {"vid": vid})
+            return self._start("scan", "Reading this server", lambda job: self._after_scan(job, lambda: self._scan_host(job)), {"vid": vid})
         t = next((x for x in self.targets() if x["vid"] == vid), None)
         if not t:
             raise KeyError(vid)
         if t["private"]:
             raise VulnError("This machine belongs to one person, so the administrator cannot look inside it.")
-        return self._start("scan", f"Reading “{t['name']}”", lambda job: self._after_scan(job, lambda: self._scan_one(t, job, force=True), self.c.runtime.active, f"checking “{t['name']}”"), {"vid": vid})
+        return self._start("scan", f"Reading “{t['name']}”", lambda job: self._after_scan(job, lambda: self._scan_one(t, job, force=True), (t["vid"], t["name"])), {"vid": vid})
 
-    def _after_scan(self, job, read, origin, what=""):
+    def _after_scan(self, job, read, hold=None):
         try:
-            if what:
-                self._hold_job(what)
+            if hold:
+                self._hold_read(*hold)
             why = read()
         finally:
             self._release()
-            if origin and self.c.runtime.active != origin:
-                try:
-                    self.c.open_vm(origin, _hold_ok=True)
-                except Exception as e:
-                    job["log"].append(f"Could not resume the machine that was open before: {str(e)[:120]}")
+            if self._yielded:
+                job["log"].append("The reading was stopped so that a machine could be started, stopped or switched. Press Read again to check it later.")
         self.refresh_feeds(job)
         fresh = self.rematch()
         self._announce(fresh, False, {n[2:] for n in self.store.names("m-")}, job)
@@ -905,7 +940,6 @@ class VulnService(PatchMixin):
         tried: dict = {}
         early = job["_beside"] = _Beside(lambda: self.refresh_feeds(job, tried=tried), "vmos-vuln-feeds")      # the downloads for what is already known go on while the disks are read
         order = sorted(tg, key=lambda t: (t["vid"] != awake_id, self._mdoc(t["vid"]).get("scanned", 0)))
-        origin = awake_id
         stale_after = (STALE_H - 16) * 3600 if scope == "auto" else 0
         try:
             for t in order:
@@ -920,13 +954,7 @@ class VulnService(PatchMixin):
                 counts["read" if not r else "asleep" if r == "asleep" else "skipped" if r == "private" else "failed"] += 1
                 job["pct"] = max(job["pct"], 5 + int(35 * (order.index(t) + 1) / max(1, len(order))))
         finally:
-            self._release()
-            if origin and self.c.runtime.active != origin:
-                try:
-                    self.c.open_vm(origin, _hold_ok=True)                    # whoever was working comes back to exactly what they left
-                    job["log"].append("The machine that was open before has been resumed.")
-                except Exception as e:
-                    job["log"].append(f"Could not resume the machine that was open before: {str(e)[:120]}")
+            self._release()                                                  # (reading a disk never starts, stops or switches a machine, so nothing has to be put back)
         self._check_cancel()
         if early.alive():                                                           # the downloads are not finished: what was just read is matched with what is known so far, and shows at once
             step = self._step(job, "Matching what was just read against what is already known")

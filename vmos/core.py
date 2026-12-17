@@ -1252,13 +1252,30 @@ class VMOS:
             return {"ejected": self._eject(vid), "pending": False}
 
     # ---- foreground / switching ----------------------------------------------------------------------------------
+    def _bay_yield(self, ok=False):
+        """The security check only READS disks while it holds the machine bay for one machine. Someone who wants to start, stop or switch a machine is not made to wait for it:
+        the reading stops where it is (it can be run again) and lets go, within a few seconds. Updates being installed are different: they hold the bay until they are done.
+        Called before the core lock is taken, because the check may need that lock to finish."""
+        h = self.bay_hold
+        if ok or not h or not h.get("read"):
+            return
+        y = h.get("yield")
+        if y:
+            try:
+                y(20)
+            except Exception:
+                pass
+
     def _bay_check(self, ok=False):
         h = self.bay_hold
         if h and not ok:
+            if h.get("read"):
+                raise VMOSError(f"The security check is still stopping what it was doing ({h['what']}). Try again in a moment.")
             raise VMOSError(f"The security check is using the machine bay right now ({h['what']}). Try again in a few minutes, when it has finished.")
 
     def open_vm(self, vid, actor=None, _hold_ok=False):
         """actor: the id of the signed-in person opening their own machine (from the user portal). The operator console passes none."""
+        self._bay_yield(_hold_ok)
         self._write_before_start(vid, _hold_ok)
         with self.mu:
             self._bay_check(_hold_ok)
@@ -1388,6 +1405,7 @@ class VMOS:
 
     def suspend_active(self, vid=None, _hold_ok=False):
         """Freeze a machine's memory into the vault and switch it off. vid: which one; none means the machine in front."""
+        self._bay_yield(_hold_ok)
         with self.mu:
             self._bay_check(_hold_ok)
             vid = vid or self.runtime.active
@@ -1400,6 +1418,7 @@ class VMOS:
 
     def stop_active(self, vid=None, _hold_ok=False):
         """Pull the plug on a machine (what was not saved inside it is lost). vid: which one; none means the machine in front."""
+        self._bay_yield(_hold_ok)
         with self.mu:
             self._bay_check(_hold_ok)
             vid = vid or self.runtime.active
@@ -1411,6 +1430,7 @@ class VMOS:
 
     def shutdown_active(self, vid=None, timeout=45, _hold_ok=False):
         """Ask the guest to shut itself down (ACPI power button) and wait. Raises if it ignores us. vid: which one; none means the machine in front."""
+        self._bay_yield(_hold_ok)
         with self.mu:
             self._bay_check(_hold_ok)
             vid = vid or self.runtime.active

@@ -116,6 +116,7 @@ class SimBase:
 
     def __init__(self):
         self.log, self.gate, self.fail_scan = [], None, ""
+        self.stop = None                                          # the lab sets this to the service's "was I told to stop?", which the real disk reader asks before every read
         self.offline = self.fail_install = False
         self.restarts = 0
 
@@ -127,7 +128,11 @@ class SimBase:
 
     def wait_gate(self):
         if self.gate:
-            self.gate.wait(20)
+            end = time.time() + 20
+            while not self.gate.is_set() and time.time() < end:
+                if self.stop:
+                    self.stop()
+                time.sleep(0.01)
         if self.fail_scan:
             raise RuntimeError(self.fail_scan)
 
@@ -413,6 +418,7 @@ class Lab:
         s = self.svc
         if job is not None:
             s._say(job, step, f"Reading the disk of “{t['name']}”…", 20)
+        m.stop = s._check_cancel
         try:
             raw = m.scan()
         except RuntimeError as e:
