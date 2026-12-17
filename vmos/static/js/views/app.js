@@ -1,6 +1,6 @@
 // APP: VMOS on the administrator's phone, in two ways: the VMOS app over Tailscale, and the VMOS VPN app, which builds its own WireGuard tunnel through the cloud hub.
 // From top to bottom: the switch, Tailscale on this server, the QR code for a Tailscale phone, the QR code for a VPN phone, the phones, the firewall rules.
-import { h, icon, toast, clear, askAdmin, copyText, confirmDialog, ago } from "../dom.js";
+import { h, icon, toast, clear, askAdmin, copyText, confirmDialog, ago, editing } from "../dom.js";
 import { api } from "../api.js";
 import { field, input, sel, note, toggle } from "./netkit.js";
 
@@ -324,7 +324,7 @@ export function mount() {
     } finally { busy = false; }
   }
   reload(true).then(() => paintHow()).catch((e) => clear(sections.top).append(note("bad", e.message)));
-  timer = setInterval(() => { if (dead || document.hidden || document.querySelector("dialog[open]")) return; reload().catch(() => {}); }, POLL_MS);
+  timer = setInterval(() => { if (dead || document.hidden || document.querySelector("dialog[open]") || editing(el)) return; reload().catch(() => {}); }, POLL_MS);
   tick = setInterval(() => { if (dead || !shown) return; const left = shown.expires - Date.now() / 1000; const e = el.querySelector(".qrleft"); if (e) e.textContent = mmss(left); if (left <= 0) { shown = null; paintQr(); } }, 1000);
   const tickV = setInterval(() => { if (dead || !shownV) return; const left = shownV.expires - Date.now() / 1000; const e = vqrBox.querySelector(".qrleft"); if (e) e.textContent = mmss(left); if (left <= 0) { shownV = null; paintVpnQr(); } }, 1000);
   return { el, update() {}, destroy() { dead = true; clearInterval(timer); clearInterval(tick); clearInterval(tickV); if (lastMade) { lastMade.qr = lastMade.url = null; } shown = null; if (shownV) { shownV.qr = shownV.url = shownV.apk_url = null; } shownV = null; } };

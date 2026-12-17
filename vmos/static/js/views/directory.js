@@ -96,7 +96,8 @@ export function mount() {
     const y = scrollY;
     const focus = document.activeElement && el.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : "";
     if (top.parentNode !== el) el.replaceChildren(top, tourBox, body);
-    clear(top).append(head()); clear(body).append(...kids); drawTour();
+    const same = kids.length === body.childNodes.length && kids.every((k, i) => body.childNodes[i] === k);          // the dashboard is built once: taking it out and putting it back would drop the cursor from a field being typed in
+    clear(top).append(head()); if (!same) clear(body).append(...kids); drawTour();
     if (focus) { const f = el.querySelector("#" + CSS.escape(focus)); if (f) { f.focus({ preventScroll: true }); if (f.setSelectionRange && /text|password/.test(f.type)) { try { f.setSelectionRange(f.value.length, f.value.length); } catch { /* not selectable */ } } } }
     scrollTo(0, y);
   }

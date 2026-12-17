@@ -1,5 +1,5 @@
 // Share & network, "Seclusion": the computers outside VMOS that are watched by the check-in program, which of them are cut off and why, and the way back (Begin Remediation).
-import { h, icon, toast, clear, copyText, ago, modal } from "../dom.js";
+import { h, icon, toast, clear, copyText, ago, modal, editing } from "../dom.js";
 import { api } from "../api.js";
 import { change, send, note, sel, input, check } from "./netkit.js";
 
@@ -114,6 +114,6 @@ export function mount(app) {
         "Begin Remediation asks the program to do only fixed things: install updates, switch the antivirus or firewall on, update or scan, and, only if you tick it, restart."].map((t) => h("li", {}, t)))));
   }
   load();
-  timer = setInterval(() => { if (!dead && !document.hidden && !document.querySelector("dialog[open]")) load(); }, 15000);
+  timer = setInterval(() => { if (!dead && !document.hidden && !document.querySelector("dialog[open]") && !editing(root)) load(); }, 15000);      // never under a field being typed in
   return { el: root, destroy() { dead = true; clearInterval(timer); } };
 }

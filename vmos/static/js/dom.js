@@ -148,3 +148,41 @@ export function askAdmin(why, { force = false, choose = true } = {}) {
     setTimeout(() => inp.focus(), 50);
   });
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Keeping the cursor where the person put it.
+// A page that refreshes itself by taking its content out of the document and putting it back, even the very same fields, makes the browser drop the cursor (the highlighted field goes
+// dull in the middle of a word). This watches for exactly that, and only that: the field the person was typing in is back in the page, nothing else has the cursor, and the person did not
+// move it (no click or key press has just happened). Then the cursor goes back, with the same selection. A field that was thrown away and made again is the page's own business: see editing().
+const TEXTY = (e) => !!e && e.nodeType === 1 && (e.tagName === "TEXTAREA" || e.tagName === "SELECT" || (e.tagName === "INPUT" && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/.test(e.type)));
+let held = null, inUserTask = false;
+const dirtied = new WeakSet();                                  // fields the person has typed in (a page that refreshes itself leaves a page alone while these hold unsaved typing)
+const aim = () => {
+  const a = document.activeElement;
+  if (!TEXTY(a)) return;
+  let s = null, e = null, d = null;
+  try { s = a.selectionStart; e = a.selectionEnd; d = a.selectionDirection; } catch { /* a type with no selection (number, email) */ }
+  held = { el: a, s, e, d };
+};
+const userTask = () => { inUserTask = true; setTimeout(() => { inUserTask = false; }, 0); };
+for (const ev of ["pointerdown", "mousedown", "touchstart", "keydown"]) addEventListener(ev, userTask, true);
+for (const ev of ["focusin", "input", "keyup", "select", "pointerup", "click"]) addEventListener(ev, aim, true);
+addEventListener("input", (e) => { if (e.isTrusted && TEXTY(e.target)) dirtied.add(e.target); }, true);
+addEventListener("focusout", (e) => { if (held && e.target === held.el && inUserTask) held = null; }, true);        // the person clicked or tabbed away: leave it
+const nativeBlur = HTMLElement.prototype.blur;
+HTMLElement.prototype.blur = function (...a) { if (held && this === held.el) held = null; return nativeBlur.apply(this, a); };      // a page that lets go of a field on purpose means it
+new MutationObserver(() => {
+  if (!held || !held.el.isConnected || document.activeElement === held.el) return;
+  if (document.activeElement && document.activeElement !== document.body) return;                              // the cursor went somewhere on purpose
+  const { el, s, e, d } = held;
+  el.focus({ preventScroll: true });
+  if (s != null) { try { el.setSelectionRange(s, e, d || "none"); } catch { /* not selectable */ } }
+}).observe(document.documentElement, { childList: true, subtree: true });
+
+/** True while the person is in the middle of typing in `root`: the cursor is in a field there, or a field there holds typing that has not been saved yet. A page that refreshes itself on a timer
+ *  asks this first and tries again later, so that what is being typed is never torn down. */
+export function editing(root = document) {
+  const a = document.activeElement;
+  if (root.contains(a) && (TEXTY(a) || (a && a.tagName === "SELECT"))) return true;
+  return [...root.querySelectorAll("input, textarea")].some((f) => dirtied.has(f) && f.isConnected && f.value !== "");
+}

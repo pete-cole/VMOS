@@ -1,5 +1,5 @@
 // Developers: look at the changes waiting in the Hot Staging Zone, publish them to GitHub (which also updates this server) or reject them, and go back to an earlier version.
-import { h, icon, clear, toast, copyText, modal } from "../dom.js";
+import { h, icon, clear, toast, copyText, modal, editing } from "../dom.js";
 import { api } from "../api.js";
 import { devWithPhone } from "../phoneapprove.js";
 
@@ -543,6 +543,6 @@ export function mount() {
   // ---- start ---------------------------------------------------------------------------------------------------------------------------------------------
   clear(el).append(h("div", { class: "row muted" }, h("span", { class: "spin" }), "Opening…"));
   api("/api/dev/gate").then((g) => (g.open ? load() : gate())).catch(err);
-  const poll = setInterval(() => { if (!dead && st && !watch && !term && !document.hidden && !document.querySelector("dialog[open]")) load(false, true); }, 30000);
+  const poll = setInterval(() => { if (!dead && st && !watch && !term && !document.hidden && !document.querySelector("dialog[open]") && !editing(el)) load(false, true); }, 30000);
   return { el, destroy() { dead = true; clearInterval(timer); clearInterval(poll); closeTerm(); } };
 }

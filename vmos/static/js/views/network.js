@@ -1,5 +1,5 @@
 // Share & network: the firewall. Zones (separate networks), access rules, publishing, objects, a connection tester and a way back.
-import { h, icon, toast, clear, modal, confirmDialog, ago } from "../dom.js";
+import { h, icon, toast, clear, modal, confirmDialog, ago, editing } from "../dom.js";
 import { api } from "../api.js";
 import { setTabHowto } from "../guide.js";
 import { clockText } from "../adminwin.js";
@@ -59,7 +59,7 @@ export function mount() {
     lockChip.append(h("span", { class: "chip admin" }, icon("key", 14), `Admin window open · ${clockText(left)}`, h("button", { class: "linkbtn", onclick: async () => { if (await lockEditing()) toast("Back to normal: the admin password is asked for again.", "ok", 3500); } }, "Back to normal")));
   };
   const off = onEditLock(paintLock); tick = setInterval(paintLock, 1000); paintLock();
-  soft = setInterval(() => { if (app.tab === "overview" && !document.querySelector("dialog[open]") && !document.hidden) app.reload(); }, 8000);
+  soft = setInterval(() => { if (app.tab === "overview" && !document.querySelector("dialog[open]") && !document.hidden && !editing(body)) app.reload(); }, 8000);        // never under a field being typed in
 
   const TABVIEW = {
     overview: (a) => overview(a), zones: (a) => zonesTab(a), rules: (a) => rules.mountRules(a), publish: (a) => publish.mount(a), objects: (a) => objects.mount(a),
