@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import shutil
@@ -510,6 +511,12 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             v["drivers"] = bool(core.index.kv_get(f"drivers:{v['id']}"))                    # the Windows drivers disc is attached to it
             v["display"] = "virtio" if core.index.kv_get(f"display:{v['id']}") == "virtio" else "std"
             v["offline"] = bool(core.index.kv_get(f"offline:{v['id']}"))                    # no network at all
+            dm = core.index.kv_get(f"dbmaint:{v['id']}")                                    # a database that belongs to this machine is being looked after (see database.py)
+            if dm:
+                try:
+                    v["db_maint"] = json.loads(dm)
+                except ValueError:
+                    pass
             v["has_thumb"] = not v["private"] and (core.runtime.active == v["id"] or (core._vmdir(v["id"]) / "thumb.enc").exists())
             if v["private"]:
                 v["owners"] = [names.get(u, "?") for u in core.accounts.holders(v["id"])]
@@ -1229,7 +1236,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.cfg.setup_code = f"{code[:4]}-{code[4:]}"
         print(f"\n  VMOS setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
     app.state.core = core
-    from . import devapi, dirapi, fwapi, healthapi, hubapi, phoneapi, vulnapi
+    from . import dbapi, devapi, dirapi, fwapi, healthapi, hubapi, phoneapi, vulnapi
     fwapi.register(app, core, S)
     hubapi.register(app, core, S)
     def dev_ws_guard(sock):
@@ -1247,6 +1254,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     vulnapi.register(app, core, S)
     phoneapi.register(app, core, S)
     dirapi.register(app, core, S)
+    dbapi.register(app, core, S, CK)
     healthapi.register(app, core, S)
     if not core.cfg.staging:                      # fingerprint approval works while the vault is locked, so it is made here, with the app, not when the vault opens
         from .approvals import Approvals

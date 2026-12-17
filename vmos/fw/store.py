@@ -169,13 +169,16 @@ class Firewall(WizardMixin):
         return out
 
     def _service_machines(self) -> dict:
-        """Machines that are not in the list of ordinary machines but still sit on the network: today only the directory server (Active Directory). Asked of the directory object, which
+        """Machines that are not in the list of ordinary machines but still sit on the network: the directory server (Active Directory) and the database server. Asked of the directory object, which
         reads its own records (they are not in the vault, so that the directory can carry on while VMOS is locked)."""
-        d = getattr(self.c, "directory", None)
-        try:
-            return d.service_machines() if d is not None else {}
-        except Exception:  # noqa: BLE001 - never let a question about the directory stop the firewall
-            return {}
+        out = {}
+        for name in ("directory", "database"):
+            d = getattr(self.c, name, None)
+            try:
+                out.update(d.service_machines() if d is not None else {})
+            except Exception:  # noqa: BLE001 - never let a question about a service stop the firewall
+                pass
+        return out
 
     def sync_machines(self, pol=None):
         """Every machine gets its identity up front (not only when first opened), so rules that mention it work from the start."""

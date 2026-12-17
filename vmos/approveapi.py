@@ -101,6 +101,31 @@ def register(app, core, S, CK, login, window_view, set_cookie):
         app.state.dev.open_gate(tok)
         return {**a.view(r), "state": "done", "why": ""}
 
+    @app.post("/api/approve/db", dependencies=S)
+    def db_start(request: Request):
+        """Open the Databases page for this console with a fingerprint on the paired phone. It uses the phone's "dev" approval (the phone shows the same request), and the answer only ever opens this page."""
+        r = svc().start_request("dev", ip=ip_of(request), tok=request.cookies.get(CK) or "")
+        app.state.db_tokens = {*getattr(app.state, "db_tokens", set()), r.get("token", "")}
+        return r
+
+    @app.get("/api/approve/db/{token}", dependencies=S)
+    def db_poll(token: str, request: Request):
+        a = svc()
+        tok = request.cookies.get(CK) or ""
+        r = a.get(token, "dev")
+        if r["tok"] != tok or token not in getattr(app.state, "db_tokens", set()):
+            raise ApprovalError("That request is not known any more. Ask again.", 404, "unknown")
+        if r["state"] != "approved":
+            return a.view(r)
+        did, secret = a.take(r)
+        try:
+            core.admin_phone(did, secret, "database.enter")
+        except (AuthError, LockedOut) as e:
+            return {**a.view(r), "state": "failed", "why": str(e)}
+        app.state.dbgate.open_gate(tok)
+        app.state.db_tokens = {t for t in getattr(app.state, "db_tokens", set()) if t != token}
+        return {**a.view(r), "state": "done", "why": ""}
+
     @app.post("/api/approve/{token}/cancel")
     def cancel(token: str):
         a = svc()

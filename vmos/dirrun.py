@@ -25,7 +25,9 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from .blockstore import DiskStore
 from .crypto import hkdf
@@ -43,6 +45,25 @@ MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 MAX_LINE = 1 << 20
 
 
+@dataclass(frozen=True)
+class Profile:
+    """What makes one appliance different from another: the directory server and the database server run on this very code, each with its own names, key, disk and files."""
+    name: str                      # QEMU -name, and the stem of its pid, control and disk-server files in the run folder
+    vid: str                       # its id inside VMOS (10 hex digits, so the firewall treats it as a machine)
+    serial: str                    # the data disk's serial number: the guest finds its disk by it
+    subdir: str                    # its folder in the vault (the data disk's store lives there)
+    image_re: re.Pattern
+    run_dir: Callable              # cfg -> the folder for its run files
+    images_dir: Callable           # cfg -> the folder that holds its system discs
+    chan: str                      # the name of its virtio serial port
+    label: str = "directory server"
+    svc: str = "directory service"
+    unit: str = "vmos-directory"
+    poss: str = "directory's"
+    thread: str = "dir"
+    store: str = "data"
+
+
 class RunnerError(Exception):
     """code: down (the runner cannot be reached), nokey, nostore, busy, bad, spawn, snap, or error."""
 
@@ -51,16 +72,21 @@ class RunnerError(Exception):
         self.code = code
 
 
-def build_dir_cmd(cfg, mem: int, cpus: int, iso: str, nbd_sock, qmp_path, ctl_path, serial_path, netdev: dict) -> list[str]:
+DIR = Profile(name=NAME, vid=DIR_VID, serial=SERIAL, subdir="directory", image_re=IMAGE_RE, run_dir=lambda cfg: Path(cfg.dir_run_dir), images_dir=lambda cfg: Path(cfg.dir_dir) / "images",
+              chan="org.vmos.directory")
+
+
+def build_dir_cmd(cfg, mem: int, cpus: int, iso: str, nbd_sock, qmp_path, ctl_path, serial_path, netdev: dict, prof: Profile | None = None) -> list[str]:
     """The QEMU command line of the directory server. The system disc is read-only; the data disk comes from VMOS's disk server (encrypted at rest, decrypted sector by sector);
     the control channel is a virtio serial port that is a unix socket on the host: no network between the guest and VMOS exists."""
-    c = [cfg.qemu_bin, "-name", NAME, "-pidfile", f"{cfg.dir_run_dir}/{NAME}.pid", "-accel", "kvm", "-accel", "tcg", "-machine", "q35", "-cpu", "max",
+    prof = prof or DIR
+    c = [cfg.qemu_bin, "-name", prof.name, "-pidfile", f"{prof.run_dir(cfg)}/{prof.name}.pid", "-accel", "kvm", "-accel", "tcg", "-machine", "q35", "-cpu", "max",
          "-m", str(int(mem)), "-smp", str(int(cpus)), "-display", "none", "-vga", "none", "-monitor", "none", "-no-reboot", "-rtc", "base=utc,clock=host",
          "-qmp", f"unix:{qmp_path},server=on,wait=off",
          "-blockdev", f"driver=file,node-name=iso,filename={iso},read-only=on", "-device", "ide-cd,drive=iso,bus=ide.0,bootindex=1",
-         "-blockdev", f"driver=nbd,node-name=data,server.type=unix,server.path={nbd_sock},export={STORE}", "-device", f"virtio-blk-pci,drive=data,serial={SERIAL}",
+         "-blockdev", f"driver=nbd,node-name=data,server.type=unix,server.path={nbd_sock},export={prof.store}", "-device", f"virtio-blk-pci,drive=data,serial={prof.serial}",
          "-netdev", (f"tap,id=n0,ifname={netdev['ifname']},script=no,downscript=no" if netdev.get("ifname") else "user,id=n0,restrict=on"), "-device", f"virtio-net-pci,netdev=n0,mac={netdev['mac']}",
-         "-chardev", f"socket,id=ctl,path={ctl_path},server=on,wait=off", "-device", "virtio-serial-pci", "-device", "virtserialport,chardev=ctl,name=org.vmos.directory",
+         "-chardev", f"socket,id=ctl,path={ctl_path},server=on,wait=off", "-device", "virtio-serial-pci", "-device", f"virtserialport,chardev=ctl,name={prof.chan}",
          "-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-pci,rng=rng0",
          "-serial", f"file:{serial_path}"]
     if cfg.qemu_sandbox:
@@ -69,8 +95,9 @@ def build_dir_cmd(cfg, mem: int, cpus: int, iso: str, nbd_sock, qmp_path, ctl_pa
 
 
 class Runner:
-    def __init__(self, cfg, spawn=subprocess.Popen, qmp=Qmp, sleep=time.sleep, now=time.time):
+    def __init__(self, cfg, spawn=subprocess.Popen, qmp=Qmp, sleep=time.sleep, now=time.time, prof: Profile | None = None):
         self.cfg, self.spawn, self.mkqmp, self.sleep, self.now = cfg, spawn, qmp, sleep, now
+        self.prof = prof or DIR
         self.mu = threading.RLock()               # the few fields below
         self.lifecycle = threading.Lock()         # one start, stop, create or restore at a time (they can take minutes; reading the status never waits for them)
         self.key = self.admin_pub = None
@@ -85,24 +112,24 @@ class Runner:
     # ---- places ---------------------------------------------------------------------------------------------------------------------
     @property
     def run_dir(self) -> Path:
-        return Path(self.cfg.dir_run_dir)
+        return self.prof.run_dir(self.cfg)
 
     def p(self, ext: str) -> str:
-        return str(self.run_dir / f"{NAME}.{ext}")
+        return str(self.run_dir / f"{self.prof.name}.{ext}")
 
     @property
     def vm_dir(self) -> Path:
-        return Path(self.cfg.vault_dir) / "directory"
+        return Path(self.cfg.vault_dir) / self.prof.subdir
 
     @property
     def images_dir(self) -> Path:
-        return Path(self.cfg.dir_dir) / "images"
+        return self.prof.images_dir(self.cfg)
 
     # ---- one entry point, the same for a call inside the program and for one over the socket --------------------------------------------------
     def call(self, cmd: str, args: dict | None = None, timeout=None) -> dict:
         fn = getattr(self, "c_" + str(cmd).replace(".", "_"), None) if re.fullmatch(r"[a-z]+\.[a-z]+", str(cmd)) else None
         if fn is None:
-            raise RunnerError(f"The directory service does not know “{str(cmd)[:30]}”.", "bad")
+            raise RunnerError(f"The {self.prof.svc} does not know “{str(cmd)[:30]}”.", "bad")
         args = args if isinstance(args, dict) else {}
         try:
             return fn(**args) or {}
@@ -123,7 +150,7 @@ class Runner:
             raise RunnerError("The key must be 32 bytes.", "bad")
         with self.mu:
             if self.key is not None and self.key != raw and self.alive():
-                raise RunnerError("The directory server is running with another key. Stop it first.", "busy")
+                raise RunnerError(f"The {self.prof.label} is running with another key. Stop it first.", "busy")
             self.key, self.admin_pub = raw, str(admin_pub)[:200]
         return {}
 
@@ -135,7 +162,7 @@ class Runner:
     def c_key_drop(self) -> dict:
         with self.lifecycle:
             if self.alive():
-                raise RunnerError("The directory server is running. Stop it before the key is forgotten.", "busy")
+                raise RunnerError(f"The {self.prof.label} is running. Stop it before the key is forgotten.", "busy")
             self._teardown()
             with self.mu:
                 self.key = self.admin_pub = None
@@ -144,12 +171,13 @@ class Runner:
     def _keys(self):
         k = self.key
         if k is None:
-            raise RunnerError("The directory's key is not available, so its data disk cannot be opened. It is given to the runner when VMOS is unlocked.", "nokey")
-        return hkdf(k, f"disk:{DIR_VID}:{STORE}", 64), hkdf(k, f"mac:{DIR_VID}", 32), hkdf(k, f"meta:{DIR_VID}", 32), self.admin_pub
+            raise RunnerError(f"The {self.prof.poss} key is not available, so its data disk cannot be opened. It is given to the runner when VMOS is unlocked.", "nokey")
+        v = self.prof.vid
+        return hkdf(k, f"disk:{v}:{self.prof.store}", 64), hkdf(k, f"mac:{v}", 32), hkdf(k, f"meta:{v}", 32), self.admin_pub
 
     # ---- the data disk ------------------------------------------------------------------------------------------------------------------------
     def _exists(self) -> bool:
-        return (self.vm_dir / STORE / "meta.enc").exists()
+        return (self.vm_dir / self.prof.store / "meta.enc").exists()
 
     def _open_store(self) -> DiskStore:
         with self.mu:
@@ -157,9 +185,9 @@ class Runner:
                 return self.store
             keys = self._keys()
             if not self._exists():
-                raise RunnerError("The directory's data disk is missing, so it cannot start.", "nostore")
+                raise RunnerError(f"The {self.prof.poss} data disk is missing, so it cannot start.", "nostore")
             self.vm_dir.mkdir(parents=True, exist_ok=True)
-            self.store = DiskStore.open(self.vm_dir, DIR_VID, *keys, name=STORE, max_snaps=8)
+            self.store = DiskStore.open(self.vm_dir, self.prof.vid, *keys, name=self.prof.store, max_snaps=8)
             return self.store
 
     def _close_store(self):
@@ -178,7 +206,7 @@ class Runner:
                 return {"created": False}
             if not 1 <= int(size_gb) <= 512:
                 raise RunnerError("The data disk must be 1 to 512 GB.", "bad")
-            s = DiskStore.create(self.vm_dir, DIR_VID, int(size_gb) << 30, *keys, name=STORE, max_snaps=8)
+            s = DiskStore.create(self.vm_dir, self.prof.vid, int(size_gb) << 30, *keys, name=self.prof.store, max_snaps=8)
             s.close()
             return {"created": True}
 
@@ -205,9 +233,9 @@ class Runner:
             if self.op["state"] == "running":
                 raise RunnerError("Another job is running.", "busy")
             if self.alive():
-                raise RunnerError("The directory server is running. Stop it before its data is put back.", "busy")
+                raise RunnerError(f"The {self.prof.label} is running. Stop it before its data is put back.", "busy")
             self.op = {"name": "restore", "state": "running", "detail": "", "error": ""}
-        threading.Thread(target=self._restore, args=(str(id),), daemon=True, name="dir-restore").start()
+        threading.Thread(target=self._restore, args=(str(id),), daemon=True, name=f"{self.prof.thread}-restore").start()
         return {"started": True}
 
     def _restore(self, sid):
@@ -261,19 +289,19 @@ class Runner:
 
     def c_vm_start(self, mem: int, cpus: int, iso: str, ifname: str = "", mac: str = "") -> dict:
         if self.closing:
-            raise RunnerError("The directory service is shutting down.", "busy")
+            raise RunnerError(f"The {self.prof.svc} is shutting down.", "busy")
         with self.lifecycle:
             if self.closing:
-                raise RunnerError("The directory service is shutting down.", "busy")
+                raise RunnerError(f"The {self.prof.svc} is shutting down.", "busy")
             if self.alive():
                 return {"pid": getattr(self.proc, "pid", 0), "already": True}
             mem, cpus = int(mem), int(cpus)
             if not 512 <= mem <= 16384 or not 1 <= cpus <= 8:
                 raise RunnerError("Memory or processors out of range.", "bad")
-            if not IMAGE_RE.match(str(iso)) or not (self.images_dir / str(iso)).is_file():
+            if not self.prof.image_re.match(str(iso)) or not (self.images_dir / str(iso)).is_file():
                 raise RunnerError("The system disc is not there.", "bad")
-            if ifname not in ("", C.tap_name(DIR_VID)) or not MAC_RE.match(str(mac).lower()):
-                raise RunnerError("The network port or address is not the directory's.", "bad")
+            if ifname not in ("", C.tap_name(self.prof.vid)) or not MAC_RE.match(str(mac).lower()):
+                raise RunnerError(f"The network port or address is not the {self.prof.poss[:-2]}'s.", "bad")
             self._teardown()                                                    # what an earlier run that ended by itself left behind
             store = self._open_store()
             self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -284,9 +312,9 @@ class Runner:
             except OSError:
                 pass
             nbd = NbdServer(self.p("nbd"))
-            nbd.exports[STORE] = Export(store)
+            nbd.exports[self.prof.store] = Export(store)
             nbd.start()
-            cmd = build_dir_cmd(self.cfg, mem, cpus, str(self.images_dir / str(iso)), self.p("nbd"), self.p("qmp"), self.p("ctl"), str(ser), {"ifname": ifname, "mac": str(mac).lower()})
+            cmd = build_dir_cmd(self.cfg, mem, cpus, str(self.images_dir / str(iso)), self.p("nbd"), self.p("qmp"), self.p("ctl"), str(ser), {"ifname": ifname, "mac": str(mac).lower()}, self.prof)
             err = open(self.p("err"), "wb")
             try:
                 proc = self.spawn(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, close_fds=True)
@@ -442,8 +470,8 @@ class Server:
 class RunnerClient:
     """How the control service talks to a runner that is a separate service. Same call() as a Runner inside the program."""
 
-    def __init__(self, path, timeout=10.0):
-        self.path, self.timeout = str(path), timeout
+    def __init__(self, path, timeout=10.0, prof: Profile | None = None):
+        self.path, self.timeout, self.prof = str(path), timeout, prof or DIR
 
     def call(self, cmd: str, args: dict | None = None, timeout=None) -> dict:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -452,7 +480,7 @@ class RunnerClient:
             try:
                 s.connect(self.path)
             except OSError:
-                raise RunnerError("The directory service (vmos-directory) is not running.", "down") from None
+                raise RunnerError(f"The {self.prof.svc} ({self.prof.unit}) is not running.", "down") from None
             try:
                 s.sendall(json.dumps({"cmd": cmd, "args": args or {}}).encode() + b"\n")
                 buf = b""
@@ -462,23 +490,24 @@ class RunnerClient:
                         break
                     buf += chunk
             except OSError:
-                raise RunnerError("The directory service did not answer.", "down") from None
+                raise RunnerError(f"The {self.prof.svc} did not answer.", "down") from None
         finally:
             s.close()
         try:
             out = json.loads(buf.split(b"\n", 1)[0])
         except ValueError:
-            raise RunnerError("The directory service gave an answer that could not be read.", "down") from None
+            raise RunnerError(f"The {self.prof.svc} gave an answer that could not be read.", "down") from None
         if not out.get("ok"):
-            raise RunnerError(str(out.get("error") or "The directory service refused.")[:300], str(out.get("code") or "error"))
+            raise RunnerError(str(out.get("error") or f"The {self.prof.svc} refused.")[:300], str(out.get("code") or "error"))
         return out.get("result") or {}
 
 
-def main(argv=None) -> int:
+def main(argv=None, prof: Profile | None = None) -> int:
     from .config import Config
+    prof = prof or DIR
     cfg = Config()
-    r = Runner(cfg)
-    srv = Server(r, cfg.dir_run_dir / "runner.sock")
+    r = Runner(cfg, prof=prof)
+    srv = Server(r, prof.run_dir(cfg) / "runner.sock")
     srv.start()
     term = threading.Event()
 
@@ -486,10 +515,10 @@ def main(argv=None) -> int:
         term.set()
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
-    print("vmos-directory: ready", flush=True)
+    print(f"{prof.unit}: ready", flush=True)
     while not (term.is_set() or r.quit.is_set()):
         term.wait(1)
-    print("vmos-directory: shutting down (the directory server is powered off cleanly)", flush=True)
+    print(f"{prof.unit}: shutting down (the {prof.label} is powered off cleanly)", flush=True)
     r.shutdown()
     srv.stop()
     return 0

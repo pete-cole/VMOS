@@ -56,6 +56,12 @@ class Config:
     dir_disk_gb: int = int(os.environ.get("VMOS_DIR_DISK_GB", 8))                    # size of its data disk (a sparse file: it only uses what the directory holds)
     dir_runner: str = os.environ.get("VMOS_DIR_RUNNER", "service")                  # "service": the directory server runs in its own always-on service (vmos-directory) and keeps going when VMOS locks or restarts; "local": inside this program (tests only)
     dir_run_env: str = os.environ.get("VMOS_DIR_RUN", "")                           # where the service keeps its sockets (default /run/vmos-dir)
+    db_dir: Path = _p("VMOS_DATABASE", "/var/lib/vmos/database")                       # the database service (PostgreSQL, MariaDB, Redis in one always-on virtual machine): its boot discs live in images/ here
+    db_app: Path = _p("VMOS_DB_APP", "/opt/vmos/dbimage")                              # the root-owned copy of tools/database that the helper builds the disc from
+    db_mem: int = int(os.environ.get("VMOS_DB_MEM", 2048))                           # MiB of memory the database server gets
+    db_disk_gb: int = int(os.environ.get("VMOS_DB_DISK_GB", 20))                     # size of its data disk (a sparse file: it only uses what the databases hold)
+    db_runner: str = os.environ.get("VMOS_DB_RUNNER", "service")                    # "service": runs in its own always-on service (vmos-database) and keeps going when VMOS locks or restarts
+    db_run_env: str = os.environ.get("VMOS_DB_RUN", "")                             # where the service keeps its sockets (default /run/vmos-db)
     max_snapshots: int = 4
     port_window_s: int = 10
     backup_interval_days: int = int(os.environ.get("VMOS_BACKUP_DAYS", 7))
@@ -72,6 +78,12 @@ class Config:
         if self.dir_run_env:
             return Path(self.dir_run_env)
         return Path("/run/vmos-dir") if self.dir_runner == "service" else Path(self.run_dir)
+
+    @property
+    def db_run_dir(self) -> Path:
+        if self.db_run_env:
+            return Path(self.db_run_env)
+        return Path("/run/vmos-db") if self.db_runner == "service" else Path(self.run_dir) / "db"
 
     @property
     def filter_dir(self) -> Path:

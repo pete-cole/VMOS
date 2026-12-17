@@ -19,8 +19,8 @@ class ChanError(Exception):
 
 
 class Channel:
-    def __init__(self, path):
-        self.path = str(path)
+    def __init__(self, path, label="directory server"):
+        self.path, self.label = str(path), label
         self.sock = None
         self.mu = threading.Lock()                 # one writer at a time
         self.cv = threading.Condition()
@@ -124,7 +124,7 @@ class Channel:
     def request(self, cmd: str, args=None, timeout=30.0, on_event=None):
         """Sends one request and waits for its reply. Returns the result dict. Raises ChanError."""
         if not self.alive or self.sock is None:
-            raise ChanError("The directory server is not answering.", "down")
+            raise ChanError(f"The {self.label} is not answering.", "down")
         with self.cv:
             self.next_id += 1
             rid = self.next_id
@@ -138,18 +138,18 @@ class Channel:
         except (OSError, AttributeError):
             with self.cv:
                 self.pending.pop(rid, None)
-            raise ChanError("The directory server is not answering.", "down") from None
+            raise ChanError(f"The {self.label} is not answering.", "down") from None
         end = time.monotonic() + timeout
         with self.cv:
             while not self.pending[rid]["done"]:
                 left = end - time.monotonic()
                 if left <= 0:
                     self.pending.pop(rid, None)
-                    raise ChanError("The directory server took too long to answer.", "timeout")
+                    raise ChanError(f"The {self.label} took too long to answer.", "timeout")
                 self.cv.wait(min(left, 1.0))
             reply = self.pending.pop(rid)["reply"]
         if reply is None:
-            raise ChanError("The directory server stopped answering.", "down")
+            raise ChanError(f"The {self.label} stopped answering.", "down")
         if not reply["ok"]:
             err = reply.get("error") if isinstance(reply.get("error"), str) else "The request failed."
             code = reply.get("code") if reply.get("code") in ("bad", "busy", "failed") else "failed"

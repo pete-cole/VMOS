@@ -40,7 +40,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Runtime(self.cfg)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = self.directory = self.health = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = self.directory = self.database = self.health = None
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
         self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
@@ -131,6 +131,11 @@ class VMOS:
             self.directory = Directory(self)               # the directory service (Active Directory). It belongs to the program, not to the vault: a lock does not stop it and does not make it forget its key
         self.directory.unlocked()                          # before the firewall: a restarted server gets the directory's key from the vault now, so the firewall knows the directory server's machine from its first plan
         lap("directory key")
+        if self.database is None:
+            from .database import Database
+            self.database = Database(self)                 # the database service (PostgreSQL, MariaDB, Redis). Like the directory it belongs to the program, not to the vault: a lock does not stop it
+        self.database.unlocked()                           # before the firewall too: the firewall must know the database server's machine from its first plan
+        lap("database key")
         from .health import Health
         self.health = Health(self)                             # before the firewall: its very first plan already includes the computers that are cut off (the Hot Staging Zone's firewall is never live, so nothing is cut off there)
         lap("health check")
@@ -158,6 +163,7 @@ class VMOS:
         threading.Thread(target=self._scheduler, daemon=True).start()
         if not c.staging:
             self.directory.start()                         # (does nothing if the watch is already running, which it is after a lock)
+            self.database.start()
         lap("directory")
 
     def directory_boot(self):
@@ -171,6 +177,17 @@ class VMOS:
         """The program is ending. A separate runner carries on by itself; a directory server that runs inside this program is powered off cleanly."""
         if self.directory is not None:
             self.directory.stop()
+
+    def database_boot(self):
+        """At program start (locked or not): the database service object exists and its watch runs, so a database server that is already running is picked up where it is."""
+        if self.database is None:
+            from .database import Database
+            self.database = Database(self)
+        self.database.start()
+
+    def database_end(self):
+        if self.database is not None:
+            self.database.stop()
 
     def lock(self):
         if any(j["status"] == "copying" for j in self._assigning.values()):
@@ -186,6 +203,8 @@ class VMOS:
         self.hub = None
         if v:
             v.stop()                                       # before taking the lock: the check may be waiting for it
+        if self.database:
+            self.database.on_lock()                        # NOT stopped either: the databases keep running through a lock; only what needed the vault is let go
         if self.directory:
             self.directory.on_lock()                       # NOT stopped: the Active Directory keeps running through a lock (its own key, its own runner); only what needed the vault is let go
         with self.mu:
@@ -1021,6 +1040,8 @@ class VMOS:
             self.index.save()
         if self.fw:
             self.fw.forget(vid)
+        if self.database:
+            self.database.vm_deleted(vid)                  # its databases are kept, closed to everyone, until they are given to another machine
 
     # ---- install disc (the installer ISO that a machine boots from the first time) ---------------------------------------
     def mark_install_disc(self, vid, title):

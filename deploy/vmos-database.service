@@ -1,0 +1,39 @@
+[Unit]
+Description=VMOS database server (PostgreSQL, MariaDB and Redis in one hidden machine, and its disk key)
+Documentation=file:///opt/vmos/docs/DEPLOY.md
+# Started at boot, before VMOS, and stopped after it: VMOS locking, being updated or restarting never touches the database server. When the whole server shuts down this service powers the
+# database server off cleanly (its databases are written out), and it comes back by itself at the next start as soon as VMOS is unlocked once (see vmos/dbrun.py).
+After=vmos-fw.service network-pre.target
+Before=vmos.service
+RequiresMountsFor=/var/lib/vmos
+[Service]
+Type=simple
+User=vmos
+Group=vmos
+SupplementaryGroups=kvm
+EnvironmentFile=/etc/vmos/vmos.env
+Environment=VMOS_DB_RUNNER=service
+WorkingDirectory=/opt/vmos
+# /dev/kvm is sometimes made at start-up with a group number that is not the 'kvm' group, which silently leaves machines in slow software emulation (Windows 11 then crashes). The '+' runs this one line as root.
+ExecStartPre=+/bin/sh -c 'chgrp kvm /dev/kvm 2>/dev/null; chmod 0660 /dev/kvm 2>/dev/null; true'
+ExecStart=/opt/vmos/venv/bin/python -m vmos.dbrun
+Restart=always
+RestartSec=2
+# SIGTERM goes to the runner only: it asks the machine to power off and waits for it (up to 90 seconds) before it ends, so nothing is cut off halfway.
+KillMode=mixed
+TimeoutStopSec=180
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/vmos
+RuntimeDirectory=vmos-db
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+LimitMEMLOCK=infinity
+# If memory runs out the kernel should take a machine of someone's before it takes the databases.
+OOMScoreAdjust=-400
+[Install]
+WantedBy=multi-user.target

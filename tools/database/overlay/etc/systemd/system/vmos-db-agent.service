@@ -1,0 +1,18 @@
+[Unit]
+Description=VMOS database agent
+After=vmos-db-persist.service systemd-networkd.service nftables.service
+Requires=vmos-db-persist.service
+Wants=systemd-networkd.service nftables.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/vmos-db/agent.py
+Restart=always
+RestartSec=2
+StandardOutput=journal+console
+StandardError=journal+console
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

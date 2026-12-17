@@ -618,6 +618,35 @@ def test_a_fingerprint_on_the_phone_opens_the_developers_page_and_a_no_does_not(
     assert w.core.approvals.reqs[v["token"]]["secret"] is None
 
 
+def test_a_fingerprint_opens_the_databases_page_and_a_request_made_for_another_page_cannot_be_used_for_it(world):
+    w = world
+    switch_on(w)
+    tell_caps(w)
+    dbgate = lambda: ok(call(w.c, "/api/db/gate", method="GET"))                                          # noqa: E731
+    assert dbgate()["phone"] is True and dbgate()["open"] is False
+    r = w.c.post("/api/approve/dev", headers=H)                                                            # a request made for the Developers page ...
+    v = r.json()
+    w.sim.answer(wait_for(w.sim.requests)[0])
+    assert w.c.get(f"/api/approve/db/{v['token']}").status_code == 404                                     # ... cannot be collected as the Databases page
+    assert dbgate()["open"] is False
+    time.sleep(4.1)
+    r = w.c.post("/api/approve/db", headers=H)
+    assert r.status_code == 200, r.text
+    v = r.json()
+    req = wait_for(w.sim.requests)[0]
+    assert req[2]["p"] == "dev" and req[2]["code"] == v["code"]
+    w.sim.answer(req)
+    done = poll(w.c, f"/api/approve/db/{v['token']}")
+    assert done.json()["state"] == "done", done.text
+    assert dbgate()["open"] is True and w.c.get("/api/db/status", headers=H).status_code == 200
+    ev = [e for e in w.core.audit.read(500) if e.get("action") == "database.enter"]
+    assert ev and ev[-1].get("via") == "phone" and ev[-1].get("phone") == w.p.device
+    other = TestClient(w.app)
+    assert other.post("/api/unlock", json={"volume_password": VOL}, headers=H).status_code == 200
+    assert other.get(f"/api/approve/db/{v['token']}").status_code == 404                                    # another console cannot collect it either
+    assert call(other, "/api/db/gate", method="GET").json()["open"] is False
+
+
 def test_the_volume_secret_does_not_open_the_developers_page_and_another_console_cannot_collect(world):
     w = world
     switch_on(w)

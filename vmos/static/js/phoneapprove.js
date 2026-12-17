@@ -71,16 +71,16 @@ export function unlockWithPhone({ done }) {
 }
 
 /** The Developers page gate: "Approve on my phone" under the password, and the panel that takes its place while it waits. `done` runs when the phone has opened the page; `show(text)` puts a sentence under the password field. */
-export function devWithPhone({ done, show }) {
+export function devWithPhone({ done, show, route = "dev", page = "Developers page" }) {
   const box = h("div", { class: "phoneunlock" });
   const btn = h("button", { class: "btn block", type: "button" }, icon("phone", 18), "Approve on my phone");
   const idle = () => { box.replaceChildren(btn); btn.disabled = false; };
   btn.addEventListener("click", () => {
     btn.disabled = true; show("");
     box.replaceChildren(phonePanel({
-      start: () => api("/api/approve/dev", {}),
-      poll: (t) => api(`/api/approve/dev/${t}`),
-      onEnd: (r) => { if (r.ok) { box.replaceChildren(h("p", { class: "ok", role: "status" }, "Approved. Opening the Developers page…")); done(); } else { idle(); show(`${r.why} You can still type the admin password.`); } },
+      start: () => api(`/api/approve/${route}`, {}),
+      poll: (t) => api(`/api/approve/${route}/${t}`),
+      onEnd: (r) => { if (r.ok) { box.replaceChildren(h("p", { class: "ok", role: "status" }, `Approved. Opening the ${page}…`)); done(); } else { idle(); show(`${r.why} You can still type the admin password.`); } },
     }));
   });
   idle();

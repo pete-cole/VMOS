@@ -36,6 +36,11 @@ export function mount() {
       title.textContent = v.name; t.img.alt = `Screen of ${v.name}`;
       clear(specs).append(h("span", {}, `${v.cpus} CPU${v.cpus > 1 ? "s" : ""}`), h("span", {}, `${(v.mem / 1024).toFixed(1)} GB memory`), h("span", {}, fmtBytes(v.size)), h("span", {}, OS_NAME[v.profile || "virtio"].split(" &")[0]), v.template ? h("span", { class: "chip ice", title: "New people get a copy of this machine" }, icon("box", 13), `Template: ${v.template_label}`) : null);
       if (v.offline) specs.append(h("span", { class: "chip warn", title: "This machine has no network at all. Change it in the machine's settings." }, "No network"));
+      if (v.db_maint) {                                          // a database that belongs to this machine is being looked after (Databases page): quick leaves the app running, full closes the database to it
+        const m = v.db_maint, full = m.level === "full";
+        specs.append(h("a", { class: `chip ${m.state === "stuck" ? "bad" : "warn"}`, href: "#/databases", title: m.state === "stuck" ? `The database “${m.db}” could not be opened again after its maintenance. Open the Databases page.` : full ? `The database “${m.db}” is closed to this machine while it is looked after. Its program should be in its own maintenance mode until this chip goes away.` : `The database “${m.db}” is being looked after. This machine keeps working.` },
+          m.state === "stuck" ? "Database still closed" : full ? "Database in maintenance" : "Database check"));
+      }
       clear(disc);
       if (v.has_cdrom) disc.append(icon("disc", 15), h("span", { style: { flex: 1 } }, "Install disc attached"), h("button", { class: "btn sm", title: "Press this when the new system has finished installing", onclick: () => installDoneDialog(cur) }, "Installation finished…"));
       disc.style.display = v.has_cdrom ? "" : "none";

@@ -60,10 +60,12 @@ def main():
         core = app.state.core
         if not cfg.staging:
             core.directory_boot()                        # an Active Directory that is already running is picked up where it is, locked or not
+            core.database_boot()                         # so is a database server
         try:
             uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="warning", **kw)
         finally:
             core.directory_end()
+            core.database_end()
     elif a.cmd == "bench":
         import tempfile
         from pathlib import Path

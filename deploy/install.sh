@@ -73,6 +73,7 @@ fi
 install -d -o vmos -g vmos -m 0700 /var/lib/vmos /var/lib/vmos/vault /var/lib/vmos/backups
 install -d -o vmos -g vmos -m 0750 /var/lib/vmos/images
 install -d -m 0755 /var/lib/vmos/directory /var/lib/vmos/directory/images     # the directory service's system discs: made by root (the update helper), read-only for the web program, so a flaw in the web program can never change what the directory server boots from
+install -d -m 0755 /var/lib/vmos/database /var/lib/vmos/database/images      # the database service's system discs: made by root (the update helper), read-only for the web program, like the directory's
 install -d -m 0755 /etc/vmos /opt/vmos
 install -d -m 0755 "$DEVOPS"; install -d -o vmos -g vmos -m 0750 "$DEVOPS/request"      # where the Developers page leaves its requests: it must exist before VMOS starts, because the service's sandbox is built from it
 ok "User 'vmos', vault in /var/lib/vmos"
@@ -87,10 +88,12 @@ if command -v libguestfs-make-fixed-appliance >/dev/null 2>&1; then
 fi
 
 step "3/7  Installing VMOS"
-rm -rf /opt/vmos/vmos /opt/vmos/deploy /opt/vmos/agent /opt/vmos/dirimage       # /opt/vmos/agent: the old optional helper, gone now
+rm -rf /opt/vmos/vmos /opt/vmos/deploy /opt/vmos/agent /opt/vmos/dirimage /opt/vmos/dbimage       # /opt/vmos/agent: the old optional helper, gone now
 cp -r "$SRC/vmos" "$SRC/deploy" "$SRC/requirements.txt" /opt/vmos/
 install -d -m 0755 /opt/vmos/dirimage; cp -r "$SRC/tools/directory/." /opt/vmos/dirimage/      # what the update helper builds the directory server's system disc from (root-owned: nobody else can change it)
 chown -R root:root /opt/vmos/dirimage; chmod -R go-w /opt/vmos/dirimage; chmod 0755 /opt/vmos/dirimage/build.sh
+install -d -m 0755 /opt/vmos/dbimage; cp -r "$SRC/tools/database/." /opt/vmos/dbimage/      # the same for the database server's system disc
+chown -R root:root /opt/vmos/dbimage; chmod -R go-w /opt/vmos/dbimage; chmod 0755 /opt/vmos/dbimage/build.sh
 find /opt/vmos -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 [ -x /opt/vmos/venv/bin/python ] || python3 -m venv /opt/vmos/venv
 /opt/vmos/venv/bin/pip install -q --upgrade pip
@@ -136,7 +139,7 @@ if [ ! -f /var/lib/vmos/vault/header.json ]; then
 fi
 set -a; . "$ENVF"; set +a
 (cd / && /opt/vmos/venv/bin/python -m vmos fw-rules) | nft -c -f - && ok "Firewall rules are valid" || warn "Could not validate firewall rules"
-install -m 0644 /opt/vmos/deploy/vmos.service /opt/vmos/deploy/vmos-fw.service /opt/vmos/deploy/vmos-fw.path /opt/vmos/deploy/vmos-directory.service /opt/vmos/deploy/vmos-dns.service /opt/vmos/deploy/vmos-dns-filter@.service /etc/systemd/system/ 2>/dev/null || true
+install -m 0644 /opt/vmos/deploy/vmos.service /opt/vmos/deploy/vmos-fw.service /opt/vmos/deploy/vmos-fw.path /opt/vmos/deploy/vmos-directory.service /opt/vmos/deploy/vmos-database.service /opt/vmos/deploy/vmos-dns.service /opt/vmos/deploy/vmos-dns-filter@.service /etc/systemd/system/ 2>/dev/null || true
 install -m 0644 /opt/vmos/deploy/vmos-fw.tmpfiles /etc/tmpfiles.d/vmos-fw.conf 2>/dev/null && systemd-tmpfiles --create /etc/tmpfiles.d/vmos-fw.conf 2>/dev/null || true
 
 step "5/7  Starting VMOS"
@@ -144,7 +147,7 @@ if [ -d /run/systemd/system ]; then
   if systemctl list-unit-files vmos-net.service >/dev/null 2>&1 && systemctl list-unit-files | grep -q '^vmos-net.service'; then      # replaced by the firewall service (older versions)
     systemctl disable --now vmos-net >/dev/null 2>&1 || true; rm -f /etc/systemd/system/vmos-net.service; nft delete table inet vmos 2>/dev/null || true
   fi
-  systemctl daemon-reload; systemctl enable vmos-fw.path vmos-fw vmos-directory vmos >/dev/null 2>&1; systemctl start vmos-fw.path >/dev/null 2>&1 || true
+  systemctl daemon-reload; systemctl enable vmos-fw.path vmos-fw vmos-directory vmos-database vmos >/dev/null 2>&1; systemctl start vmos-fw.path >/dev/null 2>&1 || true
   systemctl restart vmos-fw || warn "The machine network did not start (machines will run without network). See: systemctl status vmos-fw"
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active" && grep -qs '^DEFAULT_FORWARD_POLICY="DROP"' /etc/default/ufw; then
     warn "Ubuntu's firewall (ufw) is on and drops forwarded traffic, which also drops your machines' network. VMOS does its own filtering, so allow forwarding with:"
@@ -154,6 +157,7 @@ if [ -d /run/systemd/system ]; then
     warn "VPN: if you switch on remote access (Share & network, VPN), its UDP port must be open here too (the usual one is 51820): sudo ufw allow 51820/udp. VMOS never opens it for you."
   fi
   systemctl start vmos-directory >/dev/null 2>&1 || warn "The directory service did not start (the Directory page needs it). See: systemctl status vmos-directory"      # start, never restart: a running directory server is not interrupted by an update
+  systemctl start vmos-database >/dev/null 2>&1 || warn "The database service did not start (the Databases page needs it). See: systemctl status vmos-database"      # the same: never restarted by an update
   systemctl restart vmos; ok "Services enabled: VMOS starts automatically at boot"
   for i in $(seq 1 30); do curl -ks --max-time 2 "${SCHEME}://127.0.0.1:${PORT}/api/system/info" >/dev/null 2>&1 && break; sleep 1; done
   curl -ks --max-time 3 "${SCHEME}://127.0.0.1:${PORT}/api/system/info" | grep -q version && ok "VMOS is answering" || warn "VMOS did not answer yet. Check: journalctl -u vmos -n 30"

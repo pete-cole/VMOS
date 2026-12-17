@@ -53,6 +53,9 @@ DIR_STATE = Path(E("VMOS_DIRECTORY", "/var/lib/vmos/directory"))   # where the f
 DIR_UID = int(E("VMOS_DIR_UID", "0"))                              # who must own the build files (root; tests use their own user)
 DIR_UNIT = E("VMOS_DIR_UNIT", "vmos-dirbuild")
 SYSTEMD_RUN = E("VMOS_SYSTEMD_RUN", "systemd-run")
+DB_APP = Path(E("VMOS_DB_APP", "/opt/vmos/dbimage"))               # the same for the database server (tools/database)
+DB_STATE = Path(E("VMOS_DATABASE", "/var/lib/vmos/database"))      # where the database server's finished system discs are kept
+DB_UNIT = E("VMOS_DB_UNIT", "vmos-dbbuild")
 DIR_KEEP = 4                                                       # system discs kept: the one in use, the newest, and two spare
 INSTALL_ARGS = E("VMOS_INSTALL_ARGS", "")
 BASELINE = "a6a5d9a4d634a8b0bc79515b7fdc574771ba027a"          # the last version before the Developers page: where the list of versions begins
@@ -392,7 +395,7 @@ def read_request() -> dict | None:
         d = json.loads(raw)
     except ValueError:
         return {"bad": "not JSON"}
-    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging", "config-read", "config-write", "dir-build"):
+    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging", "config-read", "config-write", "dir-build", "db-build"):
         return {"bad": "not understood"}
     expect = str(d.get("expect") or "")
     if expect and not SHA_RE.match(expect):
@@ -665,24 +668,34 @@ def _safe_tree(p: Path) -> bool:
         return False
 
 
-def do_dir_build(req, st: Status, log: Log, conf):
+def _bk(kind):
+    """What differs between the two system discs this helper builds (read when used, so that tests can point the module's folders somewhere else)."""
+    if kind == "db":
+        return {"app": DB_APP, "state": DB_STATE, "unit": DB_UNIT, "sub": "dbbuild", "glob": "vmos-db-*.iso", "state_env": "VMOS_DB_STATE", "app_env": "VMOS_DB_APP", "dir_env": "VMOS_DATABASE",
+                "label": "database server", "cmd": "db-build-run"}
+    return {"app": DIR_APP, "state": DIR_STATE, "unit": DIR_UNIT, "sub": "dirbuild", "glob": "vmos-dir-*.iso", "state_env": "VMOS_DIR_STATE", "app_env": "VMOS_DIR_APP", "dir_env": "VMOS_DIRECTORY",
+            "label": "directory server", "cmd": "dir-build-run"}
+
+
+def do_dir_build(req, st: Status, log: Log, conf, kind="dir"):
     """Starts the build of the directory server's system disc (10 to 25 minutes, needs the Internet) as its own systemd unit, so that updates of VMOS are not held up by it, and
-    leaves progress in dirbuild/status.json for the Directory page. This function only starts it."""
-    st.step(0, "Starting the build of the directory server's system")
-    script = DIR_APP / "build.sh"
+    leaves progress in dirbuild/status.json (dbbuild/ for the database server) for its page. This function only starts it."""
+    k = _bk(kind)
+    st.step(0, f"Starting the build of the {k['label']}'s system")
+    script = k["app"] / "build.sh"
     if not script.is_file() or not _safe_tree(script):
-        raise Failure(f"The directory server's build files are missing, or not owned by root, in {DIR_APP}. Run:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan")
-    r = subprocess.run([SYSTEMCTL, "is-active", DIR_UNIT], capture_output=True, text=True, timeout=30)
+        raise Failure(f"The {k['label']}'s build files are missing, or not owned by root, in {k['app']}. Run:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan")
+    r = subprocess.run([SYSTEMCTL, "is-active", k["unit"]], capture_output=True, text=True, timeout=30)
     if r.stdout.strip() in ("active", "activating"):
         return "A build is already running."
-    out = DEVOPS / "dirbuild"
+    out = DEVOPS / k["sub"]
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o755)
     jwrite(out / "status.json", {"state": "running", "step": "Starting", "started": now(), "updated": now(), "message": "", "iso": "", "tail": ""})
-    subprocess.run([SYSTEMCTL, "reset-failed", DIR_UNIT], capture_output=True, text=True, timeout=30)
-    cmd = [SYSTEMD_RUN, f"--unit={DIR_UNIT}", "--collect", "--no-block", "--description=VMOS directory server: building the system disc",
-           f"--setenv=VMOS_DEVOPS={DEVOPS}", f"--setenv=VMOS_DIR_APP={DIR_APP}", f"--setenv=VMOS_DIRECTORY={DIR_STATE}", f"--setenv=VMOS_DIR_UID={DIR_UID}",
-           "/usr/bin/python3", str(Path(__file__).resolve()), "dir-build-run"]
+    subprocess.run([SYSTEMCTL, "reset-failed", k["unit"]], capture_output=True, text=True, timeout=30)
+    cmd = [SYSTEMD_RUN, f"--unit={k['unit']}", "--collect", "--no-block", f"--description=VMOS {k['label']}: building the system disc",
+           f"--setenv=VMOS_DEVOPS={DEVOPS}", f"--setenv={k['app_env']}={k['app']}", f"--setenv={k['dir_env']}={k['state']}", f"--setenv=VMOS_DIR_UID={DIR_UID}",
+           "/usr/bin/python3", str(Path(__file__).resolve()), k["cmd"]]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     log(f"systemd-run: rc={r.returncode} {(r.stdout + r.stderr).strip()[:300]}")
     if r.returncode != 0:
@@ -691,12 +704,13 @@ def do_dir_build(req, st: Status, log: Log, conf):
     return "The build has started. The Directory page shows how far it has got."
 
 
-def cmd_dir_build_run() -> int:
+def cmd_dir_build_run(kind="dir") -> int:
     """Runs inside the transient unit: the build script, its output read line by line into a log, a heartbeat for the page, and a clear end state."""
-    out = DEVOPS / "dirbuild"
+    k = _bk(kind)
+    out = DEVOPS / k["sub"]
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o755)
-    script = DIR_APP / "build.sh"
+    script = k["app"] / "build.sh"
     state = {"state": "running", "step": "Starting", "started": now(), "updated": now(), "message": "", "iso": "", "tail": ""}
     tail = collections.deque(maxlen=14)
     lock = threading.Lock()
@@ -710,7 +724,7 @@ def cmd_dir_build_run() -> int:
         state.update(state="failed", message="The build files are missing or not owned by root.")
         write()
         return 1
-    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive", "VMOS_DIR_STATE": str(DIR_STATE), "HOME": "/root"}
+    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive", k["state_env"]: str(k["state"]), "HOME": "/root"}
     logf = open(out / "build.log", "w")
     os.chmod(out / "build.log", 0o644)
     write()
@@ -741,15 +755,15 @@ def cmd_dir_build_run() -> int:
     rc = proc.wait()
     done.set()
     killer.cancel()
-    ok = rc == 0 and iso and Path(iso).is_file() and str(Path(iso).parent) == str(DIR_STATE / "images")
+    ok = rc == 0 and iso and Path(iso).is_file() and str(Path(iso).parent) == str(k["state"] / "images")
     if ok:
         for n in (iso, iso + ".json", iso + ".sha256"):
             try:
                 os.chmod(n, 0o644)
             except OSError:
                 pass
-        os.chmod(DIR_STATE / "images", 0o755)
-        discs = sorted((p for p in (DIR_STATE / "images").glob("vmos-dir-*.iso") if p.is_file()), reverse=True)
+        os.chmod(k["state"] / "images", 0o755)
+        discs = sorted((p for p in (k["state"] / "images").glob(k["glob"]) if p.is_file()), reverse=True)
         for old in discs[DIR_KEEP:]:
             for n in (old, Path(str(old) + ".json"), Path(str(old) + ".sha256")):
                 n.unlink(missing_ok=True)
@@ -828,7 +842,8 @@ STEPS = {"deploy": ["Getting the latest version from GitHub", "Checking it is th
          "update-staging": ["Getting the latest changes from GitHub", "Building the changes into the Hot Staging Zone", "Restarting the Hot Staging Zone"],
          "config-read": ["Reading the server's certificate"],
          "config-write": ["Installing the saved certificate", "Restarting VMOS", "Checking the site is back"],
-         "dir-build": ["Starting the build of the directory server's system"]}
+         "dir-build": ["Starting the build of the directory server's system"],
+         "db-build": ["Starting the build of the database server's system"]}
 
 
 def cmd_run() -> int:
@@ -854,7 +869,8 @@ def cmd_run() -> int:
         try:
             conf = read_conf()
             msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging, "reject": do_reject, "update-staging": do_update_staging,
-                   "config-read": do_config_read, "config-write": do_config_write, "dir-build": do_dir_build}[req["action"]](req, st, log, conf)
+                   "config-read": do_config_read, "config-write": do_config_write, "dir-build": do_dir_build,
+                   "db-build": lambda *a: do_dir_build(*a, kind="db")}[req["action"]](req, st, log, conf)
             st.finish(True, msg)
         except Failure as e:
             log(f"FAILED: {e}")
@@ -874,6 +890,8 @@ def main(argv):
             return cmd_run()
         if cmd == "dir-build-run":
             return cmd_dir_build_run()
+        if cmd == "db-build-run":
+            return cmd_dir_build_run("db")
         if cmd in ("install-record", "stage-build"):
             if len(argv) < 4 or argv[2] != "--src":
                 print("usage: devops.py install-record|stage-build --src DIR", file=sys.stderr)
@@ -884,7 +902,7 @@ def main(argv):
     except Failure as e:
         print(f"devops: {e}", file=sys.stderr)
         return 1
-    print("usage: devops.py run | dir-build-run | install-record --src DIR | stage-build --src DIR", file=sys.stderr)
+    print("usage: devops.py run | dir-build-run | db-build-run | install-record --src DIR | stage-build --src DIR", file=sys.stderr)
     return 2
 
 

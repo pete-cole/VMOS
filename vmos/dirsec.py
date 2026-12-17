@@ -38,6 +38,9 @@ def fetch(url: str, limit=64 << 20, timeout=40) -> bytes:
 
 
 class Monitor:
+    watch = WATCH_SOURCES                    # the source packages whose open flaws are looked up
+    urgent_re = SAMBA_FAMILY                 # an update to one of these that carries a security fix is "urgent"
+
     def __init__(self, fetcher=None, now=time.time):
         self.fetch = fetcher or fetch
         self.mirrors = [MIRROR] if fetcher else aptnet.candidates()                # the mirror this server's own apt uses first, then the standard address
@@ -78,7 +81,7 @@ class Monitor:
                 raise ValueError("The Ubuntu package lists could not be read.")
             out = D.outdated(manifest.get("packages", []), nv["all"])
             sec = {o["name"] for o in D.outdated(manifest.get("packages", []), nv["security"])}
-            urgent = [o for o in out if o["name"] in sec and SAMBA_FAMILY.match(o["name"])]
+            urgent = [o for o in out if o["name"] in sec and self.urgent_re.match(o["name"])]
             self.updates = {"checked": int(self.now()), "outdated": out[:200], "count": len(out), "security_count": len(sec), "urgent": urgent[:40], "error": ""}
         except Exception as e:  # noqa: BLE001
             self.updates = {**self.updates, "checked": int(self.now()), "error": f"Could not check for updates: {str(e)[:120]}"}
@@ -90,7 +93,7 @@ class Monitor:
         have = manifest.get("cves") or {}
         srcs = {p["s"] for p in manifest.get("packages", [])}
         items, err = [], ""
-        for src in WATCH_SOURCES:
+        for src in self.watch:
             if src not in srcs:
                 continue
             q = urllib.parse.urlencode([("package", src), ("version", suite), ("status", "needed"), ("status", "pending"), ("limit", "30"), ("sort_by", "published"), ("order", "descending")])

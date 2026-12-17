@@ -1,0 +1,32 @@
+[Unit]
+Description=VMOS database: PostgreSQL (started by the agent)
+After=vmos-db-persist.service network.target
+
+[Service]
+Type=simple
+User=postgres
+ExecStart=/usr/lib/vmos-db/pg/bin/postgres -c config_file=/etc/vmos-db/postgresql.conf
+ExecReload=/bin/kill -HUP $MAINPID
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=3
+ReadWritePaths=-/persist/pg -/run/vmos-pg -/persist/dumps
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET
+StandardOutput=journal+console
+StandardError=journal+console

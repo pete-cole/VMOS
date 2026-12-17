@@ -1,0 +1,30 @@
+[Unit]
+Description=VMOS database: Redis (started by the agent)
+After=vmos-db-persist.service network.target
+
+[Service]
+Type=simple
+User=redis
+ExecStart=/usr/local/bin/vmos-redis-server /etc/vmos-db/redis.conf
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=10240
+ReadWritePaths=-/persist/redis -/run/vmos-redis
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET
+StandardOutput=journal+console
+StandardError=journal+console

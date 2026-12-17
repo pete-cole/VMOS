@@ -70,13 +70,15 @@ def shoot(pages: list[tuple[str, str]], out_dir: Path) -> list[dict]:
 def _shoot(pages, out_dir, shots):
     from PIL import Image
     from playwright.sync_api import sync_playwright
-    from demosite import VOL, Site
+    from demosite import ADM, VOL, Site
     with Site() as site, sync_playwright() as p:
         b = p.chromium.launch()
         ctx = b.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True, device_scale_factor=1)
         r = ctx.request.post(site.url + "/api/unlock", data=json.dumps({"volume_password": VOL}), headers={"X-VMOS": "1", "Content-Type": "application/json"})
         if r.status != 200:
             raise SystemExit("the demo site would not unlock")
+        if any(r == "databases" for r, _ in pages):                                       # the Databases page opens with the admin password: open it for the picture, like a person would
+            ctx.request.post(site.url + "/api/db/enter", data=json.dumps({"admin_password": ADM}), headers={"X-VMOS": "1", "Content-Type": "application/json"})
         ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'later'); } catch (e) {}")        # no "Welcome to VMOS" question over the picture
         pg = ctx.new_page()
         for route, title in pages:
