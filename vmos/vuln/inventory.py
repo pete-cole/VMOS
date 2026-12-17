@@ -13,7 +13,7 @@ MAX_ITEMS = 8000
 MAX_PENDING = 300
 MAX_CVES_PER_UPDATE = 200
 KINDS = {"deb", "rpm", "win", "dotnet", "dotnetfx", "feature", "app"}
-FAMILIES = {"linux", "windows"}
+FAMILIES = {"linux", "windows", "mac"}
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}\Z")
 KB_RE = re.compile(r"^\d{6,8}\Z")
 DEB_NAME = re.compile(r"^[a-z0-9][a-z0-9+.\-]{0,99}\Z")
@@ -133,7 +133,7 @@ def osv_ecosystem(os_: dict) -> str | None:
 
 
 def os_label(os_: dict) -> str:
-    return os_.get("name") or ("Windows" if os_.get("family") == "windows" else "Linux")
+    return os_.get("name") or {"windows": "Windows", "mac": "macOS"}.get(os_.get("family"), "Linux")
 
 
 def os_item(os_: dict) -> dict:

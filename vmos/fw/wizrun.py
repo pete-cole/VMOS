@@ -218,7 +218,7 @@ class WizardMixin:
                 comps = O.parse_computers(a.get("computers"))
             except PolicyError:
                 comps = []
-            out["setup"] = {"id": s["id"], "name": s["name"], "enabled": s["enabled"], "lan": bool(a.get("lan", True)), "vpn": bool(a.get("vpn", False)), "mode": "any" if a.get("mode") == "any" else "listed"}
+            out["setup"] = {"id": s["id"], "name": s["name"], "enabled": s["enabled"], "lan": bool(a.get("lan", True)), "vpn": bool(a.get("vpn", False)), "mode": "any" if a.get("mode") == "any" else "listed", "health": bool(a.get("health", False))}
             out["computers"] = comps
         if d.get("enabled") and d.get("domain") and d.get("ip"):
             out["instructions"] = O.instructions({"domain": d["domain"], "netbios": d["netbios"], "fqdn": f"{d['host']}.{d['domain']}", "dc_ip": d["ip"], "subnet": d["subnet"],

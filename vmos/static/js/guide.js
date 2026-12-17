@@ -13,7 +13,7 @@ export const ROUTE_GUIDE = {
   restore: "restore-points", share: "net-overview", security: "sec-vulns", performance: "performance", system: "system", help: "help", app: "phone-app", transfer: "file-transfer", developers: "developers", directory: "directory",
 };
 /** Tabs of Share & network (ids as in views/network.js) and of Security and Vulnerabilities (ids as in views/security.js). */
-export const NET_TABS = ["start", "setups", "outside", "overview", "zones", "rules", "publish", "objects", "names", "limits", "filter", "threat", "vpn", "test", "connections", "history", "files"];
+export const NET_TABS = ["start", "setups", "outside", "seclusion", "overview", "zones", "rules", "publish", "objects", "names", "limits", "filter", "threat", "vpn", "test", "connections", "history", "files"];
 export const SEC_TABS = ["vulns", "machines", "history", "sources", "account", "log"];
 /** Pages outside the console: the portal for a person, the unlock and set-up pages. */
 export const PAGE_GUIDE = { portal: "portal", unlock: "signin", setup: "signin", signin: "signin", error: "index" };

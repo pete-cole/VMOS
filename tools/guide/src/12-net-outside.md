@@ -19,6 +19,7 @@ On **Start here** choose **Computers outside VMOS need to reach Active Directory
 * **Who needs to reach it**: computers on your local network, and/or people on the VPN (if it is switched on).
 * **Which computers**: only the ones you list (name, address and kind), or any computer on your local network. Listing is safer.
 * **The list**: one line for each computer. Reserve each one's address in your router, because the rule is by address.
+* **Only enrolled, healthy computers** (recommended): a listed computer reaches the directory only after you [enrol](topic:net-seclusion) it, and is cut off by itself if it is not kept up to date and protected.
 
 The review shows the rules, and the checks it will run: a listed computer **can** reach the directory, a computer that is not listed **cannot**, and the directory server cannot reach the Internet. If you have no directory yet, the card says so and points to the Directory page.
 
@@ -31,5 +32,5 @@ The **Outside computers** tab shows, with your real addresses filled in and a Co
 * **Same address every time.** The rule is by address, so a computer whose address changes loses access. Reserve addresses in your router.
 * **The way back.** If a computer is on a different network from the VMOS server, the router between them must also know the way to the directory's network, because the directory answers through the VMOS server.
 * **Spoofing.** On a local network, a computer that takes another's address can use its access. Treat the list as a way to keep the rest of the network out, not as a proof of who is who.
-* **Not looked into.** VMOS lets in exactly the computers you list. It does not yet look inside them, for example to see whether they are kept up to date, so keep them patched.
+* **Looked into only if you enrol them.** VMOS lets in exactly the computers you list. To also keep out the ones that are not kept up to date and protected, enrol each one on the [Seclusion](topic:net-seclusion) tab.
 * **Untested here.** The rules are tested in this version. The steps for each kind of computer are written to the commands each system documents; try them on one computer of each kind first.

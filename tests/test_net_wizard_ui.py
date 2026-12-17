@@ -67,7 +67,7 @@ def test_the_scripts_are_valid_javascript(tmp_path):
     node = shutil.which("node")
     if not node:
         pytest.skip("no node")
-    for name in ("views/netwiz.js", "views/netsetups.js", "views/netoutside.js", "views/network.js", "guide.js"):
+    for name in ("views/netwiz.js", "views/netsetups.js", "views/netoutside.js", "views/netseclusion.js", "views/network.js", "guide.js"):
         f = tmp_path / (name.replace("/", "_") + ".mjs")
         f.write_text((JS / name).read_text())
         r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
@@ -209,9 +209,12 @@ def test_active_directory_for_outside_computers_from_the_wizard_to_what_to_type(
     until(lambda: "List the computers" in pg.inner_text(".nw-step"))
     pg.fill(".nw-comp input >> nth=0", "Front desk")
     pg.fill(".nw-comp input >> nth=1", "192.168.1.50")
+    nxt(pg)
+    until(lambda: "Keep out computers that are not healthy?" in pg.inner_text(".nw-step"))                 # on by default: only enrolled, healthy computers
     nxt(pg, "Review what will happen")
     pg.wait_for_selector(".nw-will")
     assert "Active Directory lives in the zone" in pg.inner_text(".nw-will") and pg.locator(".nw-checks li.bad").count() == 0
+    assert "Only computers enrolled in the health check" in pg.inner_text(".nw-will") and "Enrol each one before it joins the domain" in pg.inner_text(".nw-step")
     pg.click("button:has-text('Make it happen')")
     admin(pg)
     pg.wait_for_selector(".nw-done")
@@ -232,6 +235,10 @@ def test_active_directory_for_outside_computers_from_the_wizard_to_what_to_type(
     admin(pg)
     until(lambda: "Laptop" in pg.inner_text(".nw"))
     assert [c.split("|")[1] for c in site.core.fw.policy()["setups"][0]["answers"]["computers"]] == ["192.168.1.50", "192.168.1.77"]
+    assert site.core.fw.policy()["setups"][0]["answers"]["health"] is True
+    assert pg.locator("button:has-text('Enrol…')").count() == 2                                                  # each listed computer says it is not enrolled yet, with the way to do it
+    pg.locator("button:has-text('Enrol…')").first.click()
+    pg.wait_for_selector("#ntab-seclusion[aria-selected=true]")
     assert pg.errors == []
 
 
@@ -248,7 +255,7 @@ def test_the_old_tabs_are_all_still_there(browser, site):
     pg = open_console(browser, site, route="share")
     pg.wait_for_selector("#ntab-start")
     ids = [b.get_attribute("id") for b in pg.locator(".ntabs button").all()]
-    for want in ("start", "setups", "outside", "overview", "zones", "rules", "publish", "objects", "names", "limits", "filter", "threat", "vpn", "test", "connections", "history", "files"):
+    for want in ("start", "setups", "outside", "seclusion", "overview", "zones", "rules", "publish", "objects", "names", "limits", "filter", "threat", "vpn", "test", "connections", "history", "files"):
         assert f"ntab-{want}" in ids, want
     pg.click("#ntab-overview")
     pg.wait_for_selector(".outers")

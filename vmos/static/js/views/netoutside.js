@@ -26,10 +26,14 @@ export function mount(app) {
       return;
     }
     const s = d.setup, ins = d.instructions;
+    let hs = {};                                                                           // what the check-in program says about each listed computer, by address
+    try { for (const c of (await api("/api/health")).computers) hs[c.ip] = c; } catch (e) { hs = {}; }
+    const HS = { secluded: ["bad", "Cut off"], warning: ["warn", "Needs attention"], waiting: ["", "Waiting to enrol"], healthy: ["ok", "Healthy"] };
     const add = { n: input({ placeholder: "Name, for example Front desk", maxlength: 30, "aria-label": "Computer name" }), ip: input({ placeholder: "192.168.1.50", maxlength: 15, class: "input mono", "aria-label": "Its address" }), os: sel(OS, "windows", { "aria-label": "Kind of computer" }) };
     const who = [s.lan ? (s.mode === "listed" ? "Only the computers listed below" : "Any computer on the local network") : null, s.vpn ? "People on the VPN" : null].filter(Boolean);
-    const table = d.computers.length ? h("table", { class: "dir-table" }, h("thead", {}, h("tr", {}, ["Computer", "Address", "Kind", ""].map((t) => h("th", {}, t)))),
+    const table = d.computers.length ? h("table", { class: "dir-table" }, h("thead", {}, h("tr", {}, ["Computer", "Address", "Kind", "Health", ""].map((t) => h("th", {}, t)))),
       h("tbody", {}, d.computers.map((c) => h("tr", {}, h("td", {}, c.name), h("td", { class: "mono" }, c.ip), h("td", {}, (OS.find((o) => o[0] === c.os) || [])[1] || c.os),
+        h("td", {}, hs[c.ip] ? h("span", { class: `chip ${HS[hs[c.ip].status][0]}` }, HS[hs[c.ip].status][1]) : s.health ? h("button", { class: "btn sm", onclick: () => app.go("seclusion") }, "Enrol…") : h("span", { class: "hint" }, "Not watched")),
         h("td", { class: "end" }, h("button", { class: "btn sm", onclick: () => { which = c.os; paintHelp(); help.scrollIntoView({ behavior: "smooth" }); } }, "What to type"), " ",
           h("button", { class: "btn sm danger", onclick: async () => { if (await change(`Take ${c.name} off the list of computers that may reach the directory.`, (pw) => send("/api/fw/outside", pw, { op: "remove", ip: c.ip }))) { toast("Removed.", "ok"); app.stale(); load(); } } }, "Remove"))))))
       : h("p", { class: "hint" }, s.mode === "any" ? "Any computer on your local network may reach the directory, so there is no list." : "No computers are listed.");

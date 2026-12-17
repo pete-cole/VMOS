@@ -6,6 +6,10 @@ lead: See what is installed on each machine, how recently it was read, and what 
 
 VMOS keeps a list of what is installed on each machine, read straight from its disk (nothing is installed inside the machine). The list is compared with new public vulnerabilities every day, **even for machines that are switched off**. Refresh the list from time to time by checking the machine.
 
+## Computers outside VMOS
+
+Real computers that you enrolled on the [Seclusion](topic:net-seclusion) tab appear here too, marked **Outside VMOS**. They are read by the small check-in program on each one (not from a disk), and compared with the same lists. VMOS cannot patch them from here: the card has a **Seclusion and Begin Remediation** button instead, which opens the tab where you can ask the computer to fix itself. A weakness being used in attacks that such a computer has not fixed cuts it off from VMOS.
+
 ## Each machine's card
 
 * **How many programs were checked**, how many weaknesses and how many are being exploited.

@@ -78,6 +78,7 @@ MOD = {"kev": kev, "osv": osv, "msrc": msrc, "nvd": nvd, "epss": epss, "mshealth
 TTL = {"kev": 6 * 3600, "msrc": 6 * 3600, "epss": 12 * 3600, "mshealth": 6 * 3600, "askwoody": 6 * 3600}
 RESCAN_H, STALE_H, DAY = 6, 36, 86400
 HOST = "host"
+OUTSIDE = "oc-"                    # computers outside VMOS that report through the check-in agent (health.py) are kept like machines, under oc-<id>
 MAX_NOTES, MAX_RUNS, MAX_HISTORY = 100, 40, 80
 
 
@@ -254,10 +255,48 @@ class VulnService(PatchMixin):
         """A machine that no longer exists no longer has weaknesses."""
         live = {t["vid"] for t in self.targets()} | {HOST}
         for n in self.store.names("m-"):
-            if n[2:] not in live:
+            if n[2:] not in live and not n[2:].startswith(OUTSIDE):
                 self.store.delete(n)
                 self.docs.pop(n, None)
                 self._rev += 1
+
+    # ------------------------------------------------------------------------------------------------ computers outside VMOS (health.py)
+    def outside_ingest(self, cid: str, name: str, raw: dict) -> dict:
+        """Keeps what the check-in agent on a computer outside VMOS reported, the way a machine's list is kept, so that the Security page and its notices cover it too, and matches it
+        against the lists at once. Raises ValueError (in plain words) when the report is not a report. Returns what the health rules need (see outside_exposure)."""
+        rep = I.clean_report(raw, now=self.now())
+        rep["source"] = "agent"
+        vid = OUTSIDE + cid
+        self._save_m(vid, dict(self._mdoc(vid), vid=vid, name=name, outside=True, report=rep, scanned=rep["at"], error=""))
+        self.rematch(only=vid)
+        return self.outside_exposure(cid)
+
+    def outside_exposure(self, cid: str) -> dict:
+        """What the lists say about one computer outside VMOS, for the health rules: the weaknesses being used in attacks right now that it could be protected from but is not (a fix exists,
+        or its pending update names the weakness), and how many security updates are waiting. A weakness the administrator has accepted is left out."""
+        vid = OUTSIDE + cid
+        d = self._mdoc(vid)
+        rep = d.get("report")
+        if not rep:
+            return {}
+        pend = rep.get("pending") or []
+        meta = self.db.get([f["cve"] for f in d.get("findings", [])] + [c for u in pend for c in u["cves"]])
+        rules, expl = self._ignores(), set()
+        for f in d.get("findings", []):
+            if meta.get(f["cve"], {}).get("kev") and f.get("fixed") and not self._ignored(rules, f["cve"], vid):
+                expl.add(f["cve"])
+        for u in pend:
+            for c in u["cves"]:
+                if meta.get(c, {}).get("kev") and not self._ignored(rules, c, vid):
+                    expl.add(c)
+        sev = [str(u.get("sev") or "").lower() for u in pend]
+        sec = [u for u, v in zip(pend, sev) if v in ("critical", "important", "moderate", "low") or u["cves"]]
+        return {"exploited": sorted(expl), "critical": sev.count("critical"), "important": sev.count("important"), "security_pending": len(sec),
+                "reboot_for_security": bool(rep.get("reboot_required")), "pending": len(pend), "open": len(d.get("findings", []))}
+
+    def outside_forget(self, cid: str):
+        """A computer was removed from the health check: what was kept about it goes too."""
+        self.forget(OUTSIDE + cid)
 
     # ------------------------------------------------------------------------------------------------ jobs
     def _start(self, kind, title, fn, detail=None):
@@ -559,10 +598,10 @@ class VulnService(PatchMixin):
                 self._end(step, bool(r.get("ok")), r.get("error") or r.get("warn") or (f"{r.get('n', 0)} records" if r.get("n") else r.get("note", "")))
         return out
 
-    def rematch(self) -> dict:
-        """Match every stored report against the advisory database. Returns {vid: [new findings]} (those not told to the administrator yet)."""
+    def rematch(self, only=None) -> dict:
+        """Match every stored report (or just the one for `only`) against the advisory database. Returns {vid: [new findings]} (those not told to the administrator yet)."""
         extra, now, fresh = self.settings()["aliases"], self.now(), {}
-        for n in self.store.names("m-"):
+        for n in ([f"m-{only}"] if only else self.store.names("m-")):
             doc = self._get(n, {})
             rep = doc.get("report")
             if not rep:
@@ -632,7 +671,7 @@ class VulnService(PatchMixin):
                 restart = P.is_kernel(f) and bool(kern.get("newest")) and kern.get("newest") != kern.get("running")
                 ms.append({"vid": d["vid"], "name": d.get("name", d["vid"]), "host": bool(d.get("host")), "software": P.label(f), "base": f["item"]["n"], "have": f["item"]["v"], "fixed": f["fixed"], "how": f["how"],
                            "kb": f["kb"], "state": "ignored" if ig else "restart" if restart else "open", "first": f["first"], "new": now - f["first"] < DAY, "ignore": {"until": ig.get("until", 0), "reason": ig.get("reason", ""), "vid": ig.get("vid", "")} if ig else None,
-                           "component": f.get("component", ""), "kind": f["item"]["k"], "auto": P.can_automate(f), "note": f.get("note", "")})
+                           "component": f.get("component", ""), "kind": f["item"]["k"], "auto": P.can_automate(f) and not d.get("outside"), "note": f.get("note", "")})
             if not ms:
                 continue
             live = [m for m in ms if m["state"] != "ignored"]
@@ -663,6 +702,8 @@ class VulnService(PatchMixin):
         att = self._get("attempts", {})
         out = []
         rows = [dict(t, host=False) for t in tg] + [{"vid": HOST, "name": "This server (VMOS)", "state": "active", "private": False, "template": False, "label": "", "host": True}]
+        rows += [{"vid": n[2:], "name": self._get(n, {}).get("name", n[2:]), "state": "outside", "private": False, "template": False, "label": "", "host": False, "outside": True}
+                 for n in self.store.names("m-" + OUTSIDE)]
         for t in rows:
             d = self._mdoc(t["vid"])
             rep = d.get("report")
@@ -685,7 +726,7 @@ class VulnService(PatchMixin):
                 cover, why = "stale", "Last read more than a day and a half ago."
             else:
                 cover, why = "ok", ""
-            out.append({"vid": t["vid"], "name": t["name"], "host": t["host"], "template": t["template"], "label": t["label"], "state": t["state"], "private": t["private"], "cover": cover, "why": why,
+            out.append({"vid": t["vid"], "name": t["name"], "host": t["host"], "outside": bool(t.get("outside")), "template": t["template"], "label": t["label"], "state": t["state"], "private": t["private"], "cover": cover, "why": why,
                         "scanned": rep["at"] if rep else 0, "os": I.os_label(rep["os"]) if rep else "", "items": len(rep["items"]) if rep else 0, "family": rep["os"]["family"] if rep else "",
                         "sev": sev, "open": sum(sev.values()), "exploited": kevn, "reboot": bool(rep and rep.get("reboot_required")), "reasons": (rep or {}).get("reboot_reasons", []),
                         "error": a.get("error", "") if not a.get("ok", True) else "", "pending": len(rep["pending"]) if rep else 0, "dropped": rep["dropped"] if rep else 0})

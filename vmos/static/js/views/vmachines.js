@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { sevChip, coverChip, plural, when, safeUrl, kbNote, kbIssuesFor, loadKbIssues } from "./vkit.js";
 import { patchDialog, restartDialog } from "./vpatch.js";
 import { input } from "./netkit.js";
+import { openTab } from "./network.js";
 
 async function scanNow(app, m) {
   try { await api("/api/vuln/scan", { vid: m.vid }); app.watch(); } catch (e) { toast(e.message, "error"); }               // read from its disk: no password and nothing is started
@@ -48,15 +49,16 @@ export function mount(app) {
     const ready = !m.private && (m.scanned > 0);
     return h("div", { class: `card mcard ${m.exploited ? "hot" : ""}`, "data-vid": m.vid },
       h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon(m.host ? "cpu" : "cube", 22, "faint"), h("div", { style: { flex: 1, minWidth: 0 } }, h("h3", {}, m.name),
-        h("div", { class: "hint" }, m.host ? "The computer VMOS runs on" : m.os || (m.private ? "" : "Not read yet"), m.label ? ` · ${m.label}` : "", m.template ? " · template" : "")), m.state === "active" && !m.host ? h("span", { class: "chip lit" }, "Awake") : null),
+        h("div", { class: "hint" }, m.host ? "The computer VMOS runs on" : m.outside ? `Computer outside VMOS${m.os ? ` · ${m.os}` : ""}` : m.os || (m.private ? "" : "Not read yet"), m.label ? ` · ${m.label}` : "", m.template ? " · template" : "")), m.outside ? h("span", { class: "chip" }, icon("shield", 13), "Outside VMOS") : m.state === "active" && !m.host ? h("span", { class: "chip lit" }, "Awake") : null),
       h("div", { class: "chips", style: { margin: "12px 0" } }, coverChip(m), m.reboot ? h("span", { class: "chip warn" }, icon("refresh", 13), "Restart needed") : null, m.pending ? h("span", { class: "chip warn" }, `${plural(m.pending, "update")} waiting in Windows`) : null),
       ready ? h("div", { class: "row", style: { gap: "10px", marginBottom: "10px" } }, m.open ? [...sevs(m), m.exploited ? h("span", { class: "chip bad" }, icon("alert", 13), `${m.exploited} being exploited`) : null] : h("span", { class: "chip ok" }, icon("check", 13), "No known weaknesses"), h("span", { class: "hint" }, `${m.items} programs checked`)) : null,
       m.why && m.cover !== "ok" ? h("p", { class: "hint", style: { marginBottom: "10px" } }, m.why) : null,
       h("div", { class: "row", style: { gap: "8px" } },
-        !m.private ? h("button", { class: "btn sm", onclick: () => scanNow(app, m) }, icon("search", 14), m.scanned ? "Check now" : "Read it now") : null,
-        !m.host && !m.private && fixable(m.vid) ? h("button", { class: "btn sm primary", onclick: () => patchDialog(app, { vids: [m.vid], title: `Patch ${m.name}` }) }, icon("bolt", 14), "Patch this machine") : null,
+        !m.private && !m.outside ? h("button", { class: "btn sm", onclick: () => scanNow(app, m) }, icon("search", 14), m.scanned ? "Check now" : "Read it now") : null,
+        !m.host && !m.private && !m.outside && fixable(m.vid) ? h("button", { class: "btn sm primary", onclick: () => patchDialog(app, { vids: [m.vid], title: `Patch ${m.name}` }) }, icon("bolt", 14), "Patch this machine") : null,
         m.host && m.open ? h("button", { class: "btn sm primary", onclick: hostCommands }, icon("terminal", 14), "Show update commands") : null,
-        !m.host && !m.private && m.reboot ? h("button", { class: "btn sm admin", onclick: () => restartDialog(app, m) }, icon("key", 14), "Restart") : null,
+        !m.host && !m.private && !m.outside && m.reboot ? h("button", { class: "btn sm admin", onclick: () => restartDialog(app, m) }, icon("key", 14), "Restart") : null,
+        m.outside ? h("button", { class: "btn sm primary", onclick: () => { openTab("seclusion"); location.hash = "#/share"; } }, icon("shield", 14), "Seclusion and Begin Remediation") : null,
         ready ? h("button", { class: "btn sm ghost", onclick: () => software(m) }, icon("list", 14), "Software") : null));
   };
   const real = d.machines.filter((m) => !m.host), host = d.machines.find((m) => m.host);

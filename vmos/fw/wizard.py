@@ -209,7 +209,10 @@ SCENARIOS = [
                     f("mode", "choice", "Which computers on my local network?", "Listing them is safer: only these addresses can reach the directory, and nothing else on your network can even try.", default="listed", when={"lan": [True]},
                       options=[opt("listed", "Only the computers I list (recommended)", "You list them on the next page."), opt("any", "Any computer on my local network", "Anyone who plugs in can try to sign in.")])),
                step("computers", "List the computers", "Type each computer's name and its address on your local network. Reserve the address in your router so that it never changes.",
-                    f("computers", "computers", "Computers", "One line for each computer. The name is only for you.", when={"lan": [True], "mode": ["listed"]}))]},
+                    f("computers", "computers", "Computers", "One line for each computer. The name is only for you.", when={"lan": [True], "mode": ["listed"]})),
+               step("health", "Keep out computers that are not healthy?", "A small check-in program on each computer tells VMOS whether it is kept up to date and protected. VMOS then cuts off, by itself, a computer that is not, and lets it back in when it is fixed.",
+                    f("health", "bool", "Only enrolled, healthy computers may reach the directory", "A listed computer reaches the directory only after you have enrolled it on the Seclusion tab. A computer that has a weakness being used in attacks right now, or a virus, is cut off at once; one with a lesser problem gets a few days to fix it.",
+                      default=True, when={"lan": [True], "mode": ["listed"]}))]},
 
     # ---------------------------------------------------------------------------------------------------------------- change something that already exists
     {"id": "vpn-add-device", "group": "adjust", "icon": "phone", "title": "Add a phone or laptop to the VPN", "blurb": "Make one more device's file and QR code for the VPN you already have.", "action": True,

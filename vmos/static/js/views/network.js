@@ -15,10 +15,13 @@ import * as files from "./sharefiles.js";
 import * as wiz from "./netwiz.js";
 import * as setups from "./netsetups.js";
 import * as outside from "./netoutside.js";
+import * as seclusion from "./netseclusion.js";
 import { tourNudge } from "../tour.js";
 
-const TABS = [["start", "Start here"], ["setups", "My set-ups"], ["outside", "Outside computers"], ["overview", "Overview"], ["zones", "Zones"], ["rules", "Access rules"], ["publish", "Publish"], ["objects", "Objects"], ["names", "Addresses & names"], ["limits", "Speed limits"], ["filter", "Web filtering"], ["threat", "Threat blocking"], ["vpn", "VPN"], ["test", "Test"], ["connections", "Connections"], ["history", "History"], ["files", "Files & windows"]];
+const TABS = [["start", "Start here"], ["setups", "My set-ups"], ["outside", "Outside computers"], ["seclusion", "Seclusion"], ["overview", "Overview"], ["zones", "Zones"], ["rules", "Access rules"], ["publish", "Publish"], ["objects", "Objects"], ["names", "Addresses & names"], ["limits", "Speed limits"], ["filter", "Web filtering"], ["threat", "Threat blocking"], ["vpn", "VPN"], ["test", "Test"], ["connections", "Connections"], ["history", "History"], ["files", "Files & windows"]];
 let lastTab = "start";
+/** Makes the next visit to Share & network open on this tab (the Security page links to Seclusion). */
+export function openTab(id) { lastTab = id; }
 
 export function mount() {
   const app = { d: null, cx: null, tab: lastTab, filter: null, pending: null, go: (t) => show(t), stale: () => { app.d = null; app.cx = null; } };
@@ -37,7 +40,7 @@ export function mount() {
     setTabHowto("net", app.tab, TABS);                                    // the how-to link follows the tab
     view && view.destroy && view.destroy(); view = null; clear(body);
     if (app.tab === "files") { view = files.mount(); body.append(view.el); return; }
-    if (app.tab === "start" || app.tab === "setups" || app.tab === "outside") { view = ({ start: wiz.mountStart, setups: setups.mount, outside: outside.mount })[app.tab](app); body.append(view.el); return; }       // these load what they need themselves
+    if (app.tab === "start" || app.tab === "setups" || app.tab === "outside" || app.tab === "seclusion") { view = ({ start: wiz.mountStart, setups: setups.mount, outside: outside.mount, seclusion: seclusion.mount })[app.tab](app); body.append(view.el); return; }       // these load what they need themselves
     if (!app.d) { try { await load(); } catch (e) { body.append(note("bad", e.message)); return; } }
     if (dead) return;
     view = TABVIEW[app.tab](app); body.append(view.el);

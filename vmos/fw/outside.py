@@ -76,12 +76,15 @@ def build_ad_outside(b, a: dict):
         else:
             b.rule("Any computer on the local network may sign in to the directory", "lan", dzone, src="any", dst=dst, service="ad")
             b.say("Allow any computer on my local network to sign in to the directory.")
-            b.warn("Any computer on your local network can now try to sign in. Listing the computers is safer: it lets VMOS also keep out the ones that are not kept up to date.")
+            b.warn("Any computer on your local network can now try to sign in. Listing the computers is safer, and enrolling them on the Seclusion tab lets VMOS also keep out the ones that are not kept up to date.")
     if vpn:
         if not b.p["vpn"]["enabled"]:
             raise PolicyError("The VPN is switched off. Use “Let people connect from outside (VPN)” first, or untick the VPN here.")
         b.rule("VPN users may sign in to the directory", M.VPN_ZONE, dzone, src="any", dst=dst, service="ad")
         b.say("Allow people connected through the VMOS VPN to sign in to the directory.")
+    if lan and mode == "listed" and a.get("health"):
+        b.say("Only computers enrolled in the health check may reach the directory. A computer that is not kept up to date and protected is cut off by itself, and let back in when it is fixed.")
+        b.warn("Until a listed computer is enrolled (Seclusion tab: Enrol a computer), it cannot reach the directory. Enrol each one before it joins the domain.")
     if lan and mode == "listed":
         b.check(f"{comps[0]['name']} can reach the directory (LDAP)", comps[0]["ip"], dc["ip"], "tcp", 389, "allow")
         used = {c["ip"] for c in comps}
@@ -148,4 +151,4 @@ def instructions(info: dict) -> dict:
     return {"facts": facts, "windows": win, "linux": lin, "mac": mac, "router": router, "domain": d, "dc_ip": dc_ip, "host_ip": info.get("host_ip") or "", "subnet": str(net),
             "limits": ["Computers must keep the same address: reserve each one in your router.",
                        "The route makes traffic go through the VMOS server. If a computer is on a different network from the VMOS server, the router between them must also know the way back to the directory's network.",
-                       "VMOS cannot see inside these computers yet. Whether they are kept up to date is not checked in this version."]}
+                       "VMOS looks inside a computer only if you enrol it on the Seclusion tab (a small check-in program). Until then, whether it is kept up to date is not checked."]}

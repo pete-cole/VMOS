@@ -1,0 +1,159 @@
+"""Web API of the health check for computers outside VMOS (the Seclusion tab of Share & network).
+
+For a signed-in administrator: the list, enrolling (a one-time code and the commands for the computer), Begin Remediation, letting a computer back in, cutting one off, removing one, and the
+settings. Changes need the administrator's password. EXCEPT that a computer is cut off automatically, at any hour: that does not wait for anyone (see health.py).
+
+The few doors the computers themselves use (/agent/...) are open: each proves itself, with a one-time code (the program and the first request) or with the key the computer was given when it enrolled."""
+from __future__ import annotations
+
+import os
+
+from fastapi import Request
+from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+
+from . import agent as AG
+from .crypto import PolicyError
+from .health import HealthError, MAX_BODY, KINDS
+
+
+class Pw(BaseModel):
+    admin_password: str = ""
+
+
+class EnrolIn(Pw):
+    name: str = Field(min_length=1, max_length=40)
+    ip: str = Field(min_length=7, max_length=15)
+    kind: str = Field(pattern="^(windows|linux|mac)$")
+    host: str = Field("", max_length=253)
+
+
+class RemediateIn(Pw):
+    restart: bool = False
+
+
+class ReleaseIn(Pw):
+    hours: int = Field(24, ge=1, le=168)
+
+
+class SecludeIn(Pw):
+    why: str = Field("", max_length=160)
+
+
+class SettingsIn(Pw):
+    auto: bool | None = None
+    grace_days: int | None = None
+    silent_days: int | None = None
+    require_av: bool | None = None
+    require_fw: bool | None = None
+    av_max_age_days: int | None = None
+    auto_fix: bool | None = None
+
+
+def server_info(core, request: Request | None = None) -> dict:
+    """How a computer reaches this server: its address on the local network, the web port, and the certificate's pins."""
+    from .fw.outside import host_lan_ip
+    cert = os.environ.get("VMOS_TLS_CERT", "")
+    pins = AG.pins(cert) if cert else {}
+    host = host_lan_ip(core.cfg.egress_if) or ""
+    if not host and request is not None:
+        host = (request.url.hostname or "")
+    return {"host": host, "port": core.cfg.port, "tls": bool(pins), "scheme": "https" if pins else "http", "pins": pins}
+
+
+def register(app, core, S):
+    def hl():
+        if not core.health:
+            raise PolicyError("The health check is not available here (the vault is locked, or this is the preview).")
+        return core.health
+
+    @app.exception_handler(HealthError)
+    async def _health_err(_, e):
+        return JSONResponse({"error": str(e)}, e.status)
+
+    # ---- the administrator's page ----------------------------------------------------------------------------------------------------
+    @app.get("/api/health", dependencies=S)
+    def health_overview(request: Request):
+        d = hl().overview()
+        d["server"] = {k: v for k, v in server_info(core, request).items() if k != "pins"}
+        return d
+
+    @app.post("/api/health/enrol", dependencies=S)
+    def health_enrol(b: EnrolIn, request: Request):
+        info = server_info(core, request)
+        host = (b.host or info["host"]).strip()
+        if not host:
+            raise HealthError("Say which address this server has on your local network, so that the computer knows where to report.")
+        url = f"{info['scheme']}://{host}:{info['port']}"
+        r = hl().enrol(b.admin_password, b.name, b.ip, b.kind, url)
+        r["commands"] = AG.commands(b.kind, url, r["code"], info["pins"])
+        r["pinned"] = info["tls"]
+        return r
+
+    @app.get("/api/health/{cid}", dependencies=S)
+    def health_computer(cid: str):
+        return hl().computer(cid)
+
+    @app.post("/api/health/{cid}/remove", dependencies=S)
+    def health_remove(cid: str, b: Pw):
+        hl().remove(b.admin_password, cid)
+        return {"ok": True}
+
+    @app.post("/api/health/{cid}/remediate", dependencies=S)
+    def health_remediate(cid: str, b: RemediateIn):
+        return hl().remediate(b.admin_password, cid, b.restart)
+
+    @app.post("/api/health/{cid}/release", dependencies=S)
+    def health_release(cid: str, b: ReleaseIn):
+        return hl().release(b.admin_password, cid, b.hours)
+
+    @app.post("/api/health/{cid}/seclude", dependencies=S)
+    def health_seclude(cid: str, b: SecludeIn):
+        return hl().seclude(b.admin_password, cid, b.why)
+
+    @app.post("/api/health/settings", dependencies=S)
+    def health_settings(b: SettingsIn):
+        raw = {k: v for k, v in b.model_dump().items() if k != "admin_password" and v is not None}
+        return hl().set_policy(b.admin_password, raw)
+
+    # ---- the computers themselves ----------------------------------------------------------------------------------------------------
+    def ip_of(request: Request) -> str:
+        return request.client.host if request.client else ""
+
+    @app.get("/agent/script/{kind}/{code}")
+    def agent_script(kind: str, code: str, request: Request):
+        if kind not in KINDS:
+            raise HealthError("That code is not valid, was already used, or has expired. Ask the administrator for a new one.", 403)
+        info = hl().code_info(code, kind, ip_of(request))
+        pins = AG.pins(os.environ.get("VMOS_TLS_CERT", "")) if os.environ.get("VMOS_TLS_CERT") else {}
+        text = AG.render(kind, info["url"], code.strip().upper(), pins)
+        return PlainTextResponse(text, headers={"Cache-Control": "no-store", "Content-Disposition": f'inline; filename="{AG.FILES[kind][1]}"', "X-Content-Type-Options": "nosniff"})
+
+    async def body_of(request: Request) -> dict:
+        if int(request.headers.get("content-length") or 0) > MAX_BODY:
+            raise HealthError("That report is too large.", 413)
+        raw = await request.body()
+        if len(raw) > MAX_BODY:
+            raise HealthError("That report is too large.", 413)
+        try:
+            import json
+            d = json.loads(raw or b"{}")
+        except ValueError:
+            raise HealthError("That is not a report.") from None
+        if not isinstance(d, dict):
+            raise HealthError("That is not a report.")
+        return d
+
+    @app.post("/agent/enrol")
+    async def agent_enrol(request: Request):
+        b = await body_of(request)
+        return hl().agent_enrol(str(b.get("code") or ""), ip_of(request), str(b.get("host") or ""), b.get("v") if isinstance(b.get("v"), int) else 1)
+
+    @app.post("/agent/checkin")
+    async def agent_checkin(request: Request):
+        tok = request.headers.get("authorization") or ""
+        if not tok.lower().startswith("bearer "):
+            raise HealthError("This computer is not recognised. Ask the administrator for a new one-time code.", 401)
+        b = await body_of(request)
+        import anyio
+        return await anyio.to_thread.run_sync(hl().checkin, tok[7:].strip(), ip_of(request), b)

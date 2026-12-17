@@ -13,6 +13,7 @@ The tabs across the top are the sections. Each has its own page in this guide:
 | Start here | Say what you are trying to do; VMOS asks, shows and checks | [Start here](topic:net-start) |
 | My set-ups | Change, test, switch off or remove what Start here made | [My set-ups](topic:net-setups) |
 | Outside computers | Let computers outside VMOS sign in to Active Directory | [Outside computers](topic:net-outside) |
+| Seclusion | Cut off computers outside VMOS that are not kept up to date, and fix them | [Seclusion](topic:net-seclusion) |
 | Overview | Zones at a glance, name servers | this page |
 | Zones | Create and edit separate networks | [Zones](topic:net-zones) |
 | Access rules | Allow or block traffic between zones | [Access rules](topic:net-rules) |

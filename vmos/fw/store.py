@@ -230,10 +230,30 @@ class Firewall(WizardMixin):
         for d in pol["vpn"]["devices"]:
             if d["person"] and d["person"] not in people:           # someone who was removed or switched off loses their devices' access at once
                 d["enabled"] = False
-        return {"policy": pol, "machines": self.machines(pol), "roles": self.role_profiles(pol), "fqdn": self.resolve_names(pol, refresh_names), "safe": self.resolve_safe(pol, refresh_names),
+        ms = self.machines(pol)
+        return {"policy": pol, "machines": ms, "roles": self.role_profiles(pol), "fqdn": self.resolve_names(pol, refresh_names), "safe": self.resolve_safe(pol, refresh_names),
                 "uplink": {"egress_if": cfg.egress_if, "vpn_if": cfg.vpn_if, "web_port": cfg.port}, "now": dt.datetime.now().isoformat(timespec="seconds"),
                 "phone": (self.c.phone.firewall_plan() if getattr(self.c, "phone", None) else {"if": os.environ.get("VMOS_TS_IF", "tailscale0"), "port": cfg.port, "devices": [], "enrolling": []}),
-                "phonevpn": self._vpn_phones()}      # who may reach VMOS over Tailscale (fw/phone.py); part of every push so no other change undoes it. No phone service (locked): nobody.
+                "phonevpn": self._vpn_phones(), "secluded": self._secluded_plan(pol, ms)}      # who may reach VMOS over Tailscale (fw/phone.py); part of every push so no other change undoes it. No phone service (locked): nobody.
+
+    def _secluded_plan(self, pol, machines):
+        """Who is cut off from VMOS (fw/seclude.py): the computers the health check has secluded, and the computers listed for the directory that are not enrolled in the health check yet,
+        which may not reach the directory until they are. None when the health check is not running (locked, or the preview)."""
+        h = getattr(self.c, "health", None)
+        if h is None:
+            return None
+        from . import outside as O
+        from .. import dirmodel as D
+        hp = h.firewall_plan()
+        enrolled, hold = set(hp["enrolled"]), []
+        for st in pol.get("setups", []):
+            if st.get("scenario") == "ad-outside" and st.get("enabled", True) and (st.get("answers") or {}).get("health"):
+                try:
+                    hold += [c["ip"] for c in O.parse_computers(st["answers"].get("computers")) if c["ip"] not in enrolled]
+                except PolicyError:
+                    pass
+        dc = next((m for m in machines if m.get("vid") == D.DIR_VID and m.get("ip")), None)
+        return {"port": self.c.cfg.port, "secluded": hp["secluded"], "hold": sorted(set(hold)) if dc else [], "hold_to": [dc["ip"]] if dc else []}
 
     def _vpn_phones(self):
         """The plan for the phones that use the VPN app (fw/phonevpn.py), or None."""
@@ -324,12 +344,13 @@ class Firewall(WizardMixin):
         return hashlib.sha256((built["nft"] + json.dumps(built["zones"], sort_keys=True) + json.dumps(built["dns"]) + json.dumps(built.get("names"), sort_keys=True)
                                + json.dumps(built.get("limits"), sort_keys=True) + json.dumps(built.get("filter"), sort_keys=True) + json.dumps(built.get("threat"), sort_keys=True) + json.dumps(built.get("vpn"), sort_keys=True)).encode()).hexdigest()
 
-    def _dg(self, built) -> str:
-        """What the helper was last given: the compiled result plus which version of each web-filter list it was built from."""
+    def _dg(self, built, state=None) -> str:
+        """What the helper was last given: the compiled result plus which version of each web-filter list it was built from, and who is cut off (the seclusion table)."""
         t = built.get("threat") or {}
         files = [f for k in ("known", "geo") for f in (t.get(k) or {}).get("files", [])]
         ph = getattr(self.c, "phone", None)
         return (self._digest(built) + self.lists.stamp({f for p in built.get("filter", []) for f in p["files"]}) + self.threat.stamp(files)
+                + (hashlib.sha256(json.dumps((state or {}).get("secluded"), sort_keys=True).encode()).hexdigest() if state else "")
                 + (hashlib.sha256(json.dumps([ph.firewall_plan(), self._vpn_phones()], sort_keys=True).encode()).hexdigest() if ph else ""))        # a phone paired or removed counts as a change
 
     def reconcile(self, force=False, refresh_names=False) -> dict:
@@ -337,7 +358,7 @@ class Firewall(WizardMixin):
         with self.mu:
             state = self.state(refresh_names=refresh_names)
             built = C.build(state)
-            dg = self._dg(built)
+            dg = self._dg(built, state)
             if not self.live:
                 return {"ok": True, "applied": False}
             if not force and dg == self.applied:
@@ -417,7 +438,7 @@ class Firewall(WizardMixin):
                     ostate = self.state(old)
                     self._put(ostate, C.build(ostate))                   # put things back as they were
                     raise PolicyError("The firewall could not apply this change, so nothing was changed. " + str(res.get("error", ""))[:300])
-                self.applied = self._dg(built)
+                self.applied = self._dg(built, state)
             self.ix.kv_set("fw:policy", json.dumps(new))
             self._record(action, new)
             self.c.audit.log("fw.changed", action=action, **{k: v for k, v in detail.items() if isinstance(v, (str, int, bool))})

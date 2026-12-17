@@ -21,6 +21,7 @@ from . import compile as C
 from . import model as M
 from . import phone as P
 from . import phonevpn as PV
+from . import seclude as SC
 from . import threat as T
 from . import vpn as V
 from . import weblists as W
@@ -176,6 +177,16 @@ class Applier:
         self.run(["nft", "-c", "-f", "-"], inp=text)
         self.run(["nft", "-f", "-"], inp=text)
         return {"devices": len(P.check(plan, web_port)["devices"])}
+
+    # ---- computers cut off by the health check: its own small table too (see fw/seclude.py)
+    def secluded(self, plan, web_port) -> dict:
+        """plan is None (an older control service, locked, or never used): no table. Otherwise the table is replaced whole (or taken away if nobody is cut off)."""
+        p = SC.check(plan, web_port)
+        text = SC.ruleset(p) if p else SC.remove_text()
+        if p and (p["secluded"] or (p["hold"] and p["hold_to"])):
+            self.run(["nft", "-c", "-f", "-"], inp=text)
+        self.run(["nft", "-f", "-"], inp=text, check=p is not None and bool(p["secluded"] or (p["hold"] and p["hold_to"])))
+        return {"secluded": len(p["secluded"]) if p else 0, "waiting": len(p["hold"]) if p else 0}
 
     # ---- the VPN phones' door and tunnel (see fw/phonevpn.py): the table first, so the tunnel is never up without it
     def phonevpn(self, plan, web_port) -> dict:
@@ -469,6 +480,7 @@ class Applier:
             web = int((d["state"].get("uplink") or {}).get("web_port") or 8443)
             res["phone"] = self.phone(d["state"].get("phone"), web)
             res["phonevpn"] = self.phonevpn(d["state"].get("phonevpn"), web)
+            res["secluded"] = self.secluded(d["state"].get("secluded"), web)
             res["ok"] = True
         except Exception as e:                                           # reported to the administrator in plain words; nothing half-applied stays hidden
             res["error"] = str(e)[:600]

@@ -40,7 +40,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Runtime(self.cfg)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = self.directory = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = self.directory = self.health = None
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
         self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
@@ -130,6 +130,9 @@ class VMOS:
             self.directory = Directory(self)               # the directory service (Active Directory). It belongs to the program, not to the vault: a lock does not stop it and does not make it forget its key
         self.directory.unlocked()                          # before the firewall: a restarted server gets the directory's key from the vault now, so the firewall knows the directory server's machine from its first plan
         lap("directory key")
+        from .health import Health
+        self.health = Health(self)                             # before the firewall: its very first plan already includes the computers that are cut off (the Hot Staging Zone's firewall is never live, so nothing is cut off there)
+        lap("health check")
         from .fw.store import Firewall
         self.fw = Firewall(self)
         lap("firewall")
@@ -177,6 +180,7 @@ class VMOS:
         if v and v.patching():
             raise VMOSError("Patches are being installed right now. Locking now would freeze a machine halfway through. Wait for it to finish, or cancel it from Security and Vulnerabilities.")
         self.vuln = None
+        self.health = None
         self.phone = None                                  # no phone gets in while the vault is locked
         self.hub = None
         if v:
@@ -1975,6 +1979,9 @@ class VMOS:
                 if self.fw and time.time() - last_fw >= 30:               # schedules, changed web names, a restarted firewall service
                     last_fw = time.time()
                     self.fw.tick()
+                hl = self.health
+                if hl:                                                    # codes that ran out; a lesser problem whose time has run out cuts a computer off
+                    hl.tick()
                 ph = self.phone
                 if ph:                                                    # finds paired phones on Tailscale, forgets old passes
                     ph.tick()

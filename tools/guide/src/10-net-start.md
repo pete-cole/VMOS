@@ -44,7 +44,7 @@ lead: Say what you are trying to do. VMOS asks a few plain questions, shows what
 
 **Active Directory**
 
-* **Computers outside VMOS need to reach Active Directory**: see [Outside computers](topic:net-outside).
+* **Computers outside VMOS need to reach Active Directory**: see [Outside computers](topic:net-outside) and, to keep out the ones that are not kept up to date, [Seclusion](topic:net-seclusion).
 
 **Something else**
 
