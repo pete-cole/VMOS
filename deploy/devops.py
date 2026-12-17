@@ -19,6 +19,7 @@ Standard library only, so it keeps working while VMOS itself is being replaced.
 """
 from __future__ import annotations
 
+import collections
 import fcntl
 import json
 import os
@@ -26,8 +27,10 @@ import pwd
 import re
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -45,6 +48,12 @@ LIVE_UNIT = E("VMOS_LIVE_UNIT", "vmos")
 TLS_DIR = Path(E("VMOS_TLS_DIR", "/etc/vmos/tls"))                 # the server's certificate and the key of its authority (the key is readable by root only)
 SERVICE_USER = E("VMOS_SERVICE_USER", "vmos")
 TLS_FILES = ("ca.pem", "ca.key", "cert.pem", "key.pem")
+DIR_APP = Path(E("VMOS_DIR_APP", "/opt/vmos/dirimage"))           # the root-owned copy of tools/directory that the directory server's system disc is built from
+DIR_STATE = Path(E("VMOS_DIRECTORY", "/var/lib/vmos/directory"))   # where the finished system discs are kept (root-owned; the web program only reads them)
+DIR_UID = int(E("VMOS_DIR_UID", "0"))                              # who must own the build files (root; tests use their own user)
+DIR_UNIT = E("VMOS_DIR_UNIT", "vmos-dirbuild")
+SYSTEMD_RUN = E("VMOS_SYSTEMD_RUN", "systemd-run")
+DIR_KEEP = 4                                                       # system discs kept: the one in use, the newest, and two spare
 INSTALL_ARGS = E("VMOS_INSTALL_ARGS", "")
 BASELINE = "a6a5d9a4d634a8b0bc79515b7fdc574771ba027a"          # the last version before the Developers page: where the list of versions begins
 KEEP = 6                                                         # versions kept: the live one, four to go back to, and one spare
@@ -383,7 +392,7 @@ def read_request() -> dict | None:
         d = json.loads(raw)
     except ValueError:
         return {"bad": "not JSON"}
-    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging", "config-read", "config-write"):
+    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging", "config-read", "config-write", "dir-build"):
         return {"bad": "not understood"}
     expect = str(d.get("expect") or "")
     if expect and not SHA_RE.match(expect):
@@ -643,6 +652,115 @@ def do_config_read(req, st: Status, log: Log, conf):
     return f"Read {n} certificate file{'s' if n != 1 else ''}."
 
 
+# ---- the directory server's system disc ----------------------------------------------------------------------------------------------------------------
+def _safe_tree(p: Path) -> bool:
+    """The build script, and the folder it lives in, belong to root and nobody else can write to them (and neither is a link): this program runs it as root."""
+    try:
+        for q in (p, p.parent):
+            st = q.lstat()
+            if st.st_uid != DIR_UID or st.st_mode & 0o022 or stat.S_ISLNK(st.st_mode):
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def do_dir_build(req, st: Status, log: Log, conf):
+    """Starts the build of the directory server's system disc (10 to 25 minutes, needs the Internet) as its own systemd unit, so that updates of VMOS are not held up by it, and
+    leaves progress in dirbuild/status.json for the Directory page. This function only starts it."""
+    st.step(0, "Starting the build of the directory server's system")
+    script = DIR_APP / "build.sh"
+    if not script.is_file() or not _safe_tree(script):
+        raise Failure(f"The directory server's build files are missing, or not owned by root, in {DIR_APP}. Run:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan")
+    r = subprocess.run([SYSTEMCTL, "is-active", DIR_UNIT], capture_output=True, text=True, timeout=30)
+    if r.stdout.strip() in ("active", "activating"):
+        return "A build is already running."
+    out = DEVOPS / "dirbuild"
+    out.mkdir(parents=True, exist_ok=True)
+    os.chmod(out, 0o755)
+    jwrite(out / "status.json", {"state": "running", "step": "Starting", "started": now(), "updated": now(), "message": "", "iso": "", "tail": ""})
+    subprocess.run([SYSTEMCTL, "reset-failed", DIR_UNIT], capture_output=True, text=True, timeout=30)
+    cmd = [SYSTEMD_RUN, f"--unit={DIR_UNIT}", "--collect", "--no-block", "--description=VMOS directory server: building the system disc",
+           f"--setenv=VMOS_DEVOPS={DEVOPS}", f"--setenv=VMOS_DIR_APP={DIR_APP}", f"--setenv=VMOS_DIRECTORY={DIR_STATE}", f"--setenv=VMOS_DIR_UID={DIR_UID}",
+           "/usr/bin/python3", str(Path(__file__).resolve()), "dir-build-run"]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    log(f"systemd-run: rc={r.returncode} {(r.stdout + r.stderr).strip()[:300]}")
+    if r.returncode != 0:
+        jwrite(out / "status.json", {"state": "failed", "step": "", "started": now(), "updated": now(), "message": "The build could not be started: " + clean(r.stderr, 200), "iso": "", "tail": ""})
+        raise Failure("The build could not be started: " + clean(r.stderr or r.stdout, 200))
+    return "The build has started. The Directory page shows how far it has got."
+
+
+def cmd_dir_build_run() -> int:
+    """Runs inside the transient unit: the build script, its output read line by line into a log, a heartbeat for the page, and a clear end state."""
+    out = DEVOPS / "dirbuild"
+    out.mkdir(parents=True, exist_ok=True)
+    os.chmod(out, 0o755)
+    script = DIR_APP / "build.sh"
+    state = {"state": "running", "step": "Starting", "started": now(), "updated": now(), "message": "", "iso": "", "tail": ""}
+    tail = collections.deque(maxlen=14)
+    lock = threading.Lock()
+
+    def write():
+        with lock:
+            state["updated"] = now()
+            state["tail"] = "\n".join(tail)[-1200:]
+            jwrite(out / "status.json", state)
+    if not script.is_file() or not _safe_tree(script):
+        state.update(state="failed", message="The build files are missing or not owned by root.")
+        write()
+        return 1
+    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive", "VMOS_DIR_STATE": str(DIR_STATE), "HOME": "/root"}
+    logf = open(out / "build.log", "w")
+    os.chmod(out / "build.log", 0o644)
+    write()
+    proc = subprocess.Popen(["/bin/bash", str(script)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env, cwd="/")
+    done = threading.Event()
+    killer = threading.Timer(7200, proc.kill)
+    killer.start()
+
+    def beat():
+        while not done.wait(5):
+            write()
+    threading.Thread(target=beat, daemon=True).start()
+    iso = ""
+    for line in proc.stdout:
+        line = ANSI.sub("", line.rstrip("\n"))
+        logf.write(line + "\n")
+        logf.flush()
+        step = line.startswith("==> ")
+        with lock:
+            if step:
+                state["step"] = clean(line[4:], 120)
+            elif line.startswith("DONE "):
+                iso = line[5:].strip()
+            if line.strip():
+                tail.append(clean(line, 200))
+        if step:
+            write()                                              # a new stage shows on the page at once, not at the next heartbeat
+    rc = proc.wait()
+    done.set()
+    killer.cancel()
+    ok = rc == 0 and iso and Path(iso).is_file() and str(Path(iso).parent) == str(DIR_STATE / "images")
+    if ok:
+        for n in (iso, iso + ".json", iso + ".sha256"):
+            try:
+                os.chmod(n, 0o644)
+            except OSError:
+                pass
+        os.chmod(DIR_STATE / "images", 0o755)
+        discs = sorted((p for p in (DIR_STATE / "images").glob("vmos-dir-*.iso") if p.is_file()), reverse=True)
+        for old in discs[DIR_KEEP:]:
+            for n in (old, Path(str(old) + ".json"), Path(str(old) + ".sha256")):
+                n.unlink(missing_ok=True)
+        state.update(state="done", step="Done", iso=iso, message="")
+    else:
+        last = next((x for x in reversed(list(tail)) if re.search(r"error|fail|cannot|could not|need about", x, re.I)), tail[-1] if tail else "")
+        state.update(state="failed", message=clean(f"The build stopped (exit {rc}). {last}", 400))
+    write()
+    return 0 if ok else 1
+
+
 def do_config_write(req, st: Status, log: Log, conf):
     """Restore Config from Backup: the web program has put the saved vault files in place and left the saved certificate for this helper. Install it (the old one is kept aside, root only)
     and restart VMOS, so that it starts with the restored settings."""
@@ -709,7 +827,8 @@ STEPS = {"deploy": ["Getting the latest version from GitHub", "Checking it is th
          "reject": ["Checking that the preview is gone from GitHub", "Rebuilding the Hot Staging Zone as a copy of the live version", "Restarting the Hot Staging Zone"],
          "update-staging": ["Getting the latest changes from GitHub", "Building the changes into the Hot Staging Zone", "Restarting the Hot Staging Zone"],
          "config-read": ["Reading the server's certificate"],
-         "config-write": ["Installing the saved certificate", "Restarting VMOS", "Checking the site is back"]}
+         "config-write": ["Installing the saved certificate", "Restarting VMOS", "Checking the site is back"],
+         "dir-build": ["Starting the build of the directory server's system"]}
 
 
 def cmd_run() -> int:
@@ -735,7 +854,7 @@ def cmd_run() -> int:
         try:
             conf = read_conf()
             msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging, "reject": do_reject, "update-staging": do_update_staging,
-                   "config-read": do_config_read, "config-write": do_config_write}[req["action"]](req, st, log, conf)
+                   "config-read": do_config_read, "config-write": do_config_write, "dir-build": do_dir_build}[req["action"]](req, st, log, conf)
             st.finish(True, msg)
         except Failure as e:
             log(f"FAILED: {e}")
@@ -753,6 +872,8 @@ def main(argv):
     try:
         if cmd == "run":
             return cmd_run()
+        if cmd == "dir-build-run":
+            return cmd_dir_build_run()
         if cmd in ("install-record", "stage-build"):
             if len(argv) < 4 or argv[2] != "--src":
                 print("usage: devops.py install-record|stage-build --src DIR", file=sys.stderr)
@@ -763,7 +884,7 @@ def main(argv):
     except Failure as e:
         print(f"devops: {e}", file=sys.stderr)
         return 1
-    print("usage: devops.py run | install-record --src DIR | stage-build --src DIR", file=sys.stderr)
+    print("usage: devops.py run | dir-build-run | install-record --src DIR | stage-build --src DIR", file=sys.stderr)
     return 2
 
 

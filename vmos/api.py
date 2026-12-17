@@ -1212,7 +1212,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.cfg.setup_code = f"{code[:4]}-{code[4:]}"
         print(f"\n  VMOS setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
     app.state.core = core
-    from . import devapi, fwapi, hubapi, phoneapi, vulnapi
+    from . import devapi, dirapi, fwapi, hubapi, phoneapi, vulnapi
     fwapi.register(app, core, S)
     hubapi.register(app, core, S)
     def dev_ws_guard(sock):
@@ -1229,6 +1229,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     devapi.register(app, core, S, CK, {"guard": dev_ws_guard, "alive": alive, "touch": valid_token})
     vulnapi.register(app, core, S)
     phoneapi.register(app, core, S)
+    dirapi.register(app, core, S)
     if not core.cfg.staging:                      # fingerprint approval works while the vault is locked, so it is made here, with the app, not when the vault opens
         from .approvals import Approvals
         if getattr(core, "approvals", None) is None:

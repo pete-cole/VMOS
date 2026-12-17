@@ -10,7 +10,7 @@ import { windowButton } from "./adminwin.js";
 import { maybeAlert } from "./valert.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
-const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
+const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["directory", "Directory", "key"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
 /** Screens that are not in the menu: reached from a button in the top bar. */
 const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"], ["developers", "Developers", "terminal"]];
 const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install VMOS on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
@@ -72,7 +72,7 @@ function paintBadge() {
   for (const id of ["nav-badge", "tab-badge"]) { const b = document.getElementById(id); if (!b) continue; b.hidden = !t; b.textContent = t > 99 ? "99+" : String(t); b.className = `nbadge ${k}`; b.title = n ? `${n} being exploited or critical` : `${m} to patch or restart`; }
 }
 /* ---- the other screens are loaded ahead of the click: one at a time while the browser is idle (the Security screen first, it is the biggest), and at once when the pointer, a finger or the keyboard reaches a menu item ---- */
-const LATER = ["security", "home", "machines", "console", "share", "files", "restore", "performance", "system", "people", "roles", "templates", "help", "app", "transfer", "developers"];
+const LATER = ["security", "directory", "home", "machines", "console", "share", "files", "restore", "performance", "system", "people", "roles", "templates", "help", "app", "transfer", "developers"];
 const loading = new Map();
 function preload(id) {
   if (!loading.has(id)) loading.set(id, import(`./views/${id}.js`).catch(() => { loading.delete(id); return null; }));

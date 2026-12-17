@@ -1,0 +1,244 @@
+"""Web API of the Directory page (Active Directory). Reading is open to a signed-in administrator; every change needs the administrator's password again, and is written to the audit log."""
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+from . import dirmodel as D
+from .crypto import PolicyError
+
+PW = Field("", max_length=200)
+NAME = Field(min_length=1, max_length=64)
+
+
+class NamesIn(BaseModel):
+    domain: str = ""                       # no length limits here: too long a name is answered in words by the check itself, never with a validation error
+    netbios: str = ""
+    host: str = ""
+
+
+class GenIn(BaseModel):
+    policy: dict | None = None
+
+
+class CreateIn(BaseModel):
+    form: dict
+    admin_password: str = PW
+    dc_password: str = Field(min_length=1, max_length=130)
+
+
+class RetryIn(BaseModel):
+    dc_password: str = Field(min_length=1, max_length=130)
+    admin_password: str = PW
+
+
+class OffIn(BaseModel):
+    admin_password: str = PW
+    delete_data: bool = False
+    confirm: str = Field("", max_length=130)
+
+
+class AdminIn(BaseModel):
+    admin_password: str = PW
+
+
+class PauseIn(AdminIn):
+    paused: bool
+
+
+class OptionsIn(AdminIn):
+    auto_update: bool | None = None
+    window: str | None = Field(None, max_length=5)
+    checks_hours: int | None = Field(None, ge=1, le=24)
+
+
+class PolicyIn(AdminIn):
+    policy: dict
+
+
+class AckIn(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+
+
+class UserIn(AdminIn):
+    name: str = Field(min_length=1, max_length=20)
+    password: str = Field("", max_length=130)
+    given: str = Field("", max_length=40)
+    surname: str = Field("", max_length=40)
+    must_change: bool = False
+
+
+class UserPwIn(AdminIn):
+    name: str = Field(min_length=1, max_length=20)
+    password: str = Field(min_length=1, max_length=130)
+    must_change: bool = False
+
+
+class UserStateIn(AdminIn):
+    name: str = Field(min_length=1, max_length=20)
+    enable: bool
+
+
+class NameIn(AdminIn):
+    name: str = Field(min_length=1, max_length=64)
+
+
+class GroupIn(AdminIn):
+    group: str = NAME
+    description: str = Field("", max_length=100)
+
+
+class MemberIn(AdminIn):
+    group: str = NAME
+    member: str = Field(min_length=1, max_length=20)
+    add: bool
+
+
+class NewPwIn(AdminIn):
+    password: str = Field(min_length=1, max_length=130)
+
+
+class RestoreIn(AdminIn):
+    id: str = Field(min_length=1, max_length=40)
+
+
+def register(app, core, S):
+    def svc():
+        if not core.directory:
+            raise PolicyError("Unlock the vault first.")
+        return core.directory
+
+    @app.get("/api/directory", dependencies=S)
+    def dir_status():
+        return svc().status()
+
+    @app.get("/api/directory/summary", dependencies=S)
+    def dir_summary():
+        return svc().summary()
+
+    @app.post("/api/directory/names", dependencies=S)
+    def dir_names(b: NamesIn):
+        """Live check of the three names while they are typed: never an error status, so the page can show the reason beside the field."""
+        try:
+            return {"ok": True, **D.check_names(b.domain[:300], b.netbios[:100], b.host[:100])}
+        except PolicyError as e:
+            return {"ok": False, "error": str(e), "notes": []}
+
+    @app.post("/api/directory/password", dependencies=S)
+    def dir_password(b: GenIn):
+        return {"password": D.generate_password(b.policy)}
+
+    @app.post("/api/directory/create", dependencies=S)
+    def dir_create(b: CreateIn):
+        return svc().create(b.form, b.admin_password, b.dc_password)
+
+    @app.post("/api/directory/retry", dependencies=S)
+    def dir_retry(b: RetryIn):
+        return svc().retry(b.dc_password, b.admin_password)
+
+    @app.post("/api/directory/off", dependencies=S)
+    def dir_off(b: OffIn):
+        return svc().disable(b.admin_password, b.delete_data, b.confirm)
+
+    @app.post("/api/directory/on", dependencies=S)
+    def dir_on(b: AdminIn):
+        return svc().switch_on(b.admin_password)
+
+    @app.post("/api/directory/pause", dependencies=S)
+    def dir_pause(b: PauseIn):
+        return svc().pause(b.paused, b.admin_password)
+
+    @app.post("/api/directory/options", dependencies=S)
+    def dir_options(b: OptionsIn):
+        return svc().set_options(b.admin_password, b.auto_update, b.window, b.checks_hours)
+
+    @app.post("/api/directory/policy", dependencies=S)
+    def dir_policy(b: PolicyIn):
+        return svc().set_policy(b.admin_password, b.policy)
+
+    @app.post("/api/directory/build", dependencies=S)
+    def dir_build(b: AdminIn):
+        return svc().build_now(b.admin_password)
+
+    @app.post("/api/directory/update", dependencies=S)
+    def dir_update(b: AdminIn):
+        return svc().update_now(b.admin_password)
+
+    @app.post("/api/directory/selftest", dependencies=S)
+    def dir_selftest():
+        return svc().selftest_now()
+
+    @app.post("/api/directory/ack", dependencies=S)
+    def dir_ack(b: AckIn):
+        svc().ack(b.id)
+        return {"ok": True}
+
+    @app.post("/api/directory/groups/accept", dependencies=S)
+    def dir_accept(b: AdminIn):
+        svc().accept_groups(b.admin_password)
+        return {"ok": True}
+
+    @app.get("/api/directory/users", dependencies=S)
+    def dir_users():
+        return {"users": svc().users()}
+
+    @app.post("/api/directory/users", dependencies=S)
+    def dir_user_create(b: UserIn):
+        return svc().user_create(b.admin_password, b.name, b.password, b.given, b.surname, b.must_change)
+
+    @app.post("/api/directory/users/password", dependencies=S)
+    def dir_user_pw(b: UserPwIn):
+        return svc().user_password(b.admin_password, b.name, b.password, b.must_change)
+
+    @app.post("/api/directory/users/state", dependencies=S)
+    def dir_user_state(b: UserStateIn):
+        return svc().user_state(b.admin_password, b.name, b.enable)
+
+    @app.post("/api/directory/users/delete", dependencies=S)
+    def dir_user_del(b: NameIn):
+        return svc().user_delete(b.admin_password, b.name)
+
+    @app.get("/api/directory/groups", dependencies=S)
+    def dir_groups():
+        return {"groups": svc().groups()}
+
+    @app.get("/api/directory/groups/{group}/members", dependencies=S)
+    def dir_members(group: str):
+        return {"members": svc().group_members(group)}
+
+    @app.post("/api/directory/groups", dependencies=S)
+    def dir_group_create(b: GroupIn):
+        return svc().group_create(b.admin_password, b.group, b.description)
+
+    @app.post("/api/directory/groups/member", dependencies=S)
+    def dir_member(b: MemberIn):
+        return svc().group_change(b.admin_password, b.group, b.member, b.add)
+
+    @app.get("/api/directory/computers", dependencies=S)
+    def dir_computers():
+        return {"computers": svc().computers()}
+
+    @app.post("/api/directory/computers/delete", dependencies=S)
+    def dir_computer_del(b: NameIn):
+        return svc().computer_delete(b.admin_password, b.name)
+
+    @app.post("/api/directory/administrator", dependencies=S)
+    def dir_admin_pw(b: NewPwIn):
+        return svc().reset_admin_password(b.admin_password, b.password)
+
+    @app.post("/api/directory/krbtgt", dependencies=S)
+    def dir_krbtgt(b: AdminIn):
+        return svc().renew_krbtgt(b.admin_password)
+
+    @app.get("/api/directory/logs/{kind}", dependencies=S)
+    def dir_logs(kind: str):
+        if kind not in ("auth", "change"):
+            raise PolicyError("Pick the sign-in log or the change log.")
+        return {"events": svc().logs(kind)}
+
+    @app.post("/api/directory/snapshots", dependencies=S)
+    def dir_snap(b: AdminIn):
+        return svc().snapshot_now(b.admin_password)
+
+    @app.post("/api/directory/snapshots/restore", dependencies=S)
+    def dir_restore(b: RestoreIn):
+        return svc().restore_snapshot(b.admin_password, b.id)

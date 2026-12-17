@@ -38,14 +38,19 @@ mkdir -p "$WORK" "$(dirname "$OUT")"
 
 mounted() { mountpoint -q "$ROOT/$1" 2>/dev/null; }
 unmount_all() {
-  for m in dev/pts dev sys proc; do mounted "$m" && umount -l "$ROOT/$m" || true; done
+  for m in dev/pts dev sys proc; do
+    while mounted "$m"; do umount -l "$ROOT/$m" 2>/dev/null || break; done
+  done
 }
+# SAFETY: nothing is deleted while /proc, /sys or /dev are still mounted inside the build folder (a deletion would reach the real ones of this computer).
+mounts_left() { grep -q " $ROOT/" /proc/self/mountinfo 2>/dev/null; }
+safe_rm() { unmount_all; if mounts_left; then die "Something is still mounted inside $ROOT. Unmount it (or reboot) and run this again. Nothing was deleted."; fi; rm -rf --one-file-system "$@"; }
 trap unmount_all EXIT
 
 # ---- 1. base system (cached: delete $WORK to start over) ---------------------------------------------------------------
 if [ ! -f "$WORK/.stage-base" ]; then
   say "Downloading the Ubuntu $SUITE base system"
-  rm -rf "$ROOT"
+  safe_rm "$ROOT"
   # An older Ubuntu host (22.04) may not know the newer release's name yet; the recipe is the same one, so point at it directly.
   script=""; [ -e "/usr/share/debootstrap/scripts/$SUITE" ] || script=/usr/share/debootstrap/scripts/gutsy
   debootstrap --variant=minbase --arch=amd64 --components=main,universe "$SUITE" "$ROOT" "$MIRROR" $script

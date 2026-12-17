@@ -64,6 +64,8 @@ PRESET_SERVICES = [
     _svc("ftp", "FTP", _tcp("21")), _svc("ldap", "Directory (LDAP)", _tcp("389,636"), _udp("389")), _svc("kerberos", "Kerberos", _tcp("88"), _udp("88")),
     _svc("winrm", "Windows remote management", _tcp("5985-5986")), _svc("mssql", "SQL Server", _tcp("1433")),
     _svc("mysql", "MySQL", _tcp("3306")), _svc("postgres", "PostgreSQL", _tcp("5432")), _svc("quic", "QUIC (HTTP/3)", _udp("443")),
+    _svc("ad", "Active Directory (domain sign-in)", _tcp("53,88,135,389,445,464,636,3268,3269,49152-49251"), _udp("53,88,123,389,464"), {"proto": "icmp", "icmp": "echo-request"},
+         note="What a computer needs to join a domain and sign in: names, Kerberos, LDAP, file sharing, password change and time. Used by the Directory page."),
     _svc("all", "Everything", {"proto": "ip"}, note="Any protocol and port."),
 ]
 

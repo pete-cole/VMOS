@@ -62,6 +62,7 @@ id vmos >/dev/null 2>&1 || useradd --system --home /var/lib/vmos --shell /usr/sb
 getent group kvm >/dev/null && usermod -aG kvm vmos || true
 install -d -o vmos -g vmos -m 0700 /var/lib/vmos /var/lib/vmos/vault /var/lib/vmos/backups
 install -d -o vmos -g vmos -m 0750 /var/lib/vmos/images
+install -d -m 0755 /var/lib/vmos/directory /var/lib/vmos/directory/images     # the directory service's system discs: made by root (the update helper), read-only for the web program, so a flaw in the web program can never change what the directory server boots from
 install -d -m 0755 /etc/vmos /opt/vmos
 install -d -m 0755 "$DEVOPS"; install -d -o vmos -g vmos -m 0750 "$DEVOPS/request"      # where the Developers page leaves its requests: it must exist before VMOS starts, because the service's sandbox is built from it
 ok "User 'vmos', vault in /var/lib/vmos"
@@ -76,8 +77,10 @@ if command -v libguestfs-make-fixed-appliance >/dev/null 2>&1; then
 fi
 
 step "3/7  Installing VMOS"
-rm -rf /opt/vmos/vmos /opt/vmos/deploy /opt/vmos/agent       # /opt/vmos/agent: the old optional helper, gone now
+rm -rf /opt/vmos/vmos /opt/vmos/deploy /opt/vmos/agent /opt/vmos/dirimage       # /opt/vmos/agent: the old optional helper, gone now
 cp -r "$SRC/vmos" "$SRC/deploy" "$SRC/requirements.txt" /opt/vmos/
+install -d -m 0755 /opt/vmos/dirimage; cp -r "$SRC/tools/directory/." /opt/vmos/dirimage/      # what the update helper builds the directory server's system disc from (root-owned: nobody else can change it)
+chown -R root:root /opt/vmos/dirimage; chmod -R go-w /opt/vmos/dirimage; chmod 0755 /opt/vmos/dirimage/build.sh
 find /opt/vmos -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 [ -x /opt/vmos/venv/bin/python ] || python3 -m venv /opt/vmos/venv
 /opt/vmos/venv/bin/pip install -q --upgrade pip

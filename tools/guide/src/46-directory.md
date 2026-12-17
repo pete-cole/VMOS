@@ -1,0 +1,74 @@
+title: Directory (Active Directory)
+group: People and access
+lead: Your own Active Directory for Windows PCs, Windows servers and Linux machines, set up in a few steps, with no Windows server needed.
+
+An **Active Directory** is the sign-in system of a Windows network: one list of people and computers, one password for each person, and rules that apply on every computer. VMOS builds one for you with **Samba**, the same software that many businesses use in place of a Windows domain controller. It runs inside its own small protected machine (about 1.5 GB of memory), so it costs a fraction of a Windows server.
+
+Open **Directory** in the menu. The page walks you from nothing to a working domain, then shows you how to connect your computers.
+
+!!! note "It is only available while VMOS is unlocked"
+    The directory's data is encrypted by VMOS, like every machine, so the directory runs only while VMOS is unlocked. If you lock VMOS, computers cannot sign in with domain accounts until you unlock it again (people who signed in before can still use their computer, because Windows keeps a copy of their sign-in).
+
+## The seven steps
+
+The page shows all seven steps at the top and ticks each one as you go. Every field has a small **?**: hold the mouse over it (or press Tab to it, or tap it) for a plain explanation.
+
+1. **Check.** VMOS checks that the server has enough memory and disk, and tells you in words if something needs fixing. Without hardware acceleration (KVM) it still works, only more slowly.
+2. **Name.** Choose the domain name. For **testing or a home lab** choose a name ending in **.local**, such as `lab.local`: it is fully supported. For something you will keep, use a name you own as a part of it, such as `ad.yourcompany.com`, so certificates can be issued for it. The short name and server name are filled in for you.
+3. **Network.** The directory server lives in **its own protected zone** (recommended): it has no Internet access, and only the zones you tick can reach it, only on the ports sign-in needs. VMOS also answers name questions for your computers, so computers that get their settings from VMOS need no DNS changes.
+4. **Security.** Every safe setting is already on (see below). Open **Advanced** only if you have a reason to change password rules, size or the update time.
+5. **Password.** Choose the **Administrator** password. Let VMOS make a strong one and copy it into your password manager, or type your own. VMOS never stores it and never shows it again.
+6. **Create.** Review everything in one table and press **Create my Active Directory**. You type your admin password once, because VMOS changes the firewall.
+7. **Join computers.** When it says **Your Active Directory service is ready**, the page shows the exact steps for Windows and for Linux, with a **Copy** button on every command.
+
+The first time, VMOS builds the directory server's system from Ubuntu's own packages. This takes **10 to 25 minutes** and needs the Internet. You can close the page or lock the screen: it carries on by itself, and the page picks it up when you come back. If VMOS is restarted in the middle, **Try again** carries on from where it stopped.
+
+## Connecting a computer
+
+**Windows PC or Windows Server.** The computer must be in a zone you allowed and get its settings from VMOS. Open PowerShell as Administrator and run the two commands the page shows: the first checks that the computer can find the domain, the second joins it (`Add-Computer`) and restarts. Sign in afterwards with `SHORTNAME\username`. Windows Server works in exactly the same way. To use the Windows administration tools (Active Directory Users and Computers, Group Policy) install **RSAT** on a joined Windows PC.
+
+**Linux.** The page gives you a script to save as `join-domain.sh` and run with `bash`. It works on Ubuntu, Debian, Fedora and RHEL and compatible systems. For a **.local** domain it already includes the one extra setting Linux needs.
+
+**Other devices.** NAS boxes, macOS, printers and VPN appliances can join, or look people up, with the values the page lists. Use the secure LDAP address (port 636): plain LDAP is refused on purpose.
+
+Each computer appears under **Computers that have joined** within a minute.
+
+## What is protected, and how
+
+- **Modern encryption only.** Kerberos with AES; file sharing needs SMB 3 with signing; LDAP needs encryption. NTLMv1, SMB 1 and weak ciphers are off.
+- **Locked in a zone.** The directory server cannot start a connection to anything, and nothing outside the zones you chose can reach it.
+- **Only the Administrator can add computers.** By default any user may add ten computers to a domain; here the limit is zero.
+- **Accounts lock after repeated wrong passwords** (10 tries, 30 minutes by default).
+- **Encrypted disk and restore points.** The data is encrypted by VMOS. A restore point is saved every day and before every update.
+- **Tamper alarm.** VMOS refuses to start a system disc that has been changed since it was built, and the running directory server is checked for anything that was not there when it started.
+- **A self-test every 6 hours** really signs in, asks for a Kerberos ticket, tries to read the directory without logging in (which must fail), and checks the encryption, the firewall, the time service and the password rules.
+- **Audit-log watching.** Every sign-in and change is read for signs of an attack, such as a new member of **Domain Admins** that was not added from this page, or a change to the directory's own settings from the network.
+
+## Staying ahead of new flaws
+
+Software that handles sign-in is attacked all the time, and new flaws are now found, and used, within days. VMOS therefore does not wait for you to remember:
+
+- Every few hours (6 by default) it compares the programs inside the directory server with **Ubuntu's security lists**.
+- If a flaw has **no fix yet**, a **Security alerts** card says so, in plain words, with the reference number. Until the fix exists VMOS keeps the directory reachable only from the zones you chose and watches for the attack's signature. If the server is reachable from computers you do not trust, press **Pause access** until the fix arrives.
+- When Ubuntu publishes the fix, VMOS builds a new system, saves a restore point, switches to it at your **update time** (urgent Samba security fixes do not wait for it), tests the result and **goes back by itself** if the test fails.
+- You can always press **Build a new system disc** and **Switch to the newer system** yourself.
+
+## After it is running
+
+The page becomes a dashboard:
+
+- **Status** and **Security alerts**, with **Pause access** (nobody can sign in until you allow it again).
+- **Connect a computer**: the join steps stay here.
+- **Computers that have joined**, with **Remove** for a computer that has been retired.
+- **Self-test**: run it whenever you like.
+- **Updates**: what is waiting, the automatic-update switch and the build and switch buttons.
+- **Users and groups**: add, disable, delete, set a password, and manage group members. The Windows tools work on the same directory.
+- **Restore points**: put the directory back to an earlier moment.
+- **Administrator and hardening**: reset the Administrator password, **renew the ticket-signing key** once a year (or at once after a suspected break-in), and accept the members of the powerful groups as correct after you change them with the Windows tools on purpose.
+- **Switch off or remove**: switch it off and keep the data, or delete everything (you type the domain name to confirm).
+
+!!! warning "Backups and restore points"
+    The weekly backup of your VMOS settings does **not** include the directory's data. Its protection is its **restore points** (daily, before every update, and whenever you press **Save one now**).
+
+!!! tip "Limits to know about"
+    One directory server per VMOS (so no second server to take over if it is off), and the domain runs at the Windows Server 2016 level, which is the highest Samba supports. Windows 10 and 11 and current Windows Server versions are expected to join without trouble; the steps were written from Microsoft's and Samba's documentation and checked against a real Samba directory, but not yet tried on every Windows version, so tell us if one of yours does not join.

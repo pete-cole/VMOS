@@ -1,0 +1,17 @@
+[Unit]
+Description=VMOS directory data disk
+After=systemd-udevd.service
+Before=vmos-dir-agent.service samba-ad-dc.service chrony.service
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/vmos-dir/persist.sh
+ExecStop=/bin/sh -c 'sync; umount /var/log/samba /var/lib/samba /persist 2>/dev/null || true'
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

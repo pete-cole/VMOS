@@ -148,8 +148,14 @@ class Firewall:
         pol = pol or self.policy()
         zones = {z["id"] for z in M.bridge_zones(pol)}
         vms = {v["id"]: v for v in self.ix.vms()}
+        svc = self._service_machines()
         out = []
         for vid, a in self._assignments().items():
+            if vid in svc:
+                if a["zone"] not in zones:
+                    continue                                        # a service machine is never moved by the firewall: its zone is made together with it (see directory.py)
+                out.append({"vid": vid, "name": svc[vid], "zone": a["zone"], "ip": a["ip"], "mac": a["mac"], "role": "", "owner": "", "pin": True, "fixed": True})
+                continue
             if vid not in vms:
                 self.ix.kv_del(f"net:{vid}")
                 continue
@@ -160,6 +166,15 @@ class Firewall:
             owner, role = self._holder(vid)
             out.append({"vid": vid, "name": vms[vid]["name"], "zone": a["zone"], "ip": a["ip"], "mac": a["mac"], "role": role, "owner": owner, "pin": bool(a.get("pin")), "fixed": bool(a.get("fixed"))})
         return out
+
+    def _service_machines(self) -> dict:
+        """Machines that are not in the list of ordinary machines but still sit on the network: today only the directory server (Active Directory). Read from the saved setting, not
+        from the directory object, so the answer is right even in the first moments after unlocking."""
+        try:
+            c = json.loads(self.ix.kv_get("dir:conf") or "{}")
+        except ValueError:
+            return {}
+        return {"d1ec7000ad": "Directory server"} if isinstance(c, dict) and c.get("enabled") and not c.get("demo") else {}
 
     def sync_machines(self, pol=None):
         """Every machine gets its identity up front (not only when first opened), so rules that mention it work from the start."""

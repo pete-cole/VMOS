@@ -50,6 +50,10 @@ class Config:
     staging_app: Path = _p("VMOS_STAGING_APP", "/opt/vmos-staging")                  # where the Hot Staging Zone's program is installed
     staging_port: int = int(os.environ.get("VMOS_STAGING_PORT", 8444))
     tls_dir: Path = _p("VMOS_TLS_DIR", "/etc/vmos/tls")                              # the HTTPS certificate (the Developers page saves it with the configuration)
+    dir_dir: Path = _p("VMOS_DIRECTORY", "/var/lib/vmos/directory")                  # the directory service (Samba Active Directory): the boot discs the root helper builds live in images/ here
+    dir_app: Path = _p("VMOS_DIR_APP", "/opt/vmos/dirimage")                          # the root-owned copy of tools/directory that the helper builds the disc from
+    dir_mem: int = int(os.environ.get("VMOS_DIR_MEM", 1536))                         # MiB of memory the directory server gets
+    dir_disk_gb: int = int(os.environ.get("VMOS_DIR_DISK_GB", 8))                    # size of its data disk (a sparse file: it only uses what the directory holds)
     max_snapshots: int = 4
     port_window_s: int = 10
     backup_interval_days: int = int(os.environ.get("VMOS_BACKUP_DAYS", 7))

@@ -40,7 +40,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Runtime(self.cfg)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = self.directory = None
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
         self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
@@ -147,12 +147,19 @@ class VMOS:
             self.index.set_state(vm["id"], "dormant")
         self._stop.clear()
         threading.Thread(target=self._scheduler, daemon=True).start()
+        from .directory import Directory
+        self.directory = Directory(self)                   # the directory service (Active Directory): comes up by itself if there is one (never in the Hot Staging Zone: it only previews the page)
+        if not c.staging:
+            self.directory.start()
+        lap("directory")
 
     def lock(self):
         if any(j["status"] == "copying" for j in self._assigning.values()):
             raise VMOSError("A machine is being handed over to a person right now. Locking now would lose it halfway. Wait for it to finish.")
         if self.maint.busy:
             raise VMOSError("Files are being written into a switched-off machine. Locking now could leave one half written. Try again in a minute.")
+        if self.directory:
+            self.directory.check_can_lock()
         v = self.vuln
         if v and v.patching():
             raise VMOSError("Patches are being installed right now. Locking now would freeze a machine halfway through. Wait for it to finish, or cancel it from Security and Vulnerabilities.")
@@ -161,6 +168,9 @@ class VMOS:
         self.hub = None
         if v:
             v.stop()                                       # before taking the lock: the check may be waiting for it
+        d, self.directory = self.directory, None
+        if d:
+            d.stop()                                       # the directory server is shut down cleanly (its database is written out) before the disks are closed
         with self.mu:
             if self.runtime.active:
                 self.suspend_active()
