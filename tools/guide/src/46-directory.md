@@ -31,6 +31,9 @@ The first time, VMOS builds the directory server's system from Ubuntu's own pack
 
 The **Users and groups** tab, next to **Directory** at the top of the page, is where people are made and given their computers. It has **Domain users and groups** (the people of your domain), **Computers of the domain** (which VMOS machine is which joined computer) and **Local accounts** (people who sign in to VMOS itself). A domain user signs in to the VMOS portal with their domain name and password, and is shown the computer you gave them. See [Users and groups](topic:people) for the whole story.
 
+!!! note "If domain users cannot sign in to the portal yet"
+    A directory server built before domain sign-in was added cannot check a password for the portal. The **Security alerts** card on this page then says **Domain users cannot sign in to the portal yet**. Press **Build a newer system disc** (10 to 25 minutes, nothing is interrupted), then **Switch to the newer system** (it restarts for a minute or two). After that, domain users can sign in at the portal. They can type their plain name (for example `Pete`), `CORP\Pete` or `pete@corp.local`. If a local VMOS account has the same plain name, that account is used, so the domain's own spelling (`CORP\Pete`) is the one to type.
+
 ## Connecting a computer
 
 **Windows PC or Windows Server.** The computer must be in a zone you allowed and get its settings from VMOS. Open PowerShell as Administrator and run the two commands the page shows: the first checks that the computer can find the domain, the second joins it (`Add-Computer`) and restarts. Sign in afterwards with `SHORTNAME\username`. Windows Server works in exactly the same way. To use the Windows administration tools (Active Directory Users and Computers, Group Policy) install **RSAT** on a joined Windows PC.

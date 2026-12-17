@@ -273,6 +273,7 @@ def outdated(installed: list[dict], newest: dict) -> list[dict]:
 
 # ---- what the security checks found ----------------------------------------------------------------------------------------------
 SEVERITY = {"critical": 3, "high": 2, "warn": 1, "info": 0}
+AGENT_VERIFY = 2                            # the first version of the directory server's own helper that can check a password for the VMOS portal (users.verify)
 
 
 def alert(aid, level, title, detail="", fix="", cve=""):

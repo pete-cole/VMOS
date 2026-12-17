@@ -522,10 +522,23 @@ class Directory:
                 out[k] = (when, str(lvl))
         return out
 
+    def _old_helper(self) -> dict | None:
+        """The directory server runs a system disc from before it could check a password for the portal: say so, with the way out. Only a server that answered and said which version it is."""
+        hl = self.guest.get("hello") or {}
+        v = hl.get("agent")
+        if hl.get("phase") != "running" or isinstance(v, bool) or not isinstance(v, int) or v >= D.AGENT_VERIFY:
+            return None
+        return dict(D.alert("agent-old", "warn", "Domain users cannot sign in to the portal yet",
+                            "The directory server is running a system disc from before VMOS could check a person's password for the portal. Everything else works.",
+                            "Press “Build a newer system disc” (10 to 25 minutes, nothing is interrupted), then “Switch to the newer system”."), source="agent")
+
     def all_alerts(self) -> list[dict]:
         acks = self._acks()
         with self.mu:
             flat = [a for lst in self.alerts.values() for a in lst]
+        old = self._old_helper()
+        if old:
+            flat.append(old)
         # read means read at this severity: an alert that gets worse after it was read asks for attention again
         out = [{**a, "ack": a["id"] in acks and D.SEVERITY.get(a["level"], 0) <= D.SEVERITY.get(acks[a["id"]][1], 0)} for a in flat]
         out.sort(key=lambda a: (a["ack"], -D.SEVERITY.get(a["level"], 0), a["title"]))

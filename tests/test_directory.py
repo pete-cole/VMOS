@@ -62,7 +62,7 @@ class Guest:
         if cmd in self.fail:
             raise ChanError(self.fail[cmd], "failed")
         if cmd == "hello":
-            return {"agent": 1, "phase": "running" if self.provisioned else "empty", "detail": "", "ip": "10.247.0.2", "uptime": 5}
+            return {"agent": 2, "phase": "running" if self.provisioned else "empty", "detail": "", "ip": "10.247.0.2", "uptime": 5}
         if cmd == "status":
             return {"provisioned": self.provisioned, "phase": "running" if self.provisioned else "empty", "realm": self.realm, "samba": {"version": "4.23.6"}, "counts": {"users": 3, "computers": 0}}
         if cmd == "provision":
@@ -549,6 +549,21 @@ def test_a_read_alert_is_greyed_out_but_comes_back_if_it_gets_worse_or_a_week_pa
     rig.d.ack("cve:CVE-2026-110538")
     rig.d.now = lambda: time.time() + 8 * 86400
     assert [a["ack"] for a in rig.d.all_alerts() if a["id"] == "cve:CVE-2026-110538"] == [False]
+
+
+def test_a_directory_server_too_old_to_check_a_portal_password_says_so_and_how_to_fix_it(rig):
+    made(rig)
+    assert not any(a["id"] == "agent-old" for a in rig.d.all_alerts())                              # this one knows how
+    rig.d.guest["hello"] = {"agent": 1, "phase": "running"}                                          # a system disc from before domain sign-in
+    old = [a for a in rig.d.all_alerts() if a["id"] == "agent-old"]
+    assert len(old) == 1 and old[0]["level"] == "warn" and "portal" in old[0]["title"] and "Build a newer system disc" in old[0]["fix"]
+    assert rig.d.level() == "warn" and rig.d.status()["security"]["alerts"][0]["id"] == "agent-old"
+    rig.d.ack("agent-old")                                                                           # it can be read like any other alert
+    assert rig.d.level() == "ok"
+    rig.d.guest["hello"] = {"phase": "starting"}                                                      # a server that has not said which version it is: nothing is claimed
+    assert not any(a["id"] == "agent-old" for a in rig.d.all_alerts())
+    rig.d.guest["hello"] = {"agent": 2, "phase": "running"}
+    assert not any(a["id"] == "agent-old" for a in rig.d.all_alerts())
 
 
 def test_a_new_powerful_group_member_not_added_from_the_page_is_critical_until_accepted(rig):
