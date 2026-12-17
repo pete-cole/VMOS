@@ -1,20 +1,18 @@
 {
- "id": "c-20261217-165207",
- "title": "Seclusion for outside computers",
- "summary": "Computers outside VMOS can be enrolled with a one-time code and a small check-in program. A computer that is not kept up to date or protected is cut off from VMOS by itself, and let back in when it is fixed. A new Seclusion tab on Share & network shows why each one is cut off and has a Begin Remediation button that asks the computer to fix itself. The guided set-up for outside computers now asks whether only enrolled, healthy computers may reach the directory.",
+ "id": "c-20261217-170735",
+ "title": "Windows 11 machines that start without a blue screen",
+ "summary": "A Windows installer disc is now recognised, and the machine is built the way Windows 11 needs it: UEFI firmware, the Windows device set, 4 GB of memory, 2 processors, a 64 GB disk and the setup disc that skips the TPM checks, whatever was chosen on the screen. Windows machines also get a fixed, ordinary processor type instead of whatever the server has, which is a known cause of the blue screen SYSTEM_THREAD_EXCEPTION_NOT_HANDLED. If the server has no hardware virtualization, VMOS now says so when the machine starts. Machines made earlier keep their old settings: delete the Windows machine and",
  "changes": [
-  "New Seclusion tab: every enrolled computer, why it is cut off, what will fix it",
-  "Begin Remediation asks a computer to install updates, switch protection on or scan it (and restart only if you tick it)",
-  "A weakness being used in attacks right now, or a virus, cuts a computer off at once; lesser problems get 7 days",
-  "Cut-off happens by itself, with no admin password, and ends by itself when the computer is fixed",
-  "Outside computers tab shows each listed computer's health; the guided set-up asks whether only healthy ones may reach the directory",
-  "Security page lists enrolled computers, marked Outside VMOS"
+  "A Windows disc is recognised and the machine gets UEFI, 4 GB, 2 processors, 64 GB and the setup-checks disc automatically",
+  "Windows machines use a fixed processor type and Windows timer settings instead of the server's own processor",
+  "A notice appears when a Windows machine starts without hardware virtualization, with the Hyper-V command to switch it on",
+  "The installer sets the server's KVM to ignore processor registers it does not know (run the install command once)"
  ],
  "pages": [
   {
-   "title": "Share & network",
-   "route": "share",
-   "shot": "deploy/previews/share.png"
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
