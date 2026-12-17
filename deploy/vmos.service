@@ -1,8 +1,9 @@
 [Unit]
 Description=VMOS control plane
-After=vmos-fw.service
+After=vmos-fw.service vmos-directory.service
 # Machines start offline (with a notice) if the private network is down.
-Wants=vmos-fw.service
+# The directory server (Active Directory) lives in its own service, so it is not stopped or restarted with this one; it is started first and stopped last.
+Wants=vmos-fw.service vmos-directory.service
 [Service]
 User=vmos
 Group=vmos

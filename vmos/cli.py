@@ -56,7 +56,14 @@ def main():
         kw = {}
         if os.environ.get("VMOS_TLS_CERT"):
             kw = dict(ssl_certfile=os.environ["VMOS_TLS_CERT"], ssl_keyfile=os.environ["VMOS_TLS_KEY"])
-        uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, log_level="warning", **kw)
+        app = create_app(cfg)
+        core = app.state.core
+        if not cfg.staging:
+            core.directory_boot()                        # an Active Directory that is already running is picked up where it is, locked or not
+        try:
+            uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="warning", **kw)
+        finally:
+            core.directory_end()
     elif a.cmd == "bench":
         import tempfile
         from pathlib import Path

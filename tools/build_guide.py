@@ -88,6 +88,25 @@ def load_topics() -> list[Topic]:
 
 
 # ----------------------------------------------------------------------------------------------- rendering
+# The Directory's animated tour. On a page it is drawn by vmos/static/js/dirtour.js (the one script a guide page may load: it is the program's own file, which the server's
+# Content-Security-Policy allows); the list inside is what a reader without scripts, and the printed PDF, sees.
+TOUR_STEPS = [
+    ("Set it up", ["Check: VMOS looks at memory, disk, the private network and the always-on directory service.", "Name: choose the domain, for example lab.local.", "Network: tick the zones whose computers may sign in. The directory server sits alone in its own protected zone with no Internet.",
+                   "Security: the safe settings are already on.", "Password: let VMOS make the Administrator password and save it in your password manager.", "Create: one button, 10 to 25 minutes the first time.", "Ready: “Your Active Directory service is ready”, with the exact commands for your computers."]),
+    ("Connect computers", ["Windows PC or Server: Add-Computer in PowerShell, then sign in as SHORTNAME\\username.", "Linux: run the ready-made script with bash.", "Mac: one Terminal command (dsconfigad), plus one setting for a .local domain."]),
+    ("Run it", ["Dashboard: status, alerts, people, computers, last self-test.", "People and groups: add, disable, reset passwords. Each change asks for your admin password.", "Computers: see who joined, remove retired ones.", "Watching for flaws: automatic fixes with a restore point first, and Pause access when no fix exists.",
+                "Restore points: daily, before updates, and on demand.", "Locks and restarts: it keeps running; after a server shutdown it starts by itself at your first unlock; only your admin password switches it off."]),
+]
+
+
+def _tour_list() -> str:
+    return "".join(f"<h3>{html.escape(part)}</h3><ol>" + "".join(f"<li>{html.escape(x)}</li>" for x in items) + "</ol>" for part, items in TOUR_STEPS)
+
+
+TOUR_PAGE = f'<div class="gtour" data-vmos-tour><div class="gtour-fallback"><p><b>The tour in short</b> (the animated version needs scripts, which your browser is not running here):</p>{_tour_list()}</div></div>'
+TOUR_PDF = f'<div class="gtour"><p><b>The tour in short.</b> The animated version is on this page in VMOS itself.</p>{_tour_list()}</div>'
+
+
 def render_markdown(topic: Topic, known: set[str], mode: str) -> str:
     """mode 'page' links topics as slug.html; mode 'pdf' links them as #slug (one combined document)."""
     import markdown
@@ -110,9 +129,11 @@ def render_markdown(topic: Topic, known: set[str], mode: str) -> str:
         return f"[{label}]({'#' + slug if mode == 'pdf' else ('index.html' if slug == 'index' else slug + '.html')})"
 
     text = re.sub(r"\[([^\]]+)\]\(topic:([\w-]+)\)", link, text)
+    text = re.sub(r"^\[\[tour\]\]\s*$", "\n@@TOUR@@\n", text, flags=re.M)        # the animated tour of the Directory (tools: vmos/static/js/dirtour.js)
     md = markdown.Markdown(extensions=["tables", "fenced_code", "sane_lists", "admonition", "attr_list"], output_format="html")
     out = md.convert(text)
     out = re.sub(r"<p>@@FIG@@(.*?)@@/FIG@@</p>", r"\1", out, flags=re.S)
+    out = out.replace("<p>@@TOUR@@</p>", TOUR_PDF if mode == "pdf" else TOUR_PAGE)
     if problems:
         raise SystemExit(f"{topic.path.name}: " + "; ".join(sorted(set(problems))))
     if "@@" in out:
@@ -170,6 +191,7 @@ main figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 .admonition.tip{border-color:var(--ok);background:var(--tipbg)}
 .admonition.warning{border-color:var(--warn);background:var(--warnbg)}
 .admonition.danger{border-color:var(--bad);background:var(--badbg)}
+.gtour{margin:18px 0}.gtour h3{margin:14px 0 4px;font-size:16px}.gtour ol{margin:4px 0 0}
 .pn{display:flex;gap:12px;justify-content:space-between;margin-top:34px;padding-top:18px;border-top:1px solid var(--line)}
 .pn a{flex:1;border:1px solid var(--line);border-radius:12px;padding:10px 14px;text-decoration:none;color:var(--text)}
 .pn a small{display:block;color:var(--muted);font-size:12px}
@@ -235,6 +257,9 @@ def nav_html(topics: list[Topic], current: str | None) -> str:
     return f'<nav class="gnav" aria-label="Guide contents">{body}</nav><details class="gnavm"><summary>Contents</summary><nav aria-label="Guide contents">{body}</nav></details>'
 
 
+TOUR_SCRIPT = '<script type="module" src="/static/js/dirtour.js"></script>\n'
+
+
 def page_html(topics: list[Topic], t: Topic) -> str:
     i = topics.index(t)
     prev_t = topics[i - 1] if i > 0 else None
@@ -266,7 +291,7 @@ def page_html(topics: list[Topic], t: Topic) -> str:
 <a class="gbtn" href="{PDF_NAME}" download><span class="t">Download the whole guide (PDF)</span><span aria-hidden="true">⬇</span></a>
 <a class="gbtn primary" href="/portal"><span class="t">Open VMOS</span></a></header>
 <div class="wrap">{nav_html(topics, t.slug)}<main id="top">{body}</main></div>
-<footer class="gfoot">VMOS {html.escape(VERSION)} · This guide is served by your VMOS server, so it is always the version that matches what you installed.</footer>
+{TOUR_SCRIPT if "data-vmos-tour" in t.html else ""}<footer class="gfoot">VMOS {html.escape(VERSION)} · This guide is served by your VMOS server, so it is always the version that matches what you installed.</footer>
 </body></html>
 """
 

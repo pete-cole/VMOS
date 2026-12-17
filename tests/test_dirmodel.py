@@ -83,6 +83,17 @@ def test_join_steps_for_a_local_domain():
 def test_join_steps_for_an_ordinary_domain_have_no_local_tweaks():
     j = D.join_info("ad.example.com", "AD", "dc1.ad.example.com", "10.247.0.2")
     assert j["local"] is False and "SuffixSearchList" not in j["windows_check"] and "MulticastDNS" not in j["linux_script"]
+    assert "/etc/resolver" not in j["mac_check"]
+
+
+def test_join_steps_for_a_mac():
+    j = D.join_info("lab.local", "LAB", "dc1.lab.local", "10.247.0.2", "10.77.0.1", "local")
+    assert "dsconfigad -add lab.local -username Administrator" in j["mac_join"] and "dsconfigad -show" in j["mac_join"]
+    assert "echo 'nameserver 10.77.0.1' | sudo tee /etc/resolver/lab.local" in j["mac_check"]                       # a .local name would otherwise go to Bonjour
+    assert "dig +short -t SRV _ldap._tcp.dc._msdcs.lab.local" in j["mac_check"] and "dc1.lab.local" in j["mac_check"]
+    assert "password" not in j["mac_join"].lower().replace("# it asks for the administrator password you chose.", "")     # the password is asked for, never part of the command
+    j2 = D.join_info("ad.example.com", "AD", "dc1.ad.example.com", "10.247.0.2", "10.77.0.1")
+    assert "dsconfigad -add ad.example.com" in j2["mac_join"] and "/etc/resolver" not in j2["mac_check"]
 
 
 def test_the_generated_linux_script_is_valid_shell(tmp_path):

@@ -1,12 +1,12 @@
 // Directory: your own Active Directory (Samba), made and kept by VMOS. A person is walked from "Check" to "Your Active Directory service is ready" with the exact steps for joining
-// Windows and Linux computers; afterwards this page is the dashboard: health, security alerts, people, computers, updates and restore points.
+// Windows, Linux and Mac computers (and an animated tour of all of it); afterwards this page is the dashboard: health, security alerts, people, computers, updates and restore points.
 // Every field has a "?" bubble (mouse over it, tab to it, or tap it) that says in plain words what the field is and what a good answer looks like.
 import { h, icon, clear, toast, copyText, modal, confirmDialog, askAdmin } from "../dom.js";
 import { api } from "../api.js";
 
 const FLOW = [["check", "Check", "Is this server ready?"], ["name", "Name", "Name your domain"], ["network", "Network", "Who may use it"], ["security", "Security", "Review the safety settings"],
   ["password", "Password", "Choose the Administrator password"], ["create", "Create", "Review and create"], ["join", "Join computers", "Connect your PCs and servers"]];
-const STORE = "vmos.dir.form";
+const STORE = "vmos.dir.form", TOUR_KEY = "vmos.dir.tour";
 const fmtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "–");
 const wmi = (s) => (s && /^\d{14}/.test(s) ? new Date(Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(8, 10), +s.slice(10, 12))).getTime() / 1000 : 0);
 const mins = (s) => { s = Math.max(0, Math.round(s)); return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60 ? s % 60 + " s" : ""}`.trim() : `${s} s`; };
@@ -51,6 +51,8 @@ function flow(at, done = -1) {
 
 export function mount() {
   const el = h("div", { class: "stack dir", style: { gap: "20px" } });
+  const top = h("div"), body = h("div", { class: "stack", style: { gap: "20px" } }), tourBox = h("div", { class: "card dir-tour" });         // the tour keeps its place when the page is redrawn, so its animation is not restarted
+  let tourWanted = (() => { try { const v = localStorage.getItem(TOUR_KEY); return v === null ? null : v === "1"; } catch { return null; } })(), tourApi = null, tourHost = null, drawnOn = null;
   let st = null, timer = null, dead = false, busy = false, view = "check", justMade = false, welcomed = false;
   let names = { ok: null }, nameTimer = null, namesSeq = 0;
   let dcPw = "", dcPw2 = "", genPw = "", saved = false, usePw = "generate", shown = false;
@@ -93,9 +95,26 @@ export function mount() {
   function paint(kids) {
     const y = scrollY;
     const focus = document.activeElement && el.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : "";
-    clear(el).append(head(), ...kids);
+    if (top.parentNode !== el) el.replaceChildren(top, tourBox, body);
+    clear(top).append(head()); clear(body).append(...kids); drawTour();
     if (focus) { const f = el.querySelector("#" + CSS.escape(focus)); if (f) { f.focus({ preventScroll: true }); if (f.setSelectionRange && /text|password/.test(f.type)) { try { f.setSelectionRange(f.value.length, f.value.length); } catch { /* not selectable */ } } } }
     scrollTo(0, y);
+  }
+  /** The animated tour: open by default until the directory exists, then folded away (the person's choice is remembered). */
+  function drawTour() {
+    const fresh = st.phase === "off" || st.phase === "kept";
+    const on = tourWanted === null ? fresh : tourWanted;
+    if (drawnOn === on) return;                                               // nothing to change: leave the running animation alone
+    drawnOn = on;
+    const flip = () => { tourWanted = !on; drawnOn = null; try { localStorage.setItem(TOUR_KEY, tourWanted ? "1" : "0"); } catch { /* private window */ } drawTour(); };
+    const bar = h("div", { class: "row dir-tourbar" }, h("div", { style: { flex: "1", minWidth: "220px" } }, h("h2", {}, "Take the tour"),
+      h("p", { class: "muted" }, "A short animated walk-through, about three minutes: set up your directory, connect Windows, Linux and Mac computers, and run it day to day. Press any step to jump to it.")),
+      h("button", { class: "btn", type: "button", "aria-expanded": String(on), onclick: flip }, icon(on ? "x" : "play", 16), on ? "Hide the tour" : "Watch the tour"));
+    tourBox.replaceChildren(bar);
+    if (!on) { if (tourApi) { tourApi.destroy(); tourApi = null; } tourHost = null; return; }
+    if (!tourHost) tourHost = h("div", { class: "dir-tourhost" });
+    tourBox.append(tourHost);
+    if (!tourApi && !tourHost.dataset.vtMounted) import("../dirtour.js").then((m) => { if (!dead && tourHost && tourHost.isConnected && !tourApi) tourApi = m.mountTour(tourHost, { autoplay: tourWanted !== null || fresh }); }).catch(() => { tourHost.append(h("p", { class: "muted" }, "The tour could not be loaded. The How-To Guide has the same steps in writing.")); });
   }
   function head() {
     const ph = st.phase;
@@ -120,7 +139,7 @@ export function mount() {
     const ico = { ok: ["check", "ok"], info: ["info", "info"], warn: ["alert", "warn"], block: ["x", "bad"] };
     return [h("h2", {}, "Step 1: Is this server ready?"),
       h("p", { class: "lead muted" }, "An Active Directory is the sign-in system of a Windows network: one list of people and computers, one password per person, and rules that apply everywhere. VMOS builds one for you with Samba, inside its own small protected machine. These checks make sure it will work."),
-      h("div", { class: "dir-what" }, h("div", {}, h("b", {}, "What you get"), h("ul", {}, h("li", {}, "A domain that Windows 10/11, Windows Server and Linux can join"), h("li", {}, "Users, groups and password rules managed on this page, or with the usual Windows tools"), h("li", {}, "Daily checks for known security flaws, and automatic updates"))),
+      h("div", { class: "dir-what" }, h("div", {}, h("b", {}, "What you get"), h("ul", {}, h("li", {}, "A domain that Windows 10/11, Windows Server, Linux and Mac can join"), h("li", {}, "Users, groups and password rules managed on this page, or with the usual Windows tools"), h("li", {}, "Daily checks for known security flaws, and automatic updates"))),
         h("div", {}, h("b", {}, "What it uses"), h("ul", {}, h("li", {}, "About 1.5 GB of memory and 2 processor cores, all the time"), h("li", {}, "Up to 8 GB of disk (it only takes what it holds)"), h("li", {}, "The first time, 10 to 25 minutes to build its system")))),
       h("ul", { class: "dir-checks" }, pf.checks.map((c) => h("li", { class: ico[c.level][1] }, icon(ico[c.level][0], 18), h("div", {}, h("b", {}, c.title), c.detail ? h("div", { class: "muted" }, c.detail) : null, c.fix ? h("div", { class: "fix" }, c.fix) : null)))),
       h("div", { class: "dir-nav" }, h("button", { class: "btn ghost", type: "button", onclick: load }, icon("refresh", 16), "Check again"), h("span", { class: "spacer" }),
@@ -185,7 +204,7 @@ export function mount() {
         h("button", { type: "button", class: `dir-opt ${own ? "on" : ""}`, role: "radio", "aria-checked": String(own), onclick: () => { form.zone_mode = "new"; keep(); draw(); } }, h("b", {}, "In its own protected zone (recommended)"), h("span", {}, "A small private network just for the directory. It cannot reach the Internet, and only the computers you choose can reach it.")),
         h("button", { type: "button", class: `dir-opt ${!own ? "on" : ""}`, role: "radio", "aria-checked": String(!own), onclick: () => { form.zone_mode = "existing"; keep(); draw(); } }, h("b", {}, "Inside a zone I already have"), h("span", {}, "It sits next to your other machines. Simpler, but everything in that zone can talk to it."))),
       !own ? field("Which zone", h("select", { class: "input", id: "dir-zone", value: form.zone, "aria-label": "Zone for the directory server", onchange: (e) => { form.zone = e.target.value; keep(); drawFlowBox(); } }, zones.map((z) => h("option", { value: z.id }, `${z.name} (${z.subnet})`))), { help: "The directory server gets a fixed address in this zone. Computers in the same zone can reach it directly.", helpTitle: "Zone" }) : null,
-      h("div", { class: "field dir-field" }, h("label", {}, "Computers in these zones will sign in to it", tip("Tick the zones whose computers (Windows PCs, servers, Linux machines) will join the domain. VMOS opens exactly the ports sign-in needs from those zones to the directory server, and nothing else. You can change this later.", "Which zones")), h("div", { class: "dir-checks2" }, boxes)),
+      h("div", { class: "field dir-field" }, h("label", {}, "Computers in these zones will sign in to it", tip("Tick the zones whose computers (Windows PCs, servers, Linux machines, Macs) will join the domain. VMOS opens exactly the ports sign-in needs from those zones to the directory server, and nothing else. You can change this later.", "Which zones")), h("div", { class: "dir-checks2" }, boxes)),
       diagram,
       note("info", h("b", {}, "Names find their way by themselves. "), "VMOS answers the computers' name questions and passes the questions about your domain on to the directory, so computers that get their network settings from VMOS need no DNS changes. A computer that has its own DNS server set by hand must be pointed at VMOS (the join steps say how)."),
       nav("name", "security", "Next: safety settings", !(form.zone_mode === "existing" ? form.zone : form.clients.length))];
@@ -197,6 +216,7 @@ export function mount() {
     ["Only the Administrator can add computers", "By default any user may add 10 computers to a domain, which attackers use. Here the limit is zero."],
     ["Accounts lock after repeated wrong passwords", "Guessing is stopped: 10 wrong tries lock the account for 30 minutes (you can change this below)."],
     ["Encrypted disk, restore points, tamper alarm", "The directory's data is encrypted by VMOS like every machine. A restore point is saved every day. VMOS refuses to start a system disc that was changed."],
+    ["Always on, even when VMOS locks", "Locking, restarting or updating VMOS does not stop the directory, so computers keep signing in. After the whole server is shut down it comes back by itself when you first unlock VMOS. Only your admin password can switch it off."],
     ["Looked at every few hours for known flaws", "VMOS compares the directory server's programs with Ubuntu's security lists, warns you about flaws that have no fix yet, and installs fixes by itself."]];
   function stepSecurity() {
     const p = form.policy, num = (k, lo, hi, w = 90) => h("input", { class: "input", type: "number", min: lo, max: hi, value: p[k], style: { width: `${w}px` }, "aria-label": k, onchange: (e) => { p[k] = Math.max(lo, Math.min(hi, +e.target.value || 0)); e.target.value = p[k]; keep(); } });
@@ -324,7 +344,7 @@ export function mount() {
   // ---- ready ---------------------------------------------------------------------------------------------------------------------------------------
   function joinSteps() {
     const j = st.join || {}, c = st.conf || {};
-    const tabs = [["windows", "Windows PC or Server"], ["linux", "Linux"], ["other", "Other (NAS, Mac, network devices)"]];
+    const tabs = [["windows", "Windows PC or Server"], ["linux", "Linux"], ["mac", "Mac"], ["other", "Other (NAS, network devices)"]];
     const body = tab === "windows" ? [
       h("ol", { class: "dir-steps" },
         h("li", {}, h("b", {}, "Make sure the computer is on the right network."), h("p", { class: "muted" }, `It must be in ${c.client_zones && c.client_zones.length ? c.client_zones.map((z) => z.name).join(" or ") : "a zone you allowed"} and get its settings from VMOS (the default). Its DNS server should be ${j.gateway ? j.gateway : "the VMOS gateway"}${j.dc_ip ? ` (or ${j.dc_ip}, the directory server itself)` : ""}.`)),
@@ -336,7 +356,14 @@ export function mount() {
           h("li", {}, h("b", {}, "Save this as join-domain.sh on the Linux computer."), h("p", { class: "muted" }, "It works on Ubuntu, Debian, Fedora, RHEL and compatible systems" + (j.local ? ", and it already includes the one extra setting a .local domain needs." : ".")), code(j.linux_script, "the Linux script")),
           h("li", {}, h("b", {}, "Run it."), code("bash join-domain.sh", "the command"), h("p", { class: "muted" }, "It finds the domain, then asks for the Administrator password.")),
           h("li", {}, h("b", {}, "Sign in with a domain account."), code(`su - username@${j.domain}`, "the sign-in test"), h("p", { class: "muted" }, "Home folders are made on first sign-in. For remote access over SSH use the same name.")))]
-        : [h("p", {}, "Anything that can join a Windows or Samba domain works: Synology and QNAP NAS boxes, macOS, printers and VPN appliances with “Active Directory” or “LDAP” settings."), h("table", { class: "dir-review" }, h("tbody", {},
+        : tab === "mac" ? [
+          h("ol", { class: "dir-steps" },
+            h("li", {}, h("b", {}, "Make sure the Mac is on the right network."), h("p", { class: "muted" }, `It must be in ${c.client_zones && c.client_zones.length ? c.client_zones.map((z) => z.name).join(" or ") : "a zone you allowed"} and get its settings from VMOS (the default), so that it asks VMOS for names. Its clock must be right to within five minutes, which it is when it uses automatic time.`)),
+            h("li", {}, h("b", {}, "Check that it can find the domain."), h("p", { class: "muted" }, "Open Terminal (Applications → Utilities) and run:"), code(j.mac_check, "the Mac check")),
+            h("li", {}, h("b", {}, "Join the domain."), h("p", { class: "muted" }, "In the same window:"), code(j.mac_join, "the Mac join command"), h("p", { class: "muted" }, "Prefer clicking? System Settings → Users & Groups → Network Account Server → Edit → Open Directory Utility → Active Directory → Configure…, then type the domain and the Administrator account.")),
+            h("li", {}, h("b", {}, "Sign in with a domain account."), h("p", { class: "muted" }, `At the login window choose “Other…” and type ${j.netbios || ""}\\username (or username@${j.domain || ""}). The Mac makes the person's home folder on first sign-in.`))),
+          note("info", "Apple calls its built-in Active Directory support “legacy” and prefers newer sign-in methods, but it still works in current macOS. Not yet tried on a real Mac: if a step does not match what you see, tell me what it says.")]
+        : [h("p", {}, "Anything that can join a Windows or Samba domain works: Synology and QNAP NAS boxes, printers and VPN appliances with “Active Directory” or “LDAP” settings."), h("table", { class: "dir-review" }, h("tbody", {},
           [["Domain", j.domain], ["Short name", j.netbios], ["Directory server", j.fqdn], ["Address", j.dc_ip], ["LDAP (secure)", `ldaps://${j.fqdn}:636`], ["Kerberos realm", (j.domain || "").toUpperCase()], ["Administrator", j.login]].map(([k, v]) => h("tr", {}, h("th", {}, k), h("td", {}, v || "–"))))),
           note("info", "Devices that can only do unencrypted LDAP on port 389 will be refused on purpose: use the secure address above.")];
     return h("div", { class: "card dir-join" }, h("div", { class: "dir-tabs", role: "tablist" }, tabs.map(([id, l]) => h("button", { class: `dir-tab ${tab === id ? "on" : ""}`, role: "tab", "aria-selected": String(tab === id), type: "button", onclick: () => { tab = id; draw(); } }, l))), ...body);
@@ -479,5 +506,5 @@ export function mount() {
   }
 
   load();
-  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); clearTimeout(nameTimer); } };
+  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); clearTimeout(nameTimer); if (tourApi) tourApi.destroy(); } };
 }

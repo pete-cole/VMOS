@@ -168,13 +168,13 @@ class Firewall:
         return out
 
     def _service_machines(self) -> dict:
-        """Machines that are not in the list of ordinary machines but still sit on the network: today only the directory server (Active Directory). Read from the saved setting, not
-        from the directory object, so the answer is right even in the first moments after unlocking."""
+        """Machines that are not in the list of ordinary machines but still sit on the network: today only the directory server (Active Directory). Asked of the directory object, which
+        reads its own records (they are not in the vault, so that the directory can carry on while VMOS is locked)."""
+        d = getattr(self.c, "directory", None)
         try:
-            c = json.loads(self.ix.kv_get("dir:conf") or "{}")
-        except ValueError:
+            return d.service_machines() if d is not None else {}
+        except Exception:  # noqa: BLE001 - never let a question about the directory stop the firewall
             return {}
-        return {"d1ec7000ad": "Directory server"} if isinstance(c, dict) and c.get("enabled") and not c.get("demo") else {}
 
     def sync_machines(self, pol=None):
         """Every machine gets its identity up front (not only when first opened), so rules that mention it work from the start."""

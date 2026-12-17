@@ -1,5 +1,6 @@
 """The Directory page in a real browser against the real program, in the Hot Staging Zone's preview mode (so the whole flow can be walked with nothing real being made): the seven
 steps, the help bubbles, the checks as you type (including .local), the password step, the ready screen with the join steps for Windows and Linux, and the dashboard."""
+import json
 import shutil
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from demosite import ADM, Site                                          # noqa: E402
-from test_dev_ui import browser, open_console                           # noqa: E402,F401
+from test_dev_ui import VOL, browser, open_console                       # noqa: E402,F401
 
 JS = Path(__file__).resolve().parent.parent / "vmos" / "static" / "js"
 
@@ -51,7 +52,7 @@ def test_the_scripts_are_valid_javascript(tmp_path):
     node = shutil.which("node")
     if not node:
         pytest.skip("no node")
-    for name in ("views/directory.js", "main.js", "guide.js"):
+    for name in ("views/directory.js", "dirtour.js", "main.js", "guide.js"):
         f = tmp_path / (name.replace("/", "_") + ".mjs")
         f.write_text((JS / name).read_text())
         r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
@@ -115,6 +116,9 @@ def test_the_whole_flow_from_the_first_check_to_the_ready_screen(browser, site):
     assert "SuffixSearchList" in body                                                                # a .local domain: the extra Windows step is there
     pg.click(".dir-tab:has-text('Linux')")
     assert "realm join" in pg.inner_text(".dir-code") and "MulticastDNS=no" in pg.inner_text(".dir-code")
+    pg.click(".dir-tab:has-text('Mac')")
+    mac = pg.inner_text(".dir-join")
+    assert "dsconfigad -add lab.local" in mac and "/etc/resolver/lab.local" in mac and "Not yet tried on a real Mac" in mac       # a .local domain: the extra Mac step is there
     pg.click(".dir-tab:has-text('Other')")
     assert "ldaps://dc1.lab.local:636" in pg.inner_text(".dir-join")
     assert "Computers that have joined" in pg.inner_text(".dir")
@@ -159,7 +163,7 @@ def test_a_name_the_person_typed_survives_going_back_and_forward(browser, site):
     pg.wait_for_selector("#dir-names .dir-derived")
     nxt(pg)
     at_step(pg, 3)
-    pg.click("text=Back")
+    pg.click(".dir-nav >> text=Back")
     at_step(pg, 2)
     assert pg.input_value("#dir-domain") == "ad.example.com"
     pg.wait_for_selector("#dir-names .dir-derived")
@@ -185,3 +189,53 @@ def test_the_page_works_on_a_phone_sized_screen(browser, site):
     pg.wait_for_selector("#dir-names .dir-derived")
     assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
     assert pg.errors == []
+
+
+def test_the_animated_tour_is_at_the_top_plays_and_can_be_stepped_and_hidden(browser, site):
+    pg = open_console(browser, site, route="directory")
+    pg.wait_for_selector(".dir-flow")
+    pg.wait_for_selector(".dir-tour .vt")
+    assert pg.locator(".dir-tour").bounding_box()["y"] < pg.locator(".dir-flowcard").bounding_box()["y"]          # above the steps: it is the first thing on the page
+    assert "Take the tour" in pg.inner_text(".dir-tour")
+    assert [b.strip()[2:].strip() for b in pg.locator(".vt-parts button").all_inner_texts()] == ["Set it up", "Connect computers", "Run it"]
+    assert "Scene 1 of 16" in pg.inner_text(".vt-count") and "Check" in pg.inner_text(".vt-cap h3")
+    assert pg.locator(".vt-stage .vt-in").count() >= 3 and pg.get_attribute(".vt-stage", "aria-hidden") == "true"      # pictures are hidden from screen readers: the caption says the same in words
+    # the page refreshes itself every few seconds: the tour must not be rebuilt under the person
+    pg.click(".vt-nav button:has-text('Next')")
+    assert "Scene 2 of 16" in pg.inner_text(".vt-count")
+    time.sleep(7.5)
+    assert "Scene 2 of 16" in pg.inner_text(".vt-count") and pg.locator(".vt").count() == 1
+    # jump to each part, and walk to the Mac scene
+    pg.click(".vt-parts button:has-text('Connect computers')")
+    assert "Windows" in pg.inner_text(".vt-cap h3")
+    pg.click(".vt-nav button:has-text('Next')")
+    pg.click(".vt-nav button:has-text('Next')")
+    assert "Mac" in pg.inner_text(".vt-cap h3") and "dsconfigad" in pg.inner_text(".vt-stage")
+    pg.click(".vt-parts button:has-text('Run it')")
+    assert pg.locator(".vt-nav button:has-text('Back')").is_enabled()
+    for _ in range(20):
+        if pg.locator(".vt-nav button:has-text('Next')").is_disabled():
+            break
+        pg.click(".vt-nav button:has-text('Next')")
+    assert "Scene 16 of 16" in pg.inner_text(".vt-count") and "locks, restarts" in pg.inner_text(".vt-cap h3").lower()
+    assert "starts by itself" in pg.inner_text(".vt-stage") and "admin password" in pg.inner_text(".vt-stage")
+    # hide it and bring it back
+    pg.click(".dir-tour >> text=Hide the tour")
+    assert pg.locator(".dir-tour .vt").count() == 0
+    pg.click(".dir-tour >> text=Watch the tour")
+    pg.wait_for_selector(".dir-tour .vt")
+    assert pg.errors == []
+
+
+def test_the_tour_stands_still_when_the_computer_asks_for_less_motion(browser, site):
+    ctx = browser.new_context(viewport={"width": 1200, "height": 1000}, ignore_https_errors=True, reduced_motion="reduce")
+    ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'done'); } catch (e) {}")
+    r = ctx.request.post(site.url + "/api/unlock", data=json.dumps({"volume_password": VOL}), headers={"X-VMOS": "1", "Content-Type": "application/json"})
+    assert r.status == 200, r.text()
+    pg = ctx.new_page()
+    pg.goto(f"{site.url}/#/directory")
+    pg.wait_for_selector(".dir-tour .vt")
+    assert pg.locator(".vt.still").count() == 1 and pg.locator(".vt-top >> text=Pause").count() == 0 and pg.locator(".vt-top >> text=Play").is_hidden()
+    time.sleep(3)
+    assert "Scene 1 of 16" in pg.inner_text(".vt-count")                                                  # nothing moves on by itself
+    assert pg.evaluate("[...document.querySelectorAll('.vt-stage .vt-in')].every(e => getComputedStyle(e).opacity === '1')")

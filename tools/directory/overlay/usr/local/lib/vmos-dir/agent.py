@@ -776,6 +776,33 @@ def check(cid, title, ok, detail="", fix="", level="critical"):
     return {"id": cid, "title": title, "ok": bool(ok), "detail": str(detail)[:300], "fix": fix, "level": level}
 
 
+DBC = {"running": False, "rc": None, "text": "", "done": 0.0}
+DBC_LOCK = threading.Lock()
+
+
+def _dbcheck_worker():
+    rc, o, e = run(["samba-tool", "dbcheck", "--cross-ncs"], 7200)                 # read only; seconds on real hardware, many minutes under software emulation
+    with DBC_LOCK:
+        DBC.update(running=False, rc=rc, text=(o or "") + (e or ""), done=time.time())
+
+
+def dbcheck_state(wait):
+    """The database check runs on its own, so a slow machine never makes the self-test fail: the self-test reports the latest finished answer (never much older than 6 hours)
+    and starts a new run when that is older than an hour. With no answer yet it waits up to `wait` seconds, which is plenty on real hardware."""
+    with DBC_LOCK:
+        if not DBC["running"] and (not DBC["done"] or time.time() - DBC["done"] > 3600):
+            DBC["running"] = True
+            threading.Thread(target=_dbcheck_worker, daemon=True).start()
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        with DBC_LOCK:
+            if DBC["done"]:
+                break
+        time.sleep(1)
+    with DBC_LOCK:
+        return dict(DBC)
+
+
 EXPECT_PORTS_TCP = {"53", "88", "135", "389", "445", "464", "636", "3268", "3269"}
 EXPECT_PORTS_UDP = {"53", "68", "88", "123", "137", "138", "389", "464"}   # 68 is only the server asking VMOS for its address
 
@@ -884,8 +911,11 @@ def cmd_selftest(a, ev):
     add("ports", "Nothing unexpected is listening", not extra[0] and not extra[1], f"tcp {extra[0]} udp {extra[1]}" if extra[0] or extra[1] else "", "Something that should not be here opened a port: rebuild the directory server.")
     tw = tripwire()
     add("tripwire", "The system has not been altered since it started", tw == [] or tw is None, ", ".join(tw[:5]) if tw else "", "Programs appeared in the running system: rebuild the directory server.", level="critical" if tw else "warn")
-    rc, o, e = run(["samba-tool", "dbcheck", "--cross-ncs"], 300)             # seconds on real hardware; minutes under software emulation
-    add("dbcheck", "The directory database is healthy", rc == 0 and "0 errors" in (o + e), clean_err(o + e, 120) if rc else "", "Restore the data disk from a restore point.", level="warn")
+    db = dbcheck_state(120)
+    if db["done"]:
+        add("dbcheck", "The directory database is healthy", db["rc"] == 0 and "0 errors" in db["text"], clean_err(db["text"], 120) if db["rc"] else "", "Restore the data disk from a restore point.", level="warn")
+    else:                                                                         # slow, not broken: say so, and do not send the person to a restore point for it
+        add("dbcheck", "The directory database check is still running", True, "This machine is slow without hardware acceleration (KVM), so the check takes many minutes. Its answer shows at the next self-test.", "", level="warn")
     return {"checks": res, "ok": all(c["ok"] for c in res if c["level"] == "critical"), "at": int(time.time())}
 
 

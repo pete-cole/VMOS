@@ -125,6 +125,11 @@ class VMOS:
         from .hub import Hub
         self.hub = None if c.staging else Hub(self)           # the cloud hub (the Hot Staging Zone never connects to it)
         lap("hub")
+        if self.directory is None:
+            from .directory import Directory
+            self.directory = Directory(self)               # the directory service (Active Directory). It belongs to the program, not to the vault: a lock does not stop it and does not make it forget its key
+        self.directory.unlocked()                          # before the firewall: a restarted server gets the directory's key from the vault now, so the firewall knows the directory server's machine from its first plan
+        lap("directory key")
         from .fw.store import Firewall
         self.fw = Firewall(self)
         lap("firewall")
@@ -147,19 +152,27 @@ class VMOS:
             self.index.set_state(vm["id"], "dormant")
         self._stop.clear()
         threading.Thread(target=self._scheduler, daemon=True).start()
-        from .directory import Directory
-        self.directory = Directory(self)                   # the directory service (Active Directory): comes up by itself if there is one (never in the Hot Staging Zone: it only previews the page)
         if not c.staging:
-            self.directory.start()
+            self.directory.start()                         # (does nothing if the watch is already running, which it is after a lock)
         lap("directory")
+
+    def directory_boot(self):
+        """At program start (locked or not): the directory service object exists and its watch runs, so a directory that is already running is picked up where it is."""
+        if self.directory is None:
+            from .directory import Directory
+            self.directory = Directory(self)
+        self.directory.start()
+
+    def directory_end(self):
+        """The program is ending. A separate runner carries on by itself; a directory server that runs inside this program is powered off cleanly."""
+        if self.directory is not None:
+            self.directory.stop()
 
     def lock(self):
         if any(j["status"] == "copying" for j in self._assigning.values()):
             raise VMOSError("A machine is being handed over to a person right now. Locking now would lose it halfway. Wait for it to finish.")
         if self.maint.busy:
             raise VMOSError("Files are being written into a switched-off machine. Locking now could leave one half written. Try again in a minute.")
-        if self.directory:
-            self.directory.check_can_lock()
         v = self.vuln
         if v and v.patching():
             raise VMOSError("Patches are being installed right now. Locking now would freeze a machine halfway through. Wait for it to finish, or cancel it from Security and Vulnerabilities.")
@@ -168,9 +181,8 @@ class VMOS:
         self.hub = None
         if v:
             v.stop()                                       # before taking the lock: the check may be waiting for it
-        d, self.directory = self.directory, None
-        if d:
-            d.stop()                                       # the directory server is shut down cleanly (its database is written out) before the disks are closed
+        if self.directory:
+            self.directory.on_lock()                       # NOT stopped: the Active Directory keeps running through a lock (its own key, its own runner); only what needed the vault is let go
         with self.mu:
             if self.runtime.active:
                 self.suspend_active()

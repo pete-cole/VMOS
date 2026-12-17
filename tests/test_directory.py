@@ -31,6 +31,10 @@ class Proc:
     def poll(self):
         return self.rc
 
+    @property
+    def returncode(self):
+        return self.rc
+
     def terminate(self):
         self.rc = -15
 
@@ -105,10 +109,13 @@ class Rig:
         self.g = Guest()
         self.spawned = []
         self.spawn_error = None
-        core.cfg = dataclasses.replace(core.cfg, dir_dir=self.tmp / "dirstate", devops_dir=self.tmp / "ops", qemu_bin="sh")
+        core.cfg = dataclasses.replace(core.cfg, dir_dir=self.tmp / "dirstate", devops_dir=self.tmp / "ops", qemu_bin="sh", dir_runner="local", dir_run_env=str(self.tmp / "run"))
+        (self.tmp / "run").mkdir(exist_ok=True)
         (core.cfg.dir_dir / "images").mkdir(parents=True)
         core.fw.attach = lambda vid: ({"ifname": "", "mac": "52:54:00:aa:bb:01"}, "")             # the firewall here is not live: pretend the port was made
         self.d = DR.Directory(core, spawn=self.spawn, channel=lambda path: Chan(self.g), qmp=lambda *a, **k: None, sleep=lambda s: time.sleep(0.001))
+        core.directory = self.d
+        self.d._new_key()
         self.add_image(IMG1)
 
     def spawn(self, cmd, **kw):
@@ -254,12 +261,12 @@ def test_create_sets_up_the_network_then_runs_the_job_to_ready(rig):
     st = rig.d.status()
     assert st["phase"] == "ready" and st["join"]["domain"] == "lab.local" and st["join"]["local"] is True and "Add-Computer" in st["join"]["windows_join"]
     assert [j["name"] for j in st["joined"]] == ["PC1"]                                            # the directory server itself is not a "joined computer"
-    assert DC_PW not in json.dumps(st) and DC_PW not in rig.core.index.kv_get(DR.KV)           # the Administrator password is never kept
+    assert DC_PW not in json.dumps(st) and DC_PW not in json.dumps(rig.d.doc) and all(DC_PW.encode() not in (rig.d.vm_dir / f).read_bytes() for f in ("state.enc", "key.wrap"))      # the Administrator password is never kept
     prov = next(a for c, a in rig.g.calls if c == "provision")
     assert prov["realm"] == "lab.local" and prov["domain"] == "LAB" and prov["admin_password"] == DC_PW and prov["policy"]["min_len"] == 14
     cmd = rig.spawned[0][0]
     assert "-name" in cmd and "restrict=on" in " ".join(cmd) and any("vmosdir" in str(x) for x in cmd)          # user-net with no outside access in this rig; the data disk is the encrypted one
-    assert rig.core.index.kv_get(DR.KV_BASE) and json.loads(rig.core.index.kv_get(DR.KV_BASE)) == {"Domain Admins": ["Administrator"]}
+    assert rig.d._doc_get("base") == {"Domain Admins": ["Administrator"]}
 
 
 def test_a_second_create_is_refused(rig):
@@ -326,12 +333,11 @@ def test_a_setup_interrupted_by_a_restart_is_shown_as_an_error_not_as_ready(rig)
     assert st["phase"] == "error" and "job" not in st
 
 
-def test_locking_during_a_setup_is_refused_in_words(rig):
+def test_a_lock_never_waits_for_or_stops_a_setup_in_progress(rig):
     rig.make_conf()
     rig.d.job = {"state": "running"}
-    with pytest.raises(DirError) as e:
-        rig.d.check_can_lock()
-    assert "Wait for it to finish" in str(e.value)
+    rig.core.lock()                                                                                # nothing refuses it any more: the set-up carries on by itself while locked
+    assert rig.d.job["state"] == "running"
 
 
 # ---- phases: ready means the domain is really running ---------------------------------------------------------------------------------------
@@ -448,8 +454,7 @@ def test_an_update_that_fails_before_the_switch_does_not_touch_a_healthy_machine
     made(rig)
     rig.add_image(IMG2)
     proc = rig.spawned[-1][1]
-    store = rig.d.open_store()
-    store.take_snapshot = lambda *a, **k: None                                                     # the restore point cannot be made
+    rig.d.rn.c_store_snapshot = lambda kind="auto", overflow=False: {"id": ""}                     # the restore point cannot be made
     job = rig.run_job("update", target=IMG2)
     assert job["state"] == "failed" and "restore point could not be made" in job["error"]
     assert proc.rc is None and rig.d.alive() and rig.d.conf()["image"] == IMG1
@@ -583,7 +588,7 @@ def test_deleting_needs_the_domain_typed_and_removes_everything(rig):
     assert rig.d.conf()["enabled"]
     st = rig.d.disable(ADM, delete_data=True, confirm="LAB.local")
     assert st["phase"] == "off" and not rig.d.vm_dir.exists() and "directory" not in zone_ids(rig.core)
-    assert rig.core.index.kv_get(DR.KV_BASE) is None and rig.d.conf()["domain"] == ""
+    assert rig.d.doc is None and rig.d.key is None and rig.d.rn.key is None and rig.d.conf()["domain"] == ""      # the key is forgotten here and in the runner
 
 
 def test_starting_over_after_a_failed_setup_needs_no_domain_typed(rig):
@@ -605,7 +610,7 @@ def test_changes_inside_the_domain_need_the_admin_password_and_go_to_the_guest(r
     assert a["name"] == "alice" and a["password"] == "Tr1cky-Passw0rd-Long!" and a["must_change"] is True
     rig.d.group_change(ADM, "Domain Admins", "alice", True)
     assert ("groups.change", {"group": "Domain Admins", "member": "alice", "add": True}) in rig.g.calls
-    assert "Tr1cky-Passw0rd-Long!" not in json.dumps(rig.core.index.kv_get(DR.KV) or "")
+    assert "Tr1cky-Passw0rd-Long!" not in json.dumps(rig.d.doc)
 
 
 def test_the_administrator_password_reset_obeys_the_password_rules(rig):
@@ -705,7 +710,7 @@ def test_the_preview_does_not_start_a_machine_even_when_the_watch_turns(preview)
             break
         time.sleep(0.01)
     d._tick()
-    assert not d.alive() and d.proc is None
+    assert not d.alive()
 
 
 # ---- the page's data never includes secrets ------------------------------------------------------------------------------------------

@@ -8,6 +8,7 @@ Internet (its own firewall zone, and its own firewall inside).
 This file is the host side: the settings, the steps that create the domain, starting and stopping, the watch that notices trouble (dirsec.py) and what the page shows."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -19,24 +20,19 @@ import time
 from pathlib import Path
 
 from . import dirmodel as D
-from .blockstore import DiskStore
+from . import dirstate as S
 from .dirchan import ChanError, Channel
 from .dirmodel import DIR_VID, DIR_ZONE, DirError
+from .dirrun import IMAGE_RE, NAME, PROTO, SERIAL, STORE, Runner, RunnerClient, RunnerError, build_dir_cmd  # noqa: F401 - re-exported: other modules and the tests use these names from here
 from .dirsec import Monitor
 from .fw import compile as C
 from .fw import model as M
-from .nbd import Export, NbdServer
 from .runtime import Qmp
 
-KV = "dir:conf"
-KV_BASE = "dir:base"                      # who was in the powerful groups the last time an administrator looked (a change nobody made on this page is an alarm)
-KV_ACK = "dir:ack"                        # alerts the administrator has read: {id: when}
-STORE = "data"                            # the data disk's store (vault/directory/data) and its disk server export
-SERIAL = "vmosdir"                        # the data disk's serial number: the guest finds its disk by it
-NAME = "dir"                              # QEMU -name, and the stem of its pid, control and disk-server files in the run folder
+__all__ = ["Directory", "DEFAULTS", "build_dir_cmd", "IMAGE_RE", "NAME", "PROTO", "SERIAL", "STORE"]
+
 BOOT_WAIT_S = int(os.environ.get("VMOS_DIR_BOOT_S", 600))             # without KVM a first start takes minutes
 WINDOW_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-IMAGE_RE = re.compile(r"^vmos-dir-[A-Za-z0-9._-]{1,48}\.iso$")
 ACK_DAYS = 7
 BUILD_STALE_S = 300
 RULE_PREFIX = "sys-dir-"
@@ -50,23 +46,6 @@ DEFAULTS = {"enabled": False, "ready": False, "demo": False, "domain": "", "netb
 
 def _now() -> float:
     return time.time()
-
-
-def build_dir_cmd(cfg, mem: int, cpus: int, iso: str, nbd_sock, qmp_path, ctl_path, serial_path, netdev: dict) -> list[str]:
-    """The QEMU command line of the directory server. The system disc is read-only; the data disk comes from VMOS's disk server (encrypted at rest, decrypted sector by sector);
-    the control channel is a virtio serial port that is a unix socket on the host: no network between the guest and VMOS exists."""
-    c = [cfg.qemu_bin, "-name", NAME, "-pidfile", f"{cfg.run_dir}/{NAME}.pid", "-accel", "kvm", "-accel", "tcg", "-machine", "q35", "-cpu", "max",
-         "-m", str(int(mem)), "-smp", str(int(cpus)), "-display", "none", "-vga", "none", "-monitor", "none", "-no-reboot", "-rtc", "base=utc,clock=host",
-         "-qmp", f"unix:{qmp_path},server=on,wait=off",
-         "-blockdev", f"driver=file,node-name=iso,filename={iso},read-only=on", "-device", "ide-cd,drive=iso,bus=ide.0,bootindex=1",
-         "-blockdev", f"driver=nbd,node-name=data,server.type=unix,server.path={nbd_sock},export={STORE}", "-device", f"virtio-blk-pci,drive=data,serial={SERIAL}",
-         "-netdev", (f"tap,id=n0,ifname={netdev['ifname']},script=no,downscript=no" if netdev.get("ifname") else "user,id=n0,restrict=on"), "-device", f"virtio-net-pci,netdev=n0,mac={netdev['mac']}",
-         "-chardev", f"socket,id=ctl,path={ctl_path},server=on,wait=off", "-device", "virtio-serial-pci", "-device", "virtserialport,chardev=ctl,name=org.vmos.directory",
-         "-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-pci,rng=rng0",
-         "-serial", f"file:{serial_path}"]
-    if cfg.qemu_sandbox:
-        c += ["-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
-    return c
 
 
 def _meminfo_mb() -> int:
@@ -108,14 +87,25 @@ def _worst(alerts) -> str:
 
 
 class Directory:
-    def __init__(self, core, spawn=subprocess.Popen, channel=Channel, qmp=Qmp, monitor=None, sleep=time.sleep, now=_now):
+    def __init__(self, core, spawn=subprocess.Popen, channel=Channel, qmp=Qmp, monitor=None, sleep=time.sleep, now=_now, runner=None):
         self.c = core
-        self.spawn, self.mkchan, self.mkqmp, self.sleep, self.now = spawn, channel, qmp, sleep, now
+        self.mkchan, self.sleep, self.now = channel, sleep, now
+        # The machine itself belongs to the runner (dirrun.py): a separate always-on service on a real server, the same code inside this program in tests and in the preview.
+        if runner is not None:
+            self.rn = runner
+        elif core.cfg.dir_runner == "service" and not core.cfg.staging:
+            self.rn = RunnerClient(Path(core.cfg.dir_run_dir) / "runner.sock")
+        else:
+            self.rn = Runner(core.cfg, spawn=spawn, qmp=qmp, sleep=sleep, now=now)
         self.mon = monitor or Monitor()
         self.mu = threading.RLock()               # settings, process handles
         self.gmu = threading.Lock()               # one conversation with the guest at a time (it answers one thing at a time)
         self.job = None                           # the create/start-over job that is running or has just failed
-        self.proc = self.chan = self.q = self.store = self.nbd = None
+        self.chan = None                          # the machine's own serial channel (users, groups, health)
+        self.key = self.admin_pub = None          # the directory's own disk key and the vault's public admin key (memory only; a wrapped copy of the key is on disk, see dirstate.py)
+        self.doc = None                           # the directory's records (dirstate.py): settings, read alerts, group baseline, network port, audit events queued while locked
+        self.sealed_error = ""
+        self.vmst = {"alive": False, "since": 0.0, "at": 0.0, "exit": None, "key": False, "op": {}}     # what the runner last said about the machine
         self.starting = False
         self.restarts, self.since, self.fails = 0, 0.0, 0
         self.next_try = 0.0
@@ -133,10 +123,6 @@ class Directory:
         return self.c.cfg
 
     @property
-    def ix(self):
-        return self.c.index
-
-    @property
     def fw(self):
         return self.c.fw
 
@@ -145,7 +131,7 @@ class Directory:
         return bool(self.cfg.staging)
 
     def p(self, ext: str) -> str:
-        return str(Path(self.cfg.run_dir) / f"{NAME}.{ext}")
+        return str(Path(self.cfg.dir_run_dir) / f"{NAME}.{ext}")
 
     @property
     def images_dir(self) -> Path:
@@ -162,19 +148,127 @@ class Directory:
             self._dev = Dev(self.c)
         return self._dev
 
+    def vault_up(self) -> bool:
+        """False while VMOS is locked. The directory carries on either way; only what needs the vault (changing the firewall, the audit log, the update helper's request) waits."""
+        return bool(self.c.vault.unlocked) and self.c.index is not None
+
+    # ---- the runner (the machine's owner) ------------------------------------------------------------------------------------------------
+    def run(self, cmd: str, args: dict | None = None, timeout=None) -> dict:
+        """One request to the runner; its refusals come back as DirError with words a person can act on. Nothing in the preview ever reaches a runner."""
+        if self.preview:
+            return {}
+        try:
+            return self.rn.call(cmd, args, timeout=timeout)
+        except RunnerError as e:
+            if e.code == "down":
+                raise DirError("The directory service (vmos-directory) is not running. On the server:  sudo systemctl start vmos-directory   (or run the installer again: cd ~/VMOS && sudo ./deploy/install.sh --lan)") from None
+            raise DirError(str(e)) from None
+
+    def runner_state(self) -> dict:
+        """What the runner says about the machine. {"alive": False, "down": True} when the runner cannot be reached."""
+        try:
+            st = {**self.rn.call("vm.status"), "down": False} if not self.preview else {"down": False}
+        except RunnerError:
+            st = {"down": True}
+        self.vmst = {"alive": False, "since": 0.0, "exit": None, "key": False, "op": {}, **st, "at": self.now()}
+        return self.vmst
+
+    def alive(self) -> bool:
+        return bool(self.runner_state().get("alive"))
+
+    # ---- the key and the directory's own records (see dirstate.py) ----------------------------------------------------------------------------
+    @property
+    def sealed(self) -> bool:
+        """There is a directory, but this program does not hold its key yet (VMOS restarted and has not been unlocked, and the runner does not have it either)."""
+        return self.key is None and S.has_state(self.vm_dir)
+
+    def _wrap_key(self):
+        return self.c.vault.subkey("dir:keywrap", 32)
+
+    def _new_key(self):
+        """Makes the directory's own key when a directory is created: wrapped with the vault's key for after a restart of the whole server, and given to the runner now."""
+        with self.mu:
+            key = secrets.token_bytes(32)
+            self.vm_dir.mkdir(parents=True, exist_ok=True)
+            os.chmod(self.vm_dir, 0o700)
+            S.wrap_key(self.vm_dir, self._wrap_key(), key)
+            self.key, self.admin_pub, self.doc, self.sealed_error = key, str(self.c.vault.admin_pub or ""), {}, ""
+            self._give_key()
+
+    def _give_key(self):
+        if self.key is None or self.preview:
+            return
+        if self._safe_status().get("key"):
+            return
+        self.run("key.set", {"key": base64.b64encode(self.key).decode(), "admin_pub": self.admin_pub or ""})
+
+    def _safe_status(self) -> dict:
+        try:
+            return self.rn.call("vm.status")
+        except RunnerError:
+            return {}
+
+    def _load_doc(self):
+        try:
+            self.doc = S.load_state(self.vm_dir, self.key)
+            self.sealed_error = ""
+        except S.StateError as e:
+            self.doc, self.sealed_error = None, str(e)
+            self.key = None
+
+    def _try_adopt(self):
+        """VMOS (re)started while the directory was already running: the runner still holds the key, so ask it for it and carry on, locked or not."""
+        if self.key is not None or self.preview or not S.has_state(self.vm_dir):
+            return
+        try:
+            k = self.rn.call("key.get")
+            self.key, self.admin_pub = base64.b64decode(k["key"]), str(k.get("admin_pub") or "")
+        except (RunnerError, ValueError, KeyError):
+            return
+        self._load_doc()
+
+    def unlocked(self):
+        """VMOS has just been unlocked. A directory whose key this program does not hold yet (the whole server restarted) gets its key from the vault now and hands it to the
+        runner; then whatever was logged while VMOS was locked goes into the audit log."""
+        with self.mu:
+            if self.key is None and not self.preview and S.has_key(self.vm_dir):
+                try:
+                    self.key = S.unwrap_key(self.vm_dir, self._wrap_key())
+                    self.admin_pub = str(self.c.vault.admin_pub or "")
+                    self._load_doc()
+                except S.StateError as e:
+                    self.sealed_error = str(e)
+            if self.sealed_error:
+                self._set_alerts("key", [D.alert("key", "critical", "The directory's key cannot be opened", self.sealed_error, "The directory data cannot be read. Restore the vault's files from a backup, or switch the directory off and make a new one.")])
+                return
+            self._set_alerts("key", [])
+            try:
+                self._give_key()
+            except DirError:
+                pass                                                   # the runner is not up yet; the watch tries again
+            self._flush_audit()
+
+    def on_lock(self):
+        """VMOS is locking. The directory server is NOT stopped and its key stays where it is: only what belonged to the vault is let go."""
+        self._flush_audit()
+
     # ---- the settings ---------------------------------------------------------------------------------------------------------------
     def conf(self) -> dict:
-        try:
-            d = json.loads(self.ix.kv_get(KV) or "{}")
-        except ValueError:
-            d = {}
+        d = (self.doc or {}).get("conf")
         out = {**DEFAULTS, **(d if isinstance(d, dict) else {})}
         out["policy"] = D.clean_policy(out.get("policy"))
         return out
 
+    def _commit(self):
+        if self.key is not None and self.doc is not None:
+            S.save_state(self.vm_dir, self.key, self.doc)
+
     def save(self, conf: dict):
-        self.ix.kv_set(KV, json.dumps({k: conf.get(k, v) for k, v in DEFAULTS.items()}))
-        self.ix.save()
+        with self.mu:
+            if self.doc is None:
+                self.doc = {}
+            self.doc["conf"] = {k: conf.get(k, v) for k, v in DEFAULTS.items()}
+            self._commit()
 
     def update_conf(self, **kw) -> dict:
         with self.mu:
@@ -182,11 +276,55 @@ class Directory:
             self.save(c)
             return c
 
+    def _doc_get(self, name, default=None):
+        return (self.doc or {}).get(name, default)
+
+    def _doc_set(self, name, value):
+        with self.mu:
+            if self.doc is None:
+                self.doc = {}
+            if value is None:
+                self.doc.pop(name, None)
+            else:
+                self.doc[name] = value
+            self._commit()
+
+    def wipe(self):
+        """The directory is deleted: its key, its records and the key held by the runner."""
+        with self.mu:
+            try:
+                self.run("key.drop")
+            except DirError:
+                pass
+            S.erase(self.vm_dir)
+            self.key = self.admin_pub = self.doc = None
+            self.sealed_error = ""
+
     def audit(self, event, **detail):
+        d = {k: v for k, v in detail.items() if isinstance(v, (str, int, float, bool)) or v is None}
         try:
-            self.c.audit.log("directory." + event, **{k: v for k, v in detail.items() if isinstance(v, (str, int, float, bool)) or v is None})
+            if self.vault_up():
+                self._flush_audit()
+                self.c.audit.log("directory." + event, **d)
+            else:                                                   # VMOS is locked: kept (encrypted, with the directory's records) and written into the audit log at the next unlock
+                with self.mu:
+                    q = list(self._doc_get("aq", []))
+                    q.append({"e": str(event)[:60], "d": d, "t": int(self.now())})
+                    self._doc_set("aq", q[-S.MAX_QUEUE:])
         except Exception:  # noqa: BLE001 - the audit log must never be the reason a directory action fails
             pass
+
+    def _flush_audit(self):
+        with self.mu:
+            q = self._doc_get("aq", [])
+            if not q or not self.vault_up():
+                return
+            self._doc_set("aq", None)
+        for e in q:
+            try:
+                self.c.audit.log("directory." + str(e.get("e", "event")), queued_at=int(e.get("t", 0)), **{k: v for k, v in (e.get("d") or {}).items() if k != "queued_at"})
+            except Exception:  # noqa: BLE001
+                pass
 
     # ---- is it OK to start? -----------------------------------------------------------------------------------------------------------
     def preflight(self) -> dict:
@@ -201,6 +339,20 @@ class Directory:
             add("network", "block", "Networking is switched off on this server", "The directory server needs the private machine network.", "Turn networking on (VMOS_NET=tap) and restart VMOS.")
         else:
             add("network", "ok", "The private machine network is on")
+        if not self.preview:
+            if cfg.dir_runner != "service":
+                add("service", "info", "The directory server runs inside VMOS", "This is a test set-up: the directory stops whenever VMOS restarts.")
+            else:
+                try:
+                    st = self.rn.call("vm.status")
+                except RunnerError:
+                    add("service", "block", "The directory service is not running", "The directory server runs in its own always-on service, so that locking or updating VMOS never stops it.",
+                        "Run on the server:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan")
+                else:
+                    if st.get("proto") != PROTO:
+                        add("service", "warn", "The directory service is an older version", "It works with what it has. Restart it at a quiet time to get the newest:  sudo systemctl restart vmos-directory", "")
+                    else:
+                        add("service", "ok", "The always-on directory service is running")
         if shutil.which(cfg.qemu_bin):
             add("qemu", "ok", "QEMU is installed")
         else:
@@ -343,10 +495,7 @@ class Directory:
 
     def _acks(self) -> dict:
         """{alert id: severity it had when the administrator read it}, for the alerts read in the last ACK_DAYS days."""
-        try:
-            d = json.loads(self.ix.kv_get(KV_ACK) or "{}")
-        except ValueError:
-            d = {}
+        d = self._doc_get("ack", {})
         if not isinstance(d, dict):
             return {}
         cut = self.now() - ACK_DAYS * 86400
@@ -373,7 +522,7 @@ class Directory:
             raise DirError("That alert is no longer there.")
         acks = {k: [w, lv] for k, (w, lv) in self._acks().items()}
         acks[aid] = [self.now(), cur["level"]]
-        self.ix.kv_set(KV_ACK, json.dumps(acks))
+        self._doc_set("ack", acks)
         self.audit("alert.read", alert=aid)
 
     def level(self) -> str:
@@ -458,51 +607,22 @@ class Directory:
                     r["enabled"] = not paused
         self.fw.change(fn, admin_pw, "directory.pause" if paused else "directory.resume")
 
-    # ---- the machine: start, talk, stop -----------------------------------------------------------------------------------------------
-    def alive(self) -> bool:
-        p = self.proc
-        return bool(p and p.poll() is None)
+    # ---- the machine: start, talk, stop ------------------------------------------------------------------------------
+    def _port_exists(self, ifname: str) -> bool:
+        return os.path.exists(f"/sys/class/net/{ifname}")
 
-    def _keys(self):
-        v = self.c.vault
-        return v.subkey(f"disk:{DIR_VID}:{STORE}", 64), v.subkey(f"mac:{DIR_VID}"), v.subkey(f"meta:{DIR_VID}"), v.admin_pub
-
-    def open_store(self, create=False) -> DiskStore:
-        with self.mu:
-            if self.store is not None:
-                return self.store
-            self.vm_dir.mkdir(parents=True, exist_ok=True)
-            os.chmod(self.vm_dir, 0o700)
-            keys = self._keys()
-            if (self.vm_dir / STORE / "meta.enc").exists():
-                self.store = DiskStore.open(self.vm_dir, DIR_VID, *keys, name=STORE, max_snaps=8)
-            elif create:
-                self.store = DiskStore.create(self.vm_dir, DIR_VID, int(self.cfg.dir_disk_gb) << 30, *keys, name=STORE, max_snaps=8)
-            else:
-                raise DirError("The directory's data disk is missing, so it cannot start.")
-            return self.store
-
-    def close_store(self):
-        with self.mu:
-            if self.store is not None:
-                try:
-                    self.store.close()
-                finally:
-                    self.store = None
-
-    def _clean_run(self):
-        for ext in ("pid", "qmp", "ctl", "nbd"):
-            try:
-                os.unlink(self.p(ext))
-            except OSError:
-                pass
-
-    def _tap_down(self):
-        try:
-            if self.fw.live:
-                self.fw.run(["ip", "link", "del", C.tap_name(DIR_VID)])
-        except Exception:  # noqa: BLE001
-            pass
+    def _netdev(self) -> dict:
+        """The machine's network port. While VMOS is unlocked the firewall makes it (and it is remembered); while VMOS is locked the port that is still there from the last start is used."""
+        if self.vault_up() and self.fw is not None:
+            net, note = self.fw.attach(DIR_VID)
+            if not net:
+                raise DirError("The directory server could not be connected to its network. " + (note or "")[:200])
+            self._doc_set("net", {"ifname": str(net.get("ifname") or ""), "mac": str(net["mac"])})
+            return net
+        net = self._doc_get("net") or {}
+        if not net.get("mac") or (net.get("ifname") and not self._port_exists(net["ifname"])):
+            raise DirError("The directory server's network port is not there and VMOS is locked, so it cannot be made now. The directory starts by itself as soon as VMOS is unlocked.")
+        return net
 
     def boot(self):
         """Starts the directory server and waits until it answers. Raises DirError with something a person can act on."""
@@ -516,31 +636,10 @@ class Directory:
             sha = self.verify_image(img["name"], conf["image_sha"] if img["name"] == conf["image"] else "")
             if conf["image"] != img["name"] or conf["image_sha"] != sha:
                 conf = self.update_conf(image=img["name"], image_sha=sha)
-            store = self.open_store()
-            self._clean_run()
-            ser = Path(self.p("serial"))
-            try:
-                if ser.exists() and ser.stat().st_size > 8 << 20:
-                    ser.unlink()
-            except OSError:
-                pass
-            nbd = NbdServer(self.p("nbd"))
-            nbd.exports[STORE] = Export(store)
-            nbd.start()
-            net, note = self.fw.attach(DIR_VID)
-            if not net:
-                nbd.stop()
-                raise DirError("The directory server could not be connected to its network. " + (note or "")[:200])
-            cmd = build_dir_cmd(self.cfg, conf["mem"], conf["cpus"], str(self.images_dir / img["name"]), self.p("nbd"), self.p("qmp"), self.p("ctl"), str(ser), net)
-            err = open(self.p("err"), "wb")
-            try:
-                self.proc = self.spawn(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, close_fds=True)
-            except OSError as e:
-                nbd.stop()
-                raise DirError(f"QEMU could not be started: {e}") from None
-            finally:
-                err.close()
-            self.nbd, self.since = nbd, self.now()
+            self._give_key()
+            net = self._netdev()
+            self.run("vm.start", {"mem": conf["mem"], "cpus": conf["cpus"], "iso": img["name"], "ifname": net.get("ifname") or "", "mac": net["mac"]})
+            self.since = self.now()
             self.chan = self.mkchan(self.p("ctl"))
         try:
             self._wait_guest()
@@ -548,19 +647,23 @@ class Directory:
             self.stop_vm(graceful=False)
             raise
 
+    def _adopt_channel(self):
+        """The machine is running but this program has no channel to it (VMOS was restarted while it ran): connect again."""
+        with self.mu:
+            if self.chan is None:
+                self.chan = self.mkchan(self.p("ctl"))
+                self.since = float(self.vmst.get("since") or self.now())
+        if not self.chan.connect(3):
+            raise DirError("The directory server is running but did not take the connection yet.")
+
     def _wait_guest(self):
         end = self.now() + BOOT_WAIT_S
         connected = False
         while self.now() < end:
             if self._stop.is_set():
-                raise DirError("VMOS is locking.")
+                raise DirError("VMOS is shutting down.")
             if not self.alive():
                 raise DirError("The directory server stopped while starting. " + (_tail(self.p("err"), 300) or _tail(self.p("serial"), 300)).strip()[-300:])
-            if self.q is None and os.path.exists(self.p("qmp")):
-                try:
-                    self.q = self.mkqmp(self.p("qmp"), 5)
-                except Exception:  # noqa: BLE001
-                    self.q = None
             if not connected:
                 connected = bool(self.chan.connect(3))
                 if not connected:
@@ -576,47 +679,24 @@ class Directory:
 
     def stop_vm(self, graceful=True, timeout=60):
         with self.mu:
-            proc, chan, q, nbd = self.proc, self.chan, self.q, self.nbd
-        if proc is not None and proc.poll() is None:
-            if graceful and chan is not None:
-                try:
-                    chan.request("shutdown", {}, timeout=15)
-                except ChanError:
-                    pass
-                self._wait_exit(proc, timeout)
-            if proc.poll() is None and q is not None:
-                try:
-                    q.cmd("system_powerdown")
-                except Exception:  # noqa: BLE001
-                    pass
-                self._wait_exit(proc, 20 if graceful else 3)
-            if proc.poll() is None:
-                try:
-                    proc.kill()
-                    proc.wait(10)
-                except Exception:  # noqa: BLE001
-                    pass
-        for obj in (chan, q):
+            chan = self.chan
+        asked = False
+        if graceful and chan is not None and self.alive():
             try:
-                if obj is not None:
-                    obj.close()
-            except Exception:  # noqa: BLE001
+                chan.request("shutdown", {}, timeout=15)
+                asked = True
+            except ChanError:
                 pass
         try:
-            if nbd is not None:
-                nbd.stop()
-        except Exception:  # noqa: BLE001
-            pass
-        self.close_store()
-        self._tap_down()
-        self._clean_run()
-        with self.mu:
-            self.proc = self.chan = self.q = self.nbd = None
-
-    def _wait_exit(self, proc, timeout):
-        end = self.now() + timeout
-        while self.now() < end and proc.poll() is None:
-            self.sleep(0.5)
+            self.run("vm.stop", {"graceful": bool(graceful), "timeout": int(timeout), "asked": asked}, timeout=int(timeout) + 90)
+        finally:
+            try:
+                if chan is not None:
+                    chan.close()
+            except Exception:  # noqa: BLE001
+                pass
+            with self.mu:
+                self.chan = None
 
     def call(self, cmd: str, args=None, timeout=60.0, wait=20.0, on_event=None):
         """One request to the guest. Raises DirError with words for a person."""
@@ -684,6 +764,8 @@ class Directory:
     def create(self, form: dict, admin_pw: str, dc_pw: str) -> dict:
         """Creates the directory: checks, the network (done here, while the administrator's password is at hand) and then a background job for the rest."""
         with self.mu:
+            if self.sealed:
+                raise DirError("A directory already exists, but VMOS cannot open its records right now" + (f" ({self.sealed_error})" if self.sealed_error else "") + ". Nothing was changed.")
             if self.conf()["enabled"] or self.conf()["kept"] or self.busy():
                 raise DirError("A directory already exists. Switch it off first if you want to make a different one.")
             conf = self.clean_form(form)
@@ -696,6 +778,7 @@ class Directory:
                 raise DirError(f"{bad['title']}. {bad['detail']} {bad['fix']}".strip())
             self.c.admin(admin_pw, "directory.create", domain=conf["domain"])
             conf.update(enabled=True, created=int(self.now()), demo=self.preview)
+            self._new_key()                                          # the directory's own key: it is what keeps the directory running through locks and restarts of VMOS
             self.save(conf)
             try:
                 if self.preview:
@@ -704,7 +787,8 @@ class Directory:
                     conf["ip"] = self.apply_network(conf, admin_pw)
                 self.save(conf)
             except Exception:
-                self.save({**DEFAULTS})
+                self.wipe()
+                shutil.rmtree(self.vm_dir, ignore_errors=True)
                 raise
             self.audit("create", domain=conf["domain"], zone=conf["zone"], clients=",".join(conf["clients"]), legacy=conf["legacy"])
             self._start_job("create", dc_pw=dc_pw)
@@ -823,8 +907,8 @@ class Directory:
         raise DirError("The build is taking far too long. Look at /var/lib/vmos-devops/dirbuild/build.log")
 
     def _s_disk(self, job, _):
-        self.open_store(create=True)
-        self.close_store()
+        self._give_key()
+        self.run("store.create", {"size_gb": int(self.cfg.dir_disk_gb)})
 
     def _s_start(self, job, _):
         self.boot()
@@ -877,7 +961,7 @@ class Directory:
         self.guest["hello"], self.guest["at"] = self.call("hello"), self.now()               # the domain exists now: the page should say so, not wait for the next check-in
         integ = self.call("integrity", timeout=120)
         self.guest["integrity"] = integ
-        self.ix.kv_set(KV_BASE, json.dumps(integ.get("groups") or {}))
+        self._doc_set("base", integ.get("groups") or {})
         self._set_alerts("integrity", D.judge_integrity(integ))
         if job["kind"] == "create":
             self.update_conf(ready=True, ip=self.guest["hello"].get("ip") or c["ip"])
@@ -888,9 +972,8 @@ class Directory:
         self.refresh_guest(force=True)
 
     def _s_snapshot(self, job, _):
-        store = self.open_store()
-        snap = store.take_snapshot("pre-patch", overflow=True)
-        if not snap:
+        snap = self.run("store.snapshot", {"kind": "pre-patch", "overflow": True})
+        if not snap.get("id"):
             raise DirError("The restore point could not be made, so the update was not started.")
         self.update["snapshot"] = snap["id"]
         job["snap"] = snap["id"]
@@ -906,10 +989,23 @@ class Directory:
         self.update_conf(image=name, image_sha=sha, prev_image=c["image"])
 
     def _s_restore(self, job, _):
-        store = self.open_store()
-        sid = job["target"]
-        store.restore(sid, progress=lambda step, done, total: job.__setitem__("detail", f"{step}: {int(done * 100 / max(1, total))}%"))
-        self.close_store()
+        self.run("store.restore", {"id": job["target"]})
+        self._wait_op(job)
+
+    def _wait_op(self, job, limit=3600):
+        """The runner puts the data back in the background; this follows it."""
+        end = self.now() + limit
+        while self.now() < end:
+            op = self.runner_state().get("op") or {}
+            if op.get("name") != "restore":
+                raise DirError("The directory service was restarted while the data was being put back. Press Try again.")
+            if op.get("state") == "done":
+                return
+            if op.get("state") == "failed":
+                raise DirError("Putting the data back failed: " + str(op.get("error") or "no details"))
+            job["detail"] = str(op.get("detail") or job.get("detail") or "")
+            self.sleep(1)
+        raise DirError("Putting the data back is taking far too long.")
 
     def _rollback_update(self, job):
         """A new system that does not pass its tests is undone: the data goes back to the restore point made just before, and the old system starts again."""
@@ -924,9 +1020,8 @@ class Directory:
             if old:
                 self.update_conf(image=old, image_sha="", prev_image="")
             if snap:
-                store = self.open_store()
-                store.restore(snap)
-                self.close_store()
+                self.run("store.restore", {"id": snap})
+                self._wait_op(job)
             self.boot()
             job["error"] += " The old system and the data from before the update were put back, and the directory is running again."
             self._set_alerts("update", [D.alert("update-failed", "warn", "The last update did not pass its tests and was undone", job["error"][:400], "Look at the self-test on this page, then try again later.")])
@@ -946,26 +1041,31 @@ class Directory:
 
     # ---- the watch: starts the machine, keeps its clock right, reads its health, looks for flaws ------------------------------------------------
     def start(self):
-        """Called when VMOS is unlocked. Brings the directory up by itself if there is one, and keeps it up."""
+        """Called once when the program starts, locked or not. If the directory is already running (VMOS was restarted, or locked), this picks it up where it is; otherwise it
+        brings the directory up by itself. Either way it keeps it up."""
         if self.thread and self.thread.is_alive():
             return
         self._stop.clear()
+        self._try_adopt()
         self.thread = threading.Thread(target=self._loop, daemon=True, name="dir-watch")
         self.thread.start()
 
-    def check_can_lock(self):
-        if self.busy():
-            raise DirError("The directory server is being set up or updated. Locking now would stop it halfway. Wait for it to finish.")
-
     def stop(self):
-        """Called when VMOS locks: the directory is shut down cleanly (the domain's database is written out first)."""
+        """The program is ending (this is NOT what a lock does). A separate runner keeps the directory server going on its own. A runner that lives inside this program
+        (tests, preview) powers the machine off cleanly first, so that the domain's database is written out."""
         self._stop.set()
         t = self.thread
         if t and t is not threading.current_thread():
             t.join(timeout=30)
         self.thread = None
         try:
-            self.stop_vm(graceful=True)
+            if isinstance(self.rn, Runner):
+                self.stop_vm(graceful=True)
+            else:
+                with self.mu:
+                    chan, self.chan = self.chan, None
+                if chan is not None:
+                    chan.close()
         finally:
             self.guest = {"status": {}, "hello": {}, "selftest": None, "integrity": None, "computers": [], "events_at": "", "at": 0}
             self.alerts.clear()
@@ -979,12 +1079,26 @@ class Directory:
             self._stop.wait(5)
 
     def _tick(self):
+        if self.key is None:
+            self._try_adopt()
         c = self.conf()
+        if c["enabled"] and not self.preview and isinstance(self.rn, RunnerClient):
+            rs = self.runner_state()
+            if not rs.get("down") and rs.get("proto", PROTO) != PROTO:
+                self._set_alerts("runner", [D.alert("runner", "info", "The directory service has a newer version waiting", "The directory server keeps running with the version it started with.",
+                                                    "Restart it at a quiet time (the domain is unavailable for a minute or two):  sudo systemctl restart vmos-directory")])
+            else:
+                self._set_alerts("runner", [])
         if self.preview or c["demo"] or not (c["enabled"] and c["ready"]) or self.busy():
             return
         if not self.alive():
             self._ensure_running(c)
             return
+        if self.chan is None:
+            try:
+                self._adopt_channel()
+            except DirError:
+                return
         n = self.now()
 
         def due(k, every):
@@ -1022,8 +1136,8 @@ class Directory:
     def _ensure_running(self, c):
         if self.starting or self._stop.is_set() or self.now() < self.next_try:
             return
-        if not self.c.vault.mk:
-            return
+        if self.key is None:
+            return                                          # the whole server restarted and nobody has unlocked VMOS yet: the key arrives with the first unlock
         self.starting = True
         was_up = bool(self.since)
         try:
@@ -1105,10 +1219,7 @@ class Directory:
         except DirError:
             return
         self.guest["integrity"] = integ
-        try:
-            base = json.loads(self.ix.kv_get(KV_BASE) or "null")
-        except ValueError:
-            base = None
+        base = self._doc_get("base")
         alerts = D.judge_integrity(integ)
         if isinstance(base, dict):
             alerts += D.diff_privileged(base, integ.get("groups") or {})
@@ -1119,19 +1230,18 @@ class Directory:
         self._live()
         self.c.admin(admin_pw, "directory.accept-groups")
         integ = self.call("integrity", timeout=120)
-        self.ix.kv_set(KV_BASE, json.dumps(integ.get("groups") or {}))
+        self._doc_set("base", integ.get("groups") or {})
         self._read_integrity()
 
     def _daily_snapshot(self):
         self.last["snapshot"] = self.now()
-        store = self.store
-        if store is None:
+        if not self.alive():
             return
         try:
-            newest = max([s["created"] for s in store.snaps] or [0])
+            newest = max([x["at"] for x in self.snapshots()] or [0])
             if self.now() - newest >= 86400:
-                store.take_snapshot("auto")
-        except Exception as e:  # noqa: BLE001 - e.g. the oldest restore point is protected: nothing to do
+                self.run("store.snapshot", {"kind": "auto"})
+        except DirError as e:                                             # e.g. the oldest restore point is protected: nothing to do
             self.guest["snap_note"] = str(e)[:120]
 
     def _start_checks(self, c):
@@ -1179,7 +1289,7 @@ class Directory:
                 self._start_job("update", target=newer["name"])
             return
         wanted = urgent or (self.mon.updates.get("count", 0) > 0 and self._in_window(c["window"]))
-        if wanted and self.build_status()["state"] != "running" and self.now() - self.last["build"] > (3 * 3600 if urgent else 20 * 3600):
+        if wanted and self.vault_up() and self.build_status()["state"] != "running" and self.now() - self.last["build"] > (3 * 3600 if urgent else 20 * 3600):
             self.last["build"] = self.now()
             try:
                 self.start_build()
@@ -1281,14 +1391,16 @@ class Directory:
                     self.update_conf(kept=True)                        # nothing is lost: the data stays, and switching off can be tried again
                     raise
             if delete_data or c["demo"] or not c["ready"]:
-                self.close_store()
+                self.wipe()                                                # the key (here and in the runner) and the records first, then the data disk's files
                 shutil.rmtree(self.vm_dir, ignore_errors=True)
-                self.ix.kv_del(KV_BASE)
-                self.ix.kv_del(KV_ACK)
-                self.save({**DEFAULTS})
                 self.audit("deleted", domain=c["domain"])
             else:
                 self.update_conf(kept=True, paused=False)
+                if not self.preview and not c["demo"]:
+                    try:
+                        self.run("key.drop")                              # nothing runs, so the runner has no need of the key (it is given again when the directory is switched on)
+                    except DirError:
+                        pass
                 self.audit("switched-off", domain=c["domain"])
             self.job, self.alerts = None, {}
             self.guest = {"status": {}, "hello": {}, "selftest": None, "integrity": None, "computers": [], "events_at": "", "at": 0}
@@ -1393,17 +1505,18 @@ class Directory:
 
     # ---- restore points of the data disk ------------------------------------------------------------------------------------------------------
     def snapshots(self) -> list[dict]:
-        store = self.store
-        if store is None:
+        try:
+            snaps = self.run("store.snaps").get("snaps", [])
+        except DirError:
             return []
-        return [{"id": s["id"], "at": int(s["created"]), "kind": s.get("kind", "auto")} for s in reversed(store.snaps)]
+        return [{"id": x["id"], "at": int(x["created"]), "kind": x.get("kind", "auto")} for x in reversed(snaps)]
 
     def snapshot_now(self, admin_pw: str) -> dict:
         self._live()
         self.c.admin(admin_pw, "directory.snapshot")
-        s = self.open_store().take_snapshot("manual")
+        s = self.run("store.snapshot", {"kind": "manual"})
         self.audit("snapshot")
-        return {"id": s["id"] if s else ""}
+        return {"id": s.get("id", "")}
 
     def restore_snapshot(self, admin_pw: str, sid: str) -> dict:
         self._live()
@@ -1416,6 +1529,8 @@ class Directory:
 
     # ---- what the page shows -------------------------------------------------------------------------------------------------------------------------
     def service_machines(self) -> dict:
+        if self.sealed:                                             # a directory exists but its records cannot be read right now: the firewall must not forget its machine
+            return {DIR_VID: "Directory server"}
         c = self.conf()
         return {DIR_VID: "Directory server"} if c["enabled"] and not c["demo"] else {}
 
@@ -1478,7 +1593,10 @@ class Directory:
             out["build"] = self.build_status()
             hl = self.guest.get("hello") or {}
             err = "" if hl.get("phase") == "running" else (self.guest.get("error", "") or (hl.get("detail", "") if hl.get("phase") in ("error", "starting") else ""))     # an old complaint is not shown once the domain is up
+            rs = self.runner_state()
             out["vm"] = {"up": self.alive(), "ip": hl.get("ip", ""), "uptime": hl.get("uptime", 0), "restarts": self.restarts, "error": err, "guest_phase": hl.get("phase", "")}
+            out["service"] = {"mode": "service" if isinstance(self.rn, RunnerClient) else "local", "down": bool(rs.get("down")), "key": bool(rs.get("key")),
+                              "proto_ok": rs.get("proto", PROTO) == PROTO, "vault_locked": not self.vault_up(), "keeps_running": True}
             st = self.guest.get("status") or {}
             out["guest"] = {"samba": (st.get("samba") or {}).get("version", ""), "counts": st.get("counts") or {}, "at": int(self.guest.get("at") or 0)}
             out["selftest"] = self.guest.get("selftest")

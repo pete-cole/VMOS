@@ -2,12 +2,14 @@ title: Directory (Active Directory)
 group: People and access
 lead: Your own Active Directory for Windows PCs, Windows servers and Linux machines, set up in a few steps, with no Windows server needed.
 
+[[tour]]
+
 An **Active Directory** is the sign-in system of a Windows network: one list of people and computers, one password for each person, and rules that apply on every computer. VMOS builds one for you with **Samba**, the same software that many businesses use in place of a Windows domain controller. It runs inside its own small protected machine (about 1.5 GB of memory), so it costs a fraction of a Windows server.
 
 Open **Directory** in the menu. The page walks you from nothing to a working domain, then shows you how to connect your computers.
 
-!!! note "It is only available while VMOS is unlocked"
-    The directory's data is encrypted by VMOS, like every machine, so the directory runs only while VMOS is unlocked. If you lock VMOS, computers cannot sign in with domain accounts until you unlock it again (people who signed in before can still use their computer, because Windows keeps a copy of their sign-in).
+!!! note "It keeps running when VMOS locks"
+    The directory is made to be **always on**. Locking VMOS, restarting VMOS, and updating VMOS do not stop it, so computers can keep signing in. Its data stays encrypted on disk, and its key is kept only in the memory of its own small service. If the **whole server** is shut down (for example the Ubuntu machine that VMOS runs in), the directory powers off cleanly and **starts again by itself when you first unlock VMOS** after the server is back. The only other way to stop it is to **switch it off** on this page, which needs your admin password.
 
 ## The seven steps
 
@@ -19,7 +21,7 @@ The page shows all seven steps at the top and ticks each one as you go. Every fi
 4. **Security.** Every safe setting is already on (see below). Open **Advanced** only if you have a reason to change password rules, size or the update time.
 5. **Password.** Choose the **Administrator** password. Let VMOS make a strong one and copy it into your password manager, or type your own. VMOS never stores it and never shows it again.
 6. **Create.** Review everything in one table and press **Create my Active Directory**. You type your admin password once, because VMOS changes the firewall.
-7. **Join computers.** When it says **Your Active Directory service is ready**, the page shows the exact steps for Windows and for Linux, with a **Copy** button on every command.
+7. **Join computers.** When it says **Your Active Directory service is ready**, the page shows the exact steps for Windows, Linux and Mac, with a **Copy** button on every command.
 
 The first time, VMOS builds the directory server's system from Ubuntu's own packages. This takes **10 to 25 minutes** and needs the Internet. You can close the page or lock the screen: it carries on by itself, and the page picks it up when you come back. If VMOS is restarted in the middle, **Try again** carries on from where it stopped.
 
@@ -29,7 +31,9 @@ The first time, VMOS builds the directory server's system from Ubuntu's own pack
 
 **Linux.** The page gives you a script to save as `join-domain.sh` and run with `bash`. It works on Ubuntu, Debian, Fedora and RHEL and compatible systems. For a **.local** domain it already includes the one extra setting Linux needs.
 
-**Other devices.** NAS boxes, macOS, printers and VPN appliances can join, or look people up, with the values the page lists. Use the secure LDAP address (port 636): plain LDAP is refused on purpose.
+**Mac.** The Mac must be in a zone you allowed and get its settings from VMOS. Open Terminal and run the commands the page shows: the first checks that the Mac can find the domain, and the second joins it with `dsconfigad`. For a **.local** domain the page adds one more setting (a small file in `/etc/resolver`), because a Mac also uses `.local` names for Bonjour. At the login window choose **Other…** and type `SHORTNAME\\username`. If you prefer clicking, the same thing is under System Settings → Users & Groups → Network Account Server. Apple calls its built-in Active Directory support “legacy”, but it still works in current macOS. These steps have **not been tried on a real Mac yet**: if one does not match what you see, tell us what it says.
+
+**Other devices.** NAS boxes, printers and VPN appliances can join, or look people up, with the values the page lists. Use the secure LDAP address (port 636): plain LDAP is refused on purpose.
 
 Each computer appears under **Computers that have joined** within a minute.
 
@@ -53,6 +57,25 @@ Software that handles sign-in is attacked all the time, and new flaws are now fo
 - When Ubuntu publishes the fix, VMOS builds a new system, saves a restore point, switches to it at your **update time** (urgent Samba security fixes do not wait for it), tests the result and **goes back by itself** if the test fails.
 - You can always press **Build a new system disc** and **Switch to the newer system** yourself.
 
+## Running it day to day
+
+Everything is done on the **Directory** page, and every change asks for your admin password and is written to the audit log.
+
+- **Add a person:** under Users and groups type the sign-in name and a first password (and their first and last name if you like), then press **Add user**. They can sign in on any joined computer at once.
+- **A person forgot their password:** Users and groups → the **Password** button on their row.
+- **Someone leaves:** **Disable** them (they cannot sign in, and everything of theirs is kept). **Delete** only when you are sure.
+- **Groups:** make a group, then add or remove members. The usual Windows tools (Active Directory Users and Computers, Group Policy) work on the same directory from a joined Windows PC with RSAT.
+- **A computer is retired:** Computers that have joined → **Remove**, so its name can be used again.
+- **Look at it now and then:** the top of the page tells you in words whether everything is fine; the **Self-test** card shows the last test and lets you run one.
+
+## It keeps running: locks, restarts, shutdowns
+
+- **VMOS locks or restarts:** nothing changes for the directory. It keeps its own key in memory, separate from VMOS's vault, so a lock cannot interrupt a sign-in. Alerts and audit entries made while VMOS is locked are kept, encrypted, and written to the audit log at the next unlock.
+- **VMOS is updated:** the update does not restart the directory.
+- **The whole server is shut down or restarted** (for example the Ubuntu machine on your laptop): the directory is told to shut down and has time to finish writing, then powers off. Its data is on disk, encrypted. When the server is back, VMOS starts and the directory comes back by itself **as soon as you first unlock VMOS**. Until that first unlock nothing can sign in, because the key that opens the directory's disk is itself protected by your VMOS password. If the power is cut without warning, the directory's database is built to recover by itself, and the self-test checks it when it comes back.
+- **Without hardware acceleration** (KVM, for instance a Hyper-V machine that does not pass it through) the directory server needs a few minutes to start after each unlock. Turning on nested virtualization for the VMOS machine in Hyper-V (`Set-VMProcessor -VMName <name> -ExposeVirtualizationExtensions $true`, with the machine shut down) makes it much quicker.
+- **Switch it off:** only with your admin password. You can keep the data (switch it on again later) or delete it.
+
 ## After it is running
 
 The page becomes a dashboard:
@@ -71,4 +94,4 @@ The page becomes a dashboard:
     The weekly backup of your VMOS settings does **not** include the directory's data. Its protection is its **restore points** (daily, before every update, and whenever you press **Save one now**).
 
 !!! tip "Limits to know about"
-    One directory server per VMOS (so no second server to take over if it is off), and the domain runs at the Windows Server 2016 level, which is the highest Samba supports. Windows 10 and 11 and current Windows Server versions are expected to join without trouble; the steps were written from Microsoft's and Samba's documentation and checked against a real Samba directory, but not yet tried on every Windows version, so tell us if one of yours does not join.
+    One directory server per VMOS (so no second server to take over if it is off), computers outside VMOS (for instance other machines on your office network or in Hyper-V) cannot reach it yet because it lives in a VMOS zone, and the domain runs at the Windows Server 2016 level, which is the highest Samba supports. Windows 10 and 11 and current Windows Server versions are expected to join without trouble; the steps were written from Microsoft's and Samba's documentation and checked against a real Samba directory, but not yet tried on every Windows version, so tell us if one of yours does not join.

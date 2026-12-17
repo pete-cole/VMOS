@@ -129,7 +129,7 @@ def generate_password(policy=None) -> str:
 
 # ---- the steps for joining a computer ---------------------------------------------------------------------------------------------
 def join_info(domain, netbios, fqdn, dc_ip, gateway="", kind="other") -> dict:
-    """What to tell the person once the domain is ready: the facts, and the exact text to type on a Windows or a Linux computer."""
+    """What to tell the person once the domain is ready: the facts, and the exact text to type on a Windows, a Linux or a Mac computer."""
     d, nb = domain, netbios
     local = kind == "local" or d.endswith(".local")
     win_pre = [
@@ -178,8 +178,23 @@ def join_info(domain, netbios, fqdn, dc_ip, gateway="", kind="other") -> dict:
         'echo "Checking..."',
         'id "$ADMIN@$DOMAIN" && echo "Done: this computer is part of $DOMAIN."',
     ]
+    ns = gateway or dc_ip
+    mac_check = [
+        "# Open Terminal on the Mac (you need an administrator account on it). Run these one at a time.",
+        "# 1. The Mac must ask VMOS for names (it gets this by itself from VMOS's network). This should show the address of the VMOS network gateway" + (f" ({gateway})" if gateway else "") + ":",
+        "scutil --dns | grep nameserver | head -3",
+    ]
+    if local:
+        mac_check += ["# 2. A .local name is also used by Bonjour on a Mac. Tell the Mac to ask the directory's DNS for names ending in " + d + " (only needed once):",
+                      "sudo mkdir -p /etc/resolver",
+                      f"echo 'nameserver {ns}' | sudo tee /etc/resolver/{d}"]
+    mac_check += [f"# {3 if local else 2}. The Mac must be able to find the domain. This should list " + fqdn + ":", f"dig +short -t SRV _ldap._tcp.dc._msdcs.{d}"]
+    mac_join = [f"sudo dsconfigad -add {d} -username Administrator -localhome enable -useuncpath disable -force",
+                "# It asks for the Administrator password you chose. Then check:",
+                "dsconfigad -show"]
     return {"domain": d, "netbios": nb, "fqdn": fqdn, "dc_ip": dc_ip, "gateway": gateway, "local": local,
             "windows_check": "\n".join(win_pre), "windows_join": "\n".join(win_join), "linux_script": "\n".join(lin) + "\n",
+            "mac_check": "\n".join(mac_check), "mac_join": "\n".join(mac_join),
             "login": f"{nb}\\Administrator   (or  Administrator@{d})"}
 
 

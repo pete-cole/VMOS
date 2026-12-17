@@ -54,6 +54,8 @@ class Config:
     dir_app: Path = _p("VMOS_DIR_APP", "/opt/vmos/dirimage")                          # the root-owned copy of tools/directory that the helper builds the disc from
     dir_mem: int = int(os.environ.get("VMOS_DIR_MEM", 1536))                         # MiB of memory the directory server gets
     dir_disk_gb: int = int(os.environ.get("VMOS_DIR_DISK_GB", 8))                    # size of its data disk (a sparse file: it only uses what the directory holds)
+    dir_runner: str = os.environ.get("VMOS_DIR_RUNNER", "service")                  # "service": the directory server runs in its own always-on service (vmos-directory) and keeps going when VMOS locks or restarts; "local": inside this program (tests only)
+    dir_run_env: str = os.environ.get("VMOS_DIR_RUN", "")                           # where the service keeps its sockets (default /run/vmos-dir)
     max_snapshots: int = 4
     port_window_s: int = 10
     backup_interval_days: int = int(os.environ.get("VMOS_BACKUP_DAYS", 7))
@@ -64,6 +66,12 @@ class Config:
     portal_max_s: int = int(os.environ.get("VMOS_PORTAL_MAX_S", 43200))        # a user's session ends after this long, whatever they are doing
     host: str = os.environ.get("VMOS_HOST", "127.0.0.1")
     port: int = int(os.environ.get("VMOS_PORT", 8443))
+
+    @property
+    def dir_run_dir(self) -> Path:
+        if self.dir_run_env:
+            return Path(self.dir_run_env)
+        return Path("/run/vmos-dir") if self.dir_runner == "service" else Path(self.run_dir)
 
     @property
     def filter_dir(self) -> Path:

@@ -72,7 +72,9 @@ def test_guide_pages_need_no_script_and_no_outside_resources():
     """The server's Content-Security-Policy allows only its own scripts, styles and images, so a guide page that needed more would be broken in the browser."""
     for slug in pages():
         t = (GUIDE / f"{slug}.html").read_text(encoding="utf-8")
-        assert "<script" not in t, slug
+        scripts = re.findall(r"<script[^>]*>", t)
+        # the one script a guide page may load is the program's own animated tour of the Directory, from the same server
+        assert scripts == ([] if slug != "directory" else ['<script type="module" src="/static/js/dirtour.js">']), slug
         assert not re.search(r'(src|href)="https?://', t), slug
         assert not re.search(r"url\(\s*['\"]?https?:", t), slug
 
@@ -161,3 +163,14 @@ def test_a_guide_page_has_the_same_title_in_its_header_and_a_next_and_previous_l
             assert "Next →" in t
         if slug != "index":
             assert "← Previous" in t
+
+
+def test_the_directory_page_has_the_animated_tour_at_the_top_and_the_server_serves_its_script(site):
+    t = (GUIDE / "directory.html").read_text(encoding="utf-8")
+    assert t.index("data-vmos-tour") < t.index("An <strong>Active Directory</strong>")                       # the first thing under the title
+    assert "The tour in short" in t and "Mac: one Terminal command" in t                                    # what a browser without scripts sees
+    c, _ = site
+    r = c.get("/static/js/dirtour.js")
+    assert r.status_code == 200 and "mountTour" in r.text and "script-src 'self'" in r.headers["content-security-policy"]
+    pdf = (ROOT / "tools" / "guide" / "src" / "46-directory.md").read_text(encoding="utf-8")
+    assert "[[tour]]" in pdf and "Mac." in pdf and "always on" in pdf and "only available while VMOS is unlocked" not in pdf
