@@ -1,5 +1,5 @@
 {
- "id": "c-20261217-213215",
+ "id": "c-20261217-213412",
  "title": "Databases: a wizard, maintenance and security for your databases",
  "summary": "A new Databases page sets up PostgreSQL, MariaDB or Redis for a machine or for later, shows the exact settings to type on the machine, looks after each database (button or schedule), and watches for security flaws with an Apply patch button.",
  "changes": [
