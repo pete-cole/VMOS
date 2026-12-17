@@ -91,7 +91,7 @@ Set a machine up first, as you like: install the system, add software, put files
 * **One person can have several machines.** Each has its own key. They choose between them in the portal, and a person has one of their machines awake at a time.
 * **Tick *Also make a one-time recovery code*** if you want a way in when they forget their password. It is shown once, when the sealing finishes.
 * **It cannot be undone from here.** From then on you cannot open, watch, search, copy files to or from, or back up that machine, and you cannot give it to someone else without the person's recovery code. Take any backup you want first.
-* A shared template cannot be assigned: take it off the template list first.
+* A machine made from a template can be assigned like any other (**Templates → Make a machine**). A template itself cannot: it is shared on purpose.
 
 ## The image library
 

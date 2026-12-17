@@ -122,7 +122,7 @@ See [Developers](topic:developers).
 
 * [Roles](topic:roles) decide which machine a person gets, its memory, idle lock and network.
 * **Machines**, **New machine**, builds a machine from an installer disc. Put the disc in **Machines → Image library** first. ISOs are not in the repository, so a new server needs them again.
-* [Templates](topic:templates) turn a finished machine into the copy each new person gets.
+* [Templates](topic:templates) turn a finished machine into a sealed copy, and make named machines from it to give to people.
 
 ## Step 9. Look after the disk
 

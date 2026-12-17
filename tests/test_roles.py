@@ -84,21 +84,25 @@ def test_only_a_clean_switched_off_machine_can_become_a_template(world):
     core.stop_active()
     with pytest.raises(Exception):
         core.make_template(g, "Mint", "", "wrong admin password")
-    assert core.make_template(g, "Mint 22", "", ADM)["label"] == "Mint 22"
-    with pytest.raises(VMOSError, match="already"):
-        core.make_template(g, "again", "", ADM)
-    core.save_role("mint", {"template": g}, ADM, True)
+    made = core.make_template(g, "Mint 22", "", ADM)
+    assert made["label"] == "Mint 22" and made["vm_id"] != g and made["source"] == g          # a new, separate copy: the machine itself is left alone
+    t = made["vm_id"]
+    with pytest.raises(VMOSError, match="already a template called"):
+        core.make_template(g, "mint 22", "", ADM)
+    with pytest.raises(VMOSError, match="already a template"):
+        core.make_template(t, "Copy of the copy", "", ADM)
+    core.save_role("mint", {"template": t}, ADM, True)
     with pytest.raises(VMOSError, match="mint"):
-        core.drop_template(g, ADM)                                        # a role still uses it
+        core.drop_template(t, ADM)                                        # a role still uses it
     with pytest.raises(VMOSError, match="mint"):
-        core.delete_vm(g, ADM)
+        core.delete_vm(t, ADM)
     assert core.templates()[0]["roles"] == ["mint"]
 
 
 def test_an_invited_person_must_choose_their_own_password_before_anything(world):
     core, portal, clock, g = world
-    core.make_template(g, "Mint", "", ADM)
-    core.save_role("mint", {"template": g, "mem": 1024}, ADM, True)
+    t = core.make_template(g, "Mint", "", ADM)["vm_id"]
+    core.save_role("mint", {"template": t, "mem": 1024}, ADM, True)
     r = core.invite_person("alice", "mint", FIRST, "Alice A", False, ADM)
     uid = r["user"]["id"]
     assert r["user"]["state"] == "invited" and r["recovery_code"] is None
@@ -128,8 +132,8 @@ def test_an_invited_person_must_choose_their_own_password_before_anything(world)
 def test_what_the_administrator_typed_cannot_open_the_machine(world):
     """The machine is made after the person's own password exists, so the first password is never a key to it."""
     core, portal, clock, g = world
-    core.make_template(g, "Mint", "", ADM)
-    core.save_role("mint", {"template": g}, ADM, True)
+    t = core.make_template(g, "Mint", "", ADM)["vm_id"]
+    core.save_role("mint", {"template": t}, ADM, True)
     r = core.invite_person("alice", "mint", FIRST, "", False, ADM)
     uid = r["user"]["id"]
     s = portal.login("alice", FIRST)
@@ -145,8 +149,8 @@ def test_what_the_administrator_typed_cannot_open_the_machine(world):
 
 def test_the_machine_is_a_re_encrypted_copy_that_only_its_owner_can_read(world):
     core, portal, clock, g = world
-    core.make_template(g, "Mint", "", ADM)
-    core.save_role("mint", {"template": g, "mem": 1024, "cpus": 1}, ADM, True)
+    t = core.make_template(g, "Mint", "", ADM)["vm_id"]
+    core.save_role("mint", {"template": t, "mem": 1024, "cpus": 1}, ADM, True)
     people = {}
     for n, own in (("alice", OWN), ("bob", OWN2)):
         uid = core.invite_person(n, "mint", FIRST, "", False, ADM)["user"]["id"]
@@ -172,7 +176,7 @@ def test_the_machine_is_a_re_encrypted_copy_that_only_its_owner_can_read(world):
     raw = lambda vid: (core._vmdir(vid) / "disk0" / "disk.xts").read_bytes()[:SECTOR]
     assert raw(av) != raw(g) != raw(bv) and raw(av) != raw(bv)             # three machines, three different ciphertexts of the same plaintext
     ls = [t for t in core.audit.read(200) if t["event"] == "vm.cloned"]
-    assert len(ls) == 2 and all(e["template"] == g for e in ls)
+    assert len(ls) == 2 and all(e["template"] == t for e in ls)
     # the person sees it in the portal and can wake it
     st = portal.state(asess)
     assert [m["id"] for m in st["machines"]] == [av] and st["provision"] is None
@@ -182,8 +186,8 @@ def test_the_machine_is_a_re_encrypted_copy_that_only_its_owner_can_read(world):
 
 def test_a_recovery_code_made_at_invitation_opens_the_machine_that_is_built_later(world):
     core, portal, clock, g = world
-    core.make_template(g, "Mint", "", ADM)
-    core.save_role("mint", {"template": g}, ADM, True)
+    t = core.make_template(g, "Mint", "", ADM)["vm_id"]
+    core.save_role("mint", {"template": t}, ADM, True)
     r = core.invite_person("alice", "mint", FIRST, "", True, ADM)
     code, uid = r["recovery_code"], r["user"]["id"]
     assert code and code.count("-") >= 5
@@ -217,8 +221,8 @@ def test_a_role_without_a_template_builds_nothing_and_says_so(world):
 
 def test_a_failed_copy_leaves_nothing_behind(world, monkeypatch):
     core, portal, clock, g = world
-    core.make_template(g, "Mint", "", ADM)
-    core.save_role("mint", {"template": g}, ADM, True)
+    t = core.make_template(g, "Mint", "", ADM)["vm_id"]
+    core.save_role("mint", {"template": t}, ADM, True)
     uid = core.invite_person("alice", "mint", FIRST, "", False, ADM)["user"]["id"]
     s = portal.login("alice", FIRST)
     before = set(os.listdir(core.cfg.vault_dir / "vms"))
@@ -238,12 +242,12 @@ def test_a_failed_copy_leaves_nothing_behind(world, monkeypatch):
 
 def test_a_template_being_copied_cannot_be_started_or_deleted(world):
     core, portal, clock, g = world
-    core.make_template(g, "Mint", "", ADM)
-    core._cloning.add(g)
+    t = core.make_template(g, "Mint", "", ADM)["vm_id"]
+    core._cloning.add(t)
     with pytest.raises(VMOSError, match="copied"):
-        core.open_vm(g)
+        core.open_vm(t)
     with pytest.raises(VMOSError, match="copied"):
-        core.delete_vm(g, ADM)
+        core.delete_vm(t, ADM)
 
 
 def test_invitations_expire_and_can_be_renewed_only_before_first_sign_in(world):

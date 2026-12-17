@@ -50,12 +50,28 @@ def wait_machine(c, secs=20):
     raise AssertionError("no machine appeared")
 
 
+def wait_template(op, label, timeout=30):
+    """The copy into a template runs in the background: wait until the template is listed."""
+    end = time.time() + timeout
+    while time.time() < end:
+        got = op.get("/api/templates").json()
+        for j in got["jobs"]:
+            if j["status"] == "error":
+                raise AssertionError(j["error"])
+        for t in got["templates"]:
+            if t["label"] == label:
+                return t
+        time.sleep(0.1)
+    raise AssertionError("the template never appeared")
+
+
 def test_the_whole_story_from_template_to_a_running_machine(site):
     app, op, core, g = site
     # 1. the administrator seals a finished machine as a template and points a role at it
     r = post(op, "/api/templates", vm=g, label="Linux Mint", note="Browser, office", admin_password=ADM)
-    assert r.status_code == 200 and r.json()["label"] == "Linux Mint"
-    r = post(op, "/api/roles", name="linux-user", label="Linux user", template=g, mem_mb=1024, cpus=1, software=["firefox", "libreoffice"],
+    assert r.status_code == 200 and r.json()["name"] == "Linux Mint"
+    tpl = wait_template(op, "Linux Mint")["vm_id"]
+    r = post(op, "/api/roles", name="linux-user", label="Linux user", template=tpl, mem_mb=1024, cpus=1, software=["firefox", "libreoffice"],
              folders=[{"name": "Team documents", "access": "write"}], admin_password=ADM)
     assert r.status_code == 200, r.text
     got = op.get("/api/roles").json()
@@ -65,7 +81,8 @@ def test_the_whole_story_from_template_to_a_running_machine(site):
     assert r.status_code == 200 and r.json()["allow"] == ["login.example.com", "sso.example.com"]
     assert op.patch("/api/roles/user", json={"allow": ["not a host"], "admin_password": ADM}, headers=H).status_code == 400
     assert next(x for x in op.get("/api/roles").json()["roles"] if x["name"] == "user")["allow"] == ["login.example.com", "sso.example.com"]
-    assert next(v for v in op.get("/api/vms").json()["vms"] if v["id"] == g)["template"] is True
+    vms = {v["id"]: v for v in op.get("/api/vms").json()["vms"]}
+    assert g in vms and vms[g]["template"] is False and tpl not in vms                # the machine is untouched; the template copy is not listed with the machines
     # 2. add a person: the first password and recovery code are shown once
     r = post(op, "/api/people", name="alice", display="Alice A", role="linux-user", recovery=True, admin_password=ADM)
     assert r.status_code == 200, r.text
@@ -178,6 +195,7 @@ def test_the_console_lock_button_signs_everyone_out_including_administrators(sit
 def test_provisioning_by_hand_for_someone_who_has_no_machine_yet(site):
     app, op, core, g = site
     post(op, "/api/templates", vm=g, label="Mint", admin_password=ADM)
+    tpl = wait_template(op, "Mint")["vm_id"]
     uid = post(op, "/api/people", name="alice", role="user", admin_password=ADM).json()["user"]["id"]
     c = person_client(app)
     inv = post(op, f"/api/people/{uid}/reinvite", admin_password=ADM).json()
@@ -185,7 +203,7 @@ def test_provisioning_by_hand_for_someone_who_has_no_machine_yet(site):
     post(c, "/api/portal/first-password", old_password=inv["initial_password"], new_password=OWN)
     assert core.provisions.get(uid) is None                              # the role has no template, so nothing was built
     assert post(op, f"/api/people/{uid}/provision", admin_password=ADM).status_code == 400
-    r = op.patch("/api/roles/user", json={"template": g, "admin_password": ADM}, headers=H)
+    r = op.patch("/api/roles/user", json={"template": tpl, "admin_password": ADM}, headers=H)
     assert r.status_code == 200, r.text
     assert post(op, f"/api/people/{uid}/provision", admin_password="bad").status_code == 401
     assert post(op, f"/api/people/{uid}/provision", admin_password=ADM).status_code == 200

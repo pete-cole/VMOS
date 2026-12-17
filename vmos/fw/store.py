@@ -160,6 +160,9 @@ class Firewall(WizardMixin):
             if vid not in vms:
                 self.ix.kv_del(f"net:{vid}")
                 continue
+            if self.ix.kv_get(f"tplcopy:{vid}") is not None:
+                self.ix.kv_del(f"net:{vid}")                         # a template copy never starts, so it needs no address (the copy of an older one may have been given one)
+                continue
             if a["zone"] not in zones:
                 a = self.ensure(vid, pol) if heal else None
                 if not a:
@@ -184,6 +187,8 @@ class Firewall(WizardMixin):
         """Every machine gets its identity up front (not only when first opened), so rules that mention it work from the start."""
         pol = pol or self.policy()
         for vm in self.ix.vms():
+            if self.ix.kv_get(f"tplcopy:{vm['id']}") is not None:
+                continue                                             # a template copy never starts: no address, no rules
             try:
                 self.ensure(vm["id"], pol)
             except PolicyError:

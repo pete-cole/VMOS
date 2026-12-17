@@ -113,7 +113,7 @@ class DomainAccess:
             users.setdefault(u["vm"], []).append(u["name"])
         out = []
         for v in self.c.index.vms():
-            if v["name"] == SELFTEST_NAME:
+            if v["name"] == SELFTEST_NAME or self.c.is_template_copy(v["id"]):
                 continue
             b = d["machines"].get(v["id"])
             guess = joined.get(norm(v["name"]))
@@ -129,7 +129,8 @@ class DomainAccess:
         names = {norm(x["name"]): x["name"] for x in computers if not x.get("controller")}
         by_name: dict[str, list[dict]] = {}
         for v in self.c.index.vms():
-            by_name.setdefault(norm(v["name"]), []).append(v)
+            if not self.c.is_template_copy(v["id"]):
+                by_name.setdefault(norm(v["name"]), []).append(v)
         taken = {norm(m["computer"]) for m in d["machines"].values()}
         changed = False
         for vid, b in list(d["machines"].items()):

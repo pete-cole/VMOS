@@ -75,8 +75,8 @@ def populate(s):
     core.create_user("alice", "Alice-Pass-2026!z", "user", ADM)
     core.create_user("bob", "Bob-Pass-2026!zz", "user", ADM)
     vid = core.create_vm("Base", 1, 256, 1)["id"]
-    core.make_template(vid, "Base template", "", ADM)
-    core.save_role("worker", {"label": "Worker", "template": vid, "mem": 512, "cpus": 1}, ADM, True)
+    tpl = core.make_template(vid, "Base template", "", ADM)["vm_id"]
+    core.save_role("worker", {"label": "Worker", "template": tpl, "mem": 512, "cpus": 1}, ADM, True)
     other = core.create_vm("Desk", 1, 256, 1)["id"]
     core.index.kv_set(f"net:{other}", json.dumps({"zone": "lan", "ip": "10.77.0.5"}))
     core.index.kv_set("hub:conf", json.dumps({"host": "130.61.140.128", "port": 22, "hostkey": "ssh-ed25519 AAAA"}))
@@ -96,7 +96,7 @@ def populate(s):
     for n, v in TLS.items():
         (s.tls / n).write_bytes(v)
     core.audit.log("test.marker", n=1)
-    return {"template": vid, "machine": other}
+    return {"template": tpl, "machine": other}
 
 
 def helper_answers(s, files=TLS, fail=False):
@@ -153,9 +153,9 @@ def test_the_file_has_the_setup_and_no_machine_template_or_backup(servers):
     names = sorted(o["files"])
     assert names == ["tls/ca.key", "tls/ca.pem", "tls/cert.pem", "tls/key.pem", "vault/approvals.json", "vault/audit.log", "vault/index.enc", "vault/phoneapp/phone.enc", "vault/vuln/settings.enc"]
     assert not any("vms" in n or "m-" in n or "backup" in n for n in names)                                      # the machine's software list (vuln/m-<id>) stays behind too
-    assert info["people"] == 2 and info["machines"] == 1 and info["templates"] == 1 and info["phones"] == 1 and info["certificate"] and info["ca_key"] and info["size"] < 200_000
+    assert info["people"] == 2 and info["machines"] == 2 and info["templates"] == 1 and info["phones"] == 1 and info["certificate"] and info["ca_key"] and info["size"] < 200_000
     s = configbak.summary(o)
-    assert s["people"] == 2 and s["phones"] == 1 and s["phone_pairings"] == 1 and s["certificate"] and s["ca_key"] and s["left_out"] == {"machines": 1, "templates": 1} and s["roles_with_template"] == 1 and s["from"]
+    assert s["people"] == 2 and s["phones"] == 1 and s["phone_pairings"] == 1 and s["certificate"] and s["ca_key"] and s["left_out"] == {"machines": 2, "templates": 1} and s["roles_with_template"] == 1 and s["from"]
     assert ids["template"] not in json.dumps(s)
 
 
@@ -172,7 +172,7 @@ def test_the_index_in_the_file_keeps_the_settings_and_drops_what_belongs_to_mach
     assert f"net:{ids['machine']}" not in kv and "last_backup" not in kv
     assert json.loads(kv["hub:conf"])["host"] == "130.61.140.128"
     live = old.core.index                                                                                       # the running server itself was not changed
-    assert len(live.vms()) == 2 and live.kv_get("last_backup") == "1700000000"
+    assert len(live.vms()) == 3 and live.kv_get("last_backup") == "1700000000"
 
 
 # ---- who can open it ------------------------------------------------------------------------------------------------------------------------------

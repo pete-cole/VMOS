@@ -231,9 +231,15 @@ class RoleIn(Pw):
 
 
 class TemplateIn(Pw):
-    vm: str = Field(min_length=1, max_length=20)
-    label: str = Field("", max_length=60)
+    vm: str = Field(min_length=1, max_length=20)         # the machine to copy into a new template
+    label: str = Field("", max_length=60)                # the template's name
     note: str = Field("", max_length=200)
+
+
+class FromTemplateIn(Pw):
+    name: str = Field(min_length=1, max_length=80)       # the new machine's name
+    mem_mb: int = Field(0, ge=0, le=262144)              # 0: as the template
+    cpus: int = Field(0, ge=0, le=64)
 
 
 class FirstPw(BaseModel):
@@ -509,9 +515,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         names = {u["id"]: u["name"] for u in core.accounts.list()}
         tpls = {t["vm_id"]: t for t in core.templates()}
         for v in core.index.vms():
-            if v["name"] == selftest.NAME:
-                continue
+            if v["name"] == selftest.NAME or (v["id"] in tpls and core.is_template_copy(v["id"])):
+                continue                                                                    # a template that is a copy lives on the Templates page, not in Machines
             v["template"] = v["id"] in tpls
+            v["made_from"] = core.index.kv_get(f"madefrom:{v['id']}") or ""
             v["template_label"] = tpls[v["id"]]["label"] if v["id"] in tpls else ""
             v["private"] = core.accounts.keyed(v["id"])
             v["drivers"] = bool(core.index.kv_get(f"drivers:{v['id']}"))                    # the Windows drivers disc is attached to it
@@ -1058,11 +1065,20 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.get("/api/templates", dependencies=S)
     def templates_list():
-        return {"templates": core.templates()}
+        return {"templates": core.templates(), "jobs": core.template_jobs()}
 
     @app.post("/api/templates", dependencies=S)
     def template_add(b: TemplateIn):
-        return core.make_template(b.vm, b.label, b.note, b.admin_password)
+        return core.make_template(b.vm, b.label, b.note, b.admin_password, wait=False)
+
+    @app.post("/api/templates/{vid}/machine", dependencies=S)
+    def template_machine(vid: str, b: FromTemplateIn):
+        return core.make_machine(vid, b.name, b.mem_mb, b.cpus, b.admin_password, wait=False)
+
+    @app.post("/api/templates/jobs/{jid}/dismiss", dependencies=S)
+    def template_job_dismiss(jid: str):
+        core.dismiss_template_job(jid)
+        return {"ok": True}
 
     @app.post("/api/templates/{vid}/delete", dependencies=S)
     def template_del(vid: str, b: Pw):

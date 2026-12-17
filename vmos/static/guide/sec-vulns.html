@@ -100,7 +100,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <ol>
 <li><strong>Nothing has to be installed in your machines.</strong> VMOS reads the list of software straight from each machine's disk, whether the machine is on, frozen or off, and never starts it to do so. This works for Linux machines that keep their packages in the apt database (Ubuntu, Debian, Mint, Kali) and for Windows, on ordinary ext4, NTFS or FAT disks. A disk VMOS cannot open from outside (encrypted, logical volumes, XFS or Btrfs) is listed as unreadable, with the reason.</li>
 <li>The list is <strong>as last written to the disk</strong>. A machine that is running may not yet have written its latest changes, and a Windows machine cannot say that it is waiting for a restart. Shutting a machine down gives the most accurate reading.</li>
-<li>Private machines belong to one person and cannot be read from here. Patch their <strong>template</strong> instead, then give people new copies (see <a href="templates.html">Templates</a>).</li>
+<li>Private machines belong to one person and cannot be read from here. Patch a machine made from their template instead, copy it into a new template, then give people new copies (see <a href="templates.html">Templates</a>).</li>
 </ol>
 <h2>The first page</h2>
 <p>The big line at the top is the answer: <em>Nothing known is wrong with the N machines VMOS has read</em>, or <em>N weaknesses need action now</em> (red, being exploited or critical), or amber for weaknesses that should be patched. Below it: when the last check was and when the next one is.</p>

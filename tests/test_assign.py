@@ -208,10 +208,11 @@ def test_it_refuses_a_machine_that_is_awake_frozen_a_template_or_already_private
         core.assign_vm(vid, users["alice"]["id"], False, ADM)
     (core._vmdir(vid) / "ram.state.enc").unlink()
     core.index.set_state(vid, "dormant")
-    core.make_template(vid, "Staged", "", ADM)
+    core.index.x("INSERT INTO templates(vm_id,label,note,created) VALUES(?,?,?,?)", vid, "Staged", "", 1.0)      # an older template: an ordinary machine that was flagged in place
     with pytest.raises(VMOSError, match="template"):
         core.assign_vm(vid, users["alice"]["id"], False, ADM)
     core.drop_template(vid, ADM)
+    assert core.index.vm(vid)                                                                             # taking an older template away leaves the machine itself
     assign(core, vid, users["alice"]["id"])
     with pytest.raises(VMOSError, match="already belongs"):
         core.assign_vm(vid, users["bob"]["id"], False, ADM)               # and it cannot be taken from its owner by the operator

@@ -225,7 +225,7 @@ class VulnService(PatchMixin):
         tpl = {r["vm_id"]: r["label"] for r in self.c.index.q("SELECT vm_id, label FROM templates")}
         out = []
         for vm in self.c.index.vms():
-            if vm["name"] == SELFTEST_NAME:
+            if vm["name"] == SELFTEST_NAME or self.c.is_template_copy(vm["id"]):      # a template copy never starts: what is found in machines made from it is what counts
                 continue
             out.append({"vid": vm["id"], "name": vm["name"], "state": vm["state"], "private": bool(self.c.accounts.keyed(vm["id"])), "template": vm["id"] in tpl, "label": tpl.get(vm["id"], "")})
         return out

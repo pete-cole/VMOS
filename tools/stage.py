@@ -71,7 +71,7 @@ def _shoot(pages, out_dir, shots):
     from PIL import Image
     from playwright.sync_api import sync_playwright
     from demosite import VOL, Site
-    with Site() as site, sync_playwright() as p:
+    with Site(templates=True) as site, sync_playwright() as p:
         b = p.chromium.launch()
         ctx = b.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True, device_scale_factor=1)
         r = ctx.request.post(site.url + "/api/unlock", data=json.dumps({"volume_password": VOL}), headers={"X-VMOS": "1", "Content-Type": "application/json"})

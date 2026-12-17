@@ -22,7 +22,7 @@ Do these in order. Tick each when it works. If it does not, note the **page**, w
 
 ## 3. People
 
-* [ ] Make a template, a role and a person. Sign in as that person at the portal, choose a password and open their machine. ([Templates](topic:templates), [Roles](topic:roles), [People](topic:people))
+* [ ] Copy a machine into a template, make a machine from it, then make a role and a person. Sign in as that person at the portal, choose a password and open their machine. ([Templates](topic:templates), [Roles](topic:roles), [People](topic:people))
 * [ ] Make a Browser-only (kiosk) role and sign in as that person, if the kiosk disc is built.
 * [ ] Sign out and in again: the machine continues where it was.
 

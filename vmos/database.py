@@ -1033,7 +1033,7 @@ class Database:
         asg = self.fw._assignments()
         out = []
         for v in self.c.index.vms():
-            if v["name"] == SELFTEST_NAME:
+            if v["name"] == SELFTEST_NAME or self.c.is_template_copy(v["id"]):
                 continue
             a = asg.get(v["id"]) or {}
             out.append({"vid": v["id"], "name": v["name"], "ip": a.get("ip", ""), "zone": a.get("zone", ""), "os": self._vm_os(v["id"]), "private": bool(self.c.accounts.keyed(v["id"]))})

@@ -49,7 +49,7 @@ The menu is on the left (along the bottom on a phone).
 | Machines | Create, start, freeze and delete machines | [Machines](topic:machines) |
 | Directory Services | Your Active Directory, domain users and local accounts, and the machine each person is given | [Users and groups](topic:people) |
 | Roles | What each kind of person gets | [Roles](topic:roles) |
-| Templates | Ready-made machines to copy for new people | [Templates](topic:templates) |
+| Templates | Copy a machine into a template, then make named machines from it | [Templates](topic:templates) |
 | Screen | The awake machine's display | [Screen](topic:screen) |
 | Find files | Search inside every machine, even switched-off ones | [Find files](topic:find-files) |
 | Restore points | Rewind a machine's disk | [Restore points](topic:restore-points) |

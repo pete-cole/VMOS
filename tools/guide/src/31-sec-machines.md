@@ -37,4 +37,4 @@ The server itself is listed as the last card. **VMOS does not patch the computer
 
 ## Private machines
 
-A machine that belongs to one person is not listed for reading here: only its owner can open it. Patch the **template** and give people new copies, or ask the person to run the updates inside their machine.
+A machine that belongs to one person is not listed for reading here: only its owner can open it. Patch a machine made from the **template**, copy it into a new template and give people new copies, or ask the person to run the updates inside their machine.

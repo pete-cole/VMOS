@@ -52,6 +52,7 @@ class VMOS:
         self.vmkeys: dict[str, bytearray] = {}        # per-machine keys, only while an owner is signed in and the machine is awake
         self.provisions: dict[str, dict] = {}         # person id -> progress of building their machine from a template
         self._cloning: set[str] = set()               # templates being copied right now: they must not start meanwhile
+        self.tpl_jobs: dict[str, dict] = {}           # the Templates page's copies in progress or just finished: a machine into a template, a template into a machine
         self._assigning: dict[str, dict] = {}         # machines handed to a person (running, or just finished: progress, result, the recovery code until it has been read)
         self._rolling: dict[str, dict] = {}           # machines being rolled back to a restore point (running, or just finished: so the progress can still be read)
         self._prov_mu = threading.Lock()              # one copy at a time: two at once would only make both slower
@@ -200,6 +201,8 @@ class VMOS:
     def lock(self):
         if any(j["status"] == "copying" for j in self._assigning.values()):
             raise VMOSError("A machine is being handed over to a person right now. Locking now would lose it halfway. Wait for it to finish.")
+        if any(j["status"] in ("queued", "copying") for j in self.tpl_jobs.values()):
+            raise VMOSError("A template is being copied right now. Locking now would lose the copy halfway. Wait for it to finish.")
         if self.maint.busy:
             raise VMOSError("Files are being written into a switched-off machine. Locking now could leave one half written. Try again in a minute.")
         v = self.vuln
@@ -345,35 +348,175 @@ class VMOS:
         for r in rows:
             r["roles"] = [x["name"] for x in self.index.q("SELECT name FROM roles WHERE template=?", r["vm_id"])]
             r["busy"] = r["vm_id"] in self._cloning or self.is_running(r["vm_id"])
+            info = self._tplcopy(r["vm_id"])
+            r["copy"] = info is not None                       # a copy made on the Templates page (kept out of Machines); an older template is an ordinary machine that was flagged
+            r["from_name"] = (info or {}).get("from_name", "")
         return rows
 
-    def make_template(self, vid, label, note, admin_pw):
-        """Seal a finished, switched-off machine as a template. New people get their own re-encrypted copy of its disk."""
+    def _tplcopy(self, vid):
+        """What is known about a template that is a copy of a machine: {"from": the machine's id, "from_name": its name}. None for anything else."""
+        raw = self.index.kv_get(f"tplcopy:{vid}")
+        if raw is None:
+            return None
+        try:
+            v = json.loads(raw)
+            return v if isinstance(v, dict) else {}
+        except ValueError:
+            return {}
+
+    def is_template_copy(self, vid):
+        return self.index.kv_get(f"tplcopy:{vid}") is not None
+
+    def template_jobs(self):
+        """The copies the Templates page has started: running now, or finished within the last hour (so the page can say what happened)."""
+        now = time.time()
+        for k in [k for k, j in self.tpl_jobs.items() if j["status"] in ("done", "error") and now - j["finished"] > 3600]:
+            self.tpl_jobs.pop(k, None)
+        return [{k: v for k, v in j.items() if k not in ("admin", "run")} for j in sorted(self.tpl_jobs.values(), key=lambda j: j["started"])]
+
+    def dismiss_template_job(self, jid):
+        j = self.tpl_jobs.get(jid)
+        if j and j["status"] in ("done", "error"):
+            self.tpl_jobs.pop(jid, None)
+
+    @staticmethod
+    def _clean_name(name, what, limit=60):
+        name = re.sub(r"[\x00-\x1f]", "", name or "").strip()[:limit]
+        if not name:
+            raise VMOSError(f"Give the {what} a name.")
+        return name
+
+    def make_template(self, vid, label, note, admin_pw, wait=True):
+        """Copy a finished, switched-off machine into a new template. The machine itself is left exactly as it was; the template is a separate, sealed
+        copy that is kept out of the Machines list. New machines (and new people, through a role) are made from it.
+        wait=False: validate now, copy in the background and return the job (watch it with template_jobs()). wait=True: return {"vm_id", "label", "source"} when done."""
         with self.mu:
             vm = self.index.vm(vid)
             if self.accounts.keyed(vid):
-                raise VMOSError("A private machine cannot be a template: its files would be copied to other people.")
+                raise VMOSError("A private machine cannot be copied into a template: its files would be copied to other people.")
             self._not_busy(vid)
-            if self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
-                raise VMOSError("That machine is already a template.")
-            if vm["has_cdrom"]:
-                raise VMOSError("Finish the installation first: press “Installation finished” on the machine, so its install disc is removed.")
-            if self.is_running(vid) or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
-                raise VMOSError("Shut the machine down first. A template must be switched off: a frozen machine keeps its memory, which must not be copied to anyone.")
-            label = re.sub(r"[\x00-\x1f]", "", label or vm["name"]).strip()[:60] or vm["name"]
+            self._template_source_ok(vm)
+            label = self._clean_name(label or vm["name"], "template")
+            if any(r["label"].casefold() == label.casefold() for r in self.index.q("SELECT label FROM templates")):
+                raise VMOSError(f"There is already a template called “{label}”. Choose another name.")
+            self._check_room(vid)
             self.admin(admin_pw, "template.create", vm=vid, label=label)
-            self.index.x("INSERT INTO templates(vm_id,label,note,created) VALUES(?,?,?,?)", vid, label, re.sub(r"[\x00-\x1f]", " ", note or "").strip()[:200], time.time())
-            self.audit.log("template.create", vm=vid, label=label)
-            self.index.save()
-            return {"vm_id": vid, "label": label}
+            note = re.sub(r"[\x00-\x1f]", " ", note or "").strip()[:200]
+            job = self._tpl_job("template", vid, vm["name"], label)
+
+            def run():
+                return self._copy_machine(vid, label, mem_mb=0, cpus=0, what="machine", progress=lambda f: job.__setitem__("pct", int(f * 100)),
+                                          check=self._template_source_ok, register=lambda nv: self._register_template(nv, vid, vm["name"], label, note))
+            job["run"] = run
+        return self._tpl_go(job, wait, lambda out: {"vm_id": out["id"], "label": label, "source": vid})
+
+    def _template_source_ok(self, vm):
+        vid = vm["id"]
+        if self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
+            raise VMOSError("That is already a template. To change one, make a machine from it, change that machine, then copy the machine into a new template.")
+        if vm["has_cdrom"]:
+            raise VMOSError("Finish the installation first: press “Installation finished” on the machine, so its install disc is removed.")
+        if self.is_running(vid) or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
+            raise VMOSError("Shut the machine down first. It must be switched off to be copied: a frozen machine keeps its memory, which must not be copied to anyone.")
+        if self.domacc and self.domacc.is_bound(vid):
+            raise VMOSError("This machine is a computer of the domain. Every copy would claim the same place in the domain. Copy a machine that has not joined it, and join each new machine after it is made.")
+        if vm["name"] == SELFTEST_NAME or (self.bay_hold or {}).get("vid") == vid:
+            raise VMOSError("This machine is in use by VMOS right now. Try again in a moment.")
+
+    def _register_template(self, vid, src_vid, src_name, label, note):
+        self.index.x("INSERT INTO templates(vm_id,label,note,created) VALUES(?,?,?,?)", vid, label, note, time.time())
+        self.index.kv_set(f"tplcopy:{vid}", json.dumps({"from": src_vid, "from_name": src_name}))
+        self.audit.log("template.create", vm=vid, source=src_vid, label=label)
+
+    def make_machine(self, tpl_vid, name, mem_mb, cpus, admin_pw, wait=True):
+        """A new, named, switched-off machine copied from a template. It is an ordinary machine of the server (not yet anyone's): it appears in Machines,
+        where it can be given to a person or, for a domain computer, to a domain user. wait=False: as for make_template()."""
+        with self.mu:
+            tpl = self.index.q("SELECT label FROM templates WHERE vm_id=?", tpl_vid)
+            if not tpl:
+                raise VMOSError("That is not a template.")
+            if self.is_running(tpl_vid):
+                raise VMOSError("The template is awake right now. Shut it down first, then try again.")
+            name = self._clean_name(name, "new machine", 80)
+            hidden = {r["id"] for r in self.index.vms() if self.is_template_copy(r["id"])}
+            if any(v["name"].casefold() == name.casefold() for v in self.index.vms() if v["id"] not in hidden):
+                raise VMOSError(f"There is already a machine called “{name}”. Choose another name.")
+            if any(j["status"] in ("queued", "copying") and j["kind"] == "machine" and j["name"].casefold() == name.casefold() for j in self.tpl_jobs.values()):
+                raise VMOSError(f"A machine called “{name}” is being made right now. Choose another name.")
+            self._check_room(tpl_vid)
+            self.admin(admin_pw, "template.use", vm=tpl_vid, name=name)
+            job = self._tpl_job("machine", tpl_vid, tpl[0]["label"], name)
+
+            def run():
+                return self._copy_machine(tpl_vid, name, mem_mb=mem_mb or 0, cpus=cpus or 0, what="template", progress=lambda f: job.__setitem__("pct", int(f * 100)),
+                                          check=lambda v: self._still_a_template(tpl_vid), register=lambda nv: self._register_machine(nv, tpl_vid, tpl[0]["label"], name))
+            job["run"] = run
+        return self._tpl_go(job, wait, lambda out: {"vm_id": out["id"], "name": name, "template": tpl_vid})
+
+    def _still_a_template(self, vid):
+        if not self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
+            raise VMOSError("That is not a template any more.")
+
+    def _register_machine(self, vid, tpl_vid, label, name):
+        self.index.kv_set(f"madefrom:{vid}", label)
+        self.audit.log("vm.from_template", vm=vid, template=tpl_vid, name=name)
+
+    def _check_room(self, src_vid):
+        src = self._store(src_vid)
+        need = sum(b - a for a, b in src.data_extents())
+        if self._free_bytes() < need + (1 << 30):
+            raise VMOSError("There isn't enough free space on the vault drive for another copy of this disk. Free some space, or remove machines you no longer need.")
+
+    def _tpl_job(self, kind, src, src_name, name):
+        if any(j["status"] in ("queued", "copying") and j["src"] == src and j["kind"] == kind and j["name"] == name for j in self.tpl_jobs.values()):
+            raise VMOSError("That copy is already being made.")
+        jid = uuid.uuid4().hex[:8]
+        j = {"id": jid, "kind": kind, "src": src, "src_name": src_name, "name": name, "status": "queued", "pct": 0, "vm": None, "error": "",
+             "started": time.time(), "finished": 0}
+        self.tpl_jobs[jid] = j
+        return j
+
+    def _tpl_go(self, job, wait, shape):
+        if not wait:
+            threading.Thread(target=self._tpl_run, args=(job,), daemon=True, name="vmos-template").start()
+            return {k: v for k, v in job.items() if k != "run"}
+        self._tpl_run(job)
+        if job["status"] == "error":
+            raise VMOSError(job["error"])
+        return shape(self.index.vm(job["vm"]))
+
+    def _tpl_run(self, job):
+        with self._prov_mu:                                  # one copy at a time, together with the machines being built for people
+            job["status"] = "copying"
+            try:
+                vm = job["run"]()
+                job.update(status="done", pct=100, vm=vm["id"])
+            except Exception as e:
+                job.update(status="error", error=str(e) if isinstance(e, VMOSError) else "The copy could not be made. Nothing was kept; please try again.")
+                try:
+                    self.audit.log("template.copy_failed", kind=job["kind"], src=job["src"], err=str(e)[:200])
+                except Exception:
+                    pass
+            finally:
+                job["finished"] = time.time()
+                job.pop("run", None)
 
     def drop_template(self, vid, admin_pw):
+        """Take a template away. One that is a copy is deleted (it is nobody's machine); an older one, which is an ordinary machine that was flagged, just stops being a template."""
         with self.mu:
+            if not self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
+                raise VMOSError("That is not a template.")
             used = [r["name"] for r in self.index.q("SELECT name FROM roles WHERE template=?", vid)]
             if used:
                 raise VMOSError(f"The role {', '.join(used)} still uses this template. Change the role first.")
+            if vid in self._cloning or any(j["status"] in ("queued", "copying") and j["src"] == vid for j in self.tpl_jobs.values()):
+                raise VMOSError("This template is being copied right now. Try again when it has finished.")
             self.admin(admin_pw, "template.remove", vm=vid)
-            self.index.x("DELETE FROM templates WHERE vm_id=?", vid)
+            if self.is_template_copy(vid):
+                self._purge_vm(vid)
+                self.index.x("DELETE FROM kv WHERE k=?", f"tplcopy:{vid}")
+            else:
+                self.index.x("DELETE FROM templates WHERE vm_id=?", vid)
             self.audit.log("template.remove", vm=vid)
             self.index.save()
 
@@ -419,27 +562,39 @@ class VMOS:
 
     def clone_vm(self, src_vid, name, owner, mem_mb=0, cpus=0, recpub="", progress=None):
         """A private machine for `owner`, copied from a template and sealed under a brand-new key that only they hold."""
-        with self.mu:
-            tpl = self.index.vm(src_vid)
+        def check(_):
             if not self.index.q("SELECT 1 FROM templates WHERE vm_id=?", src_vid):
                 raise VMOSError("That machine is not a template.")
-            if self.is_running(src_vid):
-                raise VMOSError("The template is awake right now. Shut it down first, then try again.")
-            if src_vid in self._cloning:
-                raise VMOSError("That template is being copied right now.")
             self.accounts.get(owner)
+        return self._copy_machine(src_vid, name, owner=owner, mem_mb=mem_mb, cpus=cpus, recpub=recpub, progress=progress, check=check,
+                                  register=lambda nv: self.audit.log("vm.cloned", vm=nv, template=src_vid, owner=owner, recovery=bool(recpub)))
+
+    def _copy_machine(self, src_vid, name, owner=None, mem_mb=0, cpus=0, recpub="", progress=None, check=None, register=None, what="template"):
+        """The copying behind templates and people's machines: the written parts of `src_vid`'s disk are re-encrypted into a brand-new machine.
+        owner: a person, who gets a brand-new key that only they hold (a private machine). None: sealed under the vault's keys like any other machine.
+        check(src): refuses what this kind of copy must not do, under the lock, first. register(new id): records what the copy is, under the lock, once it is verified."""
+        with self.mu:
+            src_vm = self.index.vm(src_vid)
+            if check:
+                check(src_vm)
+            if self.is_running(src_vid):
+                raise VMOSError(f"The {what} is awake right now. Shut it down first, then try again.")
+            if src_vid in self._cloning:
+                raise VMOSError(f"That {what} is being copied right now.")
             src = self._store(src_vid)
             need = sum(b - a for a, b in src.data_extents())
             if self._free_bytes() < need + (1 << 30):
-                raise VMOSError("There isn't enough free space on the vault drive to copy this template. Free some space, or remove machines you no longer need.")
-            vid, dek = uuid.uuid4().hex[:10], os.urandom(32)
+                raise VMOSError("There isn't enough free space on the vault drive to copy this disk. Free some space, or remove machines you no longer need.")
+            vid = uuid.uuid4().hex[:10]
+            dek = os.urandom(32) if owner else None
             self._cloning.add(src_vid)
         try:
             with self.mu:
-                self.vmkeys[vid] = bytearray(dek)
-                self.accounts.give(vid, owner, dek)               # recorded first, so the machine is private from its very first byte
-                if recpub:
-                    self.accounts.give_recovery(vid, recpub, dek)
+                if owner:
+                    self.vmkeys[vid] = bytearray(dek)
+                    self.accounts.give(vid, owner, dek)           # recorded first, so the machine is private from its very first byte
+                    if recpub:
+                        self.accounts.give_recovery(vid, recpub, dek)
                 dst = self._new_store(vid, src.size)
             self._copy_sparse(src, dst, progress)
             with self.mu:
@@ -450,10 +605,12 @@ class VMOS:
                     nv.write(0, ns.read(0, ns.size))
                     nv.flush()
                     self.index.kv_set(f"uefi:{vid}", 1)
-                if self.index.kv_get(f"display:{src_vid}"):                    # the copy has the template's Windows inside, which was set up for that display
-                    self.index.kv_set(f"display:{vid}", self.index.kv_get(f"display:{src_vid}"))
-                self.index.add_vm(vid, name, src.size, mem_mb or tpl["mem"], cpus or tpl["cpus"], False, profile=tpl["profile"])
-                self.audit.log("vm.cloned", vm=vid, template=src_vid, owner=owner, recovery=bool(recpub))
+                for k in ("display", "offline", "drivers"):          # the copy has the same Windows inside, set up for the same display, drivers disc and network
+                    if self.index.kv_get(f"{k}:{src_vid}"):
+                        self.index.kv_set(f"{k}:{vid}", self.index.kv_get(f"{k}:{src_vid}"))
+                self.index.add_vm(vid, name, src_vm["size"], mem_mb or src_vm["mem"], cpus or src_vm["cpus"], False, profile=src_vm["profile"])
+                if register:
+                    register(vid)
                 self.index.save()
                 return self.index.vm(vid)
         except BaseException:
@@ -1033,7 +1190,7 @@ class VMOS:
         if used:
             raise VMOSError(f"This machine is the template for the role {', '.join(used)}. Change the role first.")
         if vid in self._cloning:
-            raise VMOSError("This template is being copied for someone right now. Try again in a few minutes.")
+            raise VMOSError("This machine is being copied right now. Try again in a few minutes.")
         self._not_busy(vid)
         self.admin(admin_pw, "vm.delete", vm=vid)
         self._purge_vm(vid)
@@ -1047,7 +1204,7 @@ class VMOS:
             self._forget_key(vid)
             shutil.rmtree(self._vmdir(vid), ignore_errors=True)
             self.index.delete_vm(vid)
-            self.index.x("DELETE FROM kv WHERE k IN (?,?,?)", f"drivers:{vid}", f"display:{vid}", f"offline:{vid}")
+            self.index.x("DELETE FROM kv WHERE k IN (?,?,?,?,?)", f"drivers:{vid}", f"display:{vid}", f"offline:{vid}", f"tplcopy:{vid}", f"madefrom:{vid}")
             self.index.save()
         if self.fw:
             self.fw.forget(vid)
@@ -1108,7 +1265,9 @@ class VMOS:
             self._not_busy(vid)
             vm = self.index.vm(vid)
             if vid in self._cloning:
-                raise VMOSError("This template is being copied for someone right now. Try again in a few minutes.")
+                raise VMOSError("This machine is being copied right now. Try again in a few minutes.")
+            if self.is_template_copy(vid):
+                raise VMOSError("This is a template, not a machine to use. On the Templates page choose Make a machine, and start that.")
             if self.accounts.keyed(vid):
                 if actor is None:
                     raise VMLocked(f"“{vm['name']}” belongs to a person. They open it themselves, by signing in to the user portal.")
@@ -1721,7 +1880,7 @@ class VMOS:
     def overview(self):
         total, avail = self._meminfo()
         du = shutil.disk_usage(self.cfg.vault_dir)
-        vms = self.index.vms()
+        vms = [v for v in self.index.vms() if not self.is_template_copy(v["id"])]
         return {"machines": len(vms), "active": self.runtime.active, "awake": self.running_ids(), "disk_free": du.free, "disk_total": du.total,
                 "ram_total": total, "ram_available": avail, "library": len(self.images_list()),
                 "last_backup": float(self.index.kv_get("last_backup", 0)) or None, "version": __import__("vmos").__version__,

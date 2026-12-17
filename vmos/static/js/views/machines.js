@@ -39,7 +39,7 @@ export function mount() {
       root.classList.toggle("lit", up);
       state.className = `chip ${si.cls}`; clear(state).append(h("span", { class: `dot ${si.dot}` }), si.t);
       title.textContent = v.name; t.img.alt = `Screen of ${v.name}`;
-      clear(specs).append(h("span", {}, `${v.cpus} CPU${v.cpus > 1 ? "s" : ""}`), h("span", {}, `${(v.mem / 1024).toFixed(1)} GB memory`), h("span", {}, fmtBytes(v.size)), h("span", {}, OS_NAME[v.profile || "virtio"].split(" &")[0]), v.template ? h("span", { class: "chip ice", title: "New people get a copy of this machine" }, icon("box", 13), `Template: ${v.template_label}`) : null);
+      clear(specs).append(h("span", {}, `${v.cpus} CPU${v.cpus > 1 ? "s" : ""}`), h("span", {}, `${(v.mem / 1024).toFixed(1)} GB memory`), h("span", {}, fmtBytes(v.size)), h("span", {}, OS_NAME[v.profile || "virtio"].split(" &")[0]), v.template ? h("span", { class: "chip ice", title: "New people get a copy of this machine" }, icon("box", 13), `Template: ${v.template_label}`) : null, v.made_from ? h("span", { class: "chip ice", title: "This machine was made from a template on the Templates page" }, icon("box", 13), `Made from ${v.made_from}`) : null);
       if (v.offline) specs.append(h("span", { class: "chip warn", title: "This machine has no network at all. Change it in the machine's settings." }, "No network"));
       if (v.db_maint) {                                          // a database that belongs to this machine is being looked after (Databases page): quick leaves the app running, full closes the database to it
         const m = v.db_maint, full = m.level === "full";

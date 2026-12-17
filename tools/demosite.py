@@ -49,7 +49,7 @@ def free_port() -> int:
 
 
 class Site:
-    def __init__(self, root: Path | None = None, *, staging=False, seed=True, **over):
+    def __init__(self, root: Path | None = None, *, staging=False, seed=True, templates=False, **over):
         import sys
         sys.path.insert(0, str(ROOT))
         os.environ.setdefault("VMOS_MAINT", "0")
@@ -68,6 +68,8 @@ class Site:
         self.core.init(VOL, ADM)
         if seed:
             self.seed()
+        if seed and templates:
+            self.seed_template()
         self.app = create_app(self.cfg, self.core)
         self.url = f"http://127.0.0.1:{self.port}"
         self.server = None
@@ -79,6 +81,14 @@ class Site:
             c.create_user(name, pw, "user", ADM)
         for name, mem, cpus in (("Accounts desk", 2048, 2), ("Design studio", 4096, 4), ("Test server", 1024, 1)):
             c.create_vm(name, 0.01, mem, cpus)
+
+    def seed_template(self):
+        """A template (a sealed copy of a machine, kept out of the Machines list) and a machine made from it, for the Templates page to show."""
+        c = self.core
+        src = next(v["id"] for v in c.index.vms() if v["name"] == "Accounts desk")
+        tpl = c.make_template(src, "Office desktop", "Browser, office suite and the shared printer", ADM)["vm_id"]
+        c.make_machine(tpl, "Front desk PC", 2048, 2, ADM)
+        c.tpl_jobs.clear()                                                  # made before anyone looked: no "ready" cards on the page
 
     def start(self):
         import uvicorn
