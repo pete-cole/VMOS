@@ -33,6 +33,8 @@ The first time, VMOS builds the directory server's system from Ubuntu's own pack
 
 **Mac.** The Mac must be in a zone you allowed and get its settings from VMOS. Open Terminal and run the commands the page shows: the first checks that the Mac can find the domain, and the second joins it with `dsconfigad`. For a **.local** domain the page adds one more setting (a small file in `/etc/resolver`), because a Mac also uses `.local` names for Bonjour. At the login window choose **Other…** and type `SHORTNAME\\username`. If you prefer clicking, the same thing is under System Settings → Users & Groups → Network Account Server. Apple calls its built-in Active Directory support “legacy”, but it still works in current macOS. These steps have **not been tried on a real Mac yet**: if one does not match what you see, tell us what it says.
 
+**Computers outside VMOS.** A Windows, Linux or Mac computer that is on your local network (or the VPN) rather than inside a VMOS zone can join too. Open **Share & network** and choose **Computers outside VMOS need to reach Active Directory** on [Start here](topic:net-start): it lets in only the computers you list, then the [Outside computers](topic:net-outside) tab shows the route, the name setting and the join steps to type on each.
+
 **Other devices.** NAS boxes, printers and VPN appliances can join, or look people up, with the values the page lists. Use the secure LDAP address (port 636): plain LDAP is refused on purpose.
 
 Each computer appears under **Computers that have joined** within a minute.

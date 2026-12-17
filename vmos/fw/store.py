@@ -28,6 +28,7 @@ from . import simulate as S
 from . import threat as TH
 from . import vpn as V
 from . import weblists as W
+from .wizrun import WizardMixin
 
 HIST_MAX = 30
 
@@ -36,7 +37,7 @@ def _run(args, inp=None, timeout=15):
     return subprocess.run(args, input=inp, text=True, capture_output=True, timeout=timeout)
 
 
-class Firewall:
+class Firewall(WizardMixin):
     def __init__(self, core, run=_run):
         self.c, self.run = core, run
         self.mu = threading.RLock()

@@ -20,9 +20,12 @@ const TOURS = {
   },
   network: {
     key: "vmos.tour.network", label: "Network and firewall", minutes: 3, after: "share", about: "Zones, access rules, roles that write rules, publishing, filtering, VPN and testing.",
-    nudgeTitle: "New: a full firewall", nudge: "Zones, rules that roles write for you, web filtering, threat blocking and a VPN. A 3-minute tour shows where each part is.",
+    nudgeTitle: "New: a full firewall, with a guided start", nudge: "Say what you are trying to do and VMOS sets up the zones, rules and VPN for you. A 3-minute tour shows where each part is.",
     steps: [
       { route: "share", target: [".page-head"], title: "Your firewall", body: "Share & network is a full firewall in plain words. Machines live in zones. Rules say who may talk to whom. Anything you haven't allowed is blocked. This tour shows each part." },
+      { route: "share", click: "#ntab-start", target: ["#ntab-start"], title: "Start here", body: "Not sure where to begin? Pick what you are trying to do, such as giving an app access to the web or a database, or letting computers outside VMOS sign in to Active Directory. VMOS asks a few plain questions, shows what it will change, checks that it works, and only then changes anything." },
+      { route: "share", click: "#ntab-setups", target: ["#ntab-setups"], title: "My set-ups", body: "Everything Start here made, with a friendly way to change it, test it again, switch it off or remove it, and to change the VPN or move a machine." },
+      { route: "share", click: "#ntab-outside", target: ["#ntab-outside"], title: "Outside computers", body: "Windows, Linux and Mac computers outside VMOS that need to sign in to your directory: who may, and exactly what to type on each." },
       { route: "share", click: "#ntab-overview", target: ["#ntab-overview"], title: "Overview", body: "Your zones at a glance: who is in each one, whether its machines may talk to each other, and where each zone can reach. The status line tells you when the last change was applied." },
       { route: "share", click: "#ntab-zones", target: ["#ntab-zones"], title: "Zones", body: "A zone is a separate network, like a VLAN. Machines in the same zone can talk to each other (turn that off for strict separation). A person's role decides which zone their machine joins." },
       { route: "share", click: "#ntab-rules", target: ["#ntab-rules"], title: "Access rules", body: "A grid shows which zone may reach which. Click a square to open or close a door, or write exact rules: who, to what, which service, and when. Rules that roles write for people appear here too, marked as automatic." },

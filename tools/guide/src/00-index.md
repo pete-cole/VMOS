@@ -53,7 +53,7 @@ The menu is on the left (along the bottom on a phone).
 | Screen | The awake machine's display | [Screen](topic:screen) |
 | Find files | Search inside every machine, even switched-off ones | [Find files](topic:find-files) |
 | Restore points | Rewind a machine's disk | [Restore points](topic:restore-points) |
-| Share & network | The firewall, web filtering, threat blocking and VPN | [Overview](topic:net-overview) |
+| Share & network | The firewall, web filtering, threat blocking and VPN | [Start here](topic:net-start) |
 | Security and Vulnerabilities | Daily checks and one-click patching | [Vulnerabilities](topic:sec-vulns) |
 | Performance | Which cores are busy, and what is using the memory | [Performance](topic:performance) |
 | System | Is the server ready? Self-test | [System](topic:system) |

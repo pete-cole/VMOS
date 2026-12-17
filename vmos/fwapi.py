@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import Response
 from pydantic import BaseModel, Field
 
-from .fw import compile as C, model as M
+from .fw import compile as C, model as M, wizard as W
 
 
 class FwBody(BaseModel):
@@ -25,6 +25,16 @@ class AddrIn(BaseModel):
 
 class HostIn(BaseModel):
     host: str = Field("", max_length=253)
+
+
+class PlanIn(BaseModel):
+    scenario: str = Field(min_length=1, max_length=30)
+    answers: dict = Field(default_factory=dict)
+    setup: str | None = Field(None, max_length=10)
+
+
+class ApplyIn(PlanIn):
+    admin_password: str = ""
 
 
 class TestIn(BaseModel):
@@ -237,6 +247,46 @@ def register(app, core, S):
     @app.post("/api/fw/vpn/key", dependencies=S)
     def fw_vpn_key(b: FwBody):
         return fw().vpn_new_key(str(b.data().get("which") or ""), b.admin_password)
+
+    # ---- Start here: guided set-ups, My set-ups, computers outside VMOS ------------------------------------------------------------------------------
+    @app.get("/api/fw/wizard", dependencies=S)
+    def fw_wizard():
+        f = fw()
+        f.sync_machines()
+        return {"catalog": W.catalog(), "context": f.wizard_context(), "setups": f.setups_list()}
+
+    @app.post("/api/fw/wizard/plan", dependencies=S)
+    def fw_wizard_plan(b: PlanIn):
+        return fw().wizard_plan(b.scenario, b.answers, b.setup)
+
+    @app.post("/api/fw/wizard/apply", dependencies=S)
+    def fw_wizard_apply(b: ApplyIn):
+        return fw().wizard_apply(b.scenario, b.answers, b.admin_password, b.setup)
+
+    @app.get("/api/fw/setups", dependencies=S)
+    def fw_setups():
+        return {"setups": fw().setups_list()}
+
+    @app.post("/api/fw/setups/{sid}/toggle", dependencies=S)
+    def fw_setup_toggle(sid: str, b: FwBody):
+        return fw().setup_toggle(sid, bool(b.data().get("enabled")), b.admin_password)
+
+    @app.post("/api/fw/setups/{sid}/delete", dependencies=S)
+    def fw_setup_delete(sid: str, b: FwBody):
+        return fw().setup_remove(sid, b.admin_password)
+
+    @app.post("/api/fw/setups/{sid}/test", dependencies=S)
+    def fw_setup_test(sid: str):
+        return {"checks": fw().setup_test(sid)}
+
+    @app.get("/api/fw/outside", dependencies=S)
+    def fw_outside():
+        return fw().outside_info()
+
+    @app.post("/api/fw/outside", dependencies=S)
+    def fw_outside_edit(b: FwBody):
+        d = b.data()
+        return fw().outside_edit(str(d.pop("op", "")), d, b.admin_password)
 
     @app.post("/api/fw/apply", dependencies=S)
     def fw_apply(b: FwBody):

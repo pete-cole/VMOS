@@ -25,7 +25,7 @@ VPN_IF = "vmos-wg"
 RESERVED = set(FIXED_ZONES) | {"any", "none", VPN_ZONE}
 ACTIONS = ("allow", "deny", "discard")
 NAT_KINDS = ("masquerade", "snat", "dnat")
-LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50, "names": 200, "forwarders": 50, "bandwidth": 30, "assignments": 200, "profiles": 4, "filter_domains": 500, "exempt": 100, "vpn_devices": 250, "vpn_sites": 8, "vpn_nets": 20}
+LIMITS = {"zones": 16, "addresses": 500, "services": 200, "rules": 500, "nat": 100, "schedules": 50, "names": 200, "forwarders": 50, "bandwidth": 30, "assignments": 200, "profiles": 4, "filter_domains": 500, "exempt": 100, "vpn_devices": 250, "vpn_sites": 8, "vpn_nets": 20, "setups": 100}
 MAX_KBIT = 100_000_000                                          # 100 Gbit/s: a sanity bound, not a promise
 ZONE_RE = re.compile(r"^[a-z][a-z0-9]{0,9}$")                  # the bridge is called vmz-<id>: 15 characters at most
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
@@ -383,7 +383,60 @@ def clean(pol: dict) -> dict:
     out["bw_classes"], out["bw_assign"] = _clean_bandwidth(pol, set(seen))
     out["web_profiles"] = _clean_profiles(pol.get("web_profiles"), set(seen), schids)
     out["threat"] = _clean_threat(pol.get("threat"), set(ids))
+    out["setups"] = _clean_setups(pol.get("setups"), {"rules": rids, "nat": nids, "zones": seen, "services": sids, "addresses": ids, "schedules": schids, "sites": {s["id"] for s in out["vpn"]["sites"]}})
     _check_dnat(out)
+    return out
+
+
+# ---- guided set-ups (the "Start here" wizard, see wizard.py): what was asked, and which objects it made ----------------------------------
+SETUP_ID_RE = re.compile(r"^[0-9a-f]{6}\Z")
+SETUP_KINDS = ("rules", "nat", "zones", "services", "addresses", "schedules", "sites")
+
+
+def clean_setup_answers(raw) -> dict:
+    """The answers of a guided set-up as plain, bounded data (they are kept with it so that it can be opened and changed later)."""
+    if not isinstance(raw, dict):
+        raise PolicyError("The answers are not valid.")
+    out = {}
+    for k, v in list(raw.items())[:60]:
+        if not re.fullmatch(r"[a-z_][a-z0-9_]{0,30}", str(k)):
+            continue
+        if isinstance(v, bool) or v is None:
+            out[k] = v
+        elif isinstance(v, (int, float)):
+            out[k] = v
+        elif isinstance(v, str):
+            out[k] = v[:300]
+        elif isinstance(v, list):
+            out[k] = [str(x)[:90] for x in v[:60]]
+    return out
+
+
+def _clean_setups(items, have: dict) -> list[dict]:
+    out, seen = [], set()
+    for s in items or []:
+        sid = str(s.get("id") or "")
+        if not SETUP_ID_RE.match(sid) or sid in seen:
+            continue
+        scenario = str(s.get("scenario") or "")
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,29}", scenario):
+            continue
+        made = {}
+        for k in SETUP_KINDS:
+            made[k] = [str(i) for i in (s.get("made") or {}).get(k, []) if str(i) in have[k]][:200]
+        checks = []
+        for c in (s.get("checks") or [])[:12]:
+            try:
+                if c.get("expect") in ("allow", "deny"):
+                    checks.append({"text": _text(c.get("text"), "A check", 1, 160), "src": str(ipaddress.ip_address(str(c["src"]))), "dst": str(ipaddress.ip_address(str(c["dst"]))),
+                                   "proto": "udp" if c.get("proto") == "udp" else ("icmp" if c.get("proto") == "icmp" else "tcp"), "port": int(c.get("port") or 0), "expect": c["expect"]})
+            except (ValueError, KeyError, TypeError, PolicyError):
+                continue
+        seen.add(sid)
+        out.append({"id": sid, "scenario": scenario, "name": _text(s.get("name"), "A set-up's name", 1, 40), "answers": clean_setup_answers(s.get("answers") or {}), "made": made, "checks": checks,
+                    "at": int(s.get("at") or 0), "enabled": bool(s.get("enabled", True))})
+    if len(out) > LIMITS["setups"]:
+        raise PolicyError(f"Up to {LIMITS['setups']} guided set-ups are kept. Remove one you no longer need.")
     return out
 
 
