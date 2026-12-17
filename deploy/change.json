@@ -1,16 +1,19 @@
 {
- "id": "c-20261217-235432",
- "title": "Directory: portal sign-in check, and a warning if the directory server is too old",
- "summary": "Domain users such as Pete sign in at the portal with their domain name and password and are shown their bound computer; this is now tested end to end. If the directory server was built before domain sign-in existed, the Directory page now says so in Security alerts and explains how to update it.",
+ "id": "c-20261218-003255",
+ "title": "Windows screen size: fixed the drivers download, resizing and full screen",
+ "summary": "The Windows drivers disc could not be downloaded, which is why Windows never got its display driver and stayed at one screen size. It now downloads from several addresses. The screen follows the size of the VMOS window and the full screen when the display driver is installed. An installed Windows (like Win11-Pete) can be given the driver from its machine card.",
  "changes": [
-  "The Directory page warns when the directory server is too old to check portal passwords, with the steps to fix it",
-  "Tested: a domain user signs in at the portal with a plain name or the domain's own spelling and is shown, and started on, their computer"
+  "The Windows drivers disc download no longer fails on a redirect, and tries more than one address",
+  "If the download still fails, the machine settings show every reason and the folder where a copy of the disc can be put",
+  "The screen asks Windows to follow the size of the window, and of the full screen",
+  "New button on a Windows machine card: Install display driver, for a Windows that is already installed",
+  "The set-up script for new Windows machines also installs the screen-size service"
  ],
  "pages": [
   {
-   "title": "Directory",
-   "route": "directory",
-   "shot": "deploy/previews/directory.png"
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
