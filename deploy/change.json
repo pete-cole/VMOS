@@ -1,14 +1,18 @@
 {
- "id": "c-20261217-182305",
- "title": "Fields keep the cursor while you type",
- "summary": "On the Directory page, the field you were typing in stopped being highlighted after a few seconds, so you could not finish typing. Every page now leaves a field alone while you are typing in it, and the cursor is put back if a page ever knocks it out. I checked every page for the same fault and fixed the others I found.",
+ "id": "c-20261217-183547",
+ "title": "Fields keep the cursor, and new machines get their address",
+ "summary": "Two fixes. Typing in a field no longer loses the cursor when a page refreshes itself. And a machine you create after VMOS has started now gets its network address straight away, so a new Windows machine has internet without restarting anything.",
  "changes": [
-  "Directory > Users and groups > Add a user: the cursor stays in the field until you finish typing",
-  "Share and network > Overview (DNS servers) and Seclusion (days) fields no longer get rebuilt while you type",
-  "The phone app and Developers pages also wait while you are typing",
-  "All pages: if a page's own refresh ever knocks the cursor out of a field, it is put back where it was"
+  "Fields keep the cursor and what you typed while a page refreshes itself, on every page",
+  "The address service is now told correctly to re-read its list, so a new machine gets its address and internet at once",
+  "If that signal ever cannot be sent, the address service restarts instead of keeping an old list"
  ],
  "pages": [
+  {
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
+  },
   {
    "title": "Directory",
    "route": "directory",
