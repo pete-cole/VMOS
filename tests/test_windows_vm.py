@@ -33,6 +33,7 @@ def test_a_windows_disc_is_recognised_and_other_discs_are_not(tmp_path):
     assert fetcher.is_windows_disc(make_iso(tmp_path / "s.iso", "SSS_X64FREE_EN-US_DV9", wim=False))          # recognised by Microsoft's volume label alone
     linux = make_iso(tmp_path / "l.iso", "Ubuntu-Server 24.04", wim=False, bootmgr=False)
     assert not fetcher.is_windows_disc(linux)
+    assert fetcher.is_windows_disc(make_iso(tmp_path / "Win11_25H2_English_x64.iso", "X", wim=False, bootmgr=False))      # recognised by the name the maker gave the file
     assert not fetcher.is_windows_disc(tmp_path / "missing.iso")
 
 
@@ -55,12 +56,41 @@ def test_creating_from_a_windows_disc_builds_the_machine_windows_needs(site, tmp
 def test_a_windows_machine_gets_a_fixed_processor_and_one_socket_when_hardware_virtualization_is_there(cfg, monkeypatch):
     vm = {"id": "v1", "mem": 4096, "cpus": 4, "profile": "compat", "has_cdrom": 1, "uefi": True}
     monkeypatch.setattr(R, "kvm_usable", lambda: True)
+    monkeypatch.setattr(R, "host_is_amd", lambda: False)                                         # an Intel server: a fixed ordinary Intel processor
     c = build_cmd(cfg, vm, "/s", "/q", 0, "/r")
     j = " ".join(c)
     assert "-accel kvm " in j + " " and "tcg" not in j                                           # no silent fall-back to software emulation for a Windows machine
     assert c[c.index("-cpu") + 1] == "Skylake-Client-noTSX-IBRS,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time"
     assert c[c.index("-smp") + 1] == "4,sockets=1,cores=4,threads=1" and c[c.index("-rtc") + 1] == "base=localtime,driftfix=slew"
     assert "max" not in c
+
+
+def test_on_an_amd_server_windows_gets_the_servers_own_processor_without_its_virtualization_extensions(cfg, monkeypatch):
+    vm = {"id": "v1", "mem": 4096, "cpus": 2, "profile": "compat", "has_cdrom": 0}
+    monkeypatch.setattr(R, "kvm_usable", lambda: True)
+    monkeypatch.setattr(R, "host_is_amd", lambda: True)
+    c = build_cmd(cfg, vm, "/s", "/q", 0, "/r")
+    assert c[c.index("-cpu") + 1] == "host,-svm,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time" and "Skylake" not in " ".join(c)
+    monkeypatch.setattr(R, "kvm_usable", lambda: False)                                          # software emulation keeps "max" on any server
+    assert build_cmd(cfg, vm, "/s", "/q", 0, "/r")[build_cmd(cfg, vm, "/s", "/q", 0, "/r").index("-cpu") + 1] == "max"
+
+
+def test_a_kvm_device_with_the_wrong_group_is_found_and_the_command_that_fixes_it_is_given(tmp_path, monkeypatch):
+    import grp
+    dev = tmp_path / "kvm"
+    dev.write_text("")
+    class G:                                                       # a stand-in for the 'kvm' group entry
+        gr_gid, gr_name = 109, "kvm"
+    monkeypatch.setattr(R.os, "access", lambda p, m: False)        # this program is shut out (the tests run as root, which is never shut out)
+    monkeypatch.setattr(grp, "getgrnam", lambda n: G)
+    monkeypatch.setattr(R.os, "stat", lambda p: type("S", (), {"st_gid": 992})())
+    monkeypatch.setattr(grp, "getgrgid", lambda g: (_ for _ in ()).throw(KeyError(g)))           # group number 992 has no name, as on the server
+    pr = R.kvm_problem(str(dev))
+    assert "group number 992" in pr["detail"] and "does not exist" in pr["detail"] and pr["cmd"] == f"sudo chgrp kvm {dev} && sudo chmod 660 {dev}"
+    monkeypatch.setattr(R.os, "stat", lambda p: type("S", (), {"st_gid": 109})())               # right group but still shut out: the user is not in the group
+    assert "usermod -aG kvm vmos" in R.kvm_problem(str(dev))["cmd"]
+    monkeypatch.setattr(R.os, "access", lambda p, m: True)
+    assert R.kvm_problem(str(dev)) is None and R.kvm_problem(str(tmp_path / "none")) is None
 
 
 def test_without_hardware_virtualization_a_windows_machine_still_starts_but_says_why_it_will_be_slow(cfg, monkeypatch):

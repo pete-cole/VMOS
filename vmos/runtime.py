@@ -82,11 +82,49 @@ def kvm_usable() -> bool:
     return os.access("/dev/kvm", os.R_OK | os.W_OK)
 
 
+def kvm_problem(path="/dev/kvm") -> dict | None:
+    """Why this program cannot use hardware virtualization, in plain words, and the command that fixes it: {"detail", "fix", "cmd"}; None when it can (or the device does not exist).
+    The usual cause on a server where the device exists is that the device belongs to a group number that is not the 'kvm' group the VMOS services are in (it is made early in the start-up,
+    before the group list is read), so the machines silently run in slow software emulation."""
+    import grp
+    if not os.path.exists(path) or os.access(path, os.R_OK | os.W_OK):
+        return None
+    try:
+        gid = os.stat(path).st_gid
+    except OSError:
+        return None
+    try:
+        owner = grp.getgrgid(gid).gr_name
+    except KeyError:
+        owner = None
+    try:
+        kvm_gid = grp.getgrnam("kvm").gr_gid
+    except KeyError:
+        kvm_gid = None
+    if kvm_gid is not None and kvm_gid != gid:
+        who = f"the group '{owner}'" if owner else f"group number {gid}, which does not exist"
+        return {"detail": f"KVM is there, but {path} belongs to {who}, not to the 'kvm' group that VMOS is in, so VMOS cannot use it and machines run in slow software emulation.",
+                "fix": "Give the device to the kvm group (takes effect at once; updating VMOS makes this happen by itself at every start):",
+                "cmd": f"sudo chgrp kvm {path} && sudo chmod 660 {path}"}
+    return {"detail": "KVM exists but VMOS is not allowed to use it, so machines will be slow.",
+            "fix": "Give the vmos service access to KVM, then restart it.", "cmd": "sudo usermod -aG kvm vmos && sudo systemctl restart vmos"}
+
+
+def host_is_amd() -> bool:
+    try:
+        return "AuthenticAMD" in open("/proc/cpuinfo").read(4096)
+    except OSError:
+        return False
+
+
 # Windows machines (the "compat" profile). Windows 11 is far less forgiving than Linux about what the processor looks like, and "-cpu max" hands the machine every feature the
 # server's own processor offers, including ones a nested or hybrid-core processor reports only half of. That is a known cause of the blue screen SYSTEM_THREAD_EXCEPTION_NOT_HANDLED
-# (0x7E) while Windows 11 is starting or installing. A fixed, ordinary processor (a 2015 Intel Core, which every Windows 11 requirement is met by), plus the timer and spin-lock help
-# that Windows itself asks a hypervisor for (the same four switches libvirt sets for every Windows guest), behaves the same on any server. It needs hardware virtualization.
+# (0x7E) while Windows 11 is starting or installing, and so is software emulation (no hardware virtualization), which Windows 11 does not survive. With hardware virtualization, an
+# AMD server hands Windows its own processor type (an Intel type on an AMD processor asks for features it does not have), with the virtualization extensions hidden so Windows does not
+# try to start its own hypervisor inside the machine; an Intel server gets a fixed, ordinary processor (a 2015 Intel Core, which every Windows 11 requirement is met by). Both get the
+# timer and spin-lock help that Windows itself asks a hypervisor for (the same four switches libvirt sets for every Windows guest).
 WIN_CPU = "Skylake-Client-noTSX-IBRS"
+WIN_CPU_AMD = "host,-svm"
 WIN_HV = "hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time"
 
 
@@ -96,7 +134,8 @@ def cpu_plan(vm, kvm: bool) -> dict:
     if vm.get("profile") != "compat":
         return {"accel": ["-accel", "kvm", "-accel", "tcg"], "cpu": "max", "smp": str(vm["cpus"]), "kvm": kvm}
     n = int(vm["cpus"])
-    return {"accel": ["-accel", "kvm"] if kvm else ["-accel", "tcg"], "cpu": f"{WIN_CPU},{WIN_HV}" if kvm else "max", "smp": f"{n},sockets=1,cores={n},threads=1", "kvm": kvm}
+    cpu = f"{WIN_CPU_AMD if host_is_amd() else WIN_CPU},{WIN_HV}" if kvm else "max"
+    return {"accel": ["-accel", "kvm"] if kvm else ["-accel", "tcg"], "cpu": cpu, "smp": f"{n},sockets=1,cores={n},threads=1", "kvm": kvm}
 
 
 def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=False, net=None, netdev=None):
@@ -145,8 +184,9 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
 def accel_note() -> str:
     """Why a Windows machine is about to run slowly and may crash, and what to do about it (shown when it starts)."""
     if os.path.exists("/dev/kvm"):
-        return ("Hardware virtualization exists on this server but VMOS isn't allowed to use it, so this Windows machine runs in very slow software emulation and may crash. "
-                "Run:  sudo usermod -aG kvm vmos && sudo systemctl restart vmos")
+        pr = kvm_problem() or {}
+        return ("This Windows machine is running in very slow software emulation and is likely to crash (blue screen). " + pr.get("detail", "VMOS cannot use hardware virtualization.")
+                + " Run on the server:  " + pr.get("cmd", "sudo usermod -aG kvm vmos && sudo systemctl restart vmos") + "  then start the machine again.")
     return ("This server has no hardware virtualization, so this Windows machine runs in very slow software emulation, and Windows 11 may crash (blue screen) or take hours to install. "
             "If the server is a Hyper-V machine, shut it down and run on the Windows computer, in PowerShell as Administrator:  Set-VMProcessor -VMName <name of the server> -ExposeVirtualizationExtensions $true  then start it again.")
 

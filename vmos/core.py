@@ -828,7 +828,6 @@ class VMOS:
             if iso_path and (why := fetcher.not_installer(iso_path)):
                 raise VMOSError(why)
             fw = firmware if firmware in ("bios", "uefi") else (fetcher.firmware_for(iso_path) if iso_path else "bios")
-            fw = firmware if firmware in ("bios", "uefi") else (fetcher.firmware_for(iso_path) if iso_path else "bios")
             adjusted = []
             if iso_path and fetcher.is_windows_disc(iso_path):
                 # A Windows installer needs a machine built for it, whatever was chosen on the screen: Windows 11 only supports UEFI firmware and wants 4 GB, 2 processors and 64 GB, and the

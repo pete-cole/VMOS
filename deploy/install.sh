@@ -60,6 +60,9 @@ fi
 step "2/7  Creating the VMOS user and folders"
 id vmos >/dev/null 2>&1 || useradd --system --home /var/lib/vmos --shell /usr/sbin/nologin vmos
 getent group kvm >/dev/null && usermod -aG kvm vmos || true
+# /dev/kvm can be made at start-up with a group number that is not the 'kvm' group, which locks VMOS out and leaves machines in slow software emulation (Windows 11 then crashes). Give it to the
+# kvm group now; the VMOS services do the same at every start, so it also holds after the server is restarted.
+if [ -e /dev/kvm ]; then chgrp kvm /dev/kvm 2>/dev/null || true; chmod 0660 /dev/kvm 2>/dev/null || true; fi
 # Windows 10 and 11 machines can blue-screen (SYSTEM_THREAD_EXCEPTION_NOT_HANDLED) when they read a processor register that KVM does not know. With this switch KVM answers 0, as a processor
 # without that register would, instead of raising an error that Windows cannot handle. It is a setting of the server's KVM, remembered across restarts and switched on at once.
 if [ -d /etc/modprobe.d ]; then

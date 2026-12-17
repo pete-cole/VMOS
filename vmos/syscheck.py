@@ -45,8 +45,10 @@ def run(cfg, secure=None):
     if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK):
         out.append(item("kvm", "Fast virtualization (KVM)", "ok", "Hardware virtualization is on. Machines will run at near-native speed."))
     elif os.path.exists("/dev/kvm"):
-        out.append(item("kvm", "Fast virtualization (KVM)", "warn", "KVM exists but VMOS is not allowed to use it, so machines will be slow.",
-                        "Give the vmos service access to KVM, then restart it.", "sudo usermod -aG kvm vmos && sudo systemctl restart vmos"))
+        from .runtime import kvm_problem
+        pr = kvm_problem() or {"detail": "KVM exists but VMOS is not allowed to use it, so machines will be slow.", "fix": "Give the vmos service access to KVM, then restart it.",
+                               "cmd": "sudo usermod -aG kvm vmos && sudo systemctl restart vmos"}
+        out.append(item("kvm", "Fast virtualization (KVM)", "warn", pr["detail"], pr["fix"], pr["cmd"]))
     elif cpu_ok:
         out.append(item("kvm", "Fast virtualization (KVM)", "warn", "Your processor supports virtualization but it is switched off or its driver is not loaded. Machines will work but run slowly.",
                         "Turn on Intel VT-x / AMD-V (sometimes called SVM or \"Virtualization\") in the BIOS/UEFI settings, then run:", "sudo modprobe kvm_intel || sudo modprobe kvm_amd"))

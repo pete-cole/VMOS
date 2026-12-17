@@ -361,6 +361,11 @@ class Directory:
             add("qemu", "block" if not self.preview else "info", "QEMU is not installed", "", "Run the installer again:  sudo ./deploy/install.sh --lan")
         if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK):
             add("kvm", "ok", "Hardware acceleration (KVM) is available")
+        elif os.path.exists("/dev/kvm"):
+            from .runtime import kvm_problem
+            pr = kvm_problem() or {}
+            add("kvm", "warn", "Hardware acceleration (KVM) is there but this service cannot use it", "The directory server still works, but it starts slowly and creating the domain takes several minutes instead of one. " + pr.get("detail", ""),
+                (pr.get("fix", "") + "  " + pr.get("cmd", "")).strip())
         else:
             add("kvm", "warn", "No hardware acceleration (KVM)", "The directory server still works, but it starts slowly and creating the domain takes several minutes instead of one.",
                 "On Hyper-V, turn on nested virtualization for this virtual machine. On a physical server, enable VT-x / AMD-V in the BIOS.")

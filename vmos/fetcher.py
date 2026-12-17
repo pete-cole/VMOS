@@ -154,6 +154,8 @@ def is_windows_disc(path) -> bool:
             head = f.read(24 << 20)
     except OSError:
         return False
+    if re.search(r"(?i)(^|[^a-z])win(dows)?[ _.-]?(10|11|server|20(19|22|25))", os.path.basename(str(path))):        # Win11_25H2_English_x64.iso, Windows 11.iso: what the maker named it
+        return True
     low = head.lower()
 
     def has(word: str) -> bool:

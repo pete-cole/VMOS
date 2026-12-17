@@ -10,6 +10,8 @@ SupplementaryGroups=kvm
 EnvironmentFile=/etc/vmos/staging.env
 Environment=PYTHONPATH=/opt/vmos-staging
 WorkingDirectory=/opt/vmos-staging
+# /dev/kvm is sometimes made at start-up with a group number that is not the 'kvm' group, which silently leaves machines in slow software emulation (Windows 11 then crashes). The '+' runs this one line as root.
+ExecStartPre=+/bin/sh -c 'chgrp kvm /dev/kvm 2>/dev/null; chmod 0660 /dev/kvm 2>/dev/null; true'
 ExecStart=/opt/vmos-staging/run.sh
 Restart=on-failure
 OOMPolicy=continue
