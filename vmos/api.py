@@ -244,6 +244,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     sessions: dict[str, float] = {}
     linked: dict[str, str] = {}              # operator cookie -> the portal session that earned it (an administrator who signed in at the portal)
     portal = Portal(core)
+    core.portal = portal                              # so that a change in the directory can sign a domain user out of it
 
     @app.exception_handler(LoginError)
     async def _login_err(_, e):
@@ -517,6 +518,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                     v["db_maint"] = json.loads(dm)
                 except ValueError:
                     pass
+            b = core.domacc.bound(v["id"]) if core.domacc else None
+            v["domain"] = b["computer"] if b else None                                      # it is a computer of the Active Directory domain: only domain users are given it
             v["has_thumb"] = not v["private"] and (core.runtime.active == v["id"] or (core._vmdir(v["id"]) / "thumb.enc").exists())
             if v["private"]:
                 v["owners"] = [names.get(u, "?") for u in core.accounts.holders(v["id"])]
@@ -1144,6 +1147,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/portal/password")
     def portal_password(b: OwnPwChange, s=Depends(psession)):
+        if s.domain:
+            raise HTTPException(400, "Your password belongs to the domain. Change it on your computer (press Ctrl+Alt+Del, then Change a password), not here.")
         core.accounts.change_password(s.uid, b.old_password, b.new_password)
         core.index.save()
         core.audit.log("portal.password_changed", actor=s.uid)

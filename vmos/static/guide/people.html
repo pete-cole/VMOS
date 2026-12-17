@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>People · VMOS How-To Guide</title>
+<title>Users and groups · VMOS How-To Guide</title>
 <meta name="robots" content="noindex">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--text:#1d2430;--muted:#5a6678;--line:#dfe3ea;--brand:#2f5fd0;--brand2:#e8eefc;--ok:#1d7a46;--warn:#9a5b00;--warnbg:#fff4de;--bad:#b3261e;--badbg:#fde8e6;--tipbg:#e7f5ec;--code:#eef1f6}
@@ -94,21 +94,67 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <header class="gtop"><a class="brand" href="index.html">VMOS How-To Guide</a><span class="sp"></span>
 <a class="gbtn" href="VMOS-How-To-Guide.pdf" download><span class="t">Download the whole guide (PDF)</span><span aria-hidden="true">⬇</span></a>
 <a class="gbtn primary" href="/portal"><span class="t">Open VMOS</span></a></header>
-<div class="wrap"><nav class="gnav" aria-label="Guide contents"><h4>Start</h4><a href="index.html">Start here</a><a href="first-steps.html">New server: first steps</a><h4>Everyday</h4><a href="home.html">Home</a><a href="machines.html">Machines</a><a href="screen.html">Screen</a><a href="find-files.html">Find files</a><a href="restore-points.html">Restore points</a><a href="file-transfer.html">File transfer</a><h4>People and access</h4><a href="people.html" class="on" aria-current="page">People</a><a href="roles.html">Roles</a><a href="templates.html">Templates</a><a href="directory.html">Directory (Active Directory)</a><a href="databases.html">Databases</a><h4>Share &amp; network</h4><a href="net-start.html">Start here</a><a href="net-setups.html">My set-ups</a><a href="net-outside.html">Outside computers</a><a href="net-overview.html">Overview</a><a href="net-zones.html">Zones</a><a href="net-rules.html">Access rules</a><a href="net-publish.html">Publish</a><a href="net-objects.html">Objects</a><a href="net-names.html">Addresses &amp; names</a><a href="net-limits.html">Speed limits</a><a href="net-filter.html">Web filtering</a><a href="net-threat.html">Threat blocking</a><a href="net-vpn.html">VPN</a><a href="net-test.html">Test</a><a href="net-connections.html">Connections</a><a href="net-history.html">History</a><a href="net-files.html">Files &amp; windows</a><a href="net-cloud-hub.html">Cloud hub</a><a href="net-seclusion.html">Seclusion</a><h4>Security and Vulnerabilities</h4><a href="sec-vulns.html">Vulnerabilities</a><a href="sec-machines.html">Machines &amp; software</a><a href="sec-history.html">Alerts &amp; history</a><a href="sec-sources.html">Sources &amp; alerts</a><a href="sec-account.html">Passwords &amp; backups</a><a href="sec-log.html">Activity log</a><h4>System and help</h4><a href="developers.html">Developers</a><a href="phone-app.html">Phone app</a><a href="performance.html">Performance</a><a href="system.html">System</a><a href="help.html">Help</a><a href="signin.html">Sign in and unlock</a><a href="portal.html">The person&#x27;s portal</a><a href="windows.html">Admin and lock windows</a><h4>Testing</h4><a href="testing.html">Test plan</a><a href="limits.html">Known limits</a></nav><details class="gnavm"><summary>Contents</summary><nav aria-label="Guide contents"><h4>Start</h4><a href="index.html">Start here</a><a href="first-steps.html">New server: first steps</a><h4>Everyday</h4><a href="home.html">Home</a><a href="machines.html">Machines</a><a href="screen.html">Screen</a><a href="find-files.html">Find files</a><a href="restore-points.html">Restore points</a><a href="file-transfer.html">File transfer</a><h4>People and access</h4><a href="people.html" class="on" aria-current="page">People</a><a href="roles.html">Roles</a><a href="templates.html">Templates</a><a href="directory.html">Directory (Active Directory)</a><a href="databases.html">Databases</a><h4>Share &amp; network</h4><a href="net-start.html">Start here</a><a href="net-setups.html">My set-ups</a><a href="net-outside.html">Outside computers</a><a href="net-overview.html">Overview</a><a href="net-zones.html">Zones</a><a href="net-rules.html">Access rules</a><a href="net-publish.html">Publish</a><a href="net-objects.html">Objects</a><a href="net-names.html">Addresses &amp; names</a><a href="net-limits.html">Speed limits</a><a href="net-filter.html">Web filtering</a><a href="net-threat.html">Threat blocking</a><a href="net-vpn.html">VPN</a><a href="net-test.html">Test</a><a href="net-connections.html">Connections</a><a href="net-history.html">History</a><a href="net-files.html">Files &amp; windows</a><a href="net-cloud-hub.html">Cloud hub</a><a href="net-seclusion.html">Seclusion</a><h4>Security and Vulnerabilities</h4><a href="sec-vulns.html">Vulnerabilities</a><a href="sec-machines.html">Machines &amp; software</a><a href="sec-history.html">Alerts &amp; history</a><a href="sec-sources.html">Sources &amp; alerts</a><a href="sec-account.html">Passwords &amp; backups</a><a href="sec-log.html">Activity log</a><h4>System and help</h4><a href="developers.html">Developers</a><a href="phone-app.html">Phone app</a><a href="performance.html">Performance</a><a href="system.html">System</a><a href="help.html">Help</a><a href="signin.html">Sign in and unlock</a><a href="portal.html">The person&#x27;s portal</a><a href="windows.html">Admin and lock windows</a><h4>Testing</h4><a href="testing.html">Test plan</a><a href="limits.html">Known limits</a></nav></details><main id="top"><div class="crumb">People and access</div><h1>People</h1><p class="lead">Add the people who sign in, give them a role, and manage their access.</p><figure><img src="img/12-people.jpg" alt="People" loading="lazy"><figcaption>People</figcaption></figure>
-<p>A person has a user name, a role and their own password. The role decides their machine and what they can reach (see <a href="roles.html">Roles</a>). A person's machine has its own key that only they can open: you can build it, freeze it or delete it, but you cannot open or watch it.</p>
-<p>Everyone signs in at the same address, <code>https://&lt;server-ip&gt;:8443/portal</code>. The address is shown at the top of this page, with a copy button.</p>
-<h2>Add a person</h2>
+<div class="wrap"><nav class="gnav" aria-label="Guide contents"><h4>Start</h4><a href="index.html">Start here</a><a href="first-steps.html">New server: first steps</a><h4>Everyday</h4><a href="home.html">Home</a><a href="machines.html">Machines</a><a href="screen.html">Screen</a><a href="find-files.html">Find files</a><a href="restore-points.html">Restore points</a><a href="file-transfer.html">File transfer</a><h4>People and access</h4><a href="people.html" class="on" aria-current="page">Users and groups</a><a href="roles.html">Roles</a><a href="templates.html">Templates</a><a href="directory.html">Directory (Active Directory)</a><a href="databases.html">Databases</a><h4>Share &amp; network</h4><a href="net-start.html">Start here</a><a href="net-setups.html">My set-ups</a><a href="net-outside.html">Outside computers</a><a href="net-overview.html">Overview</a><a href="net-zones.html">Zones</a><a href="net-rules.html">Access rules</a><a href="net-publish.html">Publish</a><a href="net-objects.html">Objects</a><a href="net-names.html">Addresses &amp; names</a><a href="net-limits.html">Speed limits</a><a href="net-filter.html">Web filtering</a><a href="net-threat.html">Threat blocking</a><a href="net-vpn.html">VPN</a><a href="net-test.html">Test</a><a href="net-connections.html">Connections</a><a href="net-history.html">History</a><a href="net-files.html">Files &amp; windows</a><a href="net-cloud-hub.html">Cloud hub</a><a href="net-seclusion.html">Seclusion</a><h4>Security and Vulnerabilities</h4><a href="sec-vulns.html">Vulnerabilities</a><a href="sec-machines.html">Machines &amp; software</a><a href="sec-history.html">Alerts &amp; history</a><a href="sec-sources.html">Sources &amp; alerts</a><a href="sec-account.html">Passwords &amp; backups</a><a href="sec-log.html">Activity log</a><h4>System and help</h4><a href="developers.html">Developers</a><a href="phone-app.html">Phone app</a><a href="performance.html">Performance</a><a href="system.html">System</a><a href="help.html">Help</a><a href="signin.html">Sign in and unlock</a><a href="portal.html">The person&#x27;s portal</a><a href="windows.html">Admin and lock windows</a><h4>Testing</h4><a href="testing.html">Test plan</a><a href="limits.html">Known limits</a></nav><details class="gnavm"><summary>Contents</summary><nav aria-label="Guide contents"><h4>Start</h4><a href="index.html">Start here</a><a href="first-steps.html">New server: first steps</a><h4>Everyday</h4><a href="home.html">Home</a><a href="machines.html">Machines</a><a href="screen.html">Screen</a><a href="find-files.html">Find files</a><a href="restore-points.html">Restore points</a><a href="file-transfer.html">File transfer</a><h4>People and access</h4><a href="people.html" class="on" aria-current="page">Users and groups</a><a href="roles.html">Roles</a><a href="templates.html">Templates</a><a href="directory.html">Directory (Active Directory)</a><a href="databases.html">Databases</a><h4>Share &amp; network</h4><a href="net-start.html">Start here</a><a href="net-setups.html">My set-ups</a><a href="net-outside.html">Outside computers</a><a href="net-overview.html">Overview</a><a href="net-zones.html">Zones</a><a href="net-rules.html">Access rules</a><a href="net-publish.html">Publish</a><a href="net-objects.html">Objects</a><a href="net-names.html">Addresses &amp; names</a><a href="net-limits.html">Speed limits</a><a href="net-filter.html">Web filtering</a><a href="net-threat.html">Threat blocking</a><a href="net-vpn.html">VPN</a><a href="net-test.html">Test</a><a href="net-connections.html">Connections</a><a href="net-history.html">History</a><a href="net-files.html">Files &amp; windows</a><a href="net-cloud-hub.html">Cloud hub</a><a href="net-seclusion.html">Seclusion</a><h4>Security and Vulnerabilities</h4><a href="sec-vulns.html">Vulnerabilities</a><a href="sec-machines.html">Machines &amp; software</a><a href="sec-history.html">Alerts &amp; history</a><a href="sec-sources.html">Sources &amp; alerts</a><a href="sec-account.html">Passwords &amp; backups</a><a href="sec-log.html">Activity log</a><h4>System and help</h4><a href="developers.html">Developers</a><a href="phone-app.html">Phone app</a><a href="performance.html">Performance</a><a href="system.html">System</a><a href="help.html">Help</a><a href="signin.html">Sign in and unlock</a><a href="portal.html">The person&#x27;s portal</a><a href="windows.html">Admin and lock windows</a><h4>Testing</h4><a href="testing.html">Test plan</a><a href="limits.html">Known limits</a></nav></details><main id="top"><div class="crumb">People and access</div><h1>Users and groups</h1><p class="lead">Domain users, local accounts, and which machine each person is given.</p><p>Open <strong>Directory Services</strong> in the menu and choose the <strong>Users and groups</strong> tab. It is the one place for everybody who signs in to something VMOS looks after. There are two kinds of person, and they get machines differently:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th><strong>Domain user</strong></th>
+<th><strong>Local account</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Made in</td>
+<td><strong>Domain users and groups</strong> (the directory)</td>
+<td><strong>Local accounts</strong> (this tab)</td>
+</tr>
+<tr>
+<td>Signs in to the portal with</td>
+<td><code>CORP\name</code> (the short domain name, a backslash, the name) and the domain password</td>
+<td>the user name and the password VMOS gave them</td>
+</tr>
+<tr>
+<td>Gets</td>
+<td>the <strong>domain computer</strong> you give them</td>
+<td>their own <strong>private machine</strong>, sealed with a key only they hold</td>
+</tr>
+<tr>
+<td>Machine can be</td>
+<td>only a machine that is a <strong>computer of the domain</strong></td>
+<td>only a machine that is <strong>not</strong> a computer of the domain</td>
+</tr>
+</tbody>
+</table>
+<p>Everyone signs in at the same address, <code>https://&lt;server-ip&gt;:8443/portal</code>. The address is shown at the top of the local accounts, with a copy button. The people who run VMOS use the admin console, which reaches every machine, and use a domain administrator account to sign in to the domain on a domain computer.</p>
+<h2>Domain users and their computers</h2>
+<p>A machine is a <strong>computer of the domain</strong> when it has joined the domain (see <a href="directory.html">Directory</a>). VMOS binds it by itself when the machine's name in VMOS is the joined computer's name. If the names differ, open <strong>Computers of the domain</strong>, choose the computer in the machine's row and press <strong>Bind</strong>. <strong>Unbind</strong> takes it back.</p>
+<p>Once a machine is a computer of the domain, <strong>only a domain user</strong> can be given it. Giving it to a local account is refused, and so is binding a machine that is already private to a person.</p>
 <ol>
-<li>Press <strong>Add a person</strong>.</li>
+<li>Make the person under <strong>Domain users and groups → Add a user</strong>.</li>
+<li>Under the list, in <strong>Give a user a computer</strong>, choose the user and the computer, and press <strong>Give computer</strong>. Type the admin password.</li>
+<li>The list now shows the computer next to the person. The small <strong>×</strong> on it takes the computer away, and signs the person out of the portal.</li>
+</ol>
+<p>One computer each: giving a person a new one replaces the old. Several people can share one computer. The accounts that run the domain (<code>Administrator</code>, <code>krbtgt</code>, <code>Guest</code>) cannot be given a computer.</p>
+<p><strong>What the person does.</strong> They open the portal and type <code>CORP\name</code> and their domain password (just the name works too, unless a local account has the same name). VMOS asks the directory to check the password and never keeps it. The portal then shows <strong>their computer</strong> and starts it. They sign in to the domain on its screen with the same name and password. If their password has expired, they are told to change it first on a computer of the domain.</p>
+<p>A wrong domain password counts towards the domain's own lock-out rule, just as at a Windows sign-in screen. If the person is switched off or deleted in the directory, or their computer is taken away, they are signed out at once and their computer is frozen.</p>
+<div class="admonition note">
+<p class="admonition-title">The directory needs its update once</p>
+<p>Checking a domain password at the portal needs the directory server's newest system. If the portal says the directory needs its update, press <strong>Build a newer system</strong> and then <strong>Update</strong> in the Directory tab (see <a href="directory.html">Directory</a>).</p>
+</div>
+<h2>Local accounts</h2>
+<p>A local account has a user name, a role and their own password. The role decides their machine and what they can reach (see <a href="roles.html">Roles</a>). A person's machine has its own key that only they can open: you can build it, freeze it or delete it, but you cannot open or watch it.</p>
+<h3>Add a local account</h3>
+<ol>
+<li>Press <strong>Add a local account</strong>.</li>
 <li>Type a <strong>User name</strong> (3 to 40 letters, digits, dots or dashes; not case sensitive) and, if you like, a <strong>Full name (optional)</strong>.</li>
 <li>Pick a <strong>Role</strong>. A line under it says what the role gives.</li>
 <li>If the role is a browser-only (kiosk) role, <strong>Web sites for this person</strong> appears: tick the sites they should get and add more, one per line as <code>Name | address</code>.</li>
 <li><strong>First password:</strong> leave it empty and VMOS makes one, or type your own. It only gets them as far as choosing their own, and it expires in 7 days.</li>
 <li>Tick <strong>Also make a recovery code for their machine</strong> if you want one. It is shown once, to you. Without one, a forgotten password means the machine can never be opened again.</li>
-<li>Press <strong>Add person</strong> and type the admin password.</li>
+<li>Press <strong>Add account</strong> and type the admin password.</li>
 <li>VMOS shows a box (<em>… is added</em>) with the address, user name and first password. Press <strong>Copy the message for them</strong> and send it privately: the first password is not shown again. A recovery code, if you made one, is shown here too. Keep it offline and do <strong>not</strong> give it to the person.</li>
 </ol>
-<figure><img src="img/13-add-person.jpg" alt="Adding a person" loading="lazy"><figcaption>Adding a person</figcaption></figure>
 <h2>What the person does</h2>
 <ol>
 <li>They open the sign-in address and type the user name and the first password.</li>
@@ -116,7 +162,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <li>Their machine is built from the role's template and appears when ready.</li>
 </ol>
 <figure><img src="img/23-portal-first.jpg" alt="The person&#x27;s first sign-in" loading="lazy"><figcaption>The person&#x27;s first sign-in</figcaption></figure>
-<h2>Manage a person</h2>
+<h3>Manage a local account</h3>
 <table>
 <thead>
 <tr>
@@ -132,6 +178,10 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <tr>
 <td><strong>Build machine</strong></td>
 <td>Builds their machine from the role's template (if it was not built yet).</td>
+</tr>
+<tr>
+<td><strong>Give a machine…</strong></td>
+<td>Gives them a machine you set up yourself, as long as it is not a computer of the domain (the same as <strong>Machines → ⋮ → Assign to a person…</strong>).</td>
 </tr>
 <tr>
 <td><strong>New first password</strong></td>
@@ -154,7 +204,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p>The dot beside a name shows who is signed in now and how long they have been idle.</p>
 <div class="admonition note">
 <p class="admonition-title">A machine you built by hand</p>
-<p>Besides the machine built from their role's template, you can set up any machine yourself and give it to a person afterwards: <strong>Machines → ⋮ → Assign to a person…</strong> (see <a href="machines.html">Machines</a>). A person can hold several machines.</p>
+<p>Besides the machine built from their role's template, you can set up any machine yourself and give it to a person afterwards: <strong>Give a machine…</strong> here, or <strong>Machines → ⋮ → Assign to a person…</strong> (see <a href="machines.html">Machines</a>). A person can hold several machines. A machine that is a computer of the domain goes to a domain user instead.</p>
 </div>
 <div class="admonition warning">
 <p class="admonition-title">A forgotten password</p>

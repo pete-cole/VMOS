@@ -247,7 +247,7 @@ def test_without_a_directory_the_outside_tab_says_so_and_the_card_says_what_come
     pg.wait_for_selector(".nw-card")
     assert "Set up the Directory first" in pg.locator(".nw-card", has_text="Computers outside VMOS").first.inner_text()
     pg.click("#ntab-outside")
-    pg.wait_for_selector("a:has-text('Open the Directory page')")
+    pg.wait_for_selector("a:has-text('Open Directory Services')")
     assert "not set up yet" in pg.inner_text(".nw")
 
 

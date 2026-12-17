@@ -3,6 +3,7 @@
 // Every field has a "?" bubble (mouse over it, tab to it, or tap it) that says in plain words what the field is and what a good answer looks like.
 import { h, icon, clear, toast, copyText, modal, confirmDialog, askAdmin } from "../dom.js";
 import { api } from "../api.js";
+import { setHowto } from "../guide.js";
 
 const FLOW = [["check", "Check", "Is this server ready?"], ["name", "Name", "Name your domain"], ["network", "Network", "Who may use it"], ["security", "Security", "Review the safety settings"],
   ["password", "Password", "Choose the Administrator password"], ["create", "Create", "Review and create"], ["join", "Join computers", "Connect your PCs and servers"]];
@@ -61,7 +62,8 @@ export function mount() {
     policy: { min_len: 14, complexity: true, history: 24, min_age: 0, max_age: 0, lock_threshold: 10, lock_minutes: 30 } }, F);
   const keep = () => { try { sessionStorage.setItem(STORE, JSON.stringify(form)); } catch { /* private window */ } };
   const err = (e) => toast(e.message, "error");
-  let tab = "windows", open = {}, dash = null;
+  let tab = "windows", open = {}, dash = null, refreshPeople = () => {};
+  let section = (() => { try { const v = sessionStorage.getItem("vmos.dir.section"); sessionStorage.removeItem("vmos.dir.section"); return v === "people" ? "people" : "dir"; } catch { return "dir"; } })(), pp = null, ppKey = "", localApi = null;                 // "dir": the directory itself; "people": Users and groups (domain users, their computers, local accounts)
 
   const load = async () => {
     if (busy || dead) return;
@@ -84,6 +86,8 @@ export function mount() {
   // ---------------------------------------------------------------------------------------------------------------------------------------------------
   function draw() {
     if (!st) return;
+    setHowto(section === "people" ? "people" : "directory", section === "people" ? "users and groups" : "the directory");
+    if (section === "people") return paintPeople();
     const ph = st.phase;
     if (ph !== "ready" && ph !== "paused" && ph !== "starting" && ph !== "down") dash = null;
     if (ph === "off" || ph === "kept") return paint(ph === "kept" ? [keptCard(), wizard()] : [wizard()]);
@@ -95,7 +99,7 @@ export function mount() {
   function paint(kids) {
     const y = scrollY;
     const focus = document.activeElement && el.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : "";
-    if (top.parentNode !== el) el.replaceChildren(top, tourBox, body);
+    if (top.parentNode !== el || tourBox.parentNode !== el) el.replaceChildren(top, tourBox, body);
     const same = kids.length === body.childNodes.length && kids.every((k, i) => body.childNodes[i] === k);          // the dashboard is built once: taking it out and putting it back would drop the cursor from a field being typed in
     clear(top).append(head()); if (!same) clear(body).append(...kids); drawTour();
     if (focus) { const f = el.querySelector("#" + CSS.escape(focus)); if (f) { f.focus({ preventScroll: true }); if (f.setSelectionRange && /text|password/.test(f.type)) { try { f.setSelectionRange(f.value.length, f.value.length); } catch { /* not selectable */ } } } }
@@ -117,9 +121,14 @@ export function mount() {
     tourBox.append(tourHost);
     if (!tourApi && !tourHost.dataset.vtMounted) import("../dirtour.js").then((m) => { if (!dead && tourHost && tourHost.isConnected && !tourApi) tourApi = m.mountTour(tourHost, { autoplay: tourWanted !== null || fresh }); }).catch(() => { tourHost.append(h("p", { class: "muted" }, "The tour could not be loaded. The How-To Guide has the same steps in writing.")); });
   }
+  const tabsBar = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Directory sections" }, [["dir", "Directory"], ["people", "Users and groups"]].map(([k, t]) =>
+    h("button", { class: `dir-tab ${section === k ? "on" : ""}`, type: "button", role: "tab", "aria-selected": String(section === k), onclick: () => { section = k; draw(); scrollTo(0, 0); } }, t)));
   function head() {
+    return h("div", {}, headTop(), tabsBar());
+  }
+  function headTop() {
     const ph = st.phase;
-    return h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "Directory"), h("p", { class: "muted" }, "Your own Active Directory: one place for the users and passwords that Windows servers, Windows PCs and Linux machines sign in with. No Windows server needed.")),
+    return h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "Directory Services"), h("p", { class: "muted" }, "Your own Active Directory: one place for the users and passwords that Windows servers, Windows PCs and Linux machines sign in with. No Windows server needed.")),
       st.preview ? h("span", { class: "chip warn", title: "In the preview nothing real is created" }, "Preview: nothing here is real") : null,
       ph !== "off" && ph !== "kept" && st.conf ? h("span", { class: `chip ${st.level === "ok" ? "ok" : st.level === "warn" ? "warn" : "bad"}` }, st.conf.domain) : null);
   }
@@ -423,24 +432,42 @@ export function mount() {
   };
   async function usersBody(box) {
     clear(box).append(h("span", { class: "spin sm" }));
-    let users = [], groups = [];
+    let users = [], groups = [], bind = { machines: [], assignments: [] };
     try { [users, groups] = [(await api("/api/directory/users")).users, (await api("/api/directory/groups")).groups]; } catch (e) { return clear(box).append(note("bad", e.message)); }
+    try { bind = await api("/api/directory/binding"); } catch { /* the list works without it */ }
+    const asg = Object.fromEntries((bind.assignments || []).map((a) => [a.user.toLowerCase(), a]));
+    const held = ["administrator", "krbtgt", "guest"];
+    const compCell = (u) => { const a = asg[u.name.toLowerCase()]; return a ? h("span", { class: "chip", title: "The computer this person is shown when they sign in to the VMOS portal" }, icon("monitor", 13), a.vm_name,
+      h("button", { class: "x", "aria-label": `Take ${a.vm_name} away from ${u.name}`, onclick: async () => { const r = await act(`Take the computer ${a.vm_name} away from ${u.name}. They are signed out of the VMOS portal.`, (p) => api("/api/directory/assign", { admin_password: p, user: u.name, vm: "" }), "Done."); if (r) refreshPeople(); } }, "×")) : h("span", { class: "hint" }, held.includes(u.name.toLowerCase()) ? "runs the domain" : "none"); };
     const nm = h("input", { class: "input", placeholder: "sign-in name, for example alice", maxlength: 20, "aria-label": "New user's sign-in name" }), pw = h("input", { class: "input", type: "password", autocomplete: "new-password", placeholder: "first password", "aria-label": "New user's password" });
     const gv = h("input", { class: "input", placeholder: "first name (optional)", "aria-label": "First name" }), sv = h("input", { class: "input", placeholder: "last name (optional)", "aria-label": "Last name" });
     const must = h("input", { type: "checkbox", checked: true });
     const add = async () => { if (!nm.value || !pw.value) return toast("Type a name and a first password.", "error"); const r = await act(`Create the user ${nm.value}.`, (a) => api("/api/directory/users", { admin_password: a, name: nm.value.trim(), password: pw.value, given: gv.value, surname: sv.value, must_change: must.checked }), "User created."); if (r) usersBody(box); };
     const mk = (u) => h("tr", { class: u.disabled ? "off" : "" }, h("td", {}, h("b", {}, u.name), u.display ? h("small", {}, u.display) : null), h("td", {}, u.locked ? h("span", { class: "chip bad" }, "locked") : u.disabled ? h("span", { class: "chip" }, "disabled") : h("span", { class: "chip ok" }, "active")),
+      h("td", {}, compCell(u)),
       h("td", { class: "acts" },
         h("button", { class: "btn sm ghost", onclick: async () => { const p = await passwordModal(`New password for ${u.name}.`); if (p) { const r = await act(`Change ${u.name}'s password.`, (a) => api("/api/directory/users/password", { admin_password: a, name: u.name, password: p, must_change: false }), "Password changed."); if (r) usersBody(box); } } }, icon("key", 14), "Password"),
         u.name.toLowerCase() === "administrator" ? null : h("button", { class: "btn sm ghost", onclick: async () => { const r = await act(`${u.disabled ? "Enable" : "Disable"} ${u.name}.`, (a) => api("/api/directory/users/state", { admin_password: a, name: u.name, enable: !!u.disabled }), u.disabled ? "Enabled." : "Disabled."); if (r) usersBody(box); } }, u.disabled ? "Enable" : "Disable"),
         u.name.toLowerCase() === "administrator" || u.name.toLowerCase() === "krbtgt" || u.name.toLowerCase() === "guest" ? null : h("button", { class: "btn sm ghost", onclick: async () => { if (await confirmDialog({ title: `Delete ${u.name}?`, message: "The account is removed from the domain for good.", confirm: "Delete", danger: true })) { const r = await act(`Delete ${u.name}.`, (a) => api("/api/directory/users/delete", { admin_password: a, name: u.name }), "Deleted."); if (r) usersBody(box); } } }, icon("trash", 14))));
+    function giveBlock() {
+      const bound = (bind.machines || []).filter((m) => m.bound);
+      const who = users.filter((u) => !u.disabled && !held.includes(u.name.toLowerCase()));
+      const head = h("b", {}, "Give a user a computer", tip("Only a computer of the domain can be given to a domain user, and only a domain user can be given one. When the person signs in to the VMOS portal with their domain name and password, this is the computer they are shown, and they sign in to the domain on it. One computer each: giving a new one replaces the old. The people who run VMOS reach every computer from the admin console and use a domain administrator account on it.", "Give a computer"));
+      if (!bound.length) return h("div", { class: "dir-add" }, head, note("info", "No machine is a computer of the domain yet. Join one to the domain (the steps are on the Directory tab): it is bound by itself when its VMOS name is the computer's name. If the names differ, bind it by hand in the list below."));
+      if (!who.length) return h("div", { class: "dir-add" }, head, note("info", "Add a domain user first, then give them a computer here."));
+      const gu = h("select", { class: "input", "aria-label": "Domain user" }, who.map((u) => h("option", { value: u.name }, u.display ? `${u.name} (${u.display})` : u.name)));
+      const gm = h("select", { class: "input", "aria-label": "Computer of the domain" }, bound.map((m) => h("option", { value: m.id }, m.name === m.bound ? m.name : `${m.name} (${m.bound})`)));
+      const go = async () => { const nm = gm.options[gm.selectedIndex].textContent; const r = await act(`Give ${gu.value} the computer ${nm}.`, (p) => api("/api/directory/assign", { admin_password: p, user: gu.value, vm: gm.value }), `${gu.value} is shown ${nm} when they sign in to the portal.`); if (r) refreshPeople(); };
+      return h("div", { class: "dir-add" }, head, h("div", { class: "row" }, gu, h("span", { class: "hint" }, "gets"), gm, h("button", { class: "btn primary", onclick: go }, icon("monitor", 15), "Give computer")));
+    }
     const gsel = h("select", { class: "input", "aria-label": "Group" }, groups.filter((g) => !g.builtin || /admins|users|operators/i.test(g.name)).map((g) => h("option", { value: g.name }, `${g.name} (${g.members})`)));
     const gmem = h("div", { class: "dir-members" });
     const showMem = async () => { clear(gmem).append(h("span", { class: "spin sm" })); try { const m = (await api(`/api/directory/groups/${encodeURIComponent(gsel.value)}/members`)).members; clear(gmem).append(...(m.length ? m.map((x) => h("span", { class: "chip" }, x, h("button", { class: "x", "aria-label": `Remove ${x} from ${gsel.value}`, onclick: async () => { const r = await act(`Remove ${x} from ${gsel.value}.`, (a) => api("/api/directory/groups/member", { admin_password: a, group: gsel.value, member: x, add: false }), "Removed from the group."); if (r) showMem(); } }, "×"))) : [h("span", { class: "muted" }, "Nobody yet.")]), (() => { const i = h("input", { class: "input", placeholder: "add a user to this group", maxlength: 20, style: { maxWidth: "220px" }, "aria-label": "User to add" }); return h("span", { class: "row" }, i, h("button", { class: "btn sm", onclick: async () => { if (!i.value) return; const r = await act(`Add ${i.value} to ${gsel.value}.`, (a) => api("/api/directory/groups/member", { admin_password: a, group: gsel.value, member: i.value.trim(), add: true }), "Added to the group."); if (r) showMem(); } }, "Add")); })()); } catch (e) { clear(gmem).append(note("bad", e.message)); } };
     gsel.onchange = showMem;
     const ng = h("input", { class: "input", placeholder: "new group name", maxlength: 60, style: { maxWidth: "220px" }, "aria-label": "New group name" });
     clear(box).append(
-      h("table", { class: "dir-table" }, h("thead", {}, h("tr", {}, ["User", "State", ""].map((x) => h("th", {}, x)))), h("tbody", {}, users.map(mk))),
+      h("table", { class: "dir-table" }, h("thead", {}, h("tr", {}, ["User", "State", "Computer", ""].map((x) => h("th", {}, x)))), h("tbody", {}, users.map(mk))),
+      giveBlock(),
       h("div", { class: "dir-add" }, h("b", {}, "Add a user"), h("div", { class: "dir-grid" }, nm, pw, gv, sv), h("label", { class: "row" }, must, h("span", {}, "Ask them to choose their own password at first sign-in"), tip("The first password you type is only for the first sign-in; the person is asked to replace it straight away.", "First sign-in")), h("div", {}, h("button", { class: "btn primary", onclick: add }, icon("plus", 16), "Add user"))),
       h("div", { class: "dir-add" }, h("b", {}, "Groups"), h("div", { class: "row" }, gsel, h("span", { class: "hint" }, "Choose a group to see and change who is in it."), h("span", { class: "spacer" }), ng, h("button", { class: "btn sm", onclick: async () => { if (!ng.value) return; const r = await act(`Create the group ${ng.value}.`, (a) => api("/api/directory/groups", { admin_password: a, group: ng.value.trim() }), "Group created."); if (r) usersBody(box); } }, "New group")), gmem));
     showMem();
@@ -486,6 +513,53 @@ export function mount() {
     m.done.then(async (v) => { if (v !== "yes") return; const r = await act("Delete the directory and all its data.", (pw) => api("/api/directory/off", { admin_password: pw, delete_data: true, confirm: inp.value.trim() }), "Deleted."); if (r) { view = "check"; justMade = false; welcomed = false; } });
   }
   /** The dashboard is built once and its live parts are refreshed in place when they change, so a form being typed in, or a card being read, is never torn down by the page's own polling. */
+  async function bindingBody(box) {
+    clear(box).append(h("span", { class: "spin sm" }));
+    let b; try { b = await api("/api/directory/binding"); } catch (e) { return clear(box).append(note("bad", e.message)); }
+    const taken = new Set(b.machines.filter((m) => m.bound).map((m) => m.bound.toLowerCase()));
+    const free = (b.joined || []).filter((c) => !taken.has(c.name.toLowerCase()));
+    const row = (m) => {
+      let cell, act_;
+      if (m.private) { cell = h("span", { class: "hint" }, "Private to a person: it cannot be a computer of the domain"); act_ = null; }
+      else if (m.bound) {
+        cell = h("span", {}, h("span", { class: "chip ok" }, icon("check", 13), m.bound), m.auto ? h("small", { class: "hint" }, " found by its name") : null, m.users.length ? h("small", { class: "hint" }, ` · for ${m.users.join(", ")}`) : null);
+        act_ = h("button", { class: "btn sm ghost", onclick: async () => { if (await confirmDialog({ title: `Stop treating ${m.name} as ${m.bound}?`, message: m.users.length ? `${m.users.join(", ")} will lose this computer and be signed out of the VMOS portal. The machine itself is not touched.` : "The machine itself is not touched. It can be bound again later.", confirm: "Unbind", danger: true })) { const r = await act(`Unbind ${m.name} from ${m.bound}.`, (p) => api("/api/directory/binding/unbind", { admin_password: p, vm: m.id }), "Unbound."); if (r) refreshPeople(); } } }, "Unbind");
+      } else if (!free.length) { cell = h("span", { class: "hint" }, "Not joined to the domain"); act_ = null; }
+      else {
+        const sel = h("select", { class: "input", style: { maxWidth: "200px" }, "aria-label": `Computer for ${m.name}` }, [h("option", { value: "" }, m.suggest ? `${m.suggest} (same name)` : "Choose the computer…"), ...free.filter((c) => c.name !== m.suggest).map((c) => h("option", { value: c.name }, c.name))]);
+        if (m.suggest) sel.value = ""; cell = sel;
+        act_ = h("button", { class: "btn sm", onclick: async () => { const comp = sel.value || m.suggest; if (!comp) return toast("Choose the computer this machine is.", "error"); const r = await act(`Treat ${m.name} as the domain computer ${comp}.`, (p) => api("/api/directory/binding/bind", { admin_password: p, vm: m.id, computer: comp }), `${m.name} is the domain computer ${comp}.`); if (r) refreshPeople(); } }, "Bind");
+      }
+      return h("tr", {}, h("td", {}, h("b", {}, m.name)), h("td", {}, cell), h("td", { class: "acts" }, act_));
+    };
+    clear(box).append(b.machines.length ? h("table", { class: "dir-table" }, h("thead", {}, h("tr", {}, ["Machine", "Computer of the domain", ""].map((x) => h("th", {}, x)))), h("tbody", {}, b.machines.map(row)))
+      : h("div", { class: "dir-empty" }, h("span", {}, "There are no machines yet.")));
+  }
+  /** The Users and groups tab. The directory's own part only exists while the directory runs; local accounts are always here, with or without a directory. */
+  function peoplePanel() {
+    if (!pp) {
+      pp = { el: h("div", { class: "stack", style: { gap: "20px" } }), dom: h("div", { class: "stack", style: { gap: "20px" } }), loc: h("div") };
+      pp.el.append(pp.dom, pp.loc);
+      import("./dirlocal.js").then((m) => { if (!dead && !localApi) localApi = m.mountLocal(pp.loc); }).catch((e) => pp.loc.append(note("bad", e.message)));
+    }
+    const live = st.phase === "ready" || st.phase === "paused";
+    if ((live ? "live" : "none") !== ppKey) {
+      ppKey = live ? "live" : "none"; clear(pp.dom);
+      if (live) {
+        const ub = h("div"), bb = h("div");
+        pp.dom.append(h("div", { class: "card" }, h("div", { class: "row" }, h("h2", {}, "Domain users and groups"), tip("The people (and groups of people) who can sign in to computers in the domain. Add, disable or remove them here, or use the Windows administration tools: both work on the same directory. A domain user can also sign in to the VMOS portal, where they are shown the computer you give them.", "Domain users")), ub),
+          h("div", { class: "card" }, h("div", { class: "row" }, h("h2", {}, "Computers of the domain"), tip("A machine is a computer of the domain when it has joined it. VMOS binds it by itself when the machine's name is the joined computer's name; bind one by hand if the names differ. A computer of the domain can only be given to domain users, never to a local account.", "Computers of the domain")), bb));
+        refreshPeople = () => { usersBody(ub); bindingBody(bb); };           // binding a computer changes what the give-a-computer box offers, and the other way round
+        refreshPeople();
+      } else pp.dom.append(h("div", { class: "card" }, h("h2", {}, "Domain users"), note("info", "Domain users, and the computers they are given, appear here once your directory is running. ", h("button", { class: "btn sm", type: "button", onclick: () => { section = "dir"; draw(); } }, "Set up the directory")), h("p", { class: "hint" }, "Local accounts, below, work without a directory.")));
+    }
+    return pp.el;
+  }
+  function paintPeople() {
+    clear(top).append(head());
+    const p = peoplePanel();
+    if (el.childNodes.length !== 2 || el.childNodes[0] !== top || el.childNodes[1] !== p) el.replaceChildren(top, p);       // not touched when it is already in place: a field being typed in keeps its cursor
+  }
   function dashboard() {
     if (!dash) {
       const slots = {};
@@ -498,7 +572,7 @@ export function mount() {
         mk("joined", () => joinedCard(false), () => JSON.stringify(st.joined)),
         mk("test", selftestCard, () => JSON.stringify(st.selftest)),
         mk("updates", updatesCard, () => JSON.stringify([st.image, st.build, st.security && st.security.updates, st.conf && [st.conf.auto_update, st.conf.window]])),
-        lazy("users", "Users and groups", "The people (and groups of people) who can sign in to computers in the domain. Add, disable or remove them here, or use the Windows administration tools: both work on the same directory.", usersBody),
+        h("div", { class: "card row" }, icon("user", 20), h("div", { style: { flex: 1 } }, h("b", {}, "Users, groups and computers"), h("p", { class: "muted" }, "Add domain users, give them a computer, and manage local accounts on the Users and groups tab.")), h("button", { class: "btn", onclick: () => { section = "people"; draw(); scrollTo(0, 0); } }, "Open Users and groups")),
         mk("snaps", snapsCard, () => JSON.stringify(st.snapshots)), adminCard(), dangerCard());
       dash = { root, slots };
     }
@@ -507,5 +581,5 @@ export function mount() {
   }
 
   load();
-  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); clearTimeout(nameTimer); if (tourApi) tourApi.destroy(); } };
+  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); clearTimeout(nameTimer); if (tourApi) tourApi.destroy(); if (localApi) localApi.destroy(); } };
 }

@@ -40,7 +40,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Runtime(self.cfg)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = self.directory = self.database = self.health = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = None
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
         self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
@@ -120,6 +120,8 @@ class VMOS:
         self.audit = Audit(c.vault_dir / "audit.log", v.subkey("audit"))
         lap("audit")
         self.accounts = Accounts(self.index, c)
+        from .domainacc import DomainAccess
+        self.domacc = DomainAccess(self)                       # which machines are computers of the domain, and which domain user may reach which (the portal and the Directory page)
         from .phoneapp.service import PhoneApp
         self.phone = None if c.staging else PhoneApp(self)    # before the firewall, so that its very first plan already includes the paired phones (the Hot Staging Zone never talks to Tailscale)
         lap("phone")
@@ -199,6 +201,7 @@ class VMOS:
             raise VMOSError("Patches are being installed right now. Locking now would freeze a machine halfway through. Wait for it to finish, or cancel it from Security and Vulnerabilities.")
         self.vuln = None
         self.health = None
+        self.domacc = None
         self.phone = None                                  # no phone gets in while the vault is locked
         self.hub = None
         if v:
@@ -659,6 +662,8 @@ class VMOS:
             who = self.accounts.get(owner)
             if self.accounts.keyed(vid):
                 raise VMOSError("This machine already belongs to a person. Only they can open it, and a machine cannot be moved from one person to another from here.")
+            if self.domacc and self.domacc.is_bound(vid):
+                raise VMOSError("This machine is a computer of the domain. Only domain users can be given it: choose Directory, then Users and groups, and assign a domain user there.")
             if self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
                 raise VMOSError("This machine is a template for new people. Take it off the template list first (a template is shared by design).")
             if self.runtime.active == vid or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
@@ -1040,6 +1045,8 @@ class VMOS:
             self.index.save()
         if self.fw:
             self.fw.forget(vid)
+        if self.domacc:
+            self.domacc.forget_vm(vid)
         if self.database:
             self.database.vm_deleted(vid)                  # its databases are kept, closed to everyone, until they are given to another machine
 

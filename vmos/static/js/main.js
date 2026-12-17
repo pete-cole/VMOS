@@ -10,7 +10,7 @@ import { windowButton } from "./adminwin.js";
 import { maybeAlert } from "./valert.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
-const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["people", "People", "user"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["directory", "Directory", "key"], ["databases", "Databases", "db"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
+const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["directory", "Directory Services", "key"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["databases", "Databases", "db"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
 /** Screens that are not in the menu: reached from a button in the top bar. */
 const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"], ["developers", "Developers", "terminal"]];
 const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install VMOS on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
@@ -72,7 +72,7 @@ function paintBadge() {
   for (const id of ["nav-badge", "tab-badge"]) { const b = document.getElementById(id); if (!b) continue; b.hidden = !t; b.textContent = t > 99 ? "99+" : String(t); b.className = `nbadge ${k}`; b.title = n ? `${n} being exploited or critical` : `${m} to patch or restart`; }
 }
 /* ---- the other screens are loaded ahead of the click: one at a time while the browser is idle (the Security screen first, it is the biggest), and at once when the pointer, a finger or the keyboard reaches a menu item ---- */
-const LATER = ["security", "directory", "databases", "home", "machines", "console", "share", "files", "restore", "performance", "system", "people", "roles", "templates", "help", "app", "transfer", "developers"];
+const LATER = ["security", "directory", "databases", "home", "machines", "console", "share", "files", "restore", "performance", "system", "roles", "templates", "help", "app", "transfer", "developers"];
 const loading = new Map();
 function preload(id) {
   if (!loading.has(id)) loading.set(id, import(`./views/${id}.js`).catch(() => { loading.delete(id); return null; }));
@@ -94,6 +94,7 @@ function intent(e) {
 }
 for (const ev of ["pointerover", "focusin", "touchstart"]) addEventListener(ev, intent, { passive: true });
 async function route() {
+  if (here() === "people") { try { sessionStorage.setItem("vmos.dir.section", "people"); } catch { /* private window */ } location.replace("#/directory"); return; }      // the People page is now Users and groups on the Directory page
   const all = ROUTES.concat(EXTRA), id = all.find((r) => r[0] === here()) ? here() : "home";
   setHowto(ROUTE_GUIDE[id], all.find((r) => r[0] === id)[1]);
   for (const [bid, rid] of [["app-btn", "app"], ["dev-btn", "developers"]]) { const b = document.getElementById(bid); if (b) { b.classList.toggle("on", id === rid); id === rid ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); } }          // the "How to use this page" link follows the screen (tabs refine it)

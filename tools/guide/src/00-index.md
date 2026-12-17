@@ -47,7 +47,7 @@ The menu is on the left (along the bottom on a phone).
 |---|---|---|
 | Home | Status, and what to do next | [Home](topic:home) |
 | Machines | Create, start, freeze and delete machines | [Machines](topic:machines) |
-| People | Add the people who sign in | [People](topic:people) |
+| Directory Services | Your Active Directory, domain users and local accounts, and the machine each person is given | [Users and groups](topic:people) |
 | Roles | What each kind of person gets | [Roles](topic:roles) |
 | Templates | Ready-made machines to copy for new people | [Templates](topic:templates) |
 | Screen | The awake machine's display | [Screen](topic:screen) |

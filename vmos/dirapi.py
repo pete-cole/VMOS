@@ -97,6 +97,16 @@ class NewPwIn(AdminIn):
     password: str = Field(min_length=1, max_length=130)
 
 
+class BindIn(AdminIn):
+    vm: str = Field(min_length=1, max_length=40)
+    computer: str = Field("", max_length=40)
+
+
+class AssignIn(AdminIn):
+    user: str = Field(min_length=1, max_length=20)
+    vm: str = Field("", max_length=40)
+
+
 class RestoreIn(AdminIn):
     id: str = Field(min_length=1, max_length=40)
 
@@ -106,6 +116,11 @@ def register(app, core, S):
         if not core.directory:
             raise PolicyError("Unlock the vault first.")
         return core.directory
+
+    def dom():
+        if not core.domacc:
+            raise PolicyError("Unlock the vault first.")
+        return core.domacc
 
     @app.get("/api/directory", dependencies=S)
     def dir_status():
@@ -196,6 +211,28 @@ def register(app, core, S):
     @app.post("/api/directory/users/delete", dependencies=S)
     def dir_user_del(b: NameIn):
         return svc().user_delete(b.admin_password, b.name)
+
+    # ---- which machines are computers of the domain, and which domain user gets which (the portal shows a domain user the machine they are given)
+    @app.get("/api/directory/binding", dependencies=S)
+    def dir_binding():
+        d = dom()
+        return {"machines": d.machines(), "assignments": d.assignments(), "joined": d.joined(), **d.names()}
+
+    @app.post("/api/directory/binding/bind", dependencies=S)
+    def dir_bind(b: BindIn):
+        return dom().bind(b.vm, b.computer, b.admin_password)
+
+    @app.post("/api/directory/binding/unbind", dependencies=S)
+    def dir_unbind(b: BindIn):
+        dom().unbind(b.vm, b.admin_password)
+        return {"ok": True}
+
+    @app.post("/api/directory/assign", dependencies=S)
+    def dir_assign(b: AssignIn):
+        if not b.vm:
+            dom().unassign(b.user, b.admin_password)
+            return {"ok": True}
+        return dom().assign(b.user, b.vm, b.admin_password)
 
     @app.get("/api/directory/groups", dependencies=S)
     def dir_groups():

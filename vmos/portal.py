@@ -46,6 +46,7 @@ class Sess:
     pending: bool = False       # invited and has not yet chosen their own password: no key exists yet
     idle: int = 0               # this role's own idle lock and longest session (0 = the system's setting)
     maxs: int = 0
+    domain: bool = False        # a domain account (checked by the directory): it has no key of its own, and its machine is a computer of the domain
 
 
 class Portal:
@@ -105,10 +106,36 @@ class Portal:
                     pass
 
     # ---- signing in and out --------------------------------------------------------------------------------------------
+    def _domain_name(self, name):
+        """True when this sign-in is the domain's: written NETBIOS\\name or name@realm, or a plain name that no local account has."""
+        d = self.core.domacc
+        if d is None or not d.wants(name):
+            return False
+        return d.explicit(name) or self.core.accounts.by_name(str(name or "").strip()) is None
+
+    def _login_domain(self, name, password):
+        c = self.core
+        try:
+            r = c.domacc.verify(name, password)
+        except (LoginError, Throttled) as e:
+            now = time.time()
+            if isinstance(e, LoginError) and now - self._last_fail_log > 2:
+                self._last_fail_log = now
+                c.audit.log("portal.login_failed", user=str(name or "")[:40], domain=True)
+            raise
+        t = self.now()
+        s = Sess(secrets.token_urlsafe(32), secrets.token_hex(4), "dom:" + r["name"].lower(), r["name"], "domain", None, t, t, kind="user", domain=True)
+        with self.mu:
+            self.sessions[s.token] = s
+        c.audit.log("portal.login", actor=s.uid, user=r["name"], domain=True)
+        return s
+
     def login(self, name, password):
         c = self.core
         if not c.vault.unlocked or c.accounts is None:
             raise PortalAuth("The system is sealed. Ask the person who runs it to unlock it.")
+        if self._domain_name(name):
+            return self._login_domain(name, password)
         try:
             user, priv = c.accounts.authenticate(name, password)
         except (LoginError, Throttled) as e:
@@ -136,15 +163,21 @@ class Portal:
                 self._end(s, "expired")
                 self._drain()
                 raise PortalAuth("Your session ended. Please sign in again.")
-            try:
-                u = c.accounts.get(s.uid)
-            except KeyError:
-                u = None
-            if not u or u["disabled"]:
-                self._end(s, "disabled")
-                self._drain()
-                raise PortalAuth("This account is no longer active.")
-            self._apply(s, u)
+            if s.domain:
+                if not (c.domacc and c.domacc.assigned_vm(s.name)):
+                    self._end(s, "no computer")
+                    self._drain()
+                    raise PortalAuth("This account no longer has a computer. Ask the person who runs this system.")
+            else:
+                try:
+                    u = c.accounts.get(s.uid)
+                except KeyError:
+                    u = None
+                if not u or u["disabled"]:
+                    self._end(s, "disabled")
+                    self._drain()
+                    raise PortalAuth("This account is no longer active.")
+                self._apply(s, u)
             if live:
                 if s.pending:
                     raise PortalMustChange("Choose your own password first.")
@@ -194,6 +227,14 @@ class Portal:
             s = self.sessions.get(token or "")
             if not s:
                 raise PortalAuth("Please sign in.")
+        if s.domain:
+            r = self.core.domacc.verify(s.name, password)
+            if "dom:" + r["name"].lower() != s.uid:
+                raise LoginError("Wrong user name or password.")
+            with self.mu:
+                s.locked, s.active, s.note = False, self.now(), ""
+            self.core.audit.log("portal.unlock", actor=s.uid, domain=True)
+            return s
         user, priv = self.core.accounts.authenticate(s.name, password)
         if user["id"] != s.uid:
             raise LoginError("Wrong user name or password.")
@@ -248,6 +289,9 @@ class Portal:
             pass
 
     def _mine(self, s):
+        if s.domain:
+            vid = self.core.domacc.assigned_vm(s.name) if self.core.domacc else None
+            return {vid} if vid else set()
         ids = set()
         for v in self.core.index.vms():
             if s.uid in self.core.accounts.holders(v["id"]):
@@ -275,7 +319,7 @@ class Portal:
     def enter(self, s, vid):
         """Ask for your machine to be woken. Returns at once: it is either awake, or you are in line for it."""
         with self.mu:
-            if s.locked or s.priv is None:
+            if s.locked or (s.priv is None and not s.domain):
                 raise PortalLocked("Your session is locked. Type your password to continue.")
             if vid not in self._mine(s):
                 raise VMLocked("That machine isn't assigned to you.")
@@ -289,7 +333,7 @@ class Portal:
     def shutdown(self, s, force=False):
         """Switch the person's awake machine off, like the power button, then let go of its key. force=True pulls the plug (unsaved work inside is lost)."""
         with self.mu:
-            if s.locked or s.priv is None:
+            if s.locked or (s.priv is None and not s.domain):
                 raise PortalLocked("Your session is locked. Type your password to continue.")
             self.touch(s)
             if not (self.running and self.running[0] == s.token and self.core.runtime.active == self.running[1]):
@@ -325,7 +369,7 @@ class Portal:
         with self.mu, c.mu:
             while self.queue:
                 s = self.sessions.get(self.queue[0])
-                if not s or s.locked or not s.wants or s.priv is None:
+                if not s or s.locked or not s.wants or (s.priv is None and not s.domain):
                     self.queue.pop(0)
                     continue
                 vid, cur = s.wants, c.runtime.active
@@ -347,9 +391,11 @@ class Portal:
                             break                                    # someone else is using it: wait
                         self._lock(owner, "idle")                    # they walked away: their machine freezes and the slot is free
                 try:
-                    c.unlock_vm(vid, s.uid, bytes(s.priv))
+                    if not s.domain:
+                        c.unlock_vm(vid, s.uid, bytes(s.priv))        # a domain computer has no key of a person's: the people who run VMOS can open it too
                     try:
-                        c.kiosk_sync(vid, s.uid)                       # a browser-only machine picks up changes to its person's list of sites
+                        if not s.domain:
+                            c.kiosk_sync(vid, s.uid)                   # a browser-only machine picks up changes to its person's list of sites
                         c.open_vm(vid, actor=s.uid)
                     except Exception:
                         c._forget_key(vid)
@@ -365,10 +411,12 @@ class Portal:
     def backup(self, s, vid):
         """A person backs up their own machine. The copy is ciphertext; the key is needed only to read what changed, and is let go again after."""
         with self.mu:
-            if s.locked or s.priv is None:
+            if s.locked or (s.priv is None and not s.domain):
                 raise PortalLocked("Your session is locked. Type your password to continue.")
             if vid not in self._mine(s):
                 raise VMLocked("That machine isn't assigned to you.")
+            if s.domain:
+                raise VMOSError("A computer of the domain is backed up by the people who run VMOS, not from here.")
             self.touch(s)
             c = self.core
             with c.mu:
@@ -416,11 +464,15 @@ class Portal:
                 waiting = {"vm": s.wants, "position": self.queue.index(s.token) + 1, "ahead": self.queue.index(s.token)}
             busy = bool(c.runtime.active) and awake is None
             try:
-                label = c.accounts.role(s.role)["label"]
+                label = "Domain user" if s.domain else c.accounts.role(s.role)["label"]
             except Exception:
                 label = s.role
             pv = c.provisions.get(s.uid)
-            return {"user": {"id": s.uid, "name": s.name, "role": s.role, "kind": s.kind, "role_label": label}, "locked": s.locked, "machines": machines, "awake": awake,
+            dom = None
+            if s.domain:
+                n = c.domacc.names()
+                dom = {"netbios": n["netbios"], "realm": n["realm"], "sign_in": f"{n['netbios']}\\{s.name}" if n["netbios"] else s.name}
+            return {"user": {"id": s.uid, "name": s.name, "role": s.role, "kind": s.kind, "role_label": label}, "domain": dom, "locked": s.locked, "machines": machines, "awake": awake,
                     "waiting": waiting, "note": s.note, "pool": {"slots": 1, "busy": busy},
                     "provision": {k: pv[k] for k in ("status", "pct", "error")} if pv and not machines else None,
                     "idle_s": self.idle_for(s), "idle_left": max(0, int(self.idle_for(s) - (self.now() - s.active)))}
@@ -437,9 +489,17 @@ class Portal:
                         name = self.core.index.vm(awake)["name"]
                     except KeyError:
                         pass
-                out.append({"sid": s.sid, "user": s.name, "role": s.role, "kind": s.kind, "pending": s.pending, "locked": s.locked, "idle": int(self.now() - s.active),
+                out.append({"sid": s.sid, "user": s.name, "role": s.role, "kind": s.kind, "pending": s.pending, "domain": s.domain, "locked": s.locked, "idle": int(self.now() - s.active),
                             "awake": name, "waiting": bool(s.wants and s.token in self.queue)})
             return out
+
+    def end_domain(self, name):
+        """A domain user lost their computer, or their account was removed or switched off: out they go, and their machine freezes."""
+        with self.mu:
+            for s in list(self.sessions.values()):
+                if s.domain and s.name.lower() == str(name).lower():
+                    self._end(s, "domain access ended")
+            self._drain()
 
     def end_by_sid(self, sid):
         with self.mu:

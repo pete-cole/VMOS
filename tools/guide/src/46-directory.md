@@ -6,7 +6,7 @@ lead: Your own Active Directory for Windows PCs, Windows servers and Linux machi
 
 An **Active Directory** is the sign-in system of a Windows network: one list of people and computers, one password for each person, and rules that apply on every computer. VMOS builds one for you with **Samba**, the same software that many businesses use in place of a Windows domain controller. It runs inside its own small protected machine (about 1.5 GB of memory), so it costs a fraction of a Windows server.
 
-Open **Directory** in the menu. The page walks you from nothing to a working domain, then shows you how to connect your computers.
+Open **Directory Services** in the menu. The page walks you from nothing to a working domain, then shows you how to connect your computers.
 
 !!! note "It keeps running when VMOS locks"
     The directory is made to be **always on**. Locking VMOS, restarting VMOS, and updating VMOS do not stop it, so computers can keep signing in. Its data stays encrypted on disk, and its key is kept only in the memory of its own small service. If the **whole server** is shut down (for example the Ubuntu machine that VMOS runs in), the directory powers off cleanly and **starts again by itself when you first unlock VMOS** after the server is back. The only other way to stop it is to **switch it off** on this page, which needs your admin password.
@@ -26,6 +26,10 @@ The page shows all seven steps at the top and ticks each one as you go. Every fi
 The first time, VMOS builds the directory server's system from Ubuntu's own packages. This takes **10 to 25 minutes** and needs the Internet. You can close the page or lock the screen: it carries on by itself, and the page picks it up when you come back. If VMOS is restarted in the middle, **Try again** carries on from where it stopped.
 
 **If step 1 says the server cannot reach the Ubuntu software archive**, it tells you why in plain words: the name could not be looked up (DNS), nothing answered (a firewall or no route), a proxy wants a sign-in, or the mirror refused the request. VMOS uses the same Ubuntu mirror and the same web proxy that the server's own package manager (apt) is set up for, and tries the standard address (archive.ubuntu.com) after that. The message includes a `curl` command you can run on the server to see exactly what it sees. Fix the connection, then press **Check again**; the answer is remembered for a minute when it works and for a few seconds when it does not.
+
+## Users and groups
+
+The **Users and groups** tab, next to **Directory** at the top of the page, is where people are made and given their computers. It has **Domain users and groups** (the people of your domain), **Computers of the domain** (which VMOS machine is which joined computer) and **Local accounts** (people who sign in to VMOS itself). A domain user signs in to the VMOS portal with their domain name and password, and is shown the computer you gave them. See [Users and groups](topic:people) for the whole story.
 
 ## Connecting a computer
 

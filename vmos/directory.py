@@ -1204,6 +1204,10 @@ class Directory:
             self.guest["at"] = self.now()
             if st.get("provisioned"):
                 self.guest["computers"] = self.call("computers.list", wait=wait).get("computers", [])
+                try:
+                    self.c.domacc.sync(self.guest["computers"])                    # a machine whose name is a joined computer's is that computer; one that left the domain is not bound any more
+                except Exception:  # noqa: BLE001
+                    pass
             self.guest.pop("error", None)
         except DirError as e:
             if "busy" not in str(e):
@@ -1449,15 +1453,53 @@ class Directory:
         return self.status()
 
     # users, groups and computers: the page asks, the guest does it, the administrator's password and the audit log guard every change
+    def _demo(self) -> bool:
+        """A directory that was made in a preview is only a picture: its lists are made-up, so the pages that show people and computers have something to show."""
+        return bool(self.conf()["demo"])
+
+    DEMO_USERS = [{"name": "Administrator", "display": "", "disabled": False, "created": "20261101090000", "locked": False, "description": "Built-in account for administering the domain"},
+                  {"name": "alice", "display": "Alice Smith", "disabled": False, "created": "20261102101500", "locked": False, "description": ""},
+                  {"name": "bob", "display": "Bob Jones", "disabled": False, "created": "20261102101800", "locked": False, "description": ""},
+                  {"name": "carol", "display": "Carol White", "disabled": True, "created": "20261103084500", "locked": False, "description": ""}]
+    DEMO_GROUPS = [{"name": "Domain Admins", "description": "Designated administrators of the domain", "members": 1, "builtin": False},
+                   {"name": "Domain Users", "description": "All domain users", "members": 4, "builtin": False}]
+    DEMO_COMPUTERS = [{"name": "DC1", "dns": "", "os": "Samba", "created": "20261101090000", "last": "", "controller": True, "disabled": False},
+                      {"name": "ACCOUNTS-PC", "dns": "", "os": "Windows 11 Pro 10.0 (22631)", "created": "20261104120000", "last": "", "controller": False, "disabled": False},
+                      {"name": "DESIGN-PC", "dns": "", "os": "Windows 11 Pro 10.0 (22631)", "created": "20261105150000", "last": "", "controller": False, "disabled": False},
+                      {"name": "LAB-LINUX", "dns": "", "os": "Ubuntu 22.04", "created": "20261106090000", "last": "", "controller": False, "disabled": False}]
+
+    def joined(self) -> list[dict]:
+        """The computers that have joined, as last read from the directory (made-up ones in a preview)."""
+        if self._demo():
+            return [dict(x) for x in self.DEMO_COMPUTERS if not x["controller"]]
+        return [x for x in (self.guest.get("computers") or []) if not x.get("controller")]
+
     def users(self) -> list[dict]:
+        if self._demo():
+            return [dict(x) for x in self.DEMO_USERS]
         self._live()
         return self.call("users.list").get("users", [])
 
     def groups(self) -> list[dict]:
+        if self._demo():
+            return [dict(x) for x in self.DEMO_GROUPS]
         self._live()
         return self.call("groups.list").get("groups", [])
 
+    def verify_user(self, name: str, password: str) -> dict:
+        """Does this domain account open with this password? For the VMOS portal. Returns {ok, name, display} or {ok: False, reason}.
+        Raises DirError when the directory cannot answer, and says in words when it is too old to be asked."""
+        self._live()
+        try:
+            return self.call("users.verify", {"name": name, "password": password}, timeout=25, wait=10)
+        except DirError as e:
+            if "Unknown request" in str(e):
+                raise DirError("The directory server needs its update before domain accounts can sign in here. Ask the person who runs the system to update it.") from None
+            raise
+
     def group_members(self, group: str) -> list[str]:
+        if self._demo():
+            return ["alice", "bob"] if group.lower() == "domain users" else ["Administrator"]
         self._live()
         return self.call("groups.members", {"group": group}).get("members", [])
 
@@ -1486,12 +1528,18 @@ class Directory:
         return self._change(admin_pw, "user.password", "users.setpassword", {"name": name, "password": password, "must_change": bool(must_change)}, user=str(name)[:30])
 
     def user_state(self, admin_pw, name, enable):
-        return self._change(admin_pw, "user.enable" if enable else "user.disable", "users.state", {"name": name, "enable": bool(enable)}, user=str(name)[:30])
+        out = self._change(admin_pw, "user.enable" if enable else "user.disable", "users.state", {"name": name, "enable": bool(enable)}, user=str(name)[:30])
+        if not enable and self.c.domacc:
+            self.c.domacc.user_gone(name)                              # a switched-off account is out of the portal at once
+        return out
 
     def user_delete(self, admin_pw, name):
         if str(name).lower() == "administrator":
             raise DirError("The Administrator account cannot be deleted.")
-        return self._change(admin_pw, "user.delete", "users.delete", {"name": name}, user=str(name)[:30])
+        out = self._change(admin_pw, "user.delete", "users.delete", {"name": name}, user=str(name)[:30])
+        if self.c.domacc:
+            self.c.domacc.user_gone(name)
+        return out
 
     def group_create(self, admin_pw, group, description=""):
         return self._change(admin_pw, "group.create", "groups.create", {"group": group, "description": description}, group=str(group)[:40])
@@ -1618,6 +1666,6 @@ class Directory:
             out["selftest"] = self.guest.get("selftest")
             out["security"] = {"level": out["level"], "alerts": self.all_alerts(), "updates": {k: self.mon.updates.get(k) for k in ("checked", "count", "security_count", "error")},
                                "exposure_checked": self.mon.exposures.get("checked", 0), "recent_sign_ins": (self.guest.get("recent_auth") or [])[-15:]}
-            out["joined"] = [x for x in (self.guest.get("computers") or []) if not x.get("controller")]
+            out["joined"] = self.joined()
             out["snapshots"] = self.snapshots()
         return out

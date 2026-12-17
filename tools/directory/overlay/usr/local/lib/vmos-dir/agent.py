@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 
-VERSION = 1
+VERSION = 2
 ROOT = os.environ.get("VMOS_DIR_ROOT", "")
 NOSYSTEMD = os.environ.get("VMOS_DIR_NOSYSTEMD") == "1"
 MAX_LINE = 1 << 20
@@ -569,6 +569,53 @@ def _user_filter(name):
     return f"(&(objectClass=user)(objectCategory=person)(sAMAccountName={ldap_escape(name)}))"
 
 
+def cmd_users_verify(a, ev):
+    """Does this name and password open a domain account? Used when a person signs in to the VMOS portal with their domain account.
+
+    The answer is a plain yes or no (plus a reason when it helps the person). The password is handed to Samba's own sign-in once and kept nowhere. A wrong
+    password counts towards the domain's own lock-out rule, exactly like a wrong password typed at a Windows sign-in screen."""
+    dc = need_running()
+    name = need(a, "name", RE_USER, what="The sign-in name")
+    pw = a.get("password")
+    if not isinstance(pw, str) or not 1 <= len(pw) <= 127 or any(ord(ch) < 32 for ch in pw):
+        return {"ok": False, "reason": "wrong"}
+    import ldb
+    from samba.credentials import DONT_USE_KERBEROS, Credentials
+    from samba.param import LoadParm
+    from samba.samdb import SamDB
+    lp = LoadParm()
+    lp.load(SMB_CONF)
+    lp.set("log level", "0")
+    creds = Credentials()
+    creds.guess(lp)
+    creds.set_username(name)
+    creds.set_password(pw)
+    creds.set_domain(dc.get("domain") or "")
+    creds.set_kerberos_state(DONT_USE_KERBEROS)
+    try:
+        db = SamDB(url="ldap://127.0.0.1", credentials=creds, lp=lp)
+    except ldb.LdbError as e:
+        return {"ok": False, "reason": verify_reason(str(e))}
+    display, sam = "", name
+    try:
+        rs = db.search(base=db.get_default_basedn(), scope=ldb.SCOPE_SUBTREE, expression=f"(&(objectCategory=person)(objectClass=user)(sAMAccountName={ldap_escape(name)}))", attrs=["sAMAccountName", "displayName"])
+        if rs:
+            sam, display = _s(rs[0], "sAMAccountName") or name, _s(rs[0], "displayName")
+    except Exception:  # noqa: BLE001
+        pass                                                                        # the password was right: the display name is only a courtesy
+    return {"ok": True, "name": sam, "display": display}
+
+
+def verify_reason(text):
+    """Why a sign-in was refused, in the few words that are safe to tell a person who may not be who they say."""
+    t = (text or "").upper()
+    if "PASSWORD_MUST_CHANGE" in t or "PASSWORD_EXPIRED" in t:
+        return "change"                                                              # only ever said when the password itself was right
+    if "ACCOUNT_LOCKED_OUT" in t:
+        return "locked"
+    return "wrong"
+
+
 def cmd_users_setpassword(a, ev):
     need_running()
     name = need(a, "name", RE_USER, what="The sign-in name")
@@ -981,7 +1028,7 @@ def cmd_shutdown(a, ev):
 
 FAST = {"hello": cmd_hello, "time.set": cmd_time_set}
 COMMANDS = {"status": cmd_status, "provision": cmd_provision, "selftest": cmd_selftest, "integrity": cmd_integrity, "logs": cmd_logs, "policy.set": cmd_policy_set,
-            "users.list": cmd_users_list, "users.create": cmd_users_create, "users.setpassword": cmd_users_setpassword, "users.state": cmd_users_state, "users.delete": cmd_users_delete,
+            "users.list": cmd_users_list, "users.verify": cmd_users_verify, "users.create": cmd_users_create, "users.setpassword": cmd_users_setpassword, "users.state": cmd_users_state, "users.delete": cmd_users_delete,
             "groups.list": cmd_groups_list, "groups.members": cmd_groups_members, "groups.change": cmd_groups_change, "groups.create": cmd_groups_create,
             "computers.list": cmd_computers_list, "computers.delete": cmd_computers_delete, "krbtgt.renew": cmd_krbtgt_renew, "shutdown": cmd_shutdown}
 

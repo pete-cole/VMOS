@@ -10,7 +10,7 @@ import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guid
 const root = $("#root");
 let view = "", timer = null, tick = null, secure = true;
 let rfb = null, up = false, shown = null, gen = 0, fit = true, paste = null;
-let last = null, idleLeft = 0, lastPing = 0, ui = null;
+let last = null, idleLeft = 0, lastPing = 0, ui = null, autoStarted = false;
 
 const fmtMem = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`;
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -50,7 +50,7 @@ function sealed() {
   timer = setInterval(async () => { try { if ((await api("/api/portal/info")).open) boot(); } catch { /* keep waiting */ } }, 5000);
 }
 function login() {
-  view = "login"; stopAll();
+  view = "login"; stopAll(); autoStarted = false;
   const err = h("div", { class: "err", role: "alert" }), btn = h("button", { class: "btn primary block", type: "submit" }, icon("arrow", 18), "Sign in");
   const name = h("input", { class: "input", autocomplete: "username", "aria-label": "User name", autofocus: true, style: { height: "48px" } });
   const pw = h("input", { class: "input", type: "password", autocomplete: "current-password", "aria-label": "Password", style: { height: "48px" } });
@@ -60,6 +60,7 @@ function login() {
     catch (er) { err.textContent = er.message; form.classList.remove("shake"); void form.offsetWidth; form.classList.add("shake"); btn.disabled = false; pw.select(); }
   } }, h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "User name"), name), h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "Password"), pw), btn, err);
   card(h("h1", {}, "Sign in"), h("p", { class: "muted", style: { margin: "6px 0 22px" } }, "You will land on your own machine."), form,
+    h("p", { class: "hint", style: { marginTop: "14px" } }, "Do you sign in with a domain account? Type it just as you do at your computer, for example ", h("b", {}, "CORP\\yourname"), ", and your domain password."),
     location.protocol === "https:" ? h("p", { class: "hint", style: { marginTop: "16px" } }, "Does your browser warn about the certificate? ", h("a", { href: "/trust" }, "Trust this server on your PC"), ".") : null,
     !secure ? h("div", { class: "chip warn", style: { marginTop: "18px", whiteSpace: "normal", textAlign: "left", borderRadius: "14px", padding: "10px 12px" } }, icon("alert", 15), "This connection isn't encrypted. Don't type your password until your administrator gives you an https:// address.") : null);
   setTimeout(() => name.focus(), 30);
@@ -131,21 +132,23 @@ function app(st) {
     const idle = h("span", { class: "chip", title: "Your machine freezes if you stop typing for a while" }), nm = h("span", {});
     const main = h("div", { class: "pmain" });
     const shut = h("button", { class: "btn sm", style: { display: "none" }, title: "Switch your machine off", onclick: () => shutDown() }, icon("power", 15), "Shut down");
+    const pwBtn = h("button", { class: "btn sm", onclick: changePassword, style: { display: st.domain ? "none" : "" } }, icon("key", 15), "Password");
     ui = { idle, main, nm, key: "", shut };
     clear(root).append(h("div", { class: "pshell" }, h("header", { class: "ptop" }, h("div", { class: "brand", style: { padding: 0 } }, mark(28, 4), h("span", {}, "VMOS")), h("span", { class: "spacer" }), idle,
       h("span", { class: "chip" }, icon("user", 14), nm),
-      h("button", { class: "btn sm", onclick: changePassword }, icon("key", 15), "Password"), h("button", { class: "btn sm", onclick: lockNow }, icon("lock", 15), "Lock"), shut, h("button", { class: "btn sm", onclick: signOut }, "Sign out"), guideLinks()), main));
+      pwBtn, h("button", { class: "btn sm", onclick: lockNow }, icon("lock", 15), "Lock"), shut, h("button", { class: "btn sm", onclick: signOut }, "Sign out"), guideLinks()), main));
     timer = setInterval(poll, 2500);
     tick = setInterval(() => { idleLeft = Math.max(0, idleLeft - 1); paintIdle(); }, 1000);
   }
-  setHowto(st.user.kind === "auditor" ? "sec-log" : "portal", st.user.kind === "auditor" ? "the activity log" : "your machine");
+  setHowto(st.user.kind === "auditor" ? "sec-log" : st.domain ? "directory" : "portal", st.user.kind === "auditor" ? "the activity log" : st.domain ? "signing in with a domain account" : "your machine");
   ui.nm.textContent = st.user.name; idleLeft = st.idle_left; paintIdle(); ui.shut.style.display = st.awake ? "" : "none";
   if (st.user.kind === "auditor") return audit();
   if (st.awake) return console_(st);
   if (shown) teardown();
-  const key = JSON.stringify([st.machines, st.waiting, st.note, st.pool, st.provision, st.user.kind]);
+  const key = JSON.stringify([st.machines, st.waiting, st.note, st.pool, st.provision, st.user.kind, st.domain]);
   if (key === ui.key) return;
   ui.key = key; list(st);
+  if (st.domain && !autoStarted && st.machines.length === 1 && !st.waiting && !st.note && st.machines[0].state !== "awake") { autoStarted = true; wake(st.machines[0]); }      // their computer is the one they are shown: it starts by itself
 }
 function paintIdle() {
   if (!ui) return;
@@ -153,7 +156,28 @@ function paintIdle() {
   clear(ui.idle).append(icon("clock", 14), idleLeft < 120 ? `Locks in ${mmss(idleLeft)}` : `Locks after ${Math.round((last?.idle_s || 600) / 60)} min idle`);
 }
 
+function domainList(st) {
+  const sign = st.domain.sign_in, m = st.machines[0];
+  const body = [h("div", { class: "page-head" }, h("div", {}, h("h1", {}, `Hello, ${st.user.name}`),
+    h("p", {}, m ? `This is your computer. Start it, then sign in to the domain on its screen as ${sign}, with the password you just typed.` : "No computer has been given to you yet. Ask the person who runs this system.")))];
+  if (st.note) body.push(h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px", marginBottom: "16px" } }, icon("alert", 15), st.note));
+  if (st.waiting) {
+    const n = st.waiting.ahead;
+    body.push(h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "row" }, h("div", { class: "spin" }), h("div", { style: { flex: 1 } }, h("b", {}, "Waiting for your computer to have room to start"),
+      h("p", { class: "muted" }, `${n ? `${n} ${n === 1 ? "person is" : "people are"} ahead of you.` : "You are next."} It starts by itself the moment there is room; you can leave this page open.`)),
+      h("button", { class: "btn", onclick: async () => { try { render(await api("/api/portal/cancel", {})); } catch (e) { toast(e.message, "error"); } } }, "Stop waiting"))));
+  }
+  if (m) {
+    const chip = m.state === "asleep" ? h("span", { class: "chip ice" }, h("span", { class: "dot ice" }), "Frozen, ready to resume") : h("span", { class: "chip" }, h("span", { class: "dot" }), "Off");
+    const waitingHere = st.waiting && st.waiting.vm === m.id;
+    body.push(h("div", { class: "grid gauto" }, h("div", { class: "card" }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("monitor", 22), h("h3", { style: { flex: 1 } }, m.name), chip),
+      h("p", { class: "hint", style: { margin: "8px 0 14px" } }, `${m.cpus} CPU${m.cpus > 1 ? "s" : ""} · ${fmtMem(m.mem_mb)} memory · domain ${st.domain.netbios || st.domain.realm}`),
+      h("button", { class: "btn primary block", disabled: !!waitingHere, onclick: () => wake(m) }, icon("play", 16), waitingHere ? "In line…" : m.state === "asleep" ? "Resume" : "Start"))));
+  }
+  clear(ui.main).append(...body);
+}
 function list(st) {
+  if (st.domain) return domainList(st);
   const isAdmin = st.user.kind === "admin", pv = st.provision, building = pv && (pv.status === "queued" || pv.status === "copying");
   const body = [h("div", { class: "page-head" }, h("div", {}, h("h1", {}, `Hello, ${st.user.name}`), h("p", {}, st.machines.length ? (isAdmin ? "Your own machines are private to you. Pick one to start for this session, or open the admin console." : "Your machine is private to you. Wake it and its screen appears here.")
     : building ? "Your machine is being prepared." : isAdmin ? "You have no machine of your own. The admin console is open to you." : "Nothing is assigned to you yet. Ask the person who runs this system to set up a machine for you.")))];
@@ -221,7 +245,7 @@ async function console_(st) {
     h("button", { class: "btn sm", onclick: (e) => { fit = !fit; if (rfb && up) { rfb.scaleViewport = fit; rfb.clipViewport = !fit; rfb.dragViewport = !fit; } e.currentTarget.lastChild.textContent = fit ? "Fit to window" : "Actual size"; } }, icon("max", 16), "Fit to window"),
     h("button", { class: "btn sm", onclick: () => full && full.toggle() }, icon("max", 16), "Full screen"),
     soft.el);
-  clear(ui.main).append(h("div", { class: "cwrap pcon" }, tool, box));
+  clear(ui.main).append(h("div", { class: "cwrap pcon" }, st.domain ? h("div", { class: "chip", style: { margin: "0 0 8px", whiteSpace: "normal", borderRadius: "14px", padding: "8px 12px" } }, icon("user", 14), `Sign in to the domain on this screen as ${st.domain.sign_in}, with the password you typed here.`) : null, tool, box));
   const cov = (title, text, ...btns) => { clear(cover).append(h("div", {}, h("h3", {}, title), h("p", { style: { margin: "6px 0 14px", opacity: 0.8 } }, text), h("div", { class: "row", style: { justifyContent: "center" } }, btns))); cover.style.display = ""; };
   try {
     say("Loading the screen viewer…"); stage = "loading the screen viewer";

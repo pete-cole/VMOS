@@ -16,7 +16,7 @@ export function mount(app) {
     if (dead) return;
     if (!d.directory) {
       clear(root).append(h("div", { class: "card" }, h("h2", {}, "Computers outside VMOS and Active Directory"), h("p", { class: "muted", style: { margin: "6px 0 12px" } }, "Your directory is not set up yet. When it is, you can let computers on your network, and people on the VPN, sign in to it from here."),
-        h("a", { class: "btn primary", href: "#/directory" }, icon("key", 16), "Open the Directory page")));
+        h("a", { class: "btn primary", href: "#/directory" }, icon("key", 16), "Open Directory Services")));
       return;
     }
     if (!d.setup) {

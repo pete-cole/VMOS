@@ -2,22 +2,28 @@ import { h, icon, toast, modal, clear, askAdmin, confirmDialog, copyText } from 
 import { api } from "../api.js";
 import { emptyState } from "./common.js";
 import { parseSites, showSites } from "./roles.js";
+import { assignDialog } from "./machines.js";
+import { tip } from "./directory.js";
 
 const fmtMem = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`;
 const KIND = { user: "Uses their own machine", admin: "Runs the system", auditor: "Reads the audit log" };
 
-export function mount() {
+/** The local accounts: people who sign in to the VMOS portal with a password that only VMOS knows, and who get a machine of their own. (Domain users are the ones in the directory above.) */
+export function mountLocal(host) {
   const url = `${location.origin}/portal`;
   let roles = [];
   const roleOf = (n) => roles.find((r) => r.name === n);
   const sess = h("div", { class: "stack", style: { gap: "8px" } }), tbl = h("div", { class: "stack", style: { gap: "10px" } });
-  const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "People"),
-      h("p", {}, "Add a person, give them a role, and they sign in with their own password. The role decides their machine and what they can reach. A person's machine has its own key that only they can open: you can build it, freeze it or delete it, but never open or watch it.")),
-    h("button", { class: "btn primary", onclick: addDialog }, icon("plus", 18), "Add a person")),
-    h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "row" }, icon("share", 20), h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, "Where everyone signs in"), h("div", { class: "mono hint", style: { wordBreak: "break-all" } }, url)),
+  const el = h("div", { class: "stack", style: { gap: "14px" } },
+    h("div", { class: "card", style: { marginBottom: "0" } }, h("div", { class: "row" }, icon("share", 20), h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, "Where everyone signs in"), h("div", { class: "mono hint", style: { wordBreak: "break-all" } }, url)),
       h("button", { class: "btn sm", onclick: async () => { await copyText(url); } }, icon("copy", 15), "Copy")),
-      h("p", { class: "hint", style: { marginTop: "10px" } }, "One address for everyone. People land on their own machine, administrators on this console, auditors on the audit log. The system keeps one machine awake at a time: others wait in line and get it the moment it's free. After a restart, unlock the vault once here before anyone can sign in.")),
-    h("h3", { style: { margin: "6px 0 10px" } }, "Signed in now"), sess, h("h3", { style: { margin: "22px 0 10px" } }, "Everyone"), tbl);
+      h("p", { class: "hint", style: { marginTop: "10px" } }, "One address for everyone. Local accounts land on their own machine, domain users on the computer they were given, administrators on this console, auditors on the audit log. After a restart, unlock the vault once here before anyone can sign in.")),
+    h("h3", { style: { margin: "6px 0 0" } }, "Signed in to the portal now"), sess,
+    h("div", { class: "row", style: { margin: "14px 0 0" } }, h("h2", { style: { margin: 0 } }, "Local accounts"),
+      tip("People who sign in to the VMOS portal with a password that only VMOS knows. Give them a role and their own machine is built; the machine is sealed with a key only they hold, so nobody, including you, can open or watch it. They can be given a Windows or Linux machine that is not a computer of the domain. People who sign in with a domain account are the domain users above.", "Local accounts"),
+      h("span", { class: "spacer" }), h("button", { class: "btn primary", onclick: addDialog }, icon("plus", 18), "Add a local account")),
+    h("p", { class: "muted", style: { marginTop: "-6px" } }, "Add a person, give them a role, and they sign in with their own password. The role decides their machine and what they can reach."), tbl);
+  host.append(el);
 
   function roleSummary(r) {
     if (!r) return "";
@@ -50,7 +56,7 @@ export function mount() {
     const rec = h("input", { type: "checkbox", id: "rec" });
     const poolBox = h("div", { class: "stack", style: { gap: "6px" } }), extra = h("textarea", { class: "input", rows: 3, placeholder: "Payroll | https://payroll.example.com", "aria-label": "More web sites" });
     const sitesField = h("div", { class: "field" }, h("label", {}, "Web sites for this person"), poolBox, h("label", { class: "hint", style: { marginTop: "8px" } }, "More, just for them (one per line: Name | address)"), extra,
-      h("span", { class: "hint" }, "These become the bookmarks in their browser. You can change them later with Sites on the People screen."));
+      h("span", { class: "hint" }, "These become the bookmarks in their browser. You can change them later with Sites on this page."));
     let checks = [];
     const kioskOn = () => roleOf(role.value)?.machine === "kiosk";
     const paintSites = () => {
@@ -59,14 +65,14 @@ export function mount() {
       for (const x of r.sites) { const c = h("input", { type: "checkbox" }); c.checked = true; checks.push([c, x]); poolBox.append(h("label", { class: "row", style: { gap: "8px", flexWrap: "nowrap" } }, c, h("span", {}, h("b", {}, x.name), " ", h("span", { class: "hint" }, x.url)))); }
     };
     const paint = () => { const r = roleOf(role.value); info.textContent = roleSummary(r) + (r && r.software.length ? `\nSoftware: ${r.software.join(", ")}` : "") + (r && r.folders.length ? `\nFolders: ${r.folders.map((f) => `${f.name} (${f.access === "write" ? "read and write" : "read"})`).join(", ")}` : ""); };
-    const m = modal({ title: "Add a person", kind: "admin", body: [
+    const m = modal({ title: "Add a local account", kind: "admin", body: [
       h("div", { class: "field" }, h("label", {}, "User name"), name, h("span", { class: "hint" }, "What they type to sign in. 3 to 40 letters, digits, dots or dashes; not case sensitive.")),
       h("div", { class: "field" }, h("label", {}, "Full name (optional)"), disp),
       h("div", { class: "field" }, h("label", {}, "Role"), role, info, h("span", { class: "hint" }, "Change what a role gives on the Roles screen.")), sitesField,
       h("div", { class: "field" }, h("label", {}, "First password"), pw, h("span", { class: "hint" }, "Only gets them as far as choosing their own. It expires in 7 days.")),
       h("label", { class: "row", style: { gap: "10px", alignItems: "flex-start", flexWrap: "nowrap" } }, rec, h("span", {}, h("b", {}, "Also make a recovery code for their machine"), h("div", { class: "hint" }, "Shown once, to you. Without one, a forgotten password means the machine can never be opened again.")))],
-      actions: [{ label: "Cancel", kind: "ghost" }, { label: "Add person", kind: "admin", icon: "plus", close: false, onclick: async () => {
-        const apw = await askAdmin("Adding a person needs your admin password."); if (!apw) return;
+      actions: [{ label: "Cancel", kind: "ghost" }, { label: "Add account", kind: "admin", icon: "plus", close: false, onclick: async () => {
+        const apw = await askAdmin("Adding a local account needs your admin password."); if (!apw) return;
         try { const r = await api("/api/people", { name: name.value, display: disp.value, role: role.value, password: pw.value, recovery: rec.checked, ...(kioskOn() ? { sites: [...checks.filter(([c]) => c.checked).map(([, x]) => x), ...parseSites(extra.value)] } : {}), admin_password: apw }); m.close("ok"); givenDialog(r, `${r.user.name} is added`); load(); }
         catch (e) { toast(e.message, "error"); } } }] });
     role.onchange = () => { paint(); paintSites(); }; paint(); paintSites(); setTimeout(() => name.focus(), 30);
@@ -96,6 +102,15 @@ export function mount() {
     const apw = await askAdmin(`Removing ${u.name} needs your admin password.`); if (!apw) return;
     try { await api(`/api/users/${u.id}/delete`, { admin_password: apw }); toast(`${u.name} was removed.`, "ok"); load(); } catch (e) { toast(e.message, "error"); }
   }
+  /** An existing Windows or Linux machine that is not a computer of the domain becomes this person's private machine. */
+  async function giveMachine(u) {
+    let vms; try { vms = (await api("/api/vms")).vms; } catch (e) { return toast(e.message, "error"); }
+    const ok = vms.filter((v) => !v.private && !v.template && !v.domain);
+    if (!ok.length) return toast("There is no machine to give. Every machine is private already, a template, or a computer of the domain (those go to domain users). Make a new machine on the Machines page.", "info", 9000);
+    const pick = h("select", { class: "input", "aria-label": "Machine" }, ok.map((v) => h("option", { value: v.id }, v.name)));
+    modal({ title: `Give a machine to ${u.display || u.name}`, body: [h("p", { class: "muted" }, "Pick one of the machines that belongs to nobody yet. It must be switched off completely. Next you confirm, and VMOS seals it under a key only this person holds."), h("div", { class: "field" }, h("label", {}, "Machine"), pick)],
+      actions: [{ label: "Cancel", kind: "ghost" }, { label: "Next", kind: "primary", onclick: () => { const vm = ok.find((v) => v.id === pick.value); setTimeout(() => assignDialog(vm, u.id), 60); } }] });
+  }
   async function endSession(s) {
     const apw = await askAdmin(`${s.user} is signed out and their machine is frozen.`); if (!apw) return;
     try { await api(`/api/users/sessions/${s.sid}/end`, { admin_password: apw }); load(); } catch (e) { toast(e.message, "error"); }
@@ -112,11 +127,11 @@ export function mount() {
   }
   async function load() {
     let r; try { [r] = await Promise.all([api("/api/users"), api("/api/roles").then((x) => { roles = x.roles; })]); } catch { return; }
-    clear(sess).append(...(r.sessions.length ? r.sessions.map((s) => h("div", { class: "card", style: { padding: "12px 16px" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, h("span", { class: `dot ${s.awake ? "lit" : s.locked ? "ice" : "ok"}` }, ""), h("b", {}, s.user),
+    clear(sess).append(...(r.sessions.length ? r.sessions.map((s) => h("div", { class: "card", style: { padding: "12px 16px" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, h("span", { class: `dot ${s.awake ? "lit" : s.locked ? "ice" : "ok"}` }, ""), h("b", {}, s.user), s.domain ? h("span", { class: "chip" }, "domain") : null,
         h("span", { class: "hint", style: { flex: 1 } }, s.pending ? "choosing their own password" : s.awake ? `${s.awake} is awake` : s.waiting ? "waiting in line" : s.locked ? "locked" : s.kind === "admin" ? "signed in as an administrator" : "signed in, nothing awake", s.locked || s.pending ? "" : ` · idle ${Math.floor(s.idle / 60)}m ${s.idle % 60}s`),
         h("button", { class: "btn sm danger", onclick: () => endSession(s) }, "Sign out")))) : [h("p", { class: "muted" }, "Nobody is signed in.")]));
     clear(tbl);
-    if (!r.users.length) return tbl.append(h("div", { class: "card" }, emptyState("user", "No people yet", "Add a person: pick a role, and their machine is built when they first sign in.", h("button", { class: "btn primary", onclick: addDialog }, icon("plus", 18), "Add a person"))));
+    if (!r.users.length) return tbl.append(h("div", { class: "card" }, emptyState("user", "No local accounts yet", "Add one: pick a role, and their machine is built when they first sign in.", h("button", { class: "btn primary", onclick: addDialog }, icon("plus", 18), "Add a local account"))));
     for (const u of r.users) {
       const ro = roleOf(u.role), building = u.provision && ["queued", "copying"].includes(u.provision.status);
       tbl.append(h("div", { class: "card" }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("user", 22), h("div", { style: { flex: 1, minWidth: 0 } },
@@ -126,9 +141,10 @@ export function mount() {
         u.invited && !u.disabled ? h("button", { class: "btn sm", onclick: () => renew(u) }, "New first password") : null,
         ro?.machine === "kiosk" ? h("button", { class: "btn sm", onclick: () => editSites(u) }, icon("share", 14), `Sites (${(u.sites || []).length})`) : null,
         !u.invited && !u.disabled && !u.machines.length && (ro?.template || ro?.machine === "kiosk") && !building ? h("button", { class: "btn sm", onclick: () => build(u) }, icon("cube", 14), u.provision?.status === "error" ? "Try again" : "Build machine") : null,
+        !u.invited && !u.disabled && u.kind === "user" ? h("button", { class: "btn sm", onclick: () => giveMachine(u) }, icon("cube", 14), "Give a machine…") : null,
         h("button", { class: "btn sm", onclick: () => toggle(u) }, u.disabled ? "Turn on" : "Turn off"), h("button", { class: "btn sm danger", onclick: () => remove(u) }, "Remove"))));
     }
   }
   load(); const t = setInterval(() => !document.hidden && load(), 2500);
-  return { el, update() {}, destroy: () => clearInterval(t) };
+  return { el, destroy: () => clearInterval(t) };
 }
