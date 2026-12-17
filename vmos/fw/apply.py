@@ -369,7 +369,9 @@ class Applier:
             if text != old or self.run(["systemctl", "is-active", "--quiet", unit], check=False).returncode:
                 self.run(["systemctl", "restart", unit])
             elif reload_only:
-                self.run(["systemctl", "kill", "-s", "HUP", "--kill-whom=main", unit], check=False)
+                # systemd spells it --kill-who (there is no --kill-whom); a failed signal must never leave the old list of addresses in use, so restart instead
+                if self.run(["systemctl", "kill", "-s", "HUP", "--kill-who=main", unit], check=False).returncode:
+                    self.run(["systemctl", "restart", unit])
             return
         pidn = self._alive(pid)
         if pidn and text == old:
