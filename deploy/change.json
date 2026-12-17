@@ -1,18 +1,16 @@
 {
- "id": "c-20261217-230506",
- "title": "Databases: fix for the failed set-up, and Reset to default",
- "summary": "The Databases set-up no longer stops with 'PostgreSQL's programs are missing from the image', and a set-up that was cut short (for example by a restart) now starts again from a clean base. A new Reset to default button, on the failed set-up card and on The database server card, clears stuck messages and half-made things without ever touching a database.",
+ "id": "c-20261217-235432",
+ "title": "Directory: portal sign-in check, and a warning if the directory server is too old",
+ "summary": "Domain users such as Pete sign in at the portal with their domain name and password and are shown their bound computer; this is now tested end to end. If the directory server was built before domain sign-in existed, the Directory page now says so in Security alerts and explains how to update it.",
  "changes": [
-  "Fixed the check that wrongly said PostgreSQL was missing from the database server's system",
-  "A build cut short by a restart is noticed and started again from a clean base, with half-installed software repaired",
-  "New Reset to default button on the failed set-up card (replaces Start over, which deleted everything)",
-  "New Reset this page to default button on The database server card: clears stuck messages and wizard choices, keeps every database"
+  "The Directory page warns when the directory server is too old to check portal passwords, with the steps to fix it",
+  "Tested: a domain user signs in at the portal with a plain name or the domain's own spelling and is shown, and started on, their computer"
  ],
  "pages": [
   {
-   "title": "Databases",
-   "route": "databases",
-   "shot": "deploy/previews/databases.png"
+   "title": "Directory",
+   "route": "directory",
+   "shot": "deploy/previews/directory.png"
   }
  ]
 }
