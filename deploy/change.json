@@ -1,19 +1,18 @@
 {
- "id": "c-20261217-172900",
- "title": "Windows 11 runs on fast virtualization",
- "summary": "Windows 11 was crashing because VMOS could not use your server's fast virtualization (KVM) and fell back to very slow emulation. VMOS now takes the access it needs every time it starts, and says so plainly if it ever cannot. Windows machines on an AMD server also use the server's own processor type.",
+ "id": "c-20261217-182305",
+ "title": "Fields keep the cursor while you type",
+ "summary": "On the Directory page, the field you were typing in stopped being highlighted after a few seconds, so you could not finish typing. Every page now leaves a field alone while you are typing in it, and the cursor is put back if a page ever knocks it out. I checked every page for the same fault and fixed the others I found.",
  "changes": [
-  "VMOS gives itself access to KVM at every start, so Windows no longer falls back to slow emulation after a restart",
-  "The System page and the machine start notice name the real cause and show the one command that fixes it",
-  "Windows machines on an AMD server use the server's own processor type instead of an Intel one",
-  "A Windows disc is also recognised by the name of its file",
-  "The directory server also gets fast virtualization"
+  "Directory > Users and groups > Add a user: the cursor stays in the field until you finish typing",
+  "Share and network > Overview (DNS servers) and Seclusion (days) fields no longer get rebuilt while you type",
+  "The phone app and Developers pages also wait while you are typing",
+  "All pages: if a page's own refresh ever knocks the cursor out of a field, it is put back where it was"
  ],
  "pages": [
   {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
+   "title": "Directory",
+   "route": "directory",
+   "shot": "deploy/previews/directory.png"
   }
  ]
 }
