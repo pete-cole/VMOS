@@ -130,7 +130,7 @@ class Firewall(WizardMixin):
             pol = pol or self.policy()
             zones = {z["id"]: z for z in M.bridge_zones(pol)}
             a = self._assignments().get(vid)
-            if a and self.c.runtime.active == vid and a["zone"] in zones:
+            if a and self.c.is_running(vid) and a["zone"] in zones:
                 return a                                          # its network port cannot move while it is awake
             want = a["zone"] if a and a.get("pin") and a["zone"] in zones else self._want_zone(vid, pol)
             if a and a["zone"] == want:
@@ -657,7 +657,7 @@ class Firewall(WizardMixin):
         """Put one machine in a different zone, whatever its role says. It must be asleep, because its network port moves."""
         with self.mu:
             self.c.admin(admin_pw, "fw.machine.zone", vm=vid, zone=zone)
-            if self.c.runtime.active == vid:
+            if self.c.is_running(vid):
                 raise PolicyError("Freeze or shut the machine down first: its network connection moves with it.")
             pol = self.policy()
             if zone not in {z["id"] for z in M.bridge_zones(pol)}:
@@ -678,7 +678,7 @@ class Firewall(WizardMixin):
         ip = str(ip or "").strip()
         with self.mu:
             self.c.admin(admin_pw, "fw.machine.ip", vm=vid, ip=ip or "automatic")
-            if self.c.runtime.active == vid:
+            if self.c.is_running(vid):
                 raise PolicyError("Freeze or shut the machine down first: it is given its address when it starts.")
             pol = self.policy()
             self.ix.vm(vid)
@@ -1208,12 +1208,12 @@ class Firewall(WizardMixin):
     def overview(self) -> dict:
         pol = self.policy()
         ms = self.machines(pol, heal=False)
-        awake = self.c.runtime.active
+        awake = set(self.c.running_ids())
         zones = []
         for z in pol["zones"]:
             pl = C.zone_plan(z)
             zones.append({**z, "gateway": pl["gateway"], "resolvers": pl["resolvers"], "machines": [
-                {"vid": m["vid"], "name": m["name"], "ip": m["ip"], "role": m["role"], "pin": m["pin"], "fixed": m["fixed"], "awake": m["vid"] == awake, "limit": C.bandwidth_for(pol, m)}
+                {"vid": m["vid"], "name": m["name"], "ip": m["ip"], "role": m["role"], "pin": m["pin"], "fixed": m["fixed"], "awake": m["vid"] in awake, "limit": C.bandwidth_for(pol, m)}
                 for m in ms if m["zone"] == z["id"]]})
         return {"live": self.live, "zones": zones, "fixed": [{"id": k, "name": v} for k, v in M.FIXED_ZONES.items()], "last": self.last, "rules": len(pol["rules"]), "nat": len(pol["nat"]),
                 "dns": pol["dns"], "history": len(self.history())}

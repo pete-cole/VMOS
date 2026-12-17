@@ -89,7 +89,7 @@ class Maintenance:
     # ------------------------------------------------------------------------------------------------ the disk
     def cold(self, vid) -> str:
         """'' when the machine is completely off, otherwise what has to happen first."""
-        if self.c.runtime.active == vid:
+        if self.c.is_running(vid):
             return "awake"
         if (self.c._vmdir(vid) / "ram.state.enc").exists():
             return "frozen"

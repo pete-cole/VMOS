@@ -6,8 +6,12 @@ lead: Create a machine, start it, freeze it, change it, recover it or delete it.
 
 Each card is one machine. A green dot means it is **awake**. A snowflake or "Frozen" means it is **suspended** (saved exactly as it was, and it carries on from that moment). "Sealed" or "Off" means it is switched off and stored encrypted.
 
-!!! note "One at a time"
-    Only one machine is awake at a time. Starting another one freezes the awake one first, and says so.
+!!! note "Several at once"
+    Several machines can be awake together. Before each one is turned on VMOS checks the server: the memory the awake machines will use, a share kept for the server itself, the virtual processors given out (at most two for every real core), and whether the server is already struggling. If there is no room the machine is **not** started, nothing else is touched, and the message says what to turn off. The panel at the top of this page shows how much of the server the awake machines take and how big a machine would still fit.
+
+    The first machine is always started. Each awake machine has its own **Suspend** and **Shut down** buttons, and **Open screen** brings its screen to the front (with several awake, the screen page has a list to choose from).
+
+    **Lab switch.** *Several machines at once* has an on/off switch (it asks for the admin password). Off gives the older behaviour: one machine awake at a time, and starting another freezes the awake one first. The switch cannot be turned off while more than one machine is awake.
 
 ## Create a machine
 
@@ -84,7 +88,7 @@ Each card is one machine. A green dot means it is **awake**. A snowflake or "Fro
 Set a machine up first, as you like: install the system, add software, put files in with [File transfer](topic:file-transfer). When it is ready, open its **⋮ menu → Assign to a person…**, choose the person and press **Assign**. VMOS asks for the admin password, then seals the machine's disk, restore points and anything saved for it under a new key that only that person holds. A large disk takes a few minutes: keep the window open, and the machine cannot be started meanwhile. It is copied beside the old one and swapped in at the end, so a power cut never leaves it half done.
 
 * **The machine must be switched off completely.** A frozen machine keeps its memory, which you could still read, so start it and shut it down first.
-* **One person can have several machines.** Each has its own key. They choose between them in the portal, and one machine is awake at a time.
+* **One person can have several machines.** Each has its own key. They choose between them in the portal, and a person has one of their machines awake at a time.
 * **Tick *Also make a one-time recovery code*** if you want a way in when they forget their password. It is shown once, when the sealing finishes.
 * **It cannot be undone from here.** From then on you cannot open, watch, search, copy files to or from, or back up that machine, and you cannot give it to someone else without the person's recovery code. Take any backup you want first.
 * A shared template cannot be assigned: take it off the template list first.

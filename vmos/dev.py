@@ -563,9 +563,9 @@ class Dev:
     # ---- what stops a restart --------------------------------------------------------------------------------------------------------
     def blockers(self) -> list[str]:
         c, out = self.c, []
-        if c.runtime.active:
+        for vid in c.running_ids():
             try:
-                nm = c.index.vm(c.runtime.active)["name"]
+                nm = c.index.vm(vid)["name"]
             except KeyError:
                 nm = "A machine"
             out.append(f"“{nm}” is running. Shut it down first: restarting the site would switch it off with no warning.")

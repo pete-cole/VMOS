@@ -1,11 +1,11 @@
 import { api, bus } from "./api.js";
-export const S = { info: null, vms: [], shared: [], active: null, last: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false, vuln: null };
+export const S = { info: null, vms: [], shared: [], active: null, awake: [], several: false, last: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false, vuln: null };
 const emit = () => bus.dispatchEvent(new Event("state"));
 let timer = null, busy = false;
 
 export async function refreshCore() {
   const r = await api("/api/vms");
-  S.vms = r.vms; S.shared = r.vms.filter((v) => !v.private); S.active = r.active; S.last = r.last;
+  S.vms = r.vms; S.shared = r.vms.filter((v) => !v.private); S.active = r.active; S.awake = r.awake || (r.active ? [r.active] : []); S.several = !!r.several; S.last = r.last;
   S.pending = (await api("/api/pending").catch(() => ({ items: [] }))).items;
   S.hasLoaded = true; emit();
 }
@@ -15,6 +15,8 @@ export async function refreshExtra() {
 }
 export async function refreshImages() { S.images = (await api("/api/images")).images; emit(); return S.images; }
 export const active = () => S.vms.find((v) => v.id === S.active) || null;
+/** Every machine that is awake now (several can be, while the server has room); `active()` is the one in front. */
+export const awakeVms = () => S.vms.filter((v) => S.awake.includes(v.id));
 
 /** The small summary behind the badge on the Security and Vulnerabilities menu item. Quiet when it cannot be read (not an administrator, or locked). */
 export async function refreshVuln() {

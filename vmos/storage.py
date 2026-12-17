@@ -149,7 +149,7 @@ class Storage:
             elif private:
                 owners = [names.get(u, "?") for u in c.accounts.holders(vid)]
                 why = f"It belongs to {', '.join(owners) if owners else 'a person'}; only they can decide to remove it."
-            elif c.runtime.active == vid:
+            elif c.is_running(vid):
                 why = "It is awake now."
             elif vid in c._assigning or vid in c._cloning or vid in getattr(c, "_rolling", {}):
                 why = "VMOS is working on it right now."

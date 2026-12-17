@@ -21,12 +21,17 @@ from .nbd import Export, NbdServer
 from .perf import Perf
 from .storage import Storage
 from .selftest import NAME as SELFTEST_NAME
-from .runtime import Runtime, find_ovmf
+from .runtime import Pool, find_ovmf
+from . import capacity as _cap
 from .vault import AuthError, Vault
 
 
 class VMOSError(Exception):
     pass
+
+
+class NoRoom(VMOSError):
+    """There is not enough memory or processor left on the server to turn on one more machine (see capacity.py)."""
 
 
 class VMLocked(VMOSError):
@@ -39,7 +44,7 @@ class VMOS:
         self.vault = Vault(self.cfg)
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
-        self.runtime = runtime or Runtime(self.cfg)
+        self.runtime = runtime or Pool(self.cfg)           # a Pool: several machines may be awake at once (a single Runtime, as some tests give, keeps the older one-at-a-time way)
         self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = None
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
@@ -56,7 +61,8 @@ class VMOS:
         self._tidy_mu = threading.Lock()                # one folding of old backup sets at a time
         self.storage = Storage(self)                   # how full the disk is, what is using it, and what can be cleared (the Performance page)
         self._waiting_mu = threading.Lock()            # one write of waiting files at a time
-        self.console = None
+        self.consoles: dict[str, dict] = {}            # machine id -> how to reach its screen, for every machine that is awake
+        self._cap_probe: dict = {}                    # replacements for what capacity.py reads from the server (tests)
         self.selftest_job = None
         self._stop = threading.Event()
         self.catalog = _catalog.Catalog(self.cfg.cache_dir / "catalog.json", self.cfg.catalog_extra)
@@ -211,9 +217,9 @@ class VMOS:
         if self.directory:
             self.directory.on_lock()                       # NOT stopped: the Active Directory keeps running through a lock (its own key, its own runner); only what needed the vault is let go
         with self.mu:
-            if self.runtime.active:
-                self.suspend_active()
-            self.console = None
+            for vid in self.running_ids():
+                self.suspend_active(vid)
+            self.consoles.clear()
             self._stop.set()
             for s in (self.stores or {}).values():
                 s.close()
@@ -338,7 +344,7 @@ class VMOS:
         rows = self.index.q("SELECT t.vm_id, t.label, t.note, t.created, v.name AS vm_name, v.size, v.mem, v.cpus, v.profile FROM templates t JOIN vms v ON v.id=t.vm_id ORDER BY t.created")
         for r in rows:
             r["roles"] = [x["name"] for x in self.index.q("SELECT name FROM roles WHERE template=?", r["vm_id"])]
-            r["busy"] = r["vm_id"] in self._cloning or self.runtime.active == r["vm_id"]
+            r["busy"] = r["vm_id"] in self._cloning or self.is_running(r["vm_id"])
         return rows
 
     def make_template(self, vid, label, note, admin_pw):
@@ -352,7 +358,7 @@ class VMOS:
                 raise VMOSError("That machine is already a template.")
             if vm["has_cdrom"]:
                 raise VMOSError("Finish the installation first: press “Installation finished” on the machine, so its install disc is removed.")
-            if self.runtime.active == vid or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
+            if self.is_running(vid) or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
                 raise VMOSError("Shut the machine down first. A template must be switched off: a frozen machine keeps its memory, which must not be copied to anyone.")
             label = re.sub(r"[\x00-\x1f]", "", label or vm["name"]).strip()[:60] or vm["name"]
             self.admin(admin_pw, "template.create", vm=vid, label=label)
@@ -417,7 +423,7 @@ class VMOS:
             tpl = self.index.vm(src_vid)
             if not self.index.q("SELECT 1 FROM templates WHERE vm_id=?", src_vid):
                 raise VMOSError("That machine is not a template.")
-            if self.runtime.active == src_vid:
+            if self.is_running(src_vid):
                 raise VMOSError("The template is awake right now. Shut it down first, then try again.")
             if src_vid in self._cloning:
                 raise VMOSError("That template is being copied right now.")
@@ -586,7 +592,7 @@ class VMOS:
         write it again. The browser reads it only at start-up, so a machine frozen with the old list is started fresh instead of resumed."""
         with self.mu:
             want = self.index.kv_get(f"kiosk:{vid}")
-            if want is None or vid not in self.vmkeys or self.runtime.active == vid:
+            if want is None or vid not in self.vmkeys or self.is_running(vid):
                 return False
             cfg = self.kiosk_config(uid)
             if _kiosk.digest(cfg) == want:
@@ -666,7 +672,7 @@ class VMOS:
                 raise VMOSError("This machine is a computer of the domain. Only domain users can be given it: choose Directory, then Users and groups, and assign a domain user there.")
             if self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
                 raise VMOSError("This machine is a template for new people. Take it off the template list first (a template is shared by design).")
-            if self.runtime.active == vid or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
+            if self.is_running(vid) or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
                 raise VMOSError("Switch the machine off completely first. A frozen machine keeps its memory, which the operator could still read.")
             if vm["name"] == SELFTEST_NAME or self.maint.busy_with(vid) or vid in self._cloning or (self.bay_hold or {}).get("vid") == vid:
                 raise VMOSError("This machine is in use by VMOS right now. Try again in a moment.")
@@ -733,7 +739,7 @@ class VMOS:
                         (new / "overlay" / o["blob"]).write_bytes(wrap(nkey, unwrap(okey, f.read_bytes(), o["path"].encode()), o["path"].encode()))
             (new / "READY").write_text(vid)
             with self.mu:
-                if self.runtime.active == vid or (d / "ram.state.enc").exists():
+                if self.is_running(vid) or (d / "ram.state.enc").exists():
                     raise VMOSError("The machine was started while it was being sealed. Nothing was changed; switch it off and try again.")
                 self.accounts.give(vid, owner, dek)                # recorded and saved first: from here on a restart finishes the swap instead of undoing it
                 given = True
@@ -825,8 +831,8 @@ class VMOS:
     def lock_vm(self, vid):
         """Freeze the machine if it is awake, then forget its key."""
         with self.mu:
-            if self.runtime.active == vid:
-                self.suspend_active()
+            if self.is_running(vid):
+                self.suspend_active(vid)
             self._forget_key(vid)
 
     def _log(self, event, **detail):
@@ -1034,8 +1040,8 @@ class VMOS:
 
     def _purge_vm(self, vid):
         with self.mu:
-            if self.runtime.active == vid:
-                self.runtime.stop()
+            if self.is_running(vid):
+                self._halt(vid)
             for k in [k for k in self.stores if k[0] == vid]:
                 self.stores.pop(k).close()
             self._forget_key(vid)
@@ -1063,7 +1069,7 @@ class VMOS:
             if not vm["has_cdrom"]:
                 return False
             self._not_busy(vid)
-            if self.runtime.active == vid or vm["state"] == "suspended":
+            if self.is_running(vid) or vm["state"] == "suspended":
                 raise VMOSError("Power the machine off first (a suspended machine cannot lose its disc). Use Shut down inside it, or Power off.")
             for disc in ("cdrom", "unattend"):                 # the installer disc and, if there is one, the Windows 11 setup disc
                 st = self.stores.pop((vid, disc), None)
@@ -1082,7 +1088,7 @@ class VMOS:
             vm = self.index.vm(vid)
             if not vm["has_cdrom"]:
                 return {"ejected": False, "pending": False}
-            if self.runtime.active == vid or vm["state"] == "suspended":
+            if self.is_running(vid) or vm["state"] == "suspended":
                 self.index.kv_set(f"autoeject:{vid}", 1)
                 self.index.save()
                 return {"ejected": False, "pending": True}
@@ -1111,22 +1117,27 @@ class VMOS:
             job = self.selftest_job
             if job and not job["done"] and vm["name"] != SELFTEST_NAME:      # the self-test needs the memory bay to itself
                 raise VMOSError("The self-test is running. Wait a few seconds for it to finish, then open your machine.")
-            if self.runtime.active == vid:
+            if self.is_running(vid):
+                self._to_front(vid)                        # it is awake already: bring it to the front
                 return {"already": True}
             extra, drivers_note = self._machine_extras(vid, (self._vmdir(vid) / "ram.state.enc").exists())     # before another machine is put to sleep for this one
             vm = {**vm, **extra}
-            if self.runtime.active:
-                self.suspend_active(_hold_ok=True)
-            exports = {"disk0": Export(self._store(vid))}
+            if self.multi_on():
+                self._make_room(vm)                        # several machines may be awake: is there room for this one? (it is not started, and nothing else is touched, when there is none)
+            else:
+                for other in self.running_ids():           # one at a time: the machine that is awake goes to sleep for this one
+                    self.suspend_active(other, _hold_ok=True)
+            xp = f"{vid}-" if self._pool else ""           # with a pool every machine has its own disks on the disk server
+            exports = {f"{xp}disk0": Export(self._store(vid))}
             if vm["has_cdrom"]:
-                exports["cdrom"] = Export(self._store(vid, "cdrom"), readonly=True)
+                exports[f"{xp}cdrom"] = Export(self._store(vid, "cdrom"), readonly=True)
                 if self.index.kv_get(f"unattend:{vid}"):
-                    exports["unattend"] = Export(self._store(vid, "unattend"), readonly=True)
+                    exports[f"{xp}unattend"] = Export(self._store(vid, "unattend"), readonly=True)
                     vm = {**vm, "unattend": True}
             if self.index.kv_get(f"uefi:{vid}"):
-                exports["nvram"] = Export(self._store(vid, "nvram"))
+                exports[f"{xp}nvram"] = Export(self._store(vid, "nvram"))
                 vm = {**vm, "uefi": True}
-            self._clear_exports()
+            self._clear_exports(vid)
             self.nbd.exports.update(exports)
             ram = self._vmdir(vid) / "ram.state.enc"
             key = self._vsub(vid, f"ram:{vid}")
@@ -1143,15 +1154,15 @@ class VMOS:
                         info = self.runtime.start(vm, self.nbd.path, **kw)
                         info["resume_note"] = "Its frozen memory couldn't be restored, so it started fresh from its disk. (The unreadable saved state was kept aside.)"
                     except Exception as e2:
-                        self._clear_exports()
+                        self._clear_exports(vid)
                         raise self._friendly_start_error(e2, vm) from e2
                 else:
-                    self._clear_exports()
+                    self._clear_exports(vid)
                     raise self._friendly_start_error(e, vm) from e
             if ram.exists():
                 ram.unlink()                               # single-use: resuming consumes the frozen state
             self.index.set_state(vid, "active")
-            self.console = {"host": "127.0.0.1", "port": info.get("port") or int(str(info["vnc"]).rsplit(":", 1)[1]), "password": info["vnc_password"], "vm": vid}
+            self.consoles[vid] = {"host": "127.0.0.1", "port": info.get("port") or int(str(info["vnc"]).rsplit(":", 1)[1]), "password": info["vnc_password"], "vm": vid}
             keyed = self.accounts.keyed(vid)
             if vm["name"] != SELFTEST_NAME and not keyed:    # the built-in self-test must leave no trace in the user's history
                 self.index.kv_set("last_workspace", vid)
@@ -1183,9 +1194,11 @@ class VMOS:
             extra["offline"] = True
         return extra, note
 
-    def _clear_exports(self):
-        """Take the running machine's disks off the disk server. A disk lent to a maintenance job (names starting m-) stays: that job is changing a DIFFERENT machine."""
-        for k in [k for k in list(self.nbd.exports) if not k.startswith("m-")]:
+    def _clear_exports(self, vid=None):
+        """Take a machine's disks off the disk server. With a pool each machine's disks are named after it ("<id>-disk0") and only that machine's go; otherwise all of them go.
+        A disk lent to a maintenance job (names starting m-) stays: that job is changing a DIFFERENT machine."""
+        mine = f"{vid}-" if vid and self._pool else None
+        for k in [k for k in list(self.nbd.exports) if not k.startswith("m-") and (mine is None or k.startswith(mine))]:
             self.nbd.exports.pop(k, None)
 
     def _not_handing_over(self, vid):
@@ -1214,39 +1227,42 @@ class VMOS:
         detail = " ".join(l.strip() for l in m.splitlines() if l.strip() and not noise.search(l))
         return VMOSError(f"The machine could not start. {detail[:320]}")
 
-    def suspend_active(self, _hold_ok=False):
+    def suspend_active(self, vid=None, _hold_ok=False):
+        """Freeze a machine's memory into the vault and switch it off. vid: which one; none means the machine in front."""
         with self.mu:
             self._bay_check(_hold_ok)
-            vid = self.runtime.active
-            if not vid:
+            vid = vid or self.runtime.active
+            if not vid or not self.is_running(vid):
                 return None
             self._save_thumb(vid)
-            self.runtime.freeze(self._vmdir(vid) / "ram.state.enc", self._vsub(vid, f"ram:{vid}"))
+            self._rt(vid).freeze(self._vmdir(vid) / "ram.state.enc", self._vsub(vid, f"ram:{vid}"))
             self._after_stop(vid, "suspended")
             return vid
 
-    def stop_active(self, _hold_ok=False):
+    def stop_active(self, vid=None, _hold_ok=False):
+        """Pull the plug on a machine (what was not saved inside it is lost). vid: which one; none means the machine in front."""
         with self.mu:
             self._bay_check(_hold_ok)
-            vid = self.runtime.active
-            if vid:
+            vid = vid or self.runtime.active
+            if vid and self.is_running(vid):
                 self._save_thumb(vid)
-                self.runtime.stop()
+                self._halt(vid)
                 self._after_stop(vid, "dormant")
             return vid
 
-    def shutdown_active(self, timeout=45, _hold_ok=False):
-        """Ask the guest to shut itself down (ACPI power button) and wait. Raises if it ignores us."""
+    def shutdown_active(self, vid=None, timeout=45, _hold_ok=False):
+        """Ask the guest to shut itself down (ACPI power button) and wait. Raises if it ignores us. vid: which one; none means the machine in front."""
         with self.mu:
             self._bay_check(_hold_ok)
-            vid = self.runtime.active
-            if not vid:
+            vid = vid or self.runtime.active
+            rt = self._rt(vid) if vid else None
+            if rt is None:
                 raise VMOSError("no machine is running")
             self._save_thumb(vid)
-            self.runtime.request_powerdown()
+            rt.request_powerdown()
         end = time.time() + timeout
         while time.time() < end:
-            if self.runtime.exited():
+            if rt.exited():
                 break
             time.sleep(0.4)
         else:
@@ -1259,24 +1275,31 @@ class VMOS:
         with self.mu:
             if not self.index:
                 return None
-            dead = self.runtime.exited() if hasattr(self.runtime, "exited") else None
-            if dead:
-                code = (getattr(self.runtime, "last_exit", None) or {}).get("code")
-                self.runtime.kill()
-                self._after_stop(dead, "dormant")
+            dead = []
+            if self._pool:
+                dead = self._pool.exited_all()
+            elif hasattr(self.runtime, "exited"):
+                d = self.runtime.exited()
+                if d:
+                    dead = [(d, (getattr(self.runtime, "last_exit", None) or {}).get("code"))]
+                    self.runtime.kill()
+            for vid, code in dead:
+                self._after_stop(vid, "dormant")
                 if isinstance(code, int) and code < 0:
-                    self.audit.log("vm.killed", vm=dead, signal=-code)          # not a shut down: the machine was killed from outside (usually the kernel, out of memory)
+                    self.audit.log("vm.killed", vm=vid, signal=-code)          # not a shut down: the machine was killed from outside (usually the kernel, out of memory)
             for v in self.index.vms():
-                if v["state"] == "active" and self.runtime.active != v["id"]:
+                if v["state"] == "active" and not self.is_running(v["id"]):
                     self.index.set_state(v["id"], "dormant")
-            return dead
+            return dead[0][0] if dead else None
 
     def _after_stop(self, vid, state):
         for k, s in self.stores.items():
             if k[0] == vid:
                 s.flush()
-        self._clear_exports()
-        self.console = None
+        if self._pool:
+            self._pool.forget(vid)
+        self._clear_exports(vid)
+        self.consoles.pop(vid, None)
         self.index.set_state(vid, state)
         self.audit.log("vm.suspend" if state == "suspended" else "vm.stop", vm=vid)
         if state != "suspended":
@@ -1293,6 +1316,88 @@ class VMOS:
         if self.accounts.keyed(vid):
             self._forget_key(vid)                      # a private machine's key is held only while it is awake
 
+    # ---- several machines awake at once ------------------------------------------------------------------------------
+    @property
+    def _pool(self):
+        """The pool of running machines, or None when the runtime is a single Runtime (the older one-at-a-time way)."""
+        return self.runtime if hasattr(self.runtime, "running") else None
+
+    @property
+    def console(self):
+        """How to reach the screen of the machine in front."""
+        return self.consoles.get(self.runtime.active)
+
+    def running_ids(self):
+        """The machines that are awake now, the one that has been awake longest first."""
+        p = self._pool
+        if p:
+            return p.running()
+        a = self.runtime.active
+        return [a] if a else []
+
+    def is_running(self, vid):
+        return bool(vid) and vid in self.running_ids()
+
+    def _rt(self, vid):
+        """The Runtime of an awake machine (None when it is not awake)."""
+        p = self._pool
+        if p:
+            return p.get(vid)
+        return self.runtime if self.runtime.active == vid and vid else None
+
+    def _halt(self, vid):
+        """Pull the plug on a machine and let go of its disks and screen."""
+        rt = self._rt(vid)
+        if rt is not None:
+            rt.stop()
+        if self._pool:
+            self._pool.forget(vid)
+        self._clear_exports(vid)
+        self.consoles.pop(vid, None)
+
+    def _to_front(self, vid):
+        if self._pool and self._pool.active != vid:
+            self._pool.show(vid)
+
+    def multi_on(self):
+        """May more than one machine be awake? Yes while the server can do it (it has a pool) and the lab switch on the System page has not been turned off."""
+        return bool(self._pool) and bool(self.index) and self.index.kv_get("multi:enabled", "1") != "0"
+
+    def _awake_rows(self):
+        rows = []
+        for vid in self.running_ids():
+            try:
+                v = self.index.vm(vid)
+            except KeyError:
+                continue
+            rt = self._rt(vid)
+            rows.append({"vid": vid, "name": v["name"], "mem": int(v["mem"]), "cpus": int(v["cpus"]), "pid": getattr(getattr(rt, "proc", None), "pid", None)})
+        return rows
+
+    def _make_room(self, vm):
+        """Raises NoRoom, in plain words, when the server cannot take one more machine as well (capacity.py says how that is worked out)."""
+        r = _cap.check(self._awake_rows(), vm["mem"], vm["cpus"], vm["name"], self._cap_probe)
+        if not r["ok"]:
+            raise NoRoom(r["why"])
+
+    def capacity(self):
+        """What the System page shows about awake machines and room for more."""
+        return _cap.status(self._awake_rows(), self.multi_on(), available=bool(self._pool), probe=self._cap_probe)
+
+    def set_multi(self, enabled, admin_pw):
+        """The lab switch: with it off only one machine is awake at a time, as before."""
+        with self.mu:
+            self.admin(admin_pw, "multi.set", enabled=bool(enabled))
+            if not self._pool:
+                raise VMOSError("This server cannot keep several machines awake.")
+            if not enabled:
+                n = len(self.running_ids())
+                if n > 1:
+                    raise VMOSError(f"{n} machines are awake. Suspend or turn off all but one of them first, then turn this off.")
+            self.index.kv_set("multi:enabled", "1" if enabled else "0")
+            self.index.save()
+            return self.capacity()
+
     def restore_last_workspace(self):
         vid = self.index.kv_get("last_workspace")
         if not vid or self.accounts.keyed(vid):
@@ -1305,6 +1410,9 @@ class VMOS:
         if len(vms) < 2:
             raise VMOSError("need at least two VMs")
         cur = self.runtime.active
+        up = [v for v in vms if self.is_running(v)]
+        if self.multi_on() and len(up) >= 2:                  # several are awake: flip between those
+            vms = up
         nxt = vms[(vms.index(cur) + direction) % len(vms)] if cur in vms else vms[0]
         return {"vm": nxt, **self.open_vm(nxt)}
 
@@ -1350,7 +1458,7 @@ class VMOS:
         """drivers: attach the Windows drivers disc (True/False). display: "std" or "virtio". internet: False cuts the machine off from every network."""
         with self.mu:
             self.index.vm(vid)
-            if self.runtime.active == vid:
+            if self.is_running(vid):
                 raise VMOSError("Shut down or suspend the machine before changing its settings")
             if profile and profile not in ("virtio", "compat"):
                 raise VMOSError("unknown profile")
@@ -1381,7 +1489,7 @@ class VMOS:
 
     def _save_thumb(self, vid):
         try:
-            png = self.runtime.screendump_png()
+            png = self._rt(vid).screendump_png()
             (self._vmdir(vid) / "thumb.enc").write_bytes(wrap(self._vsub(vid, f"thumb:{vid}"), png, b"thumb"))
         except Exception:
             pass                                                   # a missing thumbnail must never block a suspend
@@ -1389,16 +1497,18 @@ class VMOS:
     def thumbnail(self, vid, actor=None):
         if actor is None and self.accounts.keyed(vid):
             return None                                    # a private machine's picture is for its owner only
-        if self.runtime.active == vid and hasattr(self.runtime, "screendump_png"):
+        rt = self._rt(vid)
+        if rt is not None and hasattr(rt, "screendump_png"):
             try:
-                return self.runtime.screendump_png()
+                return rt.screendump_png()
             except Exception:
                 return None
         p = self._vmdir(vid) / "thumb.enc"
         return unwrap(self._vsub(vid, f"thumb:{vid}"), p.read_bytes(), b"thumb") if p.exists() else None
 
-    def console_info(self, actor=None):
-        c = self.console
+    def console_info(self, actor=None, vid=None):
+        """How to reach a machine's screen: the one in front, or the one named."""
+        c = self.consoles.get(vid) if vid else self.console
         if c and self.accounts.keyed(c["vm"]) and (actor is None or actor not in self.accounts.holders(c["vm"])):
             return None                                    # the screen of a private machine goes to its owner, not to the operator
         return c
@@ -1409,13 +1519,13 @@ class VMOS:
 
     def drop_target(self, actor=None, expect=None):
         """The id of the awake machine this person may send files to, or an error that says why not. expect: the machine this person woke (the portal checks it)."""
-        vid = self.runtime.active
-        if not vid:
+        vid = expect if (expect is not None and self.is_running(expect)) else self.runtime.active     # the machine this person woke; or, for the operator, the one in front
+        if not vid or not self.is_running(vid):
             raise VMOSError("No machine is awake, so there is nowhere to send the files. Start one first.")
-        info = self.console_info(actor=actor)
+        info = self.console_info(actor=actor, vid=vid)
         if not info or info["vm"] != vid or (expect is not None and expect != vid):
             raise VMOSError("That machine belongs to someone else, so files cannot be sent to it from here.")
-        if not hasattr(self.runtime, "drop_attach"):
+        if not hasattr(self._rt(vid), "drop_attach"):
             raise VMOSError("This server cannot plug a drive into the machine.")
         return vid
 
@@ -1467,11 +1577,12 @@ class VMOS:
         finally:
             shutil.rmtree(d, ignore_errors=True)               # the loose files are not needed any more: they are in the machine, or the disc holds them
         with self.mu:
-            if self.runtime.active != vid:
+            rt = self._rt(vid)
+            if rt is None:
                 iso.unlink(missing_ok=True)
                 raise VMOSError("The machine stopped before the files could be plugged in.")
             try:
-                self.runtime.drop_attach(iso)
+                rt.drop_attach(iso)
             except Exception as e:
                 iso.unlink(missing_ok=True)
                 raise VMOSError(f"The files could not be plugged into the machine: {e}")
@@ -1484,7 +1595,7 @@ class VMOS:
 
     def drop_cancel(self, batch, actor=None, expect=None):
         if re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):
-            vid = self.runtime.active
+            vid = expect if expect is not None else self.runtime.active
             if vid:
                 shutil.rmtree(self._drop_dir(vid) / "in" / batch, ignore_errors=True)
 
@@ -1611,23 +1722,21 @@ class VMOS:
         total, avail = self._meminfo()
         du = shutil.disk_usage(self.cfg.vault_dir)
         vms = self.index.vms()
-        return {"machines": len(vms), "active": self.runtime.active, "disk_free": du.free, "disk_total": du.total,
+        return {"machines": len(vms), "active": self.runtime.active, "awake": self.running_ids(), "disk_free": du.free, "disk_total": du.total,
                 "ram_total": total, "ram_available": avail, "library": len(self.images_list()),
                 "last_backup": float(self.index.kv_get("last_backup", 0)) or None, "version": __import__("vmos").__version__,
                 "pending_edits": len([o for o in self.index.overlay_all_latest() if o["status"] in ("pending", "conflict", "unmapped", "error")]),
                 "kvm": os.path.exists("/dev/kvm"), "cpus": os.cpu_count() or 2}
 
     def _perf_machines(self):
-        """The awake machine as the Performance page names it: {pid of its QEMU: {name, given, cpus}}."""
-        vid, proc = self.runtime.active, getattr(self.runtime, "proc", None)
-        pid = getattr(proc, "pid", None)
-        if not vid or not pid or not self.index:
-            return {}
-        try:
-            v = self.index.vm(vid)
-        except KeyError:
-            return {}
-        return {pid: {"name": v["name"], "given": int(v["mem"]) << 20, "cpus": v["cpus"]}}
+        """The awake machines as the Performance page names them: {pid of a QEMU: {name, given, cpus}}."""
+        out = {}
+        if not self.index:
+            return out
+        for r in self._awake_rows():
+            if r["pid"]:
+                out[r["pid"]] = {"name": r["name"], "given": r["mem"] << 20, "cpus": r["cpus"]}
+        return out
 
     def performance(self, since=0.0):
         """How busy the server is: each core, the memory and who holds it, and the readings since `since` (see perf.py)."""
@@ -1769,7 +1878,7 @@ class VMOS:
     def _can_restore(self, vid):
         self._not_private(vid)
         self._not_busy(vid)
-        if self.runtime.active == vid:
+        if self.is_running(vid):
             raise VMOSError("suspend or stop the VM before rolling it back")
 
     def restore(self, vid, sid, progress=None):
@@ -1899,7 +2008,7 @@ class VMOS:
         vid, path = b["vm"], b["path"]
         fsid, rel = b.get("fsid", ""), b.get("rel", "")
         if not fsid:                                         # indexed before file locations were recorded: learn the filesystem id first
-            if self.runtime.active == vid:
+            if self.is_running(vid):
                 raise VMOSError("this machine was indexed before file locations were recorded; suspend it and re-index, then edit again")
             self.reindex(vid)
             f = self.index.file(vid, path)
@@ -1956,7 +2065,7 @@ class VMOS:
     def _write_before_start(self, vid, _hold_ok=False):
         """A machine that is about to start gets what waits for it first (while it is still off). Never stops the machine from starting."""
         try:
-            if not self.index or (self.bay_hold and not _hold_ok) or self.runtime.active == vid or not self.cfg.maint:
+            if not self.index or (self.bay_hold and not _hold_ok) or self.is_running(vid) or not self.cfg.maint:
                 return
             if any(o["status"] == "pending" for o in self.index.overlay_latest(vid)):
                 self.write_waiting(vid)
@@ -2100,10 +2209,10 @@ class VMOS:
                 with self.mu:
                     if not self.index:
                         return
-                    vid = self.runtime.active
-                    if vid and time.time() - last_save >= self.cfg.autosave_s:  # (checked every 5 s)
-                        self._store(vid).take_snapshot("auto")
-                        last_save = time.time()
+                    if time.time() - last_save >= self.cfg.autosave_s:           # (checked every 5 s)
+                        for vid in self.running_ids():
+                            self._store(vid).take_snapshot("auto")
+                            last_save = time.time()
                     now = time.time()
                     self._scheduled_backup(now)
                     if now - last_tidy >= 3600:

@@ -27,4 +27,4 @@ A window lets the running machine reach **exactly one address** for a few second
 
 ## How machines are kept apart
 
-The bottom of the tab repeats the three promises: **only one machine is awake and decrypted at a time**, a **walled-off network** (what machines may reach is decided by your zones and rules; anything not allowed is blocked), and **you approve crossings** (admin password plus the activity log).
+The bottom of the tab repeats the three promises: **a machine is only decrypted in memory while it is awake**, a **walled-off network** (what machines may reach is decided by your zones and rules; anything not allowed is blocked), and **you approve crossings** (admin password plus the activity log).

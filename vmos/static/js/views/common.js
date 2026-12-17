@@ -64,4 +64,4 @@ export function menuButton(items, label = "More") {
   el.destroy = () => { close(); document.removeEventListener("click", close); pop.remove(); };
   return el;
 }
-export const stateInfo = (vm, activeId) => vm.id === activeId ? { t: "Running", cls: "lit", dot: "lit" } : vm.state === "suspended" ? { t: "Frozen", cls: "ice", dot: "ice" } : { t: "Off", cls: "", dot: "" };
+export const stateInfo = (vm, activeId) => vm.id === activeId ? { t: "Running", cls: "lit", dot: "lit" } : vm.awake ? { t: "Running behind", cls: "lit", dot: "lit" } : vm.state === "suspended" ? { t: "Frozen", cls: "ice", dot: "ice" } : { t: "Off", cls: "", dot: "" };

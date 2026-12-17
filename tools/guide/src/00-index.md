@@ -2,7 +2,7 @@ title: Start here
 group: Start
 lead: What VMOS is, how to sign in, and how to use this guide.
 
-VMOS runs several computers ("machines") on one server. Every machine is stored as an encrypted file. Only **one machine is awake at a time**; the rest are sealed and use no memory. You work with all of it from a web browser.
+VMOS runs several computers ("machines") on one server. Every machine is stored as an encrypted file. **Several machines can be awake at once**, as long as the server has the memory and processors for them (there is a switch to allow only one at a time); the rest are sealed and use no memory. You work with all of it from a web browser.
 
 ## How to use this guide
 

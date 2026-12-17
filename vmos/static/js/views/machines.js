@@ -6,15 +6,19 @@ import { go } from "../nav.js";
 import { thumb, menuButton, stateInfo, emptyState, recoveryBox } from "./common.js";
 import { api } from "../api.js";
 import { askAdmin } from "../dom.js";
-import { createMachineDialog, libraryDialog, openMachine, suspendActive, deleteMachine, machineSettingsDialog, improvedDisplayDialog, installDoneDialog, OS_NAME } from "../actions.js";
+import { capacityPanel } from "./capacity.js";
+import { createMachineDialog, libraryDialog, openMachine, suspendActive, shutdownActive, deleteMachine, machineSettingsDialog, improvedDisplayDialog, installDoneDialog, OS_NAME } from "../actions.js";
 
 export function mount() {
   const grid = h("div", { class: "grid gauto" });
   const cards = new Map();
   const empty = h("div", { class: "card" });
+  const cap = capacityPanel();
   const dl = downloadsPanel({ onDone: (j) => { refreshCore().catch(() => {}); toast(`${j.name} is ready. Press Start to run the installer.`, "info", 7000); } });
-  const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Machines"), h("p", {}, "Each machine is a complete computer, sealed in an encrypted file. Only one is awake at a time.")),
-    h("button", { class: "btn", onclick: libraryDialog }, icon("disc", 18), "Image library"), h("button", { class: "btn primary", id: "new-machine-btn", onclick: createMachineDialog }, icon("plus", 18), "New machine")), dl.el, grid, empty);
+  const introText = () => `Each machine is a complete computer, sealed in an encrypted file. ${S.several ? "Several can be awake at once, as long as the server has room for them." : "Only one is awake at a time."}`;
+  const intro = h("p", {}, introText());
+  const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Machines"), intro),
+    h("button", { class: "btn", onclick: libraryDialog }, icon("disc", 18), "Image library"), h("button", { class: "btn primary", id: "new-machine-btn", onclick: createMachineDialog }, icon("plus", 18), "New machine")), cap.el, dl.el, grid, empty);
 
   function build(vm) {
     const t = thumb(vm), state = h("span", { class: "chip state" }), title = h("h3"), specs = h("div", { class: "specs" }), actions = h("div", { class: "row", style: { gap: "8px" } });
@@ -31,7 +35,8 @@ export function mount() {
         if (b.textContent === "Assign to a person…") b.style.display = v.private || v.template ? "none" : "";          // already someone's, or shared on purpose
         if (b.textContent === "Recover with a code…") b.style.display = v.private ? "" : "none";
       });   // a person's private machine is not browsed by the operator
-      root.classList.toggle("lit", v.id === S.active);
+      const up = S.awake.includes(v.id);
+      root.classList.toggle("lit", up);
       state.className = `chip ${si.cls}`; clear(state).append(h("span", { class: `dot ${si.dot}` }), si.t);
       title.textContent = v.name; t.img.alt = `Screen of ${v.name}`;
       clear(specs).append(h("span", {}, `${v.cpus} CPU${v.cpus > 1 ? "s" : ""}`), h("span", {}, `${(v.mem / 1024).toFixed(1)} GB memory`), h("span", {}, fmtBytes(v.size)), h("span", {}, OS_NAME[v.profile || "virtio"].split(" &")[0]), v.template ? h("span", { class: "chip ice", title: "New people get a copy of this machine" }, icon("box", 13), `Template: ${v.template_label}`) : null);
@@ -55,9 +60,10 @@ export function mount() {
         state.className = "chip ice"; clear(state).append(icon("lock", 13), "Handing over");
         actions.append(h("span", { class: "hint", style: { display: "flex", gap: "6px", alignItems: "center" } }, icon("lock", 14), `Being sealed for ${v.assigning.to}: ${v.assigning.pct}%. It cannot be started until this finishes.`));
       } else if (v.private) {
-        state.className = `chip ${v.id === S.active ? "lit" : "ice"}`; clear(state).append(icon("lock", 13), v.id === S.active ? "In use" : "Private");
+        state.className = `chip ${up ? "lit" : "ice"}`; clear(state).append(icon("lock", 13), up ? "In use" : "Private");
         actions.append(h("span", { class: "hint", style: { display: "flex", gap: "6px", alignItems: "center" } }, icon("lock", 14), `Private to ${v.owners.join(", ")}. They open it by signing in at the portal.`));
-      } else if (v.id === S.active) actions.append(h("button", { class: "btn lit", onclick: () => go("console") }, icon("monitor", 17), "Open screen"), h("button", { class: "btn", onclick: suspendActive }, icon("pause", 16), "Suspend"));
+      } else if (up) actions.append(h("button", { class: "btn lit", onclick: () => (v.id === S.active ? go("console") : openMachine(cur)) }, icon("monitor", 17), "Open screen"), h("button", { class: "btn", onclick: () => suspendActive(cur) }, icon("pause", 16), "Suspend"),
+        ...(S.awake.length > 1 ? [h("button", { class: "btn", title: "Press its power button: it closes its programs and switches off cleanly", onclick: () => shutdownActive(cur) }, icon("power", 16), "Shut down")] : []));
       else actions.append(h("button", { class: "btn primary", onclick: () => openMachine(v) }, icon("play", 16), v.state === "suspended" ? "Resume" : "Start"));
       t.reload();
     }
@@ -85,7 +91,7 @@ export function mount() {
     if (!S.vms.length && !empty.firstChild) empty.append(emptyState("cube", "No machines yet", "Create one from an installer (ISO) or import a disk you already have.", h("button", { class: "btn primary", onclick: createMachineDialog }, icon("plus", 18), "Create your first machine")));
   }
   draw();
-  return { el, update: draw, destroy: () => { dl.destroy(); cards.forEach((c) => c.destroy()); } };
+  return { el, update: () => { intro.textContent = introText(); draw(); }, destroy: () => { cap.destroy(); dl.destroy(); cards.forEach((c) => c.destroy()); } };
 }
 
 /** Give a machine to a local account: seals it under a key only that person holds. (A machine of the domain goes to a domain user instead, from the Directory page.) */
@@ -93,7 +99,7 @@ export async function assignDialog(vm, preselect) {
   if (vm.domain) { toast(`This machine is the domain computer ${vm.domain}. Only domain users are given it: choose Users and groups in Directory Services and assign one there.`, "info", 9000); return go("directory"); }
   if (vm.private) return toast("This machine already belongs to a person. Only they can open it.", "info", 6000);
   if (vm.template) return toast("This machine is a template, shared on purpose. Take it off the template list first.", "info", 6000);
-  if (S.active === vm.id) return toast("Switch the machine off first: shut it down from inside, or use Power off. Then assign it.", "error", 8000);
+  if (S.awake.includes(vm.id)) return toast("Switch the machine off first: shut it down from inside, or use Power off. Then assign it.", "error", 8000);
   if (vm.state === "suspended") return toast("The machine is frozen, and a frozen machine keeps its memory. Start it, shut it down completely, then assign it.", "error", 9000);
   let people = []; try { people = (await api("/api/users")).users.filter((u) => !u.disabled); } catch (e) { return toast(e.message, "error"); }
   if (!people.length) return toast("Add a local account first (Directory, then Users and groups), then come back and assign the machine to them.", "info", 7000);

@@ -189,8 +189,10 @@ function list(st) {
   if (st.note) body.push(h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px", marginBottom: "16px" } }, icon("alert", 15), st.note));
   if (st.waiting) {
     const n = st.waiting.ahead;
-    body.push(h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "row" }, h("div", { class: "spin" }), h("div", { style: { flex: 1 } }, h("b", {}, "Waiting for the next free slot"),
-      h("p", { class: "muted" }, `This system can keep one machine awake at a time. ${n ? `${n} ${n === 1 ? "person is" : "people are"} ahead of you.` : "You are next."} Your machine wakes by itself the moment it's free; you can leave this page open.`)),
+    body.push(h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "row" }, h("div", { class: "spin" }), h("div", { style: { flex: 1 } }, h("b", {}, st.waiting.room ? "Waiting for room on the server" : "Waiting for the next free slot"),
+      h("p", { class: "muted" }, st.waiting.room
+        ? "The server is running as many machines as it can for now. Your machine wakes by itself the moment there is room; you can leave this page open."
+        : `${st.pool && st.pool.several ? "The server is busy with other machines." : "This system can keep one machine awake at a time."} ${n ? `${n} ${n === 1 ? "person is" : "people are"} ahead of you.` : "You are next."} Your machine wakes by itself the moment it's free; you can leave this page open.`)),
       h("button", { class: "btn", onclick: async () => { try { render(await api("/api/portal/cancel", {})); } catch (e) { toast(e.message, "error"); } } }, "Stop waiting"))));
   }
   const grid = h("div", { class: "grid gauto" });

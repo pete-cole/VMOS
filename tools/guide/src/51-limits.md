@@ -4,7 +4,7 @@ lead: What is not built yet or not tested on real equipment, so nothing surprise
 
 ## How VMOS works by design
 
-* **Only one machine is awake at a time.** Starting another freezes the first. A person who wants a machine while another is awake waits in line.
+* **Several machines can be awake at once, but only as many as the server can carry.** VMOS counts memory (with a share kept for the server) and processors (two virtual for each real core at most) and refuses to start a machine that would not fit; nothing is ever frozen behind anyone's back to make room. A person who wants a machine when there is no room waits in line. With the lab switch off, one machine is awake at a time and starting another freezes the first.
 * **Private machines cannot be opened by an administrator.** That is the point. If a person forgets their password, only the recovery code (if one was made) helps.
 * **Neither password can be recovered.** Keep both safe.
 

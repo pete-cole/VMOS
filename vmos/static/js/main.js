@@ -61,7 +61,7 @@ function shell() {
 }
 function paintChrome() {
   const vm = active(), r = $(".resident"); if (!r) return;
-  r.classList.toggle("on", !!vm); clear(r).append(h("span", { class: `dot ${vm ? "lit" : ""}` }), h("span", { class: "nm" }, vm ? `${vm.name} is awake` : "Nothing awake"));
+  r.classList.toggle("on", !!vm); clear(r).append(h("span", { class: `dot ${vm ? "lit" : ""}` }), h("span", { class: "nm" }, vm ? (S.awake.length > 1 ? `${vm.name} is in front · ${S.awake.length} awake` : `${vm.name} is awake`) : "Nothing awake"));
   const d = $("#nav-dot"); if (d) d.style.display = vm ? "" : "none";
   paintBadge();
   maybeAlert();
@@ -118,7 +118,7 @@ bus.addEventListener("locked", () => boot());
 addEventListener("keydown", async (e) => {
   if (e.altKey && e.shiftKey && e.key === "Tab" && S.vms.length > 1 && $(".shell")) {
     e.preventDefault(); e.stopImmediatePropagation(); const prev = active(), w = wake("Switching machines…", "Freezing the current one, waking the next.");
-    try { await api("/api/workspace/cycle", {}); await refreshCore(); go("console"); if (prev && prev.id !== S.active) toast(`${prev.name} was frozen exactly as you left it.`, "info"); } catch (er) { toast(er.message, "error"); } finally { w.remove(); }
+    try { await api("/api/workspace/cycle", {}); await refreshCore(); go("console"); if (prev && prev.id !== S.active && !S.awake.includes(prev.id)) toast(`${prev.name} was frozen exactly as you left it.`, "info"); } catch (er) { toast(er.message, "error"); } finally { w.remove(); }
   }
 }, true);
 boot();

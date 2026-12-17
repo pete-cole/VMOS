@@ -302,7 +302,7 @@ def test_a_machine_that_ignores_the_power_button_can_be_forced_off(world):
     portal.enter(s, vid)
     core.runtime.stubborn = True
     core_shutdown = core.shutdown_active
-    core.shutdown_active = lambda timeout=45: core_shutdown(timeout=0.5)         # do not wait the full 40 seconds in a test
+    core.shutdown_active = lambda vid=None, timeout=45: core_shutdown(vid, timeout=0.5)         # do not wait the full 40 seconds in a test
     with pytest.raises(VMOSError, match="Force off"):
         portal.shutdown(s)
     assert core.runtime.active == vid                                           # still running, key still held

@@ -35,6 +35,11 @@ class Pw(BaseModel):
     admin_password: str = ""        # empty is allowed only while this console's admin window is open (see adminwin.py); otherwise the server asks for it
 
 
+class MultiIn(BaseModel):
+    enabled: bool
+    admin_password: str = ""
+
+
 class CleanIn(BaseModel):
     ids: list[str] = []
     admin_password: str = ""      # empty is allowed only while this console's admin window is open
@@ -520,7 +525,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                     pass
             b = core.domacc.bound(v["id"]) if core.domacc else None
             v["domain"] = b["computer"] if b else None                                      # it is a computer of the Active Directory domain: only domain users are given it
-            v["has_thumb"] = not v["private"] and (core.runtime.active == v["id"] or (core._vmdir(v["id"]) / "thumb.enc").exists())
+            v["awake"] = core.is_running(v["id"])                                           # it is awake now (several machines can be)
+            v["has_thumb"] = not v["private"] and (v["awake"] or (core._vmdir(v["id"]) / "thumb.enc").exists())
             if v["private"]:
                 v["owners"] = [names.get(u, "?") for u in core.accounts.holders(v["id"])]
                 v["recovery"] = core.accounts.has_recovery(v["id"])
@@ -531,7 +537,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             if rj and rj["status"] == "running":
                 v["rolling"] = {"pct": rj["pct"], "eta": rj["eta"]}
             out.append(v)
-        return {"vms": out, "active": core.runtime.active, "last": core.index.kv_get("last_workspace")}
+        return {"vms": out, "active": core.runtime.active, "awake": core.running_ids(), "several": core.multi_on(), "last": core.index.kv_get("last_workspace")}
 
     @app.post("/api/vms", dependencies=S)
     def create(b: CreateIn):
@@ -547,8 +553,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return core.open_vm(vid)
 
     @app.post("/api/workspace/suspend", dependencies=S)
-    def suspend():
-        return {"vm": core.suspend_active()}
+    def suspend(vm: str = ""):
+        return {"vm": core.suspend_active(vm or None)}
 
     @app.post("/api/workspace/restore", dependencies=S)
     def restore_ws():
@@ -582,12 +588,12 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return Response(png, media_type="image/png") if png else Response(status_code=204)
 
     @app.post("/api/workspace/shutdown", dependencies=S)
-    def shutdown():
-        return {"vm": core.shutdown_active()}
+    def shutdown(vm: str = ""):
+        return {"vm": core.shutdown_active(vm or None)}
 
     @app.post("/api/workspace/poweroff", dependencies=S)
-    def poweroff():
-        return {"vm": core.stop_active()}
+    def poweroff(vm: str = ""):
+        return {"vm": core.stop_active(vm or None)}
 
     # ---- files from the person's own computer into the machine that is awake (drag and drop, or paste a copied file)
     async def drop_receive(request: Request, batch: str, name: str, actor=None, expect=None):
@@ -660,8 +666,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/console", dependencies=S)
-    def console():
-        c = core.console_info()
+    def console(vm: str = ""):
+        c = core.console_info(vid=vm or None)
         return {"vm": c["vm"], "password": c["password"]} if c else {"vm": None}
 
     @app.websocket("/api/console/ws")
@@ -673,7 +679,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         origin = ws.headers.get("origin")
         if origin and urlparse(origin).netloc != ws.headers.get("host"):          # cross-site pages may not drive the console
             return await ws.close(code=4403)
-        info = core.console_info()
+        info = core.console_info(vid=ws.query_params.get("vm") or None)
         if not info:
             return await ws.close(code=4404)
         await ws.accept(subprotocol="binary" if "binary" in (ws.scope.get("subprotocols") or []) else None)
@@ -791,6 +797,15 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.get("/api/overview", dependencies=S)
     def overview():
         return core.overview()
+
+    @app.get("/api/multi", dependencies=S)
+    def multi_get():
+        """Several machines awake at once: is it on, what the awake machines take, and how much room is left (see capacity.py)."""
+        return core.capacity()
+
+    @app.post("/api/multi", dependencies=S)
+    def multi_set(b: MultiIn):
+        return core.set_multi(b.enabled, b.admin_password)
 
     @app.get("/api/performance", dependencies=S)
     def performance(since: float = 0.0):
@@ -1164,13 +1179,13 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.delete("/api/portal/drop/{batch}")
     def portal_drop_cancel(batch: str, s=Depends(psession)):
-        core.drop_cancel(batch, actor=s.uid)
+        core.drop_cancel(batch, actor=s.uid, expect=portal.state(s)["awake"])
         return {"ok": True}
 
     @app.get("/api/portal/console")
     def portal_console(s=Depends(psession)):
         st = portal.state(s)
-        c = core.console_info(actor=s.uid) if st["awake"] else None
+        c = core.console_info(actor=s.uid, vid=st["awake"]) if st["awake"] else None
         return {"vm": c["vm"], "password": c["password"]} if c and c["vm"] == st["awake"] else {"vm": None}
 
     @app.websocket("/api/portal/console/ws")
@@ -1186,7 +1201,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if origin and urlparse(origin).netloc != ws.headers.get("host"):
             return await ws.close(code=4403)
         st = portal.state(s)
-        info = core.console_info(actor=s.uid) if st["awake"] else None
+        info = core.console_info(actor=s.uid, vid=st["awake"]) if st["awake"] else None
         if not info or info["vm"] != st["awake"]:
             return await ws.close(code=4404)                 # only the screen of the machine this person woke, never anyone else's
         await ws.accept(subprotocol="binary" if "binary" in (ws.scope.get("subprotocols") or []) else None)
@@ -1216,7 +1231,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             while True:
                 await asyncio.sleep(1.5)
                 cur = portal.sessions.get(tok)
-                if not cur or cur.locked or portal.running != (tok, info["vm"]):
+                if not cur or cur.locked or portal.runs.get(tok) != info["vm"]:
                     return
 
         tasks = [asyncio.create_task(up()), asyncio.create_task(down()), asyncio.create_task(watch())]

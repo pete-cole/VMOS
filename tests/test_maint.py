@@ -35,6 +35,9 @@ class FakeCore:
         self.nbd = NbdServer(tmp / "nbd.sock")
         self.nbd.start()
 
+    def is_running(self, vid):
+        return bool(vid) and self.runtime.active == vid
+
     def _vmdir(self, vid):
         d = self.tmp / "vms" / vid
         d.mkdir(parents=True, exist_ok=True)

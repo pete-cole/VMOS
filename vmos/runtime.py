@@ -138,16 +138,18 @@ def cpu_plan(vm, kvm: bool) -> dict:
     return {"accel": ["-accel", "kvm"] if kvm else ["-accel", "tcg"], "cpu": cpu, "smp": f"{n},sockets=1,cores={n},threads=1", "kvm": kvm}
 
 
-def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=False, net=None, netdev=None):
-    """profile 'virtio' (default): fast paravirtual devices - Linux, BSD, most modern systems.
+def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=False, net=None, netdev=None, export_prefix=""):
+    """export_prefix: with several machines awake, each has its own disks on the disk server, named after it (the prefix is "<machine id>-"); alone it is empty.
+       profile 'virtio' (default): fast paravirtual devices - Linux, BSD, most modern systems.
        profile 'compat': SATA disk + Intel NIC + standard VGA - what Windows installers and older systems can use without extra drivers."""
     compat = vm.get("profile") == "compat"
+    xp = export_prefix
     plan = cpu_plan(vm, kvm_usable())
     c = [cfg.qemu_bin, "-name", vm["id"], "-pidfile", f"{cfg.run_dir}/{vm['id']}.pid", *plan["accel"], "-machine", "q35,pflash0=fwcode,pflash1=fwvars" if vm.get("uefi") else "q35", "-cpu", plan["cpu"],
          "-m", str(vm["mem"]), "-smp", plan["smp"], "-device", "VGA" if compat and vm.get("display") != "virtio" else "virtio-vga", "-display", "none",
          "-vnc", f"127.0.0.1:{vnc_display},password=on", "-qmp", f"unix:{qmp_path},server=on,wait=off",
          "-rtc", ("base=localtime,driftfix=slew" if plan["kvm"] else "base=localtime") if compat else "base=utc",
-         "-blockdev", f"driver=nbd,node-name=d0,server.type=unix,server.path={nbd_sock},export=disk0",
+         "-blockdev", f"driver=nbd,node-name=d0,server.type=unix,server.path={nbd_sock},export={xp}disk0",
          "-device", "ide-hd,drive=d0,bus=ide.0,bootindex=1" if compat else "virtio-blk-pci,drive=d0,bootindex=1",
          "-device", "qemu-xhci", "-device", "usb-tablet"]
     if vm.get("uefi"):
@@ -156,15 +158,15 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
         if not fw:
             raise RuntimeError_("This machine needs UEFI firmware, which is not installed on the server. Run: sudo apt install ovmf")
         c += ["-blockdev", f"driver=file,node-name=fwcode,filename={fw[0]},read-only=on",
-              "-blockdev", f"driver=nbd,node-name=fwvars,server.type=unix,server.path={nbd_sock},export=nvram"]
+              "-blockdev", f"driver=nbd,node-name=fwvars,server.type=unix,server.path={nbd_sock},export={xp}nvram"]
     if vm.get("has_cdrom"):
         # Each q35 SATA port (ide.0 ... ide.5) holds exactly ONE drive, so every drive is given its own port. With the compat profile the hard disk
         # owns ide.0; with the virtio profile the disk is not on SATA at all, so the install disc keeps ide.0 (as it always has, which keeps older frozen machines resumable).
         p0 = 1 if compat else 0
-        c += ["-blockdev", f"driver=nbd,node-name=cd0,server.type=unix,server.path={nbd_sock},export=cdrom,read-only=on",
+        c += ["-blockdev", f"driver=nbd,node-name=cd0,server.type=unix,server.path={nbd_sock},export={xp}cdrom,read-only=on",
               "-device", f"ide-cd,drive=cd0,bus=ide.{p0},bootindex=2"]
         if vm.get("unattend"):                      # Windows setup disc (answer file); never a boot device
-            c += ["-blockdev", f"driver=nbd,node-name=cd1,server.type=unix,server.path={nbd_sock},export=unattend,read-only=on",
+            c += ["-blockdev", f"driver=nbd,node-name=cd1,server.type=unix,server.path={nbd_sock},export={xp}unattend,read-only=on",
                   "-device", f"ide-cd,drive=cd1,bus=ide.{p0 + 1}"]
     if vm.get("drivers"):
         # The Windows drivers disc (virtio-win): a public disc kept on the server, shared by every Windows machine, read-only, never a boot device. It always has the SATA port ide.3,
@@ -243,7 +245,7 @@ class Runtime:
                     continue
         raise RuntimeError_("no free VNC port in 5900-5999")
 
-    def start(self, vm, nbd_sock, ram_state=None, key=None, vnc_display=None, netdev=None, net_note=""):
+    def start(self, vm, nbd_sock, ram_state=None, key=None, vnc_display=None, netdev=None, net_note="", export_prefix=""):
         c = self.cfg
         vnc_display = self._free_display() if vnc_display is None else vnc_display
         rvm = c.ram_dir / vm["id"]
@@ -256,10 +258,10 @@ class Runtime:
         if net == "tap" and not Path(f"/sys/class/net/{port}").exists():           # private network not running: start offline rather than not at all
             net, note = "none", net_note or "The private machine network isn't running, so this machine started without network access. See the System page."
         try:
-            info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, net, netdev)
+            info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, net, netdev, export_prefix)
         except RuntimeError_ as e:
             if net == "tap" and re.search(r"/dev/net/tun|ifname|tap", str(e), re.I):   # tap exists but cannot be attached (permissions): still start
-                info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, "none", netdev)
+                info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, "none", netdev, export_prefix)
                 note = "VMOS couldn't attach this machine to its private network (permission problem on /dev/net/tun), so it started without network access. See the System page."
             else:
                 raise
@@ -268,11 +270,11 @@ class Runtime:
             info["accel_note"] = accel_note()
         return info
 
-    def _launch(self, vm, nbd_sock, ram_state, key, vnc_display, rvm, net, netdev=None):
+    def _launch(self, vm, nbd_sock, ram_state, key, vnc_display, rvm, net, netdev=None, export_prefix=""):
         c = self.cfg
         qmp_path = c.run_dir / f"{vm['id']}.qmp"
         qmp_path.unlink(missing_ok=True)
-        cmd = build_cmd(c, vm, nbd_sock, qmp_path, vnc_display, rvm, incoming=bool(ram_state), net=net, netdev=netdev)
+        cmd = build_cmd(c, vm, nbd_sock, qmp_path, vnc_display, rvm, incoming=bool(ram_state), net=net, netdev=netdev, export_prefix=export_prefix)
         self.log = open(rvm / "qemu.log", "wb")
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=self.log)
         self.vm_id = vm["id"]
@@ -458,3 +460,78 @@ class Runtime:
         if self.vm_id:
             shutil.rmtree(self.cfg.ram_dir / self.vm_id, ignore_errors=True)   # purge staged RAM files
         self.proc = self.qmp = self.vm_id = self._drop = None
+
+
+class Pool:
+    """Several machines awake at once: one Runtime (one QEMU) for each. One of them is "in front" (the one the console shows); the others keep running behind it.
+
+    A Pool looks like a Runtime to code that only asks "which machine is awake" (`active` is the one in front), and it adds what several machines need:
+    `running()`, `get(vid)` and `show(vid)`. Each machine has its own disks on the disk server (names start with "<machine id>-") so they never meet."""
+    multi = True
+
+    def __init__(self, cfg, make=None):
+        self.cfg, self.make = cfg, make or Runtime
+        self.rts: dict = {}                                  # machine id -> its Runtime, oldest first
+        self.fg = None
+        self.last_exit = None                                # how the last machine that ended on its own ended (see Runtime.last_exit)
+
+    def running(self):
+        return [v for v, r in list(self.rts.items()) if r.active == v]
+
+    def get(self, vid):
+        r = self.rts.get(vid)
+        return r if r is not None and r.active == vid else None
+
+    @property
+    def active(self):
+        """The machine in front; when it has gone, the one that was started last."""
+        if self.fg and self.get(self.fg):
+            return self.fg
+        live = self.running()
+        return live[-1] if live else None
+
+    def show(self, vid):
+        if not self.get(vid):
+            raise RuntimeError_("That machine is not running.")
+        self.fg = vid
+        return vid
+
+    def start(self, vm, nbd_sock, ram_state=None, key=None, **kw):
+        rt = self.make(self.cfg)
+        info = rt.start(vm, nbd_sock, ram_state, key, export_prefix=f"{vm['id']}-", **kw)
+        self.rts.pop(vm["id"], None)
+        self.rts[vm["id"]] = rt
+        self.fg = vm["id"]
+        return info
+
+    def exited_all(self):
+        """The machines whose QEMU ended on its own (the guest powered off or crashed): [(vm id, exit code)]. Each is cleaned up and forgotten."""
+        out = []
+        for vid, rt in list(self.rts.items()):
+            dead = rt.exited() if hasattr(rt, "exited") else None
+            if dead:
+                code = (getattr(rt, "last_exit", None) or {}).get("code")
+                self.last_exit = {"vm": vid, "code": code}
+                rt.kill()
+                self.rts.pop(vid, None)
+                out.append((vid, code))
+            elif rt.active != vid:                           # it has stopped some other way: nothing is left of it
+                self.rts.pop(vid, None)
+        return out
+
+    def forget(self, vid):
+        """The machine has been stopped or frozen: drop its Runtime."""
+        r = self.rts.pop(vid, None)
+        if self.fg == vid:
+            self.fg = None
+        return r
+
+    def __getattr__(self, name):
+        """What a single Runtime offers (the screen of the machine in front, say) is answered by the machine in front."""
+        if name.startswith("_") or name in ("rts", "fg", "cfg", "make", "last_exit"):
+            raise AttributeError(name)
+        vid = self.active
+        rt = self.rts.get(vid) if vid else None
+        if rt is None:
+            raise AttributeError(name)
+        return getattr(rt, name)

@@ -26,7 +26,7 @@ The list under the graph shows who holds the memory that is in use, biggest firs
 
 | Line | What it is |
 |---|---|
-| **The awake machine** (named, and marked *awake*) | The machine you are running. It also says how much memory the machine was given. Only one machine is awake at a time. |
+| **The awake machine** (named, and marked *awake*) | The machine you are running. It also says how much memory the machine was given. With several awake, each is named. |
 | **VMOS** | VMOS itself, including the search index it keeps in memory. |
 | **VMOS helpers** | Programs VMOS started for a job, such as installing updates into a switched-off machine or writing files into one. They appear only while the job runs. |
 | **Other programs** | Everything else on the server (the desktop, a browser, and so on), one line per program, and the small ones added together. |

@@ -1,6 +1,6 @@
 import { h, clear, fmtBytes } from "../dom.js";
 import { api } from "../api.js";
-import { active } from "../store.js";
+import { awakeVms } from "../store.js";
 import { mountStorage } from "./storage.js";
 
 // How hard the server is working: one square per logical processor core (yellow while it works, like the lit window in the VMOS mark),
@@ -47,10 +47,10 @@ export function mount() {
       c.classList.toggle("hot", u > 0.55); c._n.textContent = Math.round(v);
       c.setAttribute("aria-label", `Core ${i + 1}: ${Math.round(v)}% busy`); c.title = `Core ${i + 1}: ${Math.round(v)}% busy`;
     });
-    const vm = active();
+    const ups = awakeVms();
     clear(cpuHead).append(h("b", { style: { color: "var(--text)", fontSize: "15px" } }, `${cpu.count} logical cores`), ` · ${Math.round(cpu.busy)}% busy`, cpu.model ? h("div", { class: "hint" }, cpu.model) : null);
     clear(cpuNote).append(`Each square is one logical core: yellow while it works, dark while it waits. The number is how busy it is, in percent.`,
-      cpu.load.length ? ` Load average ${cpu.load.join(" · ")}.` : "", vm ? ` “${vm.name}” is awake and may use up to ${vm.cpus} of them.` : "");
+      cpu.load.length ? ` Load average ${cpu.load.join(" · ")}.` : "", ups.length ? ` ${ups.map((v) => `“${v.name}” (up to ${v.cpus})`).join(", ")} ${ups.length === 1 ? "is" : "are"} awake.` : "");
   }
 
   // ---- memory

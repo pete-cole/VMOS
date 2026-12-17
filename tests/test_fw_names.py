@@ -54,12 +54,12 @@ def test_two_machines_cannot_share_an_address_and_the_choice_survives_a_refresh(
 def test_an_awake_machine_keeps_its_address(web):
     c, core = web
     vid = first_vm(core)
-    core.runtime.vm_id, core.runtime.proc = vid, types.SimpleNamespace(poll=lambda: None)
+    core.runtime.rts[vid] = types.SimpleNamespace(active=vid)                                   # a machine is awake (the server keeps one runtime for each)
     try:
         r = call(c, "POST", f"/api/fw/machines/{vid}/address", ip="10.77.0.50")
         assert r.status_code == 400 and "Freeze or shut the machine down" in r.json()["error"]
     finally:
-        core.runtime.vm_id, core.runtime.proc = None, None
+        core.runtime.rts.pop(vid, None)
 
 
 def test_moving_a_machine_to_another_zone_drops_a_chosen_address(web):

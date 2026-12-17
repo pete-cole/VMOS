@@ -60,7 +60,7 @@ def _counter(rows):
 def start(core):
     if core.selftest_job and not core.selftest_job["done"]:
         return core.selftest_job
-    if core.runtime.active:
+    if core.running_ids():
         from .core import VMOSError
         raise VMOSError("A machine is running. Suspend it first (the test needs the memory bay to itself).")
     job = {"id": uuid.uuid4().hex[:8], "done": False, "ok": None, "summary": "", "started": time.time(),

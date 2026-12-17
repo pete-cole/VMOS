@@ -1,6 +1,6 @@
 import { h, icon, toast, modal, clear } from "../dom.js";
 import { api } from "../api.js";
-import { S, active } from "../store.js";
+import { S, active, awakeVms } from "../store.js";
 import { go } from "../nav.js";
 import { emptyState, stateInfo } from "./common.js";
 import { attachPaste } from "../clip.js";
@@ -14,7 +14,14 @@ export function mount() {
   const el = h("div", { class: "cwrap" });
   let rfb = null, current = null, fit = true, token = 0, paste = null, full = null, soft = null, drop = null;
 
-  let up = false, stopWatch = null;
+  let up = false, stopWatch = null, which = null;
+  /** With several machines awake, a list to choose which one's screen is shown (the one in front is always listed). */
+  function paintWhich() {
+    if (!which) return; const list = awakeVms();
+    which.style.display = list.length > 1 ? "" : "none";
+    clear(which).append(...list.map((v) => h("option", { value: v.id }, v.name)));
+    which.value = S.active || "";
+  }
   function teardown() { token++; if (drop) { drop.destroy(); drop = null; } if (soft) { soft.destroy(); soft = null; } if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* already closed */ } } rfb = null; up = false; }
 
   function empty() {
@@ -38,20 +45,22 @@ export function mount() {
       h("button", { class: "btn sm", onclick: (e) => { fit = !fit; if (rfb && up) { rfb.scaleViewport = fit; rfb.clipViewport = !fit; rfb.dragViewport = !fit; } e.currentTarget.lastChild.textContent = fit ? "Fit to window" : "Actual size"; } }, icon("max", 16), "Fit to window"),
       h("button", { class: "btn sm", onclick: () => full && full.toggle() }, icon("max", 16), "Full screen"),
       soft.el,
+      (which = h("select", { class: "input sm", "aria-label": "Awake machines", title: "Several machines are awake: choose which screen to show", style: { maxWidth: "220px" }, onchange: (e) => { const v = S.vms.find((x) => x.id === e.target.value); if (v) openMachine(v); } })),
       h("span", { class: "spacer" }),
-      h("button", { class: "btn sm", onclick: suspendActive }, icon("pause", 16), "Suspend"), h("button", { class: "btn sm", onclick: shutdownActive }, icon("power", 16), "Shut down"), h("button", { class: "btn sm danger", onclick: forceOff }, "Force off"));
+      h("button", { class: "btn sm", onclick: () => suspendActive(vm) }, icon("pause", 16), "Suspend"), h("button", { class: "btn sm", onclick: () => shutdownActive(vm) }, icon("power", 16), "Shut down"), h("button", { class: "btn sm danger", onclick: () => forceOff(vm) }, "Force off"));
+    paintWhich();
     if (vm.private) { [...tool.children].slice(0, 4).forEach((x) => x.remove()); }      // the operator can only freeze or power off a private machine
     el.replaceChildren(tool, box);
     const cov = (title, text, ...btns) => { clear(cover).append(h("div", {}, h("h3", {}, title), h("p", { style: { margin: "6px 0 14px", opacity: 0.8 } }, text), h("div", { class: "row", style: { justifyContent: "center" } }, btns))); cover.style.display = ""; };
     if (vm.private) return cov("This machine is private", `“${vm.name}” belongs to ${(vm.owners || []).join(", ") || "a person"}. Its screen is shown only to them, at the portal. You can still freeze it or switch it off with the buttons above.`);
     try {
       say("Loading the screen viewer…"); stage = "loading the screen viewer";
-      const [{ default: RFB }, con] = await Promise.all([loadViewer(), api("/api/console")]);
+      const [{ default: RFB }, con] = await Promise.all([loadViewer(), api(`/api/console?vm=${encodeURIComponent(vm.id)}`)]);
       if (my !== token) return;
       if (!con.vm) throw new Error("The machine is no longer running.");
       say("Opening the link to the machine's display…"); stage = "opening the link to the machine's display";
       stopWatch = watchStall(25000, () => up, () => { if (my === token) cov("The screen is not answering", `It stopped while ${stage}. (${facts()})`, h("button", { class: "btn primary", onclick: () => connect(vm) }, icon("refresh", 16), "Try again")); });
-      rfb = new RFB(screen, `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/console/ws`, { credentials: { password: con.password }, wsProtocols: ["binary"] });
+      rfb = new RFB(screen, `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/console/ws?vm=${encodeURIComponent(vm.id)}`, { credentials: { password: con.password }, wsProtocols: ["binary"] });
       rfb.scaleViewport = true; rfb.resizeSession = false; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 7; rfb.compressionLevel = 2;
       rfb.addEventListener("connect", () => { up = true; if (stopWatch) stopWatch(); cover.style.display = "none"; rfb.focus(); });
       rfb.addEventListener("credentialsrequired", () => { stage = "signing in to the machine's display"; say("Signing in to the machine's display…"); rfb.sendCredentials({ password: con.password }); });
@@ -63,7 +72,7 @@ export function mount() {
   function update() {
     const vm = active();
     if (!vm) { if (current !== null) empty(); else if (!el.firstChild) empty(); return; }
-    if (vm.id !== current) connect(vm); else if (el.update) el.update();
+    if (vm.id !== current) connect(vm); else paintWhich();
   }
   update();
   return { el, update, destroy: teardown };

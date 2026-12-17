@@ -6,10 +6,10 @@ const TOURS = {
   welcome: {
     key: "vmos.tour", label: "Welcome to VMOS", minutes: 2, after: "home", about: "Machines, the screen, restore points, file search and where everything is.",
     steps: [
-      { route: "home", title: "Welcome to VMOS", body: "Think of a dark building with one lit window. Each window is a complete computer, sealed and encrypted. Only one is ever awake. Everything else stays locked away. This 2-minute tour shows you around." },
+      { route: "home", title: "Welcome to VMOS", body: "Think of a dark building with one lit window. Each window is a complete computer, sealed and encrypted. Only the ones you wake are open. Everything else stays locked away. This 2-minute tour shows you around." },
       { route: "home", target: [".rail", ".tabbar"], title: "Your map", body: "Everything lives in this menu: your machines, the screen of the awake one, file search, restore points, sharing and network, security and vulnerabilities, and help." },
       { route: "machines", target: ["#new-machine-btn"], title: "Create a machine", body: "A machine is a computer inside the computer. Start from an installer (an .iso file) or import a disk you already have. A guided 3-step wizard does the rest." },
-      { route: "machines", target: [".resident"], title: "One window lit at a time", body: "This always shows what's awake. Opening another machine freezes this one exactly where you left it, and wakes the other. Memory is only ever used by one machine." },
+      { route: "machines", target: [".resident"], title: "Windows that are lit", body: "This always shows what's awake. Several machines can be awake at once while the server has room; if it has not, VMOS says so and you turn one off first. Memory is only used by the machines that are awake." },
       { route: "console", target: [".screenbox", ".cwrap"], title: "The screen is right here", body: "The awake machine's screen appears in your browser. Click it to type. Use Suspend to freeze, or Shut down to turn it off properly." },
       { route: "restore", target: ["#take-point"], title: "Rewind anything", body: "Before you try something risky, make a restore point. VMOS keeps the four newest, and you can lock one so it's never discarded." },
       { route: "files", target: [".search"], title: "Find files without starting anything", body: "Search across every machine at once, even sealed ones. Open a file, edit it, and VMOS writes the change into that machine for you." },

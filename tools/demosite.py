@@ -16,7 +16,7 @@ VOL, ADM = "Demo-Volume-Pass-2026!x", "Demo-Admin-Pass-2026!y"
 
 
 class DemoRuntime:
-    """Stands in for QEMU: one machine at a time, same interface."""
+    """Stands in for QEMU: one machine, same interface. The preview gives each machine its own (see Pool), so several can be awake together."""
 
     def __init__(self, cfg):
         self.cfg, self.vm = cfg, None
@@ -25,7 +25,7 @@ class DemoRuntime:
     def active(self):
         return self.vm
 
-    def start(self, vm, sock, ram_state=None, key=None, vnc_display=0):
+    def start(self, vm, sock, ram_state=None, key=None, vnc_display=0, **kw):
         (self.cfg.ram_dir / vm["id"] / "outbox").mkdir(parents=True, exist_ok=True)
         self.vm = vm["id"]
         return {"vnc": "127.0.0.1:5900", "vnc_password": "x", "resumed": bool(ram_state)}
@@ -56,13 +56,15 @@ class Site:
         from vmos.api import create_app
         from vmos.config import Config
         from vmos.core import VMOS
+        from vmos.runtime import Pool
         self.root = Path(root or tempfile.mkdtemp(prefix="vmos-demo-"))
         self.port = free_port()
         c = Config(vault_dir=self.root / "vault", run_dir=self.root / "run", ram_dir=self.root / "ram", backup_dir=self.root / "bk", images_dir=self.root / "images", cache_dir=self.root / "cache",
                    catalog_extra=self.root / "none.json", net_mode="none", kdf_t=1, kdf_m=1024, kdf_p=1, vuln_auto=False, port=self.port, staging=staging,
                    dev_dir=self.root / "dev", devops_dir=self.root / "ops", live_app=self.root / "live-app", staging_app=self.root / "staging-app")
         self.cfg = dataclasses.replace(c, **over) if over else c
-        self.core = VMOS(self.cfg, runtime=DemoRuntime(self.cfg))
+        self.core = VMOS(self.cfg, runtime=Pool(self.cfg, make=DemoRuntime))
+        self.core._cap_probe = {"meminfo": (16 << 30, 12 << 30), "cores": 8, "load": 0.4, "pressure": 0.0, "rss": {}}       # the preview pretends to be a roomy server
         self.core.init(VOL, ADM)
         if seed:
             self.seed()

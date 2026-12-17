@@ -4,7 +4,7 @@ import { createMachineDialog } from "../actions.js";
 import { go } from "../nav.js";
 
 const Q = [
-  ["How does VMOS keep my work safe?", ["Every machine is stored as an encrypted file in your vault. Only one is ever “awake” (decrypted in memory). The rest stay sealed, so even if one machine is infected it cannot reach the others or your vault.", "Freezing a machine encrypts its memory too, so nothing readable is left behind."]],
+  ["How does VMOS keep my work safe?", ["Every machine is stored as an encrypted file in your vault. A machine is only decrypted in memory while it is “awake” (several can be, while the server has room). The rest stay sealed, so even if one machine is infected it cannot reach the others or your vault.", "Freezing a machine encrypts its memory too, so nothing readable is left behind."]],
   ["What are the two passwords for?", ["The volume password unlocks your data when you open VMOS. The admin password approves changes with consequences: saving edits, deleting, sending files between machines, opening network windows.", "They must be different, so someone who learns one still can't do everything. There is no way to recover either one, so keep them somewhere safe."]],
   ["I forgot a password.", ["Neither can be recovered, because the data is encrypted with a key derived from them. If you have a backup you can restore it, but the backup also needs the same volume password."]],
   ["How do I install an operating system?", ["Machines → New machine → Install a new operating system. Upload the installer (.iso) there, choose its type, pick a size, and start it. The installer appears in the Console like on a real computer. When it asks to restart, restart; the installed system boots from its disk."]],

@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 
 from .accounts import LoginError, Throttled
-from .core import VMLocked, VMOSError
+from .core import NoRoom, VMLocked, VMOSError
 
 
 class PortalAuth(Exception):
@@ -55,10 +55,16 @@ class Portal:
         self.mu = threading.RLock()
         self.sessions: dict[str, Sess] = {}
         self.queue: list[str] = []                   # tokens, first come first served
-        self.running: tuple[str, str] | None = None  # (token, machine) the portal woke
+        self.room_why: dict[str, str] = {}           # token -> why that person's machine is waiting for room on the server (see capacity.py)
+        self.runs: dict[str, str] = {}               # token -> the machine the portal woke for that session (one each; several people's machines may be awake at once)
         self._last_fail_log = 0.0
         self._stop = threading.Event()
         self._thread = None
+
+    @property
+    def running(self):
+        """(token, machine) of the first machine the portal woke, or None. (Kept for code that thinks of the one awake slot; see `runs` for all of them.)"""
+        return next(iter(self.runs.items()), None)
 
     # ---- timing ------------------------------------------------------------------------------------------------------
     @property
@@ -259,9 +265,8 @@ class Portal:
 
     def _freeze_for(self, s):
         """If the portal woke a machine for this person and it is still awake, freeze it and forget its key."""
-        if self.running and self.running[0] == s.token:
-            vid = self.running[1]
-            self.running = None
+        vid = self.runs.pop(s.token, None)
+        if vid:
             try:
                 self.core.lock_vm(vid)
             except Exception as e:
@@ -272,6 +277,7 @@ class Portal:
             return
         self._freeze_for(s)
         s.locked, s.wants = True, None
+        self.room_why.pop(s.token, None)
         self._wipe(s)
         if s.token in self.queue:
             self.queue.remove(s.token)
@@ -279,6 +285,7 @@ class Portal:
 
     def _end(self, s, why):
         self._freeze_for(s)
+        self.room_why.pop(s.token, None)
         self._wipe(s)
         if s.token in self.queue:
             self.queue.remove(s.token)
@@ -298,20 +305,21 @@ class Portal:
                 ids.add(v["id"])
         return ids
 
+    def _prune(self):
+        """Forget machines that are not awake any more (they powered themselves off, or died): their key has no business staying in memory."""
+        for tok, vid in list(self.runs.items()):
+            if not self.sessions.get(tok) or not self.core.is_running(vid):
+                self.runs.pop(tok, None)
+                try:
+                    self.core._forget_key(vid)
+                except Exception:
+                    pass
+
     def _running_session(self):
-        """The session whose machine is awake right now, or None (and forget stale bookkeeping)."""
-        if not self.running:
-            return None
-        tok, vid = self.running
-        s = self.sessions.get(tok)
-        if not s or self.core.runtime.active != vid:
-            self.running = None
-            try:
-                self.core._forget_key(vid)                       # it powered itself off (or died): its key has no business staying in memory
-            except Exception:
-                pass
-            return None
-        return s
+        """The session whose machine is awake right now, or None (and forget stale bookkeeping). With several awake at once: the first."""
+        self._prune()
+        tok = next(iter(self.runs), None)
+        return self.sessions.get(tok) if tok else None
 
     def _stale(self, s):
         return self.now() - s.active > self.idle_for(s)
@@ -336,22 +344,21 @@ class Portal:
             if s.locked or (s.priv is None and not s.domain):
                 raise PortalLocked("Your session is locked. Type your password to continue.")
             self.touch(s)
-            if not (self.running and self.running[0] == s.token and self.core.runtime.active == self.running[1]):
+            vid = self.runs.get(s.token)
+            if not (vid and self.core.is_running(vid)):
                 raise VMOSError("Your machine isn't running.")
-            vid = self.running[1]
         c = self.core
         if force:
-            c.stop_active()
+            c.stop_active(vid)
         else:
             try:
-                c.shutdown_active(timeout=40)
+                c.shutdown_active(vid, timeout=40)
             except VMOSError as e:
                 if "did not shut down" in str(e):
                     raise VMOSError("The machine didn't switch itself off. Save your work inside it and try again, or choose Force off.") from None
                 raise
         with self.mu:
-            if self.running and self.running[0] == s.token:
-                self.running = None
+            self.runs.pop(s.token, None)
             c.audit.log("portal.shutdown", actor=s.uid, vm=vid, force=bool(force))
             c._forget_key(vid)
             self._drain()
@@ -360,48 +367,79 @@ class Portal:
     def cancel(self, s):
         with self.mu:
             s.wants = None
+            self.room_why.pop(s.token, None)
             if s.token in self.queue:
                 self.queue.remove(s.token)
 
+    def _start_for(self, s, vid):
+        """Wake a person's machine (their key first). Raises, with the key forgotten again, when it cannot be started."""
+        c = self.core
+        if not s.domain:
+            c.unlock_vm(vid, s.uid, bytes(s.priv))            # a domain computer has no key of a person's: the people who run VMOS can open it too
+        try:
+            if not s.domain:
+                c.kiosk_sync(vid, s.uid)                       # a browser-only machine picks up changes to its person's list of sites
+            c.open_vm(vid, actor=s.uid)
+        except Exception:
+            c._forget_key(vid)
+            raise
+
+    def _evict_stale(self, keep):
+        """The people who walked away give up their machines, to make room. True when a machine was freed."""
+        freed = False
+        for tok in list(self.runs):
+            o = self.sessions.get(tok)
+            if o is not None and o is not keep and self._stale(o):
+                self._lock(o, "idle")
+                freed = True
+        return freed
+
     def _drain(self):
-        """Serve the line, first come first served, for as long as the slot is free."""
+        """Serve the line, first come first served. With one machine awake at a time, for as long as the slot is free; with several allowed, for as long as the server has room."""
         c = self.core
         with self.mu, c.mu:
+            self._prune()
+            multi = c.multi_on()
             while self.queue:
                 s = self.sessions.get(self.queue[0])
                 if not s or s.locked or not s.wants or (s.priv is None and not s.domain):
                     self.queue.pop(0)
                     continue
                 vid, cur = s.wants, c.runtime.active
-                if cur == vid and self.running == (s.token, vid):
+                if self.runs.get(s.token) == vid and c.is_running(vid):
                     s.wants = None
                     self.queue.pop(0)
                     continue
-                if cur:
+                holder = next((t for t, v in self.runs.items() if v == vid and t != s.token), None)
+                hs = self.sessions.get(holder) if holder else None
+                if hs is not None and hs.uid == s.uid and c.is_running(vid):      # the same person on another device: the machine simply follows them
+                    self.runs.pop(holder, None)
+                    self.runs[s.token] = vid
+                    c.audit.log("portal.move", actor=s.uid, vm=vid)
+                    s.wants = None
+                    self.queue.pop(0)
+                    continue
+                if not multi and cur:
                     owner = self._running_session()
-                    if owner is not None and owner is not s and owner.uid == s.uid:
-                        if cur == vid:                               # the same person on another device: the machine simply follows them
-                            self.running = (s.token, vid)
-                            c.audit.log("portal.move", actor=s.uid, vm=vid)
-                            s.wants = None
-                            self.queue.pop(0)
-                            continue
-                    elif owner is not None and owner is not s:
+                    if owner is not None and owner is not s and owner.uid != s.uid:
                         if not self._stale(owner):
                             break                                    # someone else is using it: wait
                         self._lock(owner, "idle")                    # they walked away: their machine freezes and the slot is free
+                if multi and self.runs.get(s.token) not in (None, vid):
+                    self._freeze_for(s)                              # a person has one machine awake at a time: the other one goes to sleep for this one
                 try:
-                    if not s.domain:
-                        c.unlock_vm(vid, s.uid, bytes(s.priv))        # a domain computer has no key of a person's: the people who run VMOS can open it too
                     try:
-                        if not s.domain:
-                            c.kiosk_sync(vid, s.uid)                   # a browser-only machine picks up changes to its person's list of sites
-                        c.open_vm(vid, actor=s.uid)
-                    except Exception:
-                        c._forget_key(vid)
-                        raise
-                    self.running = (s.token, vid)
+                        self._start_for(s, vid)
+                    except NoRoom:
+                        if not self._evict_stale(s):
+                            raise
+                        self._start_for(s, vid)                      # somebody had walked away: their machine slept, and there is room now
+                    self.runs[s.token] = vid
+                    self.room_why.pop(s.token, None)
                     c.audit.log("portal.enter", actor=s.uid, vm=vid)
+                except NoRoom as e:
+                    self.room_why[s.token] = str(e)                  # not a failure: the person waits for room, and the machine wakes by itself when there is some
+                    break
                 except Exception as e:
                     s.note = str(e) if isinstance(e, VMOSError) else "That machine could not be started. Try again, or ask the person who runs the system."
                     c.audit.log("portal.enter_failed", actor=s.uid, vm=vid, err=str(e)[:200])
@@ -452,8 +490,8 @@ class Portal:
             return {"user": {"id": s.uid, "name": s.name, "role": s.role, "kind": s.kind}, "must_change": True, "locked": False}
         with self.mu:
             mine, awake = self._mine(s), None
-            if self.running and self.running[0] == s.token and c.runtime.active == self.running[1]:
-                awake = self.running[1]
+            if self.runs.get(s.token) and c.is_running(self.runs[s.token]):
+                awake = self.runs[s.token]
             machines = []
             for v in c.index.vms():
                 if v["id"] in mine:
@@ -462,7 +500,9 @@ class Portal:
             waiting = None
             if s.wants and s.token in self.queue:
                 waiting = {"vm": s.wants, "position": self.queue.index(s.token) + 1, "ahead": self.queue.index(s.token)}
-            busy = bool(c.runtime.active) and awake is None
+                if self.room_why.get(s.token):
+                    waiting["room"] = True                                   # it waits for room on the server, not for a person (the reason names other people's machines, so only the operator sees it: see overview)
+            busy = bool(c.running_ids()) and awake is None
             try:
                 label = "Domain user" if s.domain else c.accounts.role(s.role)["label"]
             except Exception:
@@ -473,7 +513,7 @@ class Portal:
                 n = c.domacc.names()
                 dom = {"netbios": n["netbios"], "realm": n["realm"], "sign_in": f"{n['netbios']}\\{s.name}" if n["netbios"] else s.name}
             return {"user": {"id": s.uid, "name": s.name, "role": s.role, "kind": s.kind, "role_label": label}, "domain": dom, "locked": s.locked, "machines": machines, "awake": awake,
-                    "waiting": waiting, "note": s.note, "pool": {"slots": 1, "busy": busy},
+                    "waiting": waiting, "note": s.note, "pool": {"slots": 1, "busy": busy, "several": c.multi_on()},
                     "provision": {k: pv[k] for k in ("status", "pct", "error")} if pv and not machines else None,
                     "idle_s": self.idle_for(s), "idle_left": max(0, int(self.idle_for(s) - (self.now() - s.active)))}
 
@@ -482,7 +522,7 @@ class Portal:
         with self.mu:
             out = []
             for s in self.sessions.values():
-                awake = self.running[1] if self.running and self.running[0] == s.token else None
+                awake = self.runs.get(s.token)
                 name = None
                 if awake:
                     try:
@@ -490,7 +530,7 @@ class Portal:
                     except KeyError:
                         pass
                 out.append({"sid": s.sid, "user": s.name, "role": s.role, "kind": s.kind, "pending": s.pending, "domain": s.domain, "locked": s.locked, "idle": int(self.now() - s.active),
-                            "awake": name, "waiting": bool(s.wants and s.token in self.queue)})
+                            "awake": name, "waiting": bool(s.wants and s.token in self.queue), "room": self.room_why.get(s.token, "")})
             return out
 
     def end_domain(self, name):

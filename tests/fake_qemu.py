@@ -6,7 +6,8 @@ path = next(x for x in a if x.startswith("unix:")).split(":", 1)[1].split(",")[0
 if os.path.exists(path): os.unlink(path)
 srv = socket.socket(socket.AF_UNIX); srv.bind(path); srv.listen(1)
 conn, _ = srv.accept()
-open(os.environ["FAKE_ARGS"], "w").write(json.dumps(a))
+name = a[a.index("-name") + 1] if "-name" in a else "x"
+open(os.environ["FAKE_ARGS"].replace("{name}", name), "w").write(json.dumps(a))     # {name} in the path: one file for each machine when several run together
 send = lambda o: conn.sendall(json.dumps(o).encode() + b"\n")
 send({"QMP": {"version": {}, "capabilities": []}})
 fds, buf, status, mig = {}, b"", "running", "none"

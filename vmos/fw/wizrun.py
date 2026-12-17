@@ -40,8 +40,8 @@ class WizardMixin:
         """Everything a set-up is made from: the machines (with their zone, address, and whether they are awake now), zones, services, people, the directory and the VPN."""
         pol = pol or self.policy()
         self.sync_machines(pol)                                          # a machine made a moment ago is listed at once
-        awake = self.c.runtime.active
-        machines = [{**m, "awake": m["vid"] == awake} for m in self.machines(pol, heal=False)]
+        awake = set(self.c.running_ids())
+        machines = [{**m, "awake": m["vid"] in awake} for m in self.machines(pol, heal=False)]
         directory = self._directory_ctx(pol, machines)
         people = self.ix.q("SELECT name, display, role FROM users WHERE state='active' AND disabled=0 ORDER BY name COLLATE NOCASE")
         v = pol["vpn"]

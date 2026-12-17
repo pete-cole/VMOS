@@ -28,26 +28,29 @@ export async function openMachine(vm) {
     if (r.network_note) toast(r.network_note, "error");
     if (r.resume_note) toast(r.resume_note, "error");
     if (r.accel_note) toast(r.accel_note, "error", 15000);
-    if (prev) toast(`${prev.name} was frozen exactly as you left it.`, "info");
+    if (prev && prev.id !== vm.id && !S.awake.includes(prev.id)) toast(`${prev.name} was frozen exactly as you left it.`, "info");          // with several awake at once nothing is frozen to make room
   } catch (e) { toast(e.message, "error"); } finally { w.remove(); }
 }
-export async function suspendActive() {
-  const vm = active(); if (!vm) return;
+/** The three power actions act on the machine given, or on the one in front. */
+const pick = (vm) => (vm && vm.id ? vm : active());
+const q = (vm) => (S.awake.length > 1 ? `?vm=${encodeURIComponent(vm.id)}` : "");
+export async function suspendActive(vm) {
+  vm = pick(vm); if (!vm) return;
   const w = wake(`Freezing ${vm.name}…`, "Saving its memory, encrypted, into your vault.");
-  try { await api("/api/workspace/suspend", {}); await refreshCore(); toast(`${vm.name} is frozen. Open it any time to continue from the same moment.`, "ok"); }
+  try { await api(`/api/workspace/suspend${q(vm)}`, {}); await refreshCore(); toast(`${vm.name} is frozen. Open it any time to continue from the same moment.`, "ok"); }
   catch (e) { toast(e.message, "error"); } finally { w.remove(); }
 }
-export async function shutdownActive() {
-  const vm = active(); if (!vm) return;
+export async function shutdownActive(vm) {
+  vm = pick(vm); if (!vm) return;
   if (!(await confirmDialog({ title: `Shut down ${vm.name}?`, message: "This presses the machine's power button, so it closes its programs and turns off cleanly. If it doesn't respond within 45 seconds you can force it off.", confirm: "Shut down" }))) return;
   const w = wake(`Shutting down ${vm.name}…`, "Waiting for it to power itself off.");
-  try { await api("/api/workspace/shutdown", {}); await refreshCore(); toast(`${vm.name} is off.`, "ok"); }
+  try { await api(`/api/workspace/shutdown${q(vm)}`, {}); await refreshCore(); toast(`${vm.name} is off.`, "ok"); }
   catch (e) { toast(e.message, "error"); await refreshCore().catch(() => {}); } finally { w.remove(); }
 }
-export async function forceOff() {
-  const vm = active(); if (!vm) return;
+export async function forceOff(vm) {
+  vm = pick(vm); if (!vm) return;
   if (!(await confirmDialog({ title: `Force ${vm.name} off?`, message: "This is like pulling the plug. Anything unsaved inside the machine is lost, and files could be left half-written.", confirm: "Force power off", danger: true }))) return;
-  try { await api("/api/workspace/poweroff", {}); await refreshCore(); toast(`${vm.name} was powered off.`, "ok"); } catch (e) { toast(e.message, "error"); }
+  try { await api(`/api/workspace/poweroff${q(vm)}`, {}); await refreshCore(); toast(`${vm.name} was powered off.`, "ok"); } catch (e) { toast(e.message, "error"); }
 }
 export async function withAdmin(why, fn) {
   const pw = await askAdmin(why); if (pw == null) return;
@@ -233,7 +236,7 @@ export function createMachineDialog() {
 
 /* ---------- machine settings ---------- */
 export function machineSettingsDialog(vm) {
-  const locked = S.active === vm.id || vm.state === "suspended";
+  const locked = S.awake.includes(vm.id) || vm.state === "suspended";
   const st = { name: vm.name, mem: vm.mem, cpus: vm.cpus, profile: vm.profile || "virtio", internet: !vm.offline, drivers: !!vm.drivers, display: vm.display || "std" };
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16;
   const memOut = h("b", {}, `${(st.mem / 1024).toFixed(1)} GB`), cpuOut = h("b", {}, String(st.cpus));
@@ -274,7 +277,7 @@ export function machineSettingsDialog(vm) {
 export function improvedDisplayDialog(vm) {
   confirmDialog({ title: "Use the improved display?", confirm: "Yes, switch the display",
     message: `${vm.name} will start with a display that lets Windows change the screen size (Settings, System, Display). It needs the Windows drivers that VMOS added while Windows was being set up. ` +
-      (S.active === vm.id ? "Shut it down first (from inside Windows, or use Power off), then try again. " : "") + "If the screen stays black the next time it starts, open the machine's settings and set Display back to Standard." }).then(async (yes) => {
+      (S.awake.includes(vm.id) ? "Shut it down first (from inside Windows, or use Power off), then try again. " : "") + "If the screen stays black the next time it starts, open the machine's settings and set Display back to Standard." }).then(async (yes) => {
     if (!yes) return;
     try { await api(`/api/vms/${vm.id}`, { display: "virtio" }, "PATCH"); await refreshCore(); toast("Done. The improved display is used the next time the machine starts.", "ok", 7000); } catch (e) { toast(e.message, "error"); }
   });
@@ -284,7 +287,7 @@ export function improvedDisplayDialog(vm) {
 export function installDoneDialog(vm) {
   confirmDialog({ title: "Remove the install disc?", confirm: "Yes, installation is finished",
     message: `Only do this once ${vm.name} has finished installing and starts from its own disk. ` +
-      (S.active === vm.id ? "Shut it down from inside (or use Power off) and VMOS removes the disc and deletes its sealed copy the moment it stops." : "VMOS will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
+      (S.awake.includes(vm.id) ? "Shut it down from inside (or use Power off) and VMOS removes the disc and deletes its sealed copy the moment it stops." : "VMOS will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
     if (!yes) return;
     try {
       const r = await api(`/api/vms/${vm.id}/install-done`, {});

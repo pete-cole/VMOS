@@ -395,17 +395,17 @@ class VulnService(PatchMixin):
     def _settle(self, t, prior, job):
         """Put a machine back as it was: switched off stays switched off, frozen stays frozen."""
         vid = t["vid"]
-        if self.c.runtime.active != vid:
+        if not self.c.is_running(vid):
             return
         try:
             if prior == "dormant":
                 try:
-                    self.c.shutdown_active(timeout=self.wait["settle"], _hold_ok=True)
+                    self.c.shutdown_active(vid, timeout=self.wait["settle"], _hold_ok=True)
                 except Exception:
-                    self.c.suspend_active(_hold_ok=True)              # it would not switch off by itself: freeze it instead of pulling the plug
+                    self.c.suspend_active(vid, _hold_ok=True)              # it would not switch off by itself: freeze it instead of pulling the plug
                     job["log"].append(f"“{t['name']}” did not switch itself off, so it was frozen instead.")
             else:
-                self.c.suspend_active(_hold_ok=True)
+                self.c.suspend_active(vid, _hold_ok=True)
         except Exception as e:
             job["log"].append(f"“{t['name']}” could not be put back: {str(e)[:120]}")
 

@@ -21,7 +21,7 @@ class PatchMixin:
     def plan_preview(self, vids=None, cves=None) -> dict:
         """What 'patch' would do, per machine, from what is known now. Changes nothing and needs no password."""
         from .service import HOST
-        rules, awake, held = self._ignores(), self.c.runtime.active, set(self._kb_rejected())
+        rules, awake, held = self._ignores(), set(self.c.running_ids()), set(self._kb_rejected())
         want = set(vids) if vids else None
         rows = []
         for t in self.targets():
@@ -29,7 +29,7 @@ class PatchMixin:
                 continue
             d = self._mdoc(t["vid"])
             rep = d.get("report")
-            row = {"vid": t["vid"], "name": t["name"], "template": t["template"], "state": t["state"], "awake": t["vid"] == awake, "private": t["private"], "skip": "", "plan": None}
+            row = {"vid": t["vid"], "name": t["name"], "template": t["template"], "state": t["state"], "awake": t["vid"] in awake, "private": t["private"], "skip": "", "plan": None}
             if t["private"]:
                 row["skip"] = "Belongs to one person; it cannot be patched from here."
             elif not rep:
@@ -59,14 +59,14 @@ class PatchMixin:
         vid = t["vid"]
         if family == "windows":
             if self.c.maint.available():
-                if vid == self.c.runtime.active:
+                if self.c.is_running(vid):
                     return "job", f"It will be shut down, then started so Windows installs its own updates, and switched off again, then started again. {JOB_MINUTES}"
                 if t["state"] == "suspended":
                     return "job", f"It is frozen. It will be switched off, started so Windows installs its own updates, and left switched off. {JOB_MINUTES}"
                 return "job", f"It will be started so Windows installs its own updates, and it switches itself off when done. {JOB_MINUTES}"
             return "", WINDOWS_NOTE
         if self.c.maint.available():
-            if vid == self.c.runtime.active:
+            if self.c.is_running(vid):
                 return "disk", "It will be shut down, updated from outside and started again."
             if t["state"] == "suspended":
                 return "disk", "It is frozen. It will be switched off to be updated, and stays switched off (starting it afterwards is a fresh start)."
@@ -106,7 +106,7 @@ class PatchMixin:
             if held and not blocked:
                 raise VulnError(f"Nothing was installed: you rejected {', '.join('KB' + k for k in held[:4])}, the update{'s' if len(held) > 1 else ''} that would fix {'these' if len(held) > 1 else 'this'}. Approve {'them' if len(held) > 1 else 'it'} again under Sources & alerts to install {'them' if len(held) > 1 else 'it'}.")
             raise VulnError(blocked or "There is nothing to patch automatically." + (" Some fixes need a manual update; they are listed under each machine." if any(r["plan"] and (r["plan"]["manual_n"]) for r in prev["machines"]) else ""))
-        cur = next((t for t in self.targets() if t["vid"] == self.c.runtime.active), None)
+        cur = None if self.c.multi_on() else next((t for t in self.targets() if t["vid"] == self.c.runtime.active), None)       # with several awake at once, patching one machine does not freeze another
         if cur and cur["private"] and any(not r["awake"] and r["how"] == "job" for r in work):
             raise VulnError(f"“{cur['name']}” belongs to a person who is using it now. Patching other machines would freeze their session. Try again when they have signed out.")
         s = self.settings()
@@ -201,7 +201,7 @@ class PatchMixin:
         """Make the machine completely off, the way a person would: a running machine is asked to shut down; a frozen one is resumed and then asked to."""
         from .service import VulnError
         vid, name, c = t["vid"], t["name"], self.c
-        if c.runtime.active != vid:
+        if not c.is_running(vid):
             if c.maint.cold(vid) != "frozen":
                 return                                                                          # already off
             self._hold(vid, name, "updating")
@@ -209,7 +209,7 @@ class PatchMixin:
             c.open_vm(vid, _hold_ok=True)
         self._say(job, step, f"Asking “{name}” to shut down…", 10)
         try:
-            c.shutdown_active(timeout=self.wait["settle"], _hold_ok=True)
+            c.shutdown_active(vid, timeout=self.wait["settle"], _hold_ok=True)
         except Exception as e:
             raise VulnError(f"“{name}” did not shut down when asked ({str(e)[:120]}). Nothing was changed. Save your work in it, shut it down yourself, then patch again.")
         if c.maint.cold(vid):
@@ -463,7 +463,7 @@ class PatchMixin:
         window = 120 if settle else 300                                                       # a start only to let Windows finish: quiet disk for two minutes, and it is asked to shut down
         while True:
             c.reap()
-            if c.runtime.active != vid:
+            if not c.is_running(vid):
                 le = getattr(c.runtime, "last_exit", None) or {}
                 if le.get("vm") == vid and isinstance(le.get("code"), int) and le["code"] < 0:
                     raise VulnError(f"“{name}” was killed from outside in the middle of the update (signal {-le['code']}); the usual cause is that the server ran out of memory. "
@@ -535,7 +535,7 @@ class PatchMixin:
         from .service import VulnError
         self._say(job, step, f"Asking “{t['name']}” to shut down…")
         try:
-            self.c.shutdown_active(timeout=self.wait["settle"] + 120, _hold_ok=True)
+            self.c.shutdown_active(t["vid"], timeout=self.wait["settle"] + 120, _hold_ok=True)
         except Exception as e:
             raise VulnError(f"“{t['name']}” did not shut down when asked ({str(e)[:120]}). The update job is still on its disk; look at its screen.")
 
@@ -628,7 +628,7 @@ class PatchMixin:
     def _patch_machine(self, t, cves, opts, job) -> dict:
         from .service import Cancelled, VulnError
         vid, name, prior = t["vid"], t["name"], t["state"]
-        was_awake = self.c.runtime.active == vid
+        was_awake = self.c.is_running(vid)
         rec = {"id": secrets.token_hex(4), "at": self.now(), "vid": vid, "name": name, "ok": False, "error": "", "steps": [], "results": [], "tally": {}, "restore_point": None, "restarted": False,
                "installed": [], "manual": [], "nofix": [], "note": "", "restart_needed": False, "how": "", "dry": False}
         step = self._step(job, f"Patching “{name}”")
@@ -710,7 +710,7 @@ class PatchMixin:
         def work(job):
             self._hold_job(f"restarting “{t['name']}”")
             step = self._step(job, f"Restarting “{t['name']}”")
-            was = self.c.runtime.active == vid
+            was = self.c.is_running(vid)
             try:
                 self._restart_outside(t, was, job, step)
             except Exception as e:
