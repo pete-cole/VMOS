@@ -1,19 +1,20 @@
 {
- "id": "c-20261217-185724",
- "title": "Windows gets its drivers automatically, and you choose if a machine needs internet",
- "summary": "New Windows machines now come with the Windows drivers disc and VMOS adds the drivers while Windows sets up. After Windows is installed, one button switches to a screen that Windows can resize. When you make a machine you are asked whether it needs internet access, and a machine can be kept completely offline. Machine settings can also add the drivers to a Windows you already installed.",
+ "id": "c-20261217-213215",
+ "title": "Databases: a wizard, maintenance and security for your databases",
+ "summary": "A new Databases page sets up PostgreSQL, MariaDB or Redis for a machine or for later, shows the exact settings to type on the machine, looks after each database (button or schedule), and watches for security flaws with an Apply patch button.",
  "changes": [
-  "A new Windows machine gets the Windows drivers disc as an extra CD drive; the server downloads it once (about 0.7 GB) and checks it",
-  "While Windows sets up, the drivers are added for you before anyone signs in; Windows checks each driver's signature itself",
-  "The machine card has an Improved display button once Windows is installed, so the screen size can be changed",
-  "The New machine dialog asks: Does this machine need internet access?",
-  "Machine settings: Network (connected or no network at all), Display, and the Windows drivers disc for a Windows that is already installed"
+  "A Databases page in the menu, opened with the admin password or your phone's fingerprint",
+  "A wizard that looks inside a machine for programs that need a database and writes the settings for that machine",
+  "Make a database in advance and give it to a machine later",
+  "Perform maintenance and Schedule buttons for every database, with the machine shown as in maintenance during a full one",
+  "Security alerts for the database software with an Apply patch button that goes back by itself if the fix fails",
+  "The firewall zone and rules for each database are made for you on Share and network"
  ],
  "pages": [
   {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
+   "title": "Databases",
+   "route": "databases",
+   "shot": "deploy/previews/databases.png"
   }
  ]
 }
