@@ -1,17 +1,20 @@
 {
- "id": "c-20261217-161635",
- "title": "Directory: clearer Internet check",
- "summary": "If the directory's first step says the server cannot reach the Ubuntu software archive, it now says why in plain words and shows a command to see it. It also uses the same Ubuntu mirror and web proxy your server's own package manager is set up for, so a country mirror, a company mirror or a proxy no longer counts as no Internet.",
+ "id": "c-20261217-165207",
+ "title": "Seclusion for outside computers",
+ "summary": "Computers outside VMOS can be enrolled with a one-time code and a small check-in program. A computer that is not kept up to date or protected is cut off from VMOS by itself, and let back in when it is fixed. A new Seclusion tab on Share & network shows why each one is cut off and has a Begin Remediation button that asks the computer to fix itself. The guided set-up for outside computers now asks whether only enrolled, healthy computers may reach the directory.",
  "changes": [
-  "The Internet check uses the Ubuntu mirror and proxy your server already uses, then the standard address",
-  "The message says the real reason: name lookup, no answer, refused, proxy sign-in or no route, and shows a command to try",
-  "Building the directory server's system uses the same mirror and proxy and stops at once with the reason if none works"
+  "New Seclusion tab: every enrolled computer, why it is cut off, what will fix it",
+  "Begin Remediation asks a computer to install updates, switch protection on or scan it (and restart only if you tick it)",
+  "A weakness being used in attacks right now, or a virus, cuts a computer off at once; lesser problems get 7 days",
+  "Cut-off happens by itself, with no admin password, and ends by itself when the computer is fixed",
+  "Outside computers tab shows each listed computer's health; the guided set-up asks whether only healthy ones may reach the directory",
+  "Security page lists enrolled computers, marked Outside VMOS"
  ],
  "pages": [
   {
-   "title": "Directory",
-   "route": "directory",
-   "shot": "deploy/previews/directory.png"
+   "title": "Share & network",
+   "route": "share",
+   "shot": "deploy/previews/share.png"
   }
  ]
 }
