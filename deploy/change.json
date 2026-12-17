@@ -1,24 +1,18 @@
 {
- "id": "c-20261217-225206",
- "title": "Templates: copy a machine, make named machines",
- "summary": "The Templates page now copies one of your machines into a template, and a template can be copied into a new machine that you name. The new machine is listed on Machines, ready to be given to a person. The machine you copied is not changed.",
+ "id": "c-20261217-230506",
+ "title": "Databases: fix for the failed set-up, and Reset to default",
+ "summary": "The Databases set-up no longer stops with 'PostgreSQL's programs are missing from the image', and a set-up that was cut short (for example by a restart) now starts again from a clean base. A new Reset to default button, on the failed set-up card and on The database server card, clears stuck messages and half-made things without ever touching a database.",
  "changes": [
-  "Copy a machine into a template: the machine stays as it was, and the template is a sealed copy kept out of the Machines list",
-  "Make a machine from a template: you name it, it gets its own full copy of the disk, and it appears on Machines to be assigned to a person",
-  "A progress card shows while a disk is copied; one copy runs at a time and the vault cannot be locked meanwhile",
-  "Machines made from a template say which template they came from",
-  "Templates made with the earlier version keep working"
+  "Fixed the check that wrongly said PostgreSQL was missing from the database server's system",
+  "A build cut short by a restart is noticed and started again from a clean base, with half-installed software repaired",
+  "New Reset to default button on the failed set-up card (replaces Start over, which deleted everything)",
+  "New Reset this page to default button on The database server card: clears stuck messages and wizard choices, keeps every database"
  ],
  "pages": [
   {
-   "title": "Templates",
-   "route": "templates",
-   "shot": "deploy/previews/templates.png"
-  },
-  {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
+   "title": "Databases",
+   "route": "databases",
+   "shot": "deploy/previews/databases.png"
   }
  ]
 }
