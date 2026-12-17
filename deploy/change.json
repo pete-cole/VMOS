@@ -1,11 +1,19 @@
 {
- "id": "c-20261217-001904",
- "title": "Backup and restore this server's setup",
- "summary": "Two new buttons on the Developers page save this server's setup to one file on your computer and restore it on a new server, so the new one has the same people, passwords and paired phones.",
+ "id": "c-20261217-123108",
+ "title": "Directory: your own Active Directory",
+ "summary": "A new Directory page sets up an Active Directory service inside VMOS, with no Windows Server needed. Seven plain steps lead from the first check to joining your Windows and Linux computers, with a help bubble on every field, .local names allowed for testing, and a security watch that checks for new flaws and updates the server.",
  "changes": [
-  "Backup Current Config downloads one small file: people, roles, passwords, paired phones, cloud hub, VPN and firewall settings, GitHub key and the certificate (no machines, templates, backups or restore points)",
-  "Restore Config from Backup uploads that file on a new server, shows what is in it, and only replaces the setup after you agree",
-  "The file opens only with the old server's volume password"
+  "New Directory page with a step-by-step set-up and a dashboard once it is running",
+  "Runs in its own sealed machine with an encrypted disk and no Internet access",
+  "Ready-made steps to join Windows and Linux computers, with copy buttons",
+  "Watches for new Samba flaws, warns when a fix is not out yet, and updates it when it is",
+  "New guide page: Directory"
  ],
- "pages": []
+ "pages": [
+  {
+   "title": "Directory",
+   "route": "directory",
+   "shot": "deploy/previews/directory.png"
+  }
+ ]
 }
