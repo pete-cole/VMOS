@@ -25,6 +25,8 @@ The page shows all seven steps at the top and ticks each one as you go. Every fi
 
 The first time, VMOS builds the directory server's system from Ubuntu's own packages. This takes **10 to 25 minutes** and needs the Internet. You can close the page or lock the screen: it carries on by itself, and the page picks it up when you come back. If VMOS is restarted in the middle, **Try again** carries on from where it stopped.
 
+**If step 1 says the server cannot reach the Ubuntu software archive**, it tells you why in plain words: the name could not be looked up (DNS), nothing answered (a firewall or no route), a proxy wants a sign-in, or the mirror refused the request. VMOS uses the same Ubuntu mirror and the same web proxy that the server's own package manager (apt) is set up for, and tries the standard address (archive.ubuntu.com) after that. The message includes a `curl` command you can run on the server to see exactly what it sees. Fix the connection, then press **Check again**; the answer is remembered for a minute when it works and for a few seconds when it does not.
+
 ## Connecting a computer
 
 **Windows PC or Windows Server.** The computer must be in a zone you allowed and get its settings from VMOS. Open PowerShell as Administrator and run the two commands the page shows: the first checks that the computer can find the domain, the second joins it (`Add-Computer`) and restarts. Sign in afterwards with `SHORTNAME\username`. Windows Server works in exactly the same way. To use the Windows administration tools (Active Directory Users and Computers, Group Policy) install **RSAT** on a joined Windows PC.

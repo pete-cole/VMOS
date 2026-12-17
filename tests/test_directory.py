@@ -767,3 +767,30 @@ def test_a_domain_that_will_not_start_is_an_error_with_its_reason_and_leaves_the
     job = rig.run_job("resume")
     assert job["state"] == "failed" and "database could not be opened" in job["error"]
     assert any(a["id"] == "job-failed" for a in rig.d.all_alerts()) and rig.d.status()["phase"] != "error"
+
+
+# ---- the Internet check on the first step ----------------------------------------------------------------------------------------------
+def no_image(rig):
+    for p in (rig.core.cfg.dir_dir / "images").iterdir():
+        p.unlink()
+
+
+def test_when_the_archive_cannot_be_reached_the_page_says_why_and_how_to_look_and_the_answer_is_not_asked_for_again_at_once(rig, monkeypatch):
+    no_image(rig)
+    asked = []
+
+    def fake_reach():
+        asked.append(1)
+        return {"ok": False, "mirror": "http://ua.archive.ubuntu.com/ubuntu", "proxy": "http://proxy.corp:3128", "why": "ua.archive.ubuntu.com refused it (403).", "tried": []}
+    monkeypatch.setattr(DR.aptnet, "reach", fake_reach)
+    c = next(c for c in rig.d.preflight()["checks"] if c["id"] == "internet")
+    assert c["level"] == "block" and "refused it (403)" in c["detail"] and "ua.archive.ubuntu.com" in c["detail"]
+    assert "curl -sSI -x http://proxy.corp:3128 http://ua.archive.ubuntu.com/ubuntu/dists/noble/InRelease" in c["fix"]
+    rig.d.preflight()
+    assert len(asked) == 1
+
+
+def test_a_reachable_archive_adds_no_problem(rig, monkeypatch):
+    no_image(rig)
+    monkeypatch.setattr(DR.aptnet, "reach", lambda: {"ok": True, "mirror": DR.aptnet.DEFAULT, "proxy": "", "why": "", "tried": []})
+    assert not any(c["id"] == "internet" for c in rig.d.preflight()["checks"])

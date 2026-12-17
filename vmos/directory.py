@@ -19,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import aptnet
 from . import dirmodel as D
 from . import dirstate as S
 from .dirchan import ChanError, Channel
@@ -98,6 +99,7 @@ class Directory:
         else:
             self.rn = Runner(core.cfg, spawn=spawn, qmp=qmp, sleep=sleep, now=now)
         self.mon = monitor or Monitor()
+        self._net_mu, self._net = threading.Lock(), (0.0, None)        # the last answer of the Internet check (see _internet)
         self.mu = threading.RLock()               # settings, process handles
         self.gmu = threading.Lock()               # one conversation with the guest at a time (it answers one thing at a time)
         self.job = None                           # the create/start-over job that is running or has just failed
@@ -389,18 +391,27 @@ class Directory:
                 add("image", "block", "Not enough space to build the directory server's system", f"The build needs about 5 GB free in /var/tmp and {work:.1f} GB is free.", "Free some space and try again.")
             else:
                 add("image", "info", "The directory server's system will be built once", "This takes about 10 to 25 minutes and needs the Internet. You can leave this page open or come back later; it carries on by itself.")
-        if not self.preview and not img and not self._internet():
-            add("internet", "block", "The server cannot reach the Ubuntu software archive", "The first build downloads the directory server's programs from archive.ubuntu.com.", "Check the server's Internet connection and DNS.")
+        if not self.preview and not img:
+            net = self._internet()
+            if not net["ok"]:
+                m = net["mirror"]
+                add("internet", "block", "The server cannot reach the Ubuntu software archive", (net["why"] or "Nothing answered.") + f" The first build downloads the directory server's programs from {m}.",
+                    "To see what the server sees, run on it:  curl -sSI " + (f"-x {net['proxy']} " if net["proxy"] else "") + f"{m}/dists/noble/InRelease | head -5   Then fix the Internet connection, DNS, proxy or firewall, and press Check again.")
         return {"checks": out, "ok": not any(c["level"] == "block" for c in out), "preview": self.preview}
 
-    @staticmethod
-    def _internet() -> bool:
-        import urllib.request
-        try:
-            with urllib.request.urlopen(urllib.request.Request("http://archive.ubuntu.com/ubuntu/dists/", method="HEAD"), timeout=8):
-                return True
-        except Exception:  # noqa: BLE001
-            return False
+    def _internet(self) -> dict:
+        """Whether the Ubuntu archive can be reached (the mirror this server's own apt uses, else archive.ubuntu.com, through apt's proxy if it has one), and if not, why in plain words.
+        Remembered for a minute when it works and a few seconds when it does not, so that a page that asks again and again does not make a download each time."""
+        with self._net_mu:
+            t, r = self._net
+            if r is not None and self.now() - t < (60 if r["ok"] else 5):
+                return r
+            try:
+                r = aptnet.reach()
+            except Exception as e:  # noqa: BLE001 (a check must never break the page)
+                r = {"ok": False, "mirror": aptnet.DEFAULT, "proxy": "", "why": f"The check could not run ({type(e).__name__}).", "tried": []}
+            self._net = (self.now(), r)
+            return r
 
     # ---- the system disc -----------------------------------------------------------------------------------------------------------------
     def images(self) -> list[dict]:

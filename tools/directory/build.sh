@@ -9,7 +9,8 @@
 #
 # What goes into the image: Ubuntu (minimal), the Linux kernel, Samba AD DC, Kerberos tools, chrony (time for Windows), nftables, Python for the agent
 # (tools/directory/overlay/usr/local/lib/vmos-dir/agent.py). No ssh, no login prompt, no shell for anyone, no package manager use at run time.
-# Environment: VMOS_DIR_WORK (scratch, default /var/tmp/vmos-dir-build), VMOS_DIR_MIRROR, VMOS_DIR_SUITE (default resolute; falls back to noble if the mirror
+# Environment: VMOS_DIR_WORK (scratch, default /var/tmp/vmos-dir-build), VMOS_DIR_MIRROR (default: the Ubuntu mirror this server's own apt uses, else archive.ubuntu.com;
+# the proxy apt uses, if any, is used too), VMOS_DIR_SUITE (default resolute; falls back to noble if the mirror
 # does not have it yet), VMOS_DIR_STATE (where images are kept, default /var/lib/vmos/directory).
 # The last line printed is "DONE <path to the .iso>" (the root helper reads it).
 set -euo pipefail
@@ -18,7 +19,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 STATE="${VMOS_DIR_STATE:-/var/lib/vmos/directory}"
 WORK="${VMOS_DIR_WORK:-/var/tmp/vmos-dir-build}"
 SUITE="${VMOS_DIR_SUITE:-resolute}"
-MIRROR="${VMOS_DIR_MIRROR:-http://archive.ubuntu.com/ubuntu}"
+MIRROR="${VMOS_DIR_MIRROR:-}"
 ID="vmos-dir-$(date -u +%Y%m%d-%H%M%S)"
 OUT="${1:-$STATE/images/$ID.iso}"
 ID="$(basename "$OUT" .iso)"
@@ -38,6 +39,20 @@ fi
 avail=$(df -Pk "$(dirname "$WORK")" | awk 'NR==2{print $4}')
 [ "${avail:-0}" -gt 5000000 ] || die "Need about 5 GB free in $(dirname "$WORK") (set VMOS_DIR_WORK to another folder)."
 mkdir -p "$WORK" "$(dirname "$OUT")"
+
+# Which Ubuntu archive this server can really reach: the one its own apt is set up for (a country mirror, a company mirror), a web proxy if apt uses one, else archive.ubuntu.com.
+# Said plainly here, so that a missing connection does not show up 10 minutes in as a debootstrap error.
+PROXY=""
+if [ -z "$MIRROR" ]; then
+  NET=$(python3 "$HERE/aptnet.py" pick 2>"$WORK/.net-why") || die "This server cannot reach the Ubuntu software archive: $(cat "$WORK/.net-why")"
+  MIRROR=$(printf '%s\n' "$NET" | sed -n 1p); PROXY=$(printf '%s\n' "$NET" | sed -n 2p)
+  [ -n "$MIRROR" ] || die "No Ubuntu mirror was found."
+  say "Using the Ubuntu archive $MIRROR${PROXY:+ through the proxy $PROXY}"
+else
+  PROXY=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import aptnet; print(aptnet.proxy())' "$HERE" 2>/dev/null || true)
+fi
+# debootstrap, the version check below and the packages inside the new system all download through the same proxy
+if [ -n "$PROXY" ]; then export http_proxy="$PROXY" https_proxy="$PROXY"; fi
 
 # A release that the mirror does not carry yet falls back to the previous long-term release.
 if ! python3 - "$MIRROR/dists/$SUITE/Release" <<'PY' 2>/dev/null
@@ -98,6 +113,7 @@ rm -f "$ROOT/etc/apt/sources.list.d/"*.sources 2>/dev/null || true
 mkdir -p "$ROOT/etc/initramfs-tools/conf.d"
 cp "$HERE/overlay/etc/initramfs-tools/conf.d/vmos.conf" "$ROOT/etc/initramfs-tools/conf.d/vmos.conf"
 printf 'APT::Install-Recommends "false";\nAPT::Install-Suggests "false";\n' > "$ROOT/etc/apt/apt.conf.d/90vmos"
+[ -z "$PROXY" ] || printf 'Acquire::http::Proxy "%s";\n' "$PROXY" >> "$ROOT/etc/apt/apt.conf.d/90vmos"
 run apt-get update
 run apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade
 # shellcheck disable=SC2086

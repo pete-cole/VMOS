@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 
+from . import aptnet
 from . import dirmodel as D
 
 UBUNTU_API = "https://ubuntu.com/security/cves.json"
@@ -27,7 +28,9 @@ COMPONENTS = ("main", "universe")
 def fetch(url: str, limit=64 << 20, timeout=40) -> bytes:
     """The only place that touches the network. Plain HTTPS/HTTP GET, size-limited."""
     req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=timeout) as r:                      # noqa: S310 (fixed hosts: the Ubuntu archive and ubuntu.com)
+    px = aptnet.proxy()                                                          # the proxy this server's apt uses, if any (the environment's own proxy is used otherwise)
+    open_ = urllib.request.build_opener(urllib.request.ProxyHandler({"http": px, "https": px})).open if px else urllib.request.urlopen
+    with open_(req, timeout=timeout) as r:                                 # noqa: S310 (fixed hosts: the Ubuntu archive and ubuntu.com)
         data = r.read(limit + 1)
     if len(data) > limit:
         raise ValueError("answer too large")
@@ -37,6 +40,7 @@ def fetch(url: str, limit=64 << 20, timeout=40) -> bytes:
 class Monitor:
     def __init__(self, fetcher=None, now=time.time):
         self.fetch = fetcher or fetch
+        self.mirrors = [MIRROR] if fetcher else aptnet.candidates()                # the mirror this server's own apt uses first, then the standard address
         self.now = now
         self.last_update_check = 0.0
         self.updates = {"checked": 0, "outdated": [], "urgent": [], "error": ""}
@@ -48,10 +52,15 @@ class Monitor:
         newest, sec = {}, {}
         for pocket in POCKETS:
             for comp in COMPONENTS:
-                url = f"{MIRROR}/dists/{suite}{pocket}/{comp}/binary-amd64/Packages.xz"
-                try:
-                    text = lzma.decompress(self.fetch(url, limit=64 << 20)).decode("utf-8", "replace")
-                except Exception:  # noqa: BLE001
+                text = None
+                for base in self.mirrors:
+                    try:
+                        text = lzma.decompress(self.fetch(f"{base}/dists/{suite}{pocket}/{comp}/binary-amd64/Packages.xz", limit=64 << 20)).decode("utf-8", "replace")
+                        self.mirrors = [base] + [m for m in self.mirrors if m != base]    # the one that answered goes first next time
+                        break
+                    except Exception:  # noqa: BLE001
+                        continue
+                if text is None:
                     continue
                 idx = D.parse_packages_index(text)
                 for n, v in idx.items():
