@@ -1,0 +1,239 @@
+"""Windows drivers by default, and the question "does this machine need internet access?".
+
+A new Windows machine gets the Windows drivers disc (virtio-win) as one more CD drive, and its setup disc copies the drivers into Windows while Windows sets up. The disc is fetched once
+by the server and checked before it is kept. The display can be switched to one that lets Windows change its screen size, and a machine can be made with no network at all.
+What is NOT tried here: a real Windows reading the answer file and installing the drivers, and a real download from Red Hat's server. Those need a real Windows disc and the internet."""
+import hashlib
+import io
+import re
+import xml.etree.ElementTree as ET
+
+import pycdlib
+import pytest
+
+from test_console_api import site            # noqa: F401,F811  (fixture)
+from test_windows_vm import make_iso
+from vmos import drivers, unattend
+from vmos.core import VMOSError
+from vmos.runtime import Runtime, build_cmd
+
+REAL_START = drivers.Drivers.start                      # the shared fixture replaces it with a do-nothing for every test; the download tests want the real one
+
+
+def drivers_iso(path, folders=("NetKVM", "viogpudo", "viostor", "Balloon")):
+    iso = pycdlib.PyCdlib()
+    iso.new(interchange_level=3, joliet=3, rock_ridge="1.09", vol_ident="virtio-win")
+    for f in folders:
+        iso.add_directory("/" + f.upper(), rr_name=f, joliet_path="/" + f)
+    data = b"guest tools" * 120000                                 # over a megabyte: a smaller file is never taken for the real disc
+    iso.add_fp(io.BytesIO(data), len(data), "/GUEST.EXE;1", rr_name="virtio-win-guest-tools.exe", joliet_path="/virtio-win-guest-tools.exe")
+    iso.write(str(path))
+    iso.close()
+    return path
+
+
+class Reply:
+    def __init__(self, data):
+        self.data, self.headers = io.BytesIO(data), {"Content-Length": str(len(data))}
+
+    def read(self, n=-1):
+        return self.data.read(n)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def fetch(cfg, monkeypatch, data):
+    d = drivers.Drivers(cfg)
+    monkeypatch.setattr(drivers, "open_url", lambda url, timeout=30: Reply(data))
+    d.start = lambda: REAL_START(d)
+    d.start()
+    for t in __import__("threading").enumerate():
+        if t.name == "drivers-download":
+            t.join(20)
+    return d
+
+
+# ---- the disc -----------------------------------------------------------------------------------------------------------------------------------------------
+def test_the_drivers_disc_is_recognised_and_other_files_are_not(tmp_path):
+    ok = drivers_iso(tmp_path / "virtio-win.iso")
+    assert drivers.looks_like_drivers_disc(ok) == ""
+    assert "viogpudo" in drivers.looks_like_drivers_disc(drivers_iso(tmp_path / "old.iso", ("NetKVM", "viostor")))              # missing the display driver folder
+    junk = tmp_path / "junk.iso"
+    junk.write_bytes(b"not a disc" * 5000)
+    assert "not the Windows drivers disc" in drivers.looks_like_drivers_disc(junk)
+    raw = tmp_path / "raw.iso"                                                      # a disc pycdlib cannot list, but whose directory holds the names: still accepted
+    raw.write_bytes(b"\0" * 40000 + "NetKVM".encode("utf-16-be") + b"\0" * 100 + b"VIOGPUDO" + b"\0" * 100)
+    assert drivers.looks_like_drivers_disc(raw) == ""
+
+
+def test_the_download_is_checked_before_it_is_kept(cfg, tmp_path, monkeypatch):
+    good = drivers_iso(tmp_path / "g.iso").read_bytes()
+    d = fetch(cfg, monkeypatch, good)
+    st = d.status()
+    assert st["state"] == "ready" and d.ready() and d.path.read_bytes() == good and st["sha256"] == hashlib.sha256(good).hexdigest()
+    assert d.path.parent == cfg.images_dir / "drivers"                                          # not in the image library's own folder, so it is not offered as an installer
+    d2 = fetch(cfg.__class__(**{**cfg.__dict__, "images_dir": tmp_path / "other"}), monkeypatch, b"<html>blocked</html>" * 70000)
+    assert d2.status()["state"] == "error" and "not the Windows drivers disc" in d2.status()["error"] and not d2.ready()
+    assert not list((tmp_path / "other" / "drivers").glob("*"))                                 # nothing half-written is left
+
+
+def test_a_failed_connection_is_reported_and_can_be_tried_again(cfg, monkeypatch):
+    d = drivers.Drivers(cfg)
+
+    def boom(url, timeout=30):
+        raise drivers.NetError("Could not reach fedorapeople.org: no route")
+    monkeypatch.setattr(drivers, "open_url", boom)
+    d.start = lambda: REAL_START(d)
+    d.start()
+    for t in __import__("threading").enumerate():
+        if t.name == "drivers-download":
+            t.join(20)
+    assert d.status()["state"] == "error" and "no route" in d.status()["error"]
+    assert d.job["state"] == "error"
+    d.start()                                                                      # an error never blocks another try
+    for t in __import__("threading").enumerate():
+        if t.name == "drivers-download":
+            t.join(20)
+
+
+# ---- what Windows is given ------------------------------------------------------------------------------------------------------------------------------------
+def test_the_answer_file_adds_the_drivers_in_the_specialize_step_and_stays_valid_xml():
+    xml = unattend.answer_file()
+    root = ET.fromstring(xml)
+    ns = {"u": "urn:schemas-microsoft-com:unattend"}
+    passes = {s.get("pass"): s for s in root.findall("u:settings", ns)}
+    assert list(passes) == ["windowsPE", "specialize"]
+    comp = passes["specialize"].find("u:component", ns)
+    assert comp.get("name") == "Microsoft-Windows-Deployment"
+    path = comp.find("u:RunSynchronous/u:RunSynchronousCommand/u:Path", ns).text
+    assert len(path) <= 259 and not re.search(r"[%&<>]", path) and "vmos-drivers.ps1" in path and path.endswith("exit 0\"")        # the limits Setup puts on a command
+    assert len(passes["windowsPE"].findall(".//u:RunSynchronousCommand", ns)) == 4                  # the four hardware checks are still switched off
+    plain = ET.fromstring(unattend.answer_file(False))
+    assert [s.get("pass") for s in plain.findall("u:settings", ns)] == ["windowsPE"]
+
+
+def test_the_setup_disc_carries_the_script_and_only_plain_ascii():
+    iso = pycdlib.PyCdlib()
+    iso.open_fp(io.BytesIO(unattend.build_iso()))
+    out = io.BytesIO()
+    iso.get_file_from_iso_fp(out, joliet_path="/vmos-drivers.ps1")
+    iso.close()
+    ps = out.getvalue()
+    ps.decode("ascii")                                                              # Windows PowerShell would read anything else as the local code page
+    text = ps.decode()
+    assert "\r\n" in text and "pnputil.exe /add-driver" in text and "/install" in text
+    for name in ("NetKVM", "viogpudo", "viostor", "Balloon"):
+        assert name in text
+    for folder in ("w11", "w10", "2k25", "2k22"):                                   # the folders of the virtio-win disc that Windows 11, 10 and Server 2022 / 2025 use
+        assert f"'{folder}'" in text
+    assert "exit 0" in text and "catch" in text                                     # whatever goes wrong, setup carries on
+    iso = pycdlib.PyCdlib()
+    iso.open_fp(io.BytesIO(unattend.build_iso(False)))
+    assert [c.file_identifier() for c in iso.list_children(iso_path="/") if c.file_identifier() not in (b".", b"..", b"\x00", b"\x01")] == [b"AUTOUNAT.XML;1"]
+    iso.close()
+
+
+def test_the_drivers_disc_and_the_display_reach_qemu(cfg):
+    vm = {"id": "v1", "mem": 4096, "cpus": 2, "profile": "compat", "has_cdrom": 1, "unattend": True, "uefi": True}
+    plain = " ".join(build_cmd(cfg, vm, "/s", "/q", 0, "/r"))
+    assert "cd2" not in plain and "-device VGA " in plain + " " and "virtio-vga" not in plain
+    full = build_cmd(cfg, {**vm, "drivers": "/data/drivers/virtio-win.iso", "display": "virtio"}, "/s", "/q", 0, "/r")
+    j = " ".join(full)
+    assert "driver=file,node-name=cd2,filename=/data/drivers/virtio-win.iso,read-only=on" in j and "ide-cd,drive=cd2,bus=ide.3" in j
+    assert "virtio-vga" in full and "VGA" not in full                               # the standard VGA card is replaced, not added
+    ports = re.findall(r"bus=ide\.(\d)", j)
+    assert len(ports) == len(set(ports))                                           # every drive has a SATA port of its own
+    after = " ".join(build_cmd(cfg, {**vm, "has_cdrom": 0, "unattend": False, "drivers": "/d.iso"}, "/s", "/q", 0, "/r"))
+    assert "bus=ide.3" in after                                                    # the same port once the installer is gone
+
+
+def test_an_offline_machine_gets_no_network_and_no_zone_port(cfg, monkeypatch):
+    seen = {}
+    r = Runtime(cfg)
+    cfg.net_mode = "tap"
+    monkeypatch.setattr(Runtime, "_launch", lambda self, vm, sock, ram, key, vnc, rvm, net, netdev=None: seen.update(net=net) or {"vnc": "x"})
+    r.start({"id": "v1", "profile": "compat", "mem": 1024, "cpus": 1, "offline": True}, "/s")
+    assert seen["net"] == "none"
+    cmd = build_cmd(cfg, {"id": "v1", "profile": "compat", "mem": 1024, "cpus": 1}, "/s", "/q", 0, "/r", net="none")
+    assert "user,id=n0,restrict=on" in " ".join(cmd)
+
+
+# ---- the machine ---------------------------------------------------------------------------------------------------------------------------------------------
+def test_a_new_windows_machine_is_given_the_drivers_disc_and_a_linux_machine_is_not(site, tmp_path):                       # noqa: F811
+    app, op, core, g = site
+    w = core.create_vm("Windows 11", 64, 4096, 2, str(make_iso(tmp_path / "Win11.iso")), "compat")
+    assert w["drivers"] and core.index.kv_get(f"drivers:{w['id']}")
+    other = core.create_vm("Mint", 20, 2048, 1, str(make_iso(tmp_path / "l.iso", "Linux Mint", wim=False, bootmgr=False)), "virtio")
+    assert "drivers" not in other and not core.index.kv_get(f"drivers:{other['id']}")
+    listed = {v["id"]: v for v in op.get("/api/vms").json()["vms"]}
+    assert listed[w["id"]]["drivers"] is True and listed[w["id"]]["display"] == "std" and listed[w["id"]]["offline"] is False
+    assert listed[other["id"]]["drivers"] is False
+
+
+def test_the_internet_question_is_kept_and_can_be_changed_later(site, tmp_path):                                      # noqa: F811
+    app, op, core, g = site
+    iso = str(make_iso(tmp_path / "l.iso", "Linux Mint", wim=False, bootmgr=False))
+    vm = core.create_vm("Offline", 20, 1024, 1, iso, "virtio", internet=False)
+    assert core.index.kv_get(f"offline:{vm['id']}")
+    assert {v["id"]: v for v in op.get("/api/vms").json()["vms"]}[vm["id"]]["offline"] is True
+    r = op.patch(f"/api/vms/{vm['id']}", json={"internet": True}, headers={"X-VMOS": "1"})
+    assert r.status_code == 200 and not core.index.kv_get(f"offline:{vm['id']}")
+    online = core.create_vm("Online", 20, 1024, 1, iso, "virtio")
+    assert not core.index.kv_get(f"offline:{online['id']}")
+
+
+def test_settings_can_attach_the_drivers_and_switch_the_display(site, tmp_path):                                      # noqa: F811
+    app, op, core, g = site
+    vm = core.create_vm("Old Windows", 64, 4096, 2, None, "compat")
+    core.update_vm(vm["id"], drivers=True, display="virtio")
+    assert core.index.kv_get(f"drivers:{vm['id']}") and core.index.kv_get(f"display:{vm['id']}") == "virtio"
+    core.update_vm(vm["id"], drivers=False, display="std")
+    assert not core.index.kv_get(f"drivers:{vm['id']}") and not core.index.kv_get(f"display:{vm['id']}")
+    with pytest.raises(VMOSError):
+        core.update_vm(vm["id"], display="vga")
+    core.index.set_state(vm["id"], "suspended")                                    # frozen: its hardware must not change under it
+    with pytest.raises(VMOSError, match="suspended"):
+        core.update_vm(vm["id"], display="virtio")
+    core.update_vm(vm["id"], name="Still renamed")
+
+
+def test_a_windows_machine_waits_for_the_drivers_disc_but_never_for_one_that_cannot_come(site, tmp_path):             # noqa: F811
+    app, op, core, g = site
+    vm = core.create_vm("Windows 11", 64, 4096, 2, str(make_iso(tmp_path / "Win11.iso")), "compat")
+    with pytest.raises(VMOSError, match="still fetching the Windows drivers disc"):
+        core._machine_extras(vm["id"], False)                                     # not here yet: starting now would install Windows without them
+    core.drivers.job.update(state="error", error="no route")
+    extra, note = core._machine_extras(vm["id"], False)
+    assert "drivers" not in extra and "no route" in note                          # it started without them, and said so
+    core.drivers.start = lambda: core.drivers.job.update(state="downloading")      # a real download would flip the state to downloading and keep the machine waiting again
+    extra, note = core._machine_extras(vm["id"], False)                           # so asking again must not start one after a failure
+    assert "drivers" not in extra and core.drivers.job["state"] == "error"
+    core.drivers.__dict__.pop("start")
+    with pytest.raises(VMOSError, match="frozen with the Windows drivers disc"):
+        core._machine_extras(vm["id"], True)                                      # a frozen machine needs exactly the hardware it was frozen with
+    core.drivers.dir.mkdir(parents=True, exist_ok=True)
+    drivers_iso(core.drivers.path)
+    extra, note = core._machine_extras(vm["id"], False)
+    assert extra["drivers"] == str(core.drivers.path) and not note
+    core.update_vm(vm["id"], display="virtio", internet=False)
+    extra, _ = core._machine_extras(vm["id"], False)
+    assert extra["display"] == "virtio" and extra["offline"] is True
+
+
+def test_deleting_a_machine_forgets_its_settings(site, tmp_path):                                                    # noqa: F811
+    app, op, core, g = site
+    vm = core.create_vm("Windows 11", 64, 4096, 2, str(make_iso(tmp_path / "Win11.iso")), "compat", internet=False)
+    core.update_vm(vm["id"], display="virtio")
+    core._purge_vm(vm["id"])
+    assert not [k for k in core.index.kv_list("") if vm["id"] in k and k.split(":")[0] in ("drivers", "display", "offline")]
+
+
+def test_the_drivers_status_api(site):                                                                                 # noqa: F811
+    app, op, core, g = site
+    st = op.get("/api/drivers").json()
+    assert st["state"] == "idle" and st["source"].startswith("https://fedorapeople.org/")
+    assert op.post("/api/drivers/download", json={}, headers={"X-VMOS": "1"}).status_code == 200

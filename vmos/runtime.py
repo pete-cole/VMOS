@@ -144,7 +144,7 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
     compat = vm.get("profile") == "compat"
     plan = cpu_plan(vm, kvm_usable())
     c = [cfg.qemu_bin, "-name", vm["id"], "-pidfile", f"{cfg.run_dir}/{vm['id']}.pid", *plan["accel"], "-machine", "q35,pflash0=fwcode,pflash1=fwvars" if vm.get("uefi") else "q35", "-cpu", plan["cpu"],
-         "-m", str(vm["mem"]), "-smp", plan["smp"], "-device", "VGA" if compat else "virtio-vga", "-display", "none",
+         "-m", str(vm["mem"]), "-smp", plan["smp"], "-device", "VGA" if compat and vm.get("display") != "virtio" else "virtio-vga", "-display", "none",
          "-vnc", f"127.0.0.1:{vnc_display},password=on", "-qmp", f"unix:{qmp_path},server=on,wait=off",
          "-rtc", ("base=localtime,driftfix=slew" if plan["kvm"] else "base=localtime") if compat else "base=utc",
          "-blockdev", f"driver=nbd,node-name=d0,server.type=unix,server.path={nbd_sock},export=disk0",
@@ -166,6 +166,10 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
         if vm.get("unattend"):                      # Windows setup disc (answer file); never a boot device
             c += ["-blockdev", f"driver=nbd,node-name=cd1,server.type=unix,server.path={nbd_sock},export=unattend,read-only=on",
                   "-device", f"ide-cd,drive=cd1,bus=ide.{p0 + 1}"]
+    if vm.get("drivers"):
+        # The Windows drivers disc (virtio-win): a public disc kept on the server, shared by every Windows machine, read-only, never a boot device. It always has the SATA port ide.3,
+        # whether or not the installer disc is still attached, so that a machine sees the same hardware before and after the installer is removed.
+        c += ["-blockdev", f"driver=file,node-name=cd2,filename={vm['drivers']},read-only=on", "-device", "ide-cd,drive=cd2,bus=ide.3"]
     nic = "e1000e" if compat else "virtio-net-pci"
     # The NIC is ALWAYS present so a frozen machine resumes whether or not the host network is up. Only its backend differs:
     # the real private tap, or an isolated dead-end (restrict=on: the guest sees a link but can reach nothing).
@@ -246,6 +250,8 @@ class Runtime:
         rvm.mkdir(parents=True, exist_ok=True)
         c.run_dir.mkdir(parents=True, exist_ok=True)
         net, note = c.net_mode, ""
+        if vm.get("offline"):                                # the person said this machine needs no network: it gets a link to nothing, and no port on any zone
+            net = "none"
         port = (netdev or {}).get("ifname") or c.tap_if
         if net == "tap" and not Path(f"/sys/class/net/{port}").exists():           # private network not running: start offline rather than not at all
             net, note = "none", net_note or "The private machine network isn't running, so this machine started without network access. See the System page."

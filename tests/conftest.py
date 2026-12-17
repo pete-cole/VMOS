@@ -7,6 +7,13 @@ from vmos.config import Config
 VOL, ADM = "Volume-Pass-2026!x", "Admin-Pass-2026!y"
 
 
+@pytest.fixture(autouse=True)
+def no_driver_download(monkeypatch):
+    """No test may fetch the Windows drivers disc from the internet; the tests that look at the download itself replace the connection."""
+    from vmos import drivers
+    monkeypatch.setattr(drivers.Drivers, "start", lambda self: dict(self.job))
+
+
 @pytest.fixture
 def cfg(tmp_path):
     return Config(vault_dir=tmp_path / "vault", run_dir=tmp_path / "run", ram_dir=tmp_path / "ram",

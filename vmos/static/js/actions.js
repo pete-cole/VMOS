@@ -115,7 +115,7 @@ const PRESETS = { light: { cpus: 1, mem: 2048, disk: 20, t: "Light", d: "Browsin
 export function createMachineDialog() {
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16, maxCpu = Math.max(2, Math.min(16, S.overview?.cpus || 8));
   const first = ram < 8 ? "light" : "standard";                      // never default to a size the server can't give
-  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, os: null, osOk: false, owner: "", recovery: false, people: [] };
+  const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, os: null, osOk: false, owner: "", recovery: false, people: [], internet: true };
   api("/api/users").then((r) => { st.people = r.users.filter((u) => !u.disabled); if (alive()) draw(true); }).catch(() => {});
   const m = modal({ title: "New machine", wide: true, body: h("div"), closable: true });
   const stepsBar = () => h("div", { class: "steps" }, ["What to run", "System type", "Power & name"].map((t, i) => h("div", { class: `s ${i === st.step ? "on" : ""} ${i < st.step ? "done" : ""}` }, h("i", {}, i < st.step ? icon("check", 13) : String(i + 1)), t)));
@@ -172,6 +172,13 @@ export function createMachineDialog() {
         st.source === "online" ? h("label", { class: "check", style: { margin: "0 0 14px" } }, h("input", { type: "checkbox", checked: st.keep, onchange: (e) => { st.keep = e.target.checked; } }),
           " Keep a copy of the installer in my image library ", h("span", { class: "hint" }, "(unencrypted; by default it is deleted once sealed in the vault)")) : null,
         h("div", { class: "field" }, h("label", { for: "mname" }, "Name"), h("input", { class: "input", id: "mname", value: st.name, placeholder: "e.g. Work Linux", maxlength: 80, oninput: (e) => { st.name = e.target.value; refresh(); } })),
+        st.source !== "disk" ? h("div", { class: "field", role: "radiogroup", "aria-label": "Does this machine need internet access?" }, h("label", {}, "Does this machine need internet access?"),
+          h("div", { class: "seg", role: "group" },
+            h("button", { type: "button", "aria-pressed": String(st.internet), onclick: () => { st.internet = true; draw(true); } }, "Yes, let it use the internet"),
+            h("button", { type: "button", "aria-pressed": String(!st.internet), onclick: () => { st.internet = false; draw(true); } }, "No, keep it offline")),
+          h("p", { class: "hint", style: { marginTop: "6px" } }, st.internet
+            ? "It goes in the Machines zone, which is allowed to use the internet. Windows needs this for updates and to sign in with a Microsoft account. What a zone allows is set under Share & network."
+            : "It is made with no network at all: it cannot reach the internet, this server or other machines. Choose this for a machine that must stay isolated. You can connect it later in the machine's settings.")) : null,
         st.people.length && st.source !== "disk" ? h("div", { class: "field" }, h("label", { for: "mowner" }, "Who is it for?"),
           h("select", { class: "input", id: "mowner", onchange: (e) => { st.owner = e.target.value; if (!st.owner) st.recovery = false; draw(); } }, h("option", { value: "" }, "Shared: opened from this console, like every machine so far"), ...st.people.map((u) => h("option", { value: u.id, selected: st.owner === u.id }, `${u.name}: private, opened only by signing in at the portal`))),
           st.owner ? h("p", { class: "hint", style: { marginTop: "6px" } }, "A private machine has its own key that only this person's password can open. You, running this console, cannot open, watch or back it up while they are signed out.") : null) : null,
@@ -198,7 +205,7 @@ export function createMachineDialog() {
       const o = st.os, e = o.entry;
       m.setActions([{ label: "Starting…", kind: "primary", disabled: true, close: false }]);
       try {
-        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep, win11_bypass: !!(e.win11 && st.bypass), owner: st.owner || null, recovery: !!(st.owner && st.recovery) };
+        const body = { entry_id: e.custom ? "custom" : e.id, name: st.name.trim(), size_gb: st.disk, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, keep_iso: st.keep, win11_bypass: !!(e.win11 && st.bypass), owner: st.owner || null, recovery: !!(st.owner && st.recovery), internet: st.internet };
         if (e.custom || e.guided) body.url = o.url;
         if (e.custom && o.sha) body.sha256 = o.sha;
         await api("/api/downloads", body);
@@ -211,9 +218,10 @@ export function createMachineDialog() {
     clear(m.body).append(h("div", { style: { textAlign: "center", padding: "30px 0" } }, h("div", { class: "spin" }), h("p", { class: "muted", style: { marginTop: "12px" } }, st.source === "disk" ? "Converting the disk and encrypting every block as it is copied. Large disks can take several minutes. Keep this window open." : "Creating the encrypted disk…")));
     try {
       const base = { name: st.name.trim(), mem_mb: st.mem, cpus: st.cpus, profile: st.profile };
-      const vm = st.source === "disk" ? await api("/api/vms/import", { ...base, image: st.image }) : await api("/api/vms", { ...base, size_gb: st.disk, iso_image: st.source === "iso" ? st.image : null, owner: st.owner || null, recovery: !!(st.owner && st.recovery) });
+      const vm = st.source === "disk" ? await api("/api/vms/import", { ...base, image: st.image }) : await api("/api/vms", { ...base, size_gb: st.disk, iso_image: st.source === "iso" ? st.image : null, owner: st.owner || null, recovery: !!(st.owner && st.recovery), internet: st.internet });
       await refreshCore(); refreshExtra().catch(() => {}); m.close("ok");
       if (vm.adjusted && vm.adjusted.length) toast(`That is a Windows disc, so VMOS set the machine up for Windows: ${vm.adjusted.join(", ")}.`, "info", 14000);
+      else if (vm.drivers) toast("That is a Windows disc, so VMOS also attaches the Windows drivers disc and adds the drivers while Windows sets up.", "info", 9000);
       const next = modal({ title: "Your machine is ready", body: [h("div", { class: "row", style: { gap: "14px", marginBottom: "10px" } }, mark(40, 4), h("div", {}, h("b", {}, vm.name), h("div", { class: "hint" }, `${vm.cpus} CPU${vm.cpus > 1 ? "s" : ""} · ${(vm.mem / 1024).toFixed(1)} GB memory · ${OS_NAME[vm.profile]}`))),
         vm.recovery_code ? recoveryBox(vm.recovery_code) : null,
         st.owner ? h("p", { class: "muted", style: { marginTop: "10px" } }, "It is private: the person signs in at the portal to start it. You cannot open it from here.") : h("p", { class: "muted" }, st.source === "iso" || st.source === "online" ? "Start it and the installer will boot from the CD. Follow the installer's steps inside the machine's screen. When it asks to restart, restart it." : "Start it to see it run.")],
@@ -226,17 +234,50 @@ export function createMachineDialog() {
 /* ---------- machine settings ---------- */
 export function machineSettingsDialog(vm) {
   const locked = S.active === vm.id || vm.state === "suspended";
-  const st = { name: vm.name, mem: vm.mem, cpus: vm.cpus, profile: vm.profile || "virtio" };
+  const st = { name: vm.name, mem: vm.mem, cpus: vm.cpus, profile: vm.profile || "virtio", internet: !vm.offline, drivers: !!vm.drivers, display: vm.display || "std" };
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16;
   const memOut = h("b", {}, `${(st.mem / 1024).toFixed(1)} GB`), cpuOut = h("b", {}, String(st.cpus));
-  const seg = h("div", { class: "seg", role: "group" }, Object.entries(OS_NAME).map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.profile === k), disabled: locked, onclick: (e) => { st.profile = k; [...seg.children].forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); } }, t)));
-  const m = modal({ title: "Machine settings", body: [locked ? h("p", { class: "chip warn", style: { marginBottom: "14px", whiteSpace: "normal" } }, icon("lock", 14), vm.state === "suspended" ? "This machine is frozen. Resume it, shut it down, then change hardware settings. You can still rename it." : "Shut the machine down to change its memory, CPUs or hardware type. You can still rename it.") : null,
+  const pick = (box, key, val, e) => { st[key] = val; [...box.children].forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); };
+  const seg = h("div", { class: "seg", role: "group" }, Object.entries(OS_NAME).map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.profile === k), disabled: locked, onclick: (e) => pick(seg, "profile", k, e) }, t)));
+  const net = h("div", { class: "seg", role: "group" }, [[true, "Connected"], [false, "No network at all"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.internet === k), disabled: locked, onclick: (e) => pick(net, "internet", k, e) }, t)));
+  const disp = h("div", { class: "seg", role: "group" }, [["std", "Standard"], ["virtio", "Improved (screen size can be changed)"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.display === k), disabled: locked, onclick: (e) => pick(disp, "display", k, e) }, t)));
+  const drvText = h("span", { class: "hint" }), drvGet = h("button", { class: "btn sm", type: "button", style: { display: "none" }, onclick: async () => { try { await api("/api/drivers/download", {}); } catch (e) { toast(e.message, "error"); } drvLook(); } }, "Download now");
+  const drvBox = h("input", { type: "checkbox", id: "sdrv", checked: st.drivers, disabled: locked, onchange: (e) => { st.drivers = e.target.checked; } });
+  let timer = 0;
+  async function drvLook() {
+    clearTimeout(timer);
+    if (!m.el.isConnected) return;
+    try {
+      const d = await api("/api/drivers");
+      const pct = d.total ? ` ${Math.floor((100 * d.got) / d.total)}%` : "";
+      drvText.textContent = d.state === "ready" ? `On this server (${fmtBytes(d.size)}), shared by every Windows machine.${d.sha256 ? ` Fingerprint (SHA-256) ${d.sha256.slice(0, 16)}…` : ""}` : d.state === "downloading" ? `Downloading…${pct}` : d.state === "verifying" ? "Checking the download…"
+        : d.state === "error" ? `Could not download it: ${d.error}` : "Not on this server yet. It is a one-time download of about 0.7 GB.";
+      drvGet.style.display = d.state === "idle" || d.state === "error" ? "" : "none";
+      if (d.state === "downloading" || d.state === "verifying") timer = setTimeout(drvLook, 2000);
+    } catch { /* the page is closing or the server is busy: say nothing */ }
+  }
+  const m = modal({ title: "Machine settings", body: [locked ? h("p", { class: "chip warn", style: { marginBottom: "14px", whiteSpace: "normal" } }, icon("lock", 14), vm.state === "suspended" ? "This machine is frozen. Resume it, shut it down, then change hardware settings. You can still rename it." : "Shut the machine down to change its hardware settings. You can still rename it.") : null,
     h("div", { class: "field" }, h("label", { for: "sn" }, "Name"), h("input", { class: "input", id: "sn", value: st.name, maxlength: 80, oninput: (e) => (st.name = e.target.value) })),
     h("div", { class: "field" }, h("label", {}, "Memory ", memOut), h("input", { class: "range", type: "range", min: 1024, max: Math.max(2048, Math.floor(ram * 0.75) * 1024), step: 512, value: st.mem, disabled: locked, oninput: (e) => { st.mem = +e.target.value; memOut.textContent = `${(st.mem / 1024).toFixed(1)} GB`; } })),
     h("div", { class: "field" }, h("label", {}, "CPUs ", cpuOut), h("input", { class: "range", type: "range", min: 1, max: Math.max(2, Math.min(16, S.overview?.cpus || 8)), step: 1, value: st.cpus, disabled: locked, oninput: (e) => { st.cpus = +e.target.value; cpuOut.textContent = st.cpus; } })),
-    h("div", { class: "field" }, h("label", {}, "Hardware type"), seg)],
+    h("div", { class: "field" }, h("label", {}, "Hardware type"), seg),
+    h("div", { class: "field" }, h("label", {}, "Network"), net, h("p", { class: "hint", style: { marginTop: "6px" } }, "Connected machines use the zone shown under Share & network. A machine with no network at all cannot reach the internet, this server or other machines.")),
+    h("div", { class: "field" }, h("label", {}, "Display"), disp, h("p", { class: "hint", style: { marginTop: "6px" } }, "Standard works everywhere but keeps Windows at one screen size. Improved lets Windows change it (Settings, System, Display), once the Windows drivers are inside Windows. If the screen stays black after switching, set it back to Standard.")),
+    h("div", { class: "field" }, h("label", { class: "check", for: "sdrv", style: { display: "flex", gap: "8px", alignItems: "center" } }, drvBox, "Windows drivers disc (an extra CD drive)"), h("div", { class: "row", style: { gap: "10px", marginTop: "4px" } }, drvText, drvGet),
+      h("p", { class: "hint", style: { marginTop: "6px" } }, "New Windows machines get it automatically and VMOS adds the drivers while Windows sets up. For a Windows that is already installed, tick this, start the machine, open the disc named virtio-win in File Explorer and run virtio-win-guest-tools, then switch the display to Improved."))],
     actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save", kind: "primary", close: false, onclick: async () => {
-      try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, profile: st.profile }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
+      try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, internet: st.internet, drivers: st.drivers, display: st.display }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
+  drvLook();
+}
+
+/* An installed Windows with its drivers added: switch to the display that lets it change the screen size. */
+export function improvedDisplayDialog(vm) {
+  confirmDialog({ title: "Use the improved display?", confirm: "Yes, switch the display",
+    message: `${vm.name} will start with a display that lets Windows change the screen size (Settings, System, Display). It needs the Windows drivers that VMOS added while Windows was being set up. ` +
+      (S.active === vm.id ? "Shut it down first (from inside Windows, or use Power off), then try again. " : "") + "If the screen stays black the next time it starts, open the machine's settings and set Display back to Standard." }).then(async (yes) => {
+    if (!yes) return;
+    try { await api(`/api/vms/${vm.id}`, { display: "virtio" }, "PATCH"); await refreshCore(); toast("Done. The improved display is used the next time the machine starts.", "ok", 7000); } catch (e) { toast(e.message, "error"); }
+  });
 }
 
 /* ---------- install disc ---------- */

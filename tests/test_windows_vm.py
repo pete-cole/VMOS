@@ -44,7 +44,7 @@ def test_creating_from_a_windows_disc_builds_the_machine_windows_needs(site, tmp
     vm = core.create_vm("Windows 11", 20, 2048, 1, str(iso), "virtio")                           # what the screen's defaults send: a Linux-style machine
     assert vm["profile"] == "compat" and vm["mem"] == 4096 and vm["cpus"] == 2 and vm["size"] == 64 << 30
     assert core.index.kv_get(f"uefi:{vm['id']}") and core.index.kv_get(f"unattend:{vm['id']}")
-    assert len(vm["adjusted"]) == 6 and any("UEFI" in a for a in vm["adjusted"]) and any("4 GB" in a for a in vm["adjusted"])
+    assert len(vm["adjusted"]) == 6 and vm["drivers"] and any("UEFI" in a for a in vm["adjusted"]) and any("4 GB" in a for a in vm["adjusted"])
     # a machine that already has what Windows needs is not touched, and says nothing
     ok = core.create_vm("Windows 11 b", 100, 8192, 4, str(iso), "compat", bypass=True)
     assert ok["mem"] == 8192 and ok["cpus"] == 4 and ok["size"] == 100 << 30 and [a for a in ok["adjusted"] if "UEFI" not in a] == []

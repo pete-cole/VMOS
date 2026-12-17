@@ -6,7 +6,7 @@ import { go } from "../nav.js";
 import { thumb, menuButton, stateInfo, emptyState, recoveryBox } from "./common.js";
 import { api } from "../api.js";
 import { askAdmin } from "../dom.js";
-import { createMachineDialog, libraryDialog, openMachine, suspendActive, deleteMachine, machineSettingsDialog, installDoneDialog, OS_NAME } from "../actions.js";
+import { createMachineDialog, libraryDialog, openMachine, suspendActive, deleteMachine, machineSettingsDialog, improvedDisplayDialog, installDoneDialog, OS_NAME } from "../actions.js";
 
 export function mount() {
   const grid = h("div", { class: "grid gauto" });
@@ -21,8 +21,8 @@ export function mount() {
     const veil = h("div", { class: "veil" }, h("div", { class: "ring" }, icon("lock", 22)));
     const menu = menuButton([{ icon: "sliders", label: "Settings", onclick: () => machineSettingsDialog(cur) }, { icon: "rewind", label: "Restore points", onclick: () => { S.restoreVm = cur.id; go("restore"); } }, { icon: "folder", label: "File transfer", onclick: () => { S.transferVm = cur.id; go("transfer"); } },
       { icon: "user", label: "Assign to a person…", onclick: () => assignDialog(cur) }, { icon: "key", label: "Recover with a code…", onclick: () => recoverDialog(cur) }, { icon: "trash", label: "Delete…", danger: true, onclick: () => deleteMachine(cur) }], "Machine menu");
-    const disc = h("div", { class: "discbar" });
-    const root = h("div", { class: "mcard" }, h("div", { class: "thumb" }, t.img, veil, h("div", { class: "state" }, state)), h("div", { class: "mbody" }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, title, h("span", { class: "spacer" }), menu), specs, disc, actions));
+    const disc = h("div", { class: "discbar" }), drv = h("div", { class: "discbar" });
+    const root = h("div", { class: "mcard" }, h("div", { class: "thumb" }, t.img, veil, h("div", { class: "state" }, state)), h("div", { class: "mbody" }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, title, h("span", { class: "spacer" }), menu), specs, disc, drv, actions));
     let cur = vm;
     function update(v) {
       cur = v; const si = stateInfo(v, S.active);
@@ -35,9 +35,16 @@ export function mount() {
       state.className = `chip ${si.cls}`; clear(state).append(h("span", { class: `dot ${si.dot}` }), si.t);
       title.textContent = v.name; t.img.alt = `Screen of ${v.name}`;
       clear(specs).append(h("span", {}, `${v.cpus} CPU${v.cpus > 1 ? "s" : ""}`), h("span", {}, `${(v.mem / 1024).toFixed(1)} GB memory`), h("span", {}, fmtBytes(v.size)), h("span", {}, OS_NAME[v.profile || "virtio"].split(" &")[0]), v.template ? h("span", { class: "chip ice", title: "New people get a copy of this machine" }, icon("box", 13), `Template: ${v.template_label}`) : null);
+      if (v.offline) specs.append(h("span", { class: "chip warn", title: "This machine has no network at all. Change it in the machine's settings." }, "No network"));
       clear(disc);
       if (v.has_cdrom) disc.append(icon("disc", 15), h("span", { style: { flex: 1 } }, "Install disc attached"), h("button", { class: "btn sm", title: "Press this when the new system has finished installing", onclick: () => installDoneDialog(cur) }, "Installation finished…"));
       disc.style.display = v.has_cdrom ? "" : "none";
+      clear(drv);                                                 // Windows: the drivers disc is an extra CD drive; once Windows is installed the display can be switched to one that resizes
+      if (v.drivers) {
+        drv.append(icon("disc", 15), h("span", { style: { flex: 1 } }, v.display === "virtio" ? "Windows drivers disc attached · improved display on" : v.has_cdrom ? "Windows drivers disc attached: VMOS adds the drivers while Windows sets up" : "Windows drivers disc attached"));
+        if (v.display !== "virtio" && !v.has_cdrom) drv.append(h("button", { class: "btn sm", title: "Lets Windows change the screen size. Needs the Windows drivers VMOS added during setup.", onclick: () => improvedDisplayDialog(cur) }, "Improved display…"));
+      }
+      drv.style.display = v.drivers ? "" : "none";
       clear(actions);
       if (v.assigning) {
         state.className = "chip ice"; clear(state).append(icon("lock", 13), "Handing over");

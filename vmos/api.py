@@ -58,6 +58,7 @@ class CreateIn(BaseModel):
     profile: str = Field("virtio", pattern="^(virtio|compat)$")
     owner: str | None = None                # a user id: the machine is made private to that person
     recovery: bool = False                  # also make a one-time recovery code (shown once)
+    internet: bool = True                   # False: the machine is made with no network at all
 
 
 class ImportIn(BaseModel):
@@ -81,6 +82,7 @@ class DownloadIn(BaseModel):
     win11_bypass: bool = False                          # Windows 11 only: attach the setup answer file that skips the TPM / Secure Boot checks
     owner: str | None = None
     recovery: bool = False
+    internet: bool = True
 
 
 class PatchIn(BaseModel):
@@ -88,6 +90,9 @@ class PatchIn(BaseModel):
     mem_mb: int | None = Field(None, ge=256, le=262144)
     cpus: int | None = Field(None, ge=1, le=64)
     profile: str | None = Field(None, pattern="^(virtio|compat)$")
+    drivers: bool | None = None                         # attach the Windows drivers disc
+    display: str | None = Field(None, pattern="^(std|virtio)$")
+    internet: bool | None = None                        # False: no network at all
 
 
 class FavIn(BaseModel):
@@ -502,6 +507,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             v["template"] = v["id"] in tpls
             v["template_label"] = tpls[v["id"]]["label"] if v["id"] in tpls else ""
             v["private"] = core.accounts.keyed(v["id"])
+            v["drivers"] = bool(core.index.kv_get(f"drivers:{v['id']}"))                    # the Windows drivers disc is attached to it
+            v["display"] = "virtio" if core.index.kv_get(f"display:{v['id']}") == "virtio" else "std"
+            v["offline"] = bool(core.index.kv_get(f"offline:{v['id']}"))                    # no network at all
             v["has_thumb"] = not v["private"] and (core.runtime.active == v["id"] or (core._vmdir(v["id"]) / "thumb.enc").exists())
             if v["private"]:
                 v["owners"] = [names.get(u, "?") for u in core.accounts.holders(v["id"])]
@@ -518,7 +526,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/vms", dependencies=S)
     def create(b: CreateIn):
         iso = str(core.image_path(b.iso_image)) if b.iso_image else None
-        return core.create_vm(b.name, b.size_gb, b.mem_mb, b.cpus, iso, b.profile, owner=b.owner, recovery=b.recovery)
+        return core.create_vm(b.name, b.size_gb, b.mem_mb, b.cpus, iso, b.profile, owner=b.owner, recovery=b.recovery, internet=b.internet)
 
     @app.post("/api/vms/import", dependencies=S)
     def imp(b: ImportIn):
@@ -547,7 +555,16 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.patch("/api/vms/{vid}", dependencies=S)
     def patch_vm(vid: str, b: PatchIn):
-        return core.update_vm(vid, b.name, b.mem_mb, b.cpus, b.profile)
+        return core.update_vm(vid, b.name, b.mem_mb, b.cpus, b.profile, drivers=b.drivers, display=b.display, internet=b.internet)
+
+    @app.get("/api/drivers", dependencies=S)
+    def drivers_status():
+        return core.drivers.status()
+
+    @app.post("/api/drivers/download", dependencies=S)
+    def drivers_download():
+        core.drivers.start()
+        return core.drivers.status()
 
     @app.get("/api/vms/{vid}/thumb", dependencies=S)
     def thumb(vid: str):
@@ -703,7 +720,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             if not e:
                 raise VMOSError("That operating system is no longer in the list. Refresh the list and pick it again.")
         return core.downloads.start(e, b.name, b.size_gb, b.mem_mb, b.cpus, b.profile, url=b.url, sha256=b.sha256, keep_iso=b.keep_iso, win11_bypass=b.win11_bypass,
-                                  owner=b.owner, recovery=b.recovery)
+                                  owner=b.owner, recovery=b.recovery, internet=b.internet)
 
     @app.get("/api/downloads", dependencies=S)
     def dl_list():

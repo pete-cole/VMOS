@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from . import backups as _backups, catalog as _catalog, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
+from . import backups as _backups, catalog as _catalog, drivers as _drivers, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
 from .accounts import Accounts, make_password
 from .adminwin import Windows
 from .audit import Audit
@@ -61,6 +61,7 @@ class VMOS:
         self._stop = threading.Event()
         self.catalog = _catalog.Catalog(self.cfg.cache_dir / "catalog.json", self.cfg.catalog_extra)
         self.downloads = fetcher.Downloads(self)
+        self.drivers = _drivers.Drivers(self.cfg)       # the Windows drivers disc (virtio-win): fetched once, attached to every Windows machine
 
     # ---- lifecycle ------------------------------------------------------------------------------------------------
     def initialised(self):
@@ -421,6 +422,8 @@ class VMOS:
                     nv.write(0, ns.read(0, ns.size))
                     nv.flush()
                     self.index.kv_set(f"uefi:{vid}", 1)
+                if self.index.kv_get(f"display:{src_vid}"):                    # the copy has the template's Windows inside, which was set up for that display
+                    self.index.kv_set(f"display:{vid}", self.index.kv_get(f"display:{src_vid}"))
                 self.index.add_vm(vid, name, src.size, mem_mb or tpl["mem"], cpus or tpl["cpus"], False, profile=tpl["profile"])
                 self.audit.log("vm.cloned", vm=vid, template=src_vid, owner=owner, recovery=bool(recpub))
                 self.index.save()
@@ -822,14 +825,15 @@ class VMOS:
         return shutil.disk_usage(self.cfg.vault_dir).free
 
     # ---- create / import / convert ---------------------------------------------------------------------------------
-    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", bypass=False, firmware=None, owner=None, recovery=False):
+    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", bypass=False, firmware=None, owner=None, recovery=False, internet=True):
         """firmware: None/"auto" picks UEFI only for discs that cannot start with BIOS (newer Windows discs); "bios" or "uefi" force it."""
         with self.mu:
             if iso_path and (why := fetcher.not_installer(iso_path)):
                 raise VMOSError(why)
             fw = firmware if firmware in ("bios", "uefi") else (fetcher.firmware_for(iso_path) if iso_path else "bios")
             adjusted = []
-            if iso_path and fetcher.is_windows_disc(iso_path):
+            windows = bool(iso_path and fetcher.is_windows_disc(iso_path))
+            if windows:
                 # A Windows installer needs a machine built for it, whatever was chosen on the screen: Windows 11 only supports UEFI firmware and wants 4 GB, 2 processors and 64 GB, and the
                 # classic devices (the profile) that its installer has drivers for. The setup disc skips the TPM and Secure Boot checks, which VMOS machines cannot meet.
                 if profile != "compat":
@@ -861,24 +865,24 @@ class VMOS:
                 raise VMOSError("not enough free space on the vault drive")
             vid = uuid.uuid4().hex[:10]
             if not owner:
-                return {**self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw), **({"adjusted": adjusted} if adjusted else {})}
+                return {**self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw, windows, internet), **({"adjusted": adjusted} if adjusted else {}), **({"drivers": True} if windows else {})}
             self.accounts.get(owner)                               # a machine for a person: its own random key, given to them alone
             dek = os.urandom(32)
             self.vmkeys[vid] = bytearray(dek)
             try:
                 self.accounts.give(vid, owner, dek)                # recorded first, so the machine is private from its very first byte
                 code = self.accounts.add_recovery(vid, dek) if recovery else None
-                vm = self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw)
+                vm = self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw, windows, internet)
                 self.audit.log("vm.private", vm=vid, owner=owner, recovery=bool(recovery))
                 self.index.save()
-                return {**vm, **({"recovery_code": code} if code else {}), **({"adjusted": adjusted} if adjusted else {})}
+                return {**vm, **({"recovery_code": code} if code else {}), **({"adjusted": adjusted} if adjusted else {}), **({"drivers": True} if windows else {})}
             except Exception:
                 self._purge_vm(vid)                                # never leave a half-made private machine behind
                 raise
             finally:
                 self._forget_key(vid)
 
-    def _create_vm_body(self, vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw):
+    def _create_vm_body(self, vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw, windows=False, internet=True):
         with self.mu:
             self._new_store(vid, size)
             if iso_path:
@@ -886,8 +890,13 @@ class VMOS:
             self.index.add_vm(vid, name, size, mem_mb, cpus, bool(iso_path), profile=profile if profile in ("virtio", "compat") else "virtio")
             if fw == "uefi":
                 self._make_nvram(vid)
-            if bypass and iso_path:                             # a second, small disc for Windows 11: the setup answer file that skips the hardware checks (see unattend.py)
-                self._make_setup_disc(vid)
+            if bypass and iso_path:                             # a second, small disc for Windows: the setup answer file that skips the hardware checks and adds the drivers (see unattend.py)
+                self._make_setup_disc(vid, windows)
+            if windows:                                         # every Windows machine gets the drivers disc as one more CD drive; it is fetched now if this server has not got it yet
+                self.index.kv_set(f"drivers:{vid}", 1)
+                self.drivers.start()
+            if not internet:
+                self.index.kv_set(f"offline:{vid}", 1)
             self.audit.log("vm.create", vm=vid, name=name, iso=bool(iso_path))
             self.index.save()
             return self.index.vm(vid)
@@ -900,8 +909,8 @@ class VMOS:
         st.flush()
         self.index.kv_set(f"uefi:{vid}", 1)
 
-    def _make_setup_disc(self, vid):
-        data = _unattend.build_iso()
+    def _make_setup_disc(self, vid, drivers=True):
+        data = _unattend.build_iso(drivers)
         st = self._new_store(vid, -(-len(data) // (1 << 20)) * (1 << 20), "unattend")
         for off in range(0, len(data), 4 << 20):
             st.write(off, data[off:off + (4 << 20)])
@@ -1008,6 +1017,7 @@ class VMOS:
             self._forget_key(vid)
             shutil.rmtree(self._vmdir(vid), ignore_errors=True)
             self.index.delete_vm(vid)
+            self.index.x("DELETE FROM kv WHERE k IN (?,?,?)", f"drivers:{vid}", f"display:{vid}", f"offline:{vid}")
             self.index.save()
         if self.fw:
             self.fw.forget(vid)
@@ -1075,6 +1085,8 @@ class VMOS:
                 raise VMOSError("The self-test is running. Wait a few seconds for it to finish, then open your machine.")
             if self.runtime.active == vid:
                 return {"already": True}
+            extra, drivers_note = self._machine_extras(vid, (self._vmdir(vid) / "ram.state.enc").exists())     # before another machine is put to sleep for this one
+            vm = {**vm, **extra}
             if self.runtime.active:
                 self.suspend_active(_hold_ok=True)
             exports = {"disk0": Export(self._store(vid))}
@@ -1091,7 +1103,7 @@ class VMOS:
             ram = self._vmdir(vid) / "ram.state.enc"
             key = self._vsub(vid, f"ram:{vid}")
             kw = {}
-            if self.cfg.net_mode == "tap" and self.fw:                   # the machine's own port on its zone's network (see fw/store.py)
+            if self.cfg.net_mode == "tap" and self.fw and not vm.get("offline"):     # the machine's own port on its zone's network (see fw/store.py); an offline machine has none
                 netdev, net_note = self.fw.attach(vid)
                 kw = {"netdev": netdev, "net_note": net_note}
             try:
@@ -1118,7 +1130,30 @@ class VMOS:
                 self.index.kv_set("ever_opened", 1)
             self.audit.log("vm.open", vm=vid, resumed=info["resumed"], actor=actor or "operator")
             self.index.save()
-            return {**info, "vm": vid}
+            return {**info, "vm": vid, **({"drivers_note": drivers_note} if drivers_note else {})}
+
+    def _machine_extras(self, vid, frozen):
+        """What a machine has beyond the basics, as the runtime wants it: the Windows drivers disc, the display, and whether it is cut off from every network.
+        Raises (before anything else is touched) when the drivers disc is still being fetched, so a Windows installer is never started without it."""
+        extra, note = {}, ""
+        if self.index.kv_get(f"drivers:{vid}"):
+            if self.drivers.ready():
+                extra["drivers"] = str(self.drivers.path)
+            elif frozen:
+                raise VMOSError("This machine was frozen with the Windows drivers disc attached, and the disc is missing from this server now. Download it again (Machine settings), then resume the machine.")
+            else:
+                if self.drivers.job["state"] == "idle":                  # never tried yet. After a failure it is not tried again here: the machine starts without it (a retry is in its settings)
+                    self.drivers.start()
+                st = self.drivers.status()
+                if st["state"] in ("downloading", "verifying", "idle"):
+                    pct = f" ({int(100 * st['got'] / st['total'])}%)" if st.get("total") else ""
+                    raise VMOSError(f"VMOS is still fetching the Windows drivers disc{pct}. It is a one-time download of about 0.7 GB, and the machine starts as soon as it is here. Try again in a minute.")
+                note = "The Windows drivers disc could not be downloaded (" + (st.get("error") or "no reason given") + "), so this machine started without it. Open its settings to try again."
+        if self.index.kv_get(f"display:{vid}") == "virtio":
+            extra["display"] = "virtio"
+        if self.index.kv_get(f"offline:{vid}"):
+            extra["offline"] = True
+        return extra, note
 
     def _clear_exports(self):
         """Take the running machine's disks off the disk server. A disk lent to a maintenance job (names starting m-) stays: that job is changing a DIFFERENT machine."""
@@ -1283,17 +1318,36 @@ class VMOS:
         self.image_path(name).unlink()
         self.audit.log("image.delete", name=name)
 
-    def update_vm(self, vid, name=None, mem_mb=None, cpus=None, profile=None):
+    def update_vm(self, vid, name=None, mem_mb=None, cpus=None, profile=None, drivers=None, display=None, internet=None):
+        """drivers: attach the Windows drivers disc (True/False). display: "std" or "virtio". internet: False cuts the machine off from every network."""
         with self.mu:
             self.index.vm(vid)
             if self.runtime.active == vid:
                 raise VMOSError("Shut down or suspend the machine before changing its settings")
             if profile and profile not in ("virtio", "compat"):
                 raise VMOSError("unknown profile")
-            if self.index.vm(vid)["state"] == "suspended" and (mem_mb or cpus or profile):
-                raise VMOSError("This machine is suspended. Resume it and shut it down before changing memory, CPUs or hardware profile")
+            if display is not None and display not in ("std", "virtio"):
+                raise VMOSError("unknown display")
+            if self.index.vm(vid)["state"] == "suspended" and (mem_mb or cpus or profile or drivers is not None or display is not None):
+                raise VMOSError("This machine is suspended. Resume it and shut it down before changing memory, CPUs, drivers or hardware")
             self.index.update_vm(vid, name=name.strip() if name else None, mem=mem_mb, cpus=cpus, profile=profile)
-            self.audit.log("vm.update", vm=vid, name=name, mem=mem_mb, cpus=cpus, profile=profile)
+            if drivers is not None:
+                if drivers:
+                    self.index.kv_set(f"drivers:{vid}", 1)
+                    self.drivers.start()
+                else:
+                    self.index.kv_del(f"drivers:{vid}")
+            if display is not None:
+                if display == "virtio":
+                    self.index.kv_set(f"display:{vid}", "virtio")
+                else:
+                    self.index.kv_del(f"display:{vid}")
+            if internet is not None:
+                if internet:
+                    self.index.kv_del(f"offline:{vid}")
+                else:
+                    self.index.kv_set(f"offline:{vid}", 1)
+            self.audit.log("vm.update", vm=vid, name=name, mem=mem_mb, cpus=cpus, profile=profile, drivers=drivers, display=display, internet=internet)
             self.index.save()
             return self.index.vm(vid)
 

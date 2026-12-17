@@ -251,8 +251,10 @@ def test_api_roundtrip(app, srv, monkeypatch):
 def test_win11_answer_file_and_disc():
     import io, xml.dom.minidom, pycdlib
     from vmos import unattend as U
-    doc = xml.dom.minidom.parseString(U.answer_file())
+    doc = xml.dom.minidom.parseString(U.answer_file(False))                       # the hardware checks alone
     paths = [n.firstChild.data for n in doc.getElementsByTagName("Path")]
+    both = [n.firstChild.data for n in xml.dom.minidom.parseString(U.answer_file()).getElementsByTagName("Path")]
+    assert both[:4] == paths and len(both) == 5 and "vmos-drivers.ps1" in both[4]    # the same four, then the one that adds the Windows drivers during setup
     assert len(paths) == 4 and all(p.startswith("reg add HKLM\\SYSTEM\\Setup\\LabConfig /v Bypass") and p.endswith("/t REG_DWORD /d 1 /f") for p in paths)
     assert {p.split("/v ")[1].split(" ")[0] for p in paths} == {"BypassTPMCheck", "BypassSecureBootCheck", "BypassRAMCheck", "BypassCPUCheck"}
     iso, out = pycdlib.PyCdlib(), io.BytesIO()
@@ -280,20 +282,25 @@ def test_win11_flow_attaches_then_removes_setup_disc(app, srv, cfg, monkeypatch)
     assert j["state"] == "done", j
     vid = j["vm_id"]
     assert core.index.kv_get(f"unattend:{vid}") == "1" and (core._vmdir(vid) / "unattend" / "disk.xts").exists()
+    core.drivers.dir.mkdir(parents=True, exist_ok=True)
+    core.drivers.path.write_bytes(b"\0" * (2 << 20))                                          # the drivers disc is on the server (a Windows machine will not start without it)
     core.open_vm(vid)
-    assert set(core.nbd.exports) == {"disk0", "cdrom", "unattend"} and core.nbd.exports["unattend"].ro
+    assert set(core.nbd.exports) == {"disk0", "cdrom", "unattend", "nvram"} and core.nbd.exports["unattend"].ro          # a Windows machine also has its firmware's own settings store
     core.stop_active()
     assert cl.post(f"/api/vms/{vid}/install-done", json={}, headers=H).json() == {"ejected": True, "pending": False}
     assert not (core._vmdir(vid) / "unattend").exists() and not (core._vmdir(vid) / "cdrom").exists() and core.index.kv_get(f"unattend:{vid}") is None
     core.open_vm(vid)
-    assert set(core.nbd.exports) == {"disk0"}
+    assert set(core.nbd.exports) == {"disk0", "nvram"}
     core.stop_active()
-    # the flag is ignored for anything that isn't the Windows 11 entry
+    # every Windows disc gets the setup disc (the hardware checks are skipped and the drivers added); the flag changes nothing for anything that is not Windows
     j2 = wait(core, core.downloads.start(C.src_windows()[1], "Win10", 64, 4096, 2, "compat", url=srv + "/good.iso", win11_bypass=True)["id"])
-    assert j2["state"] == "done" and core.index.kv_get(f"unattend:{j2['vm_id']}") is None
+    assert j2["state"] == "done" and core.index.kv_get(f"unattend:{j2['vm_id']}") == "1"
+    e = {"id": "t", "family": "ubuntu", "version": "1", "edition": "x", "url": srv + "/good.iso", "sha256": "", "size": 0, "guided": False}
+    j3 = wait(core, core.downloads.start(e, "Linux", 8, 1024, 1, "virtio", win11_bypass=True)["id"])
+    assert j3["state"] == "done" and core.index.kv_get(f"unattend:{j3['vm_id']}") is None
 
 
-def test_the_setup_disc_holds_only_the_answer_file_and_only_windows_11_gets_one(app, srv, cfg, monkeypatch):
+def test_the_setup_disc_holds_only_the_answer_file_and_the_driver_copier_and_only_windows_gets_one(app, srv, cfg, monkeypatch):
     import io, pycdlib
     cl, core = app
     monkeypatch.setattr(core.downloads, "_check_guided", lambda e, u: u)
@@ -305,11 +312,14 @@ def test_the_setup_disc_holds_only_the_answer_file_and_only_windows_11_gets_one(
     names = sorted(c.file_identifier().decode("utf-16-be") for c in iso.list_children(joliet_path="/") if c.is_file())
     o = io.BytesIO(); iso.get_file_from_iso_fp(o, joliet_path="/autounattend.xml")
     xml = o.getvalue().decode()
-    assert names == ["autounattend.xml"]                                                  # no program, driver or script for the machine to run
+    assert names == ["autounattend.xml", "vmos-drivers.ps1"]                              # no program: one script, which only adds the signed drivers from the drivers disc
+    o2 = io.BytesIO(); iso.get_file_from_iso_fp(o2, joliet_path="/vmos-drivers.ps1")
+    script = o2.getvalue().decode().lower()
+    assert "pnputil.exe /add-driver" in script and not any(w in script for w in ("http", "invoke-webrequest", "curl", "bitsadmin", "invoke-expression", "downloadstring"))     # it reaches for nothing on a network
     assert "BypassTPMCheck" in xml and "FirstLogonCommands" not in xml and "VMOS_SETUP" not in xml.split("<unattend")[0]
-    # without the box ticked, or for anything that is not Windows 11, there is no disc
+    # a Windows disc gets it even without the box ticked (the machine is built for Windows whatever was chosen); anything that is not Windows gets no disc
     j2 = wait(core, core.downloads.start(w11, "Win11 plain", 64, 4096, 2, "compat", url=srv + "/good.iso")["id"])
-    assert core.index.kv_get(f"unattend:{j2['vm_id']}") is None
+    assert core.index.kv_get(f"unattend:{j2['vm_id']}") == "1"
     e = {"id": "t", "family": "ubuntu", "version": "1", "edition": "x", "url": srv + "/good.iso", "sha256": "", "size": 0, "guided": False}
     j3 = wait(core, core.downloads.start(e, "Linux", 8, 1024, 1, "virtio", win11_bypass=True)["id"])
     assert core.index.kv_get(f"unattend:{j3['vm_id']}") is None
@@ -370,7 +380,7 @@ def test_failed_refresh_keeps_the_old_list(tmp_path, monkeypatch):
 
 
 def test_server_evaluation_downloads_directly_and_follows_redirect(app, srv, cfg, monkeypatch):
-    """The fwlink is a redirect; the download must follow it. Nothing is added to the machine."""
+    """The fwlink is a redirect; the download must follow it. The machine gets only the setup disc every Windows machine gets."""
     cl, core = app
     class Redir(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -382,7 +392,7 @@ def test_server_evaluation_downloads_directly_and_follows_redirect(app, srv, cfg
     j = wait(core, core.downloads.start(e, "Server", 64, 4096, 2, "compat")["id"])
     r.shutdown()
     assert j["state"] == "done", j
-    assert core.index.kv_get(f"unattend:{j['vm_id']}") is None and core.index.vm(j["vm_id"])["has_cdrom"] == 1
+    assert core.index.kv_get(f"unattend:{j['vm_id']}") == "1" and core.index.vm(j["vm_id"])["has_cdrom"] == 1
 
 
 # ---- every drive needs its own SATA port (this was a real start-up failure on Windows machines) ----------------------------------------

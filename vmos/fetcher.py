@@ -199,7 +199,7 @@ class Downloads:
     # ---- public --------------------------------------------------------------------------------------------------------
     def start(self, entry: dict, name: str, size_gb: float, mem_mb: int, cpus: int, profile: str, url: str | None = None,
               sha256: str = "", keep_iso: bool = False, win11_bypass: bool = False,
-              owner: str | None = None, recovery: bool = False) -> dict:
+              owner: str | None = None, recovery: bool = False, internet: bool = True) -> dict:
         if entry.get("guided"):
             url = self._check_guided(entry, url)
         else:
@@ -216,8 +216,10 @@ class Downloads:
         args = dict(url=url, sha256=(sha256 or entry.get("sha256") or "").lower(), sha_url=entry.get("sha_url", ""),
                     size_gb=size_gb, mem_mb=mem_mb, cpus=cpus, profile=profile, family=entry["family"],
                     bypass=bool(win11_bypass and entry.get("win11")),
-                    owner=owner, recovery=bool(recovery))
+                    owner=owner, recovery=bool(recovery), internet=bool(internet))
         threading.Thread(target=self._run, args=(jid, args), daemon=True, name=f"vmos-dl-{jid}").start()
+        if entry.get("family") == "windows":
+            self.core.drivers.start()                      # the drivers disc comes down while the installer does, so it is here when the machine is made
         return dict(job)
 
     def list(self):
@@ -378,7 +380,7 @@ class Downloads:
             if ev.is_set():
                 raise Cancelled()
             vm = self.core.create_vm(job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(final), a["profile"], bypass=a["bypass"],
-                                     owner=a.get("owner"), recovery=a.get("recovery", False))
+                                     owner=a.get("owner"), recovery=a.get("recovery", False), internet=a.get("internet", True))
             self.core.mark_install_disc(vm["id"], job["title"])
             final.unlink(missing_ok=True)                  # the sealed, encrypted copy inside the vault is now the only one
             final = None
