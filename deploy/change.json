@@ -1,19 +1,18 @@
 {
- "id": "c-20261218-003255",
- "title": "Windows screen size: fixed the drivers download, resizing and full screen",
- "summary": "The Windows drivers disc could not be downloaded, which is why Windows never got its display driver and stayed at one screen size. It now downloads from several addresses. The screen follows the size of the VMOS window and the full screen when the display driver is installed. An installed Windows (like Win11-Pete) can be given the driver from its machine card.",
+ "id": "c-20261218-011116",
+ "title": "Security check no longer blocks powering on machines",
+ "summary": "While the security check was reading a machine's disk, starting or stopping any machine failed with a message to try again in a few minutes. Now the check steps aside: starting, stopping, freezing or switching a machine stops the reading at once, and it can be run again afterwards. Installing updates still holds everything, because it runs the machine.",
  "changes": [
-  "The Windows drivers disc download no longer fails on a redirect, and tries more than one address",
-  "If the download still fails, the machine settings show every reason and the folder where a copy of the disc can be put",
-  "The screen asks Windows to follow the size of the window, and of the full screen",
-  "New button on a Windows machine card: Install display driver, for a Windows that is already installed",
-  "The set-up script for new Windows machines also installs the screen-size service"
+  "Starting, stopping, freezing or switching a machine is no longer refused while the security check reads a disk",
+  "The reading stops where it is and can be run again with Read again",
+  "A cancelled check now stops inside a long disk reading, not only between machines",
+  "A check no longer switches you back to the machine that was open before it started"
  ],
  "pages": [
   {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
+   "title": "Security",
+   "route": "security",
+   "shot": "deploy/previews/security.png"
   }
  ]
 }
