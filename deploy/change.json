@@ -1,26 +1,24 @@
 {
- "id": "c-20261217-222245",
- "title": "Several machines awake at once; Directory Services; domain users",
- "summary": "Machines can now be awake together, as many as the server has room for. VMOS checks memory and processors before each one starts and says what to turn off when there is no room. A switch on the Machines page limits VMOS to one awake machine for lab testing. Computers of the domain are given to domain users from Directory Services, where the old People page now lives as Users and groups, and People in the menu is replaced by Directory Services.",
+ "id": "c-20261217-225206",
+ "title": "Templates: copy a machine, make named machines",
+ "summary": "The Templates page now copies one of your machines into a template, and a template can be copied into a new machine that you name. The new machine is listed on Machines, ready to be given to a person. The machine you copied is not changed.",
  "changes": [
-  "Several machines can be awake at once; the Machines page shows how much of the server they take and how much room is left",
-  "A machine that would not fit is not started, and the message says which machines to turn off",
-  "A switch (admin password) limits VMOS to one awake machine, for lab testing",
-  "People who sign in to the portal can have their machines awake at the same time; those who do not fit wait for room",
-  "A computer joined to the domain is given to a domain user from Directory Services; that user sees it when they sign in to the portal",
-  "The People page is gone: local accounts are managed under Directory Services, Users and groups",
-  "Directory Services takes People's place in the menu"
+  "Copy a machine into a template: the machine stays as it was, and the template is a sealed copy kept out of the Machines list",
+  "Make a machine from a template: you name it, it gets its own full copy of the disk, and it appears on Machines to be assigned to a person",
+  "A progress card shows while a disk is copied; one copy runs at a time and the vault cannot be locked meanwhile",
+  "Machines made from a template say which template they came from",
+  "Templates made with the earlier version keep working"
  ],
  "pages": [
+  {
+   "title": "Templates",
+   "route": "templates",
+   "shot": "deploy/previews/templates.png"
+  },
   {
    "title": "Machines",
    "route": "machines",
    "shot": "deploy/previews/machines.png"
-  },
-  {
-   "title": "Directory Services",
-   "route": "directory",
-   "shot": "deploy/previews/directory.png"
   }
  ]
 }
