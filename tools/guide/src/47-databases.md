@@ -60,6 +60,19 @@ During a **full** maintenance the database is **closed to its program** (so noth
 
 **Scheduling.** **Schedule it** lets VMOS do this by itself: every day, week or month, at a quiet time, quick or full. No password is needed when the time comes, and a scheduled run never touches the firewall. If VMOS was off at that time and is more than six hours late, the run is skipped, not run at a busy time. One database is looked after at a time.
 
+## If something goes wrong: Reset to default
+
+If the set-up stops (the card says **Something stopped the set-up**, for example because VMOS was restarted or lost power while the server's system was being built) you have two buttons:
+
+- **Try again** carries on where it stopped.
+- **Reset to default** clears the message and whatever was half-made, shows the first page again, and builds the server's system **from scratch** next time. Use it if **Try again** stops the same way.
+
+Once the server is working, **The database server** card has **Reset this page to default**. It clears stuck messages and warnings, forgets half-finished choices in the wizard, and checks everything again.
+
+**No database is ever touched by a reset.** Your databases, their data, their passwords, the firewall rules and the restore points stay exactly as they were. Both buttons ask for the admin password and are written to the audit log. A reset waits (and says so) while an update, a maintenance or a build is running.
+
+If a build is cut short, VMOS notices the next time: it starts again from a clean base system and repairs half-installed software, instead of building on top of something unfinished.
+
 ## Security and patches
 
 Databases are a favourite target, so the page watches them for you:

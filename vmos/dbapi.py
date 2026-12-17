@@ -195,6 +195,10 @@ def register(app, core, S, CK):
     def db_server_retry(b: AdminIn):
         return svc().retry(b.admin_password)
 
+    @app.post("/api/db/server/reset", dependencies=G)
+    def db_server_reset(b: AdminIn):
+        return svc().reset_page(b.admin_password)
+
     @app.post("/api/db/server/off", dependencies=G)
     def db_server_off(b: OffIn):
         return svc().disable(b.admin_password, b.delete_data, b.confirm)

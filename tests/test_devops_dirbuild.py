@@ -166,3 +166,51 @@ def test_the_page_is_kept_informed_while_it_runs(b):
     s = status(b)
     assert s["state"] == "running" and s["step"] in ("Step one", "Step two") and "Step" in s["tail"]
     t.join(15)
+
+
+# ---- the database server's build: "from scratch" is passed to the script, and nothing else of the environment is ---------------------------
+@pytest.fixture
+def db(b):
+    b.dapp, b.dstate = b.tmp / "dbimage", b.tmp / "dbstate"
+    b.dapp.mkdir()
+    (b.dstate / "images").mkdir(parents=True)
+    b.dv.DB_APP, b.dv.DB_STATE = b.dapp, b.dstate
+    (b.dapp / "build.sh").write_text("#!/bin/bash\nenv > " + str(b.tmp / "dbenv.txt") + "\nexit 1\n")
+    (b.dapp / "build.sh").chmod(0o755)
+    return b
+
+
+def test_a_fresh_build_is_asked_for_only_by_the_database_build_request(db):
+    db.request(action="db-build", fresh=True)
+    assert db.dv.read_request()["fresh"] is True
+    db.request(action="db-build")
+    assert "fresh" not in db.dv.read_request()
+    db.request(action="db-build", fresh="yes")                                  # only a plain true counts
+    assert "fresh" not in db.dv.read_request()
+    db.request(action="dir-build", fresh=True)                                  # the directory server's build has no such thing
+    assert "fresh" not in db.dv.read_request()
+
+
+def test_the_unit_is_told_to_build_from_scratch_only_when_asked(db):
+    db.request(action="db-build", fresh=True)
+    assert db.dv.cmd_run() == 0
+    assert "--unit=vmos-dbbuild" in db.srun_log.read_text().split() and "--setenv=VMOS_DB_FRESH=1" in db.srun_log.read_text().split()
+    db.srun_log.unlink()
+    db.request(action="db-build")
+    assert db.dv.cmd_run() == 0 and "VMOS_DB_FRESH" not in db.srun_log.read_text()
+
+
+def test_the_script_gets_the_fresh_flag_and_still_nothing_else_of_the_environment(db, monkeypatch):
+    monkeypatch.setenv("SECRET_TOKEN", "hunter2")
+    monkeypatch.setenv("VMOS_DB_FRESH", "1")
+    db.dv.cmd_dir_build_run("db")
+    env = (db.tmp / "dbenv.txt").read_text()
+    assert "VMOS_DB_FRESH=1" in env and "SECRET_TOKEN" not in env and f"VMOS_DB_STATE={db.dstate}" in env
+    monkeypatch.delenv("VMOS_DB_FRESH")
+    db.dv.cmd_dir_build_run("db")
+    assert "VMOS_DB_FRESH" not in (db.tmp / "dbenv.txt").read_text()
+    monkeypatch.setenv("VMOS_DB_FRESH", "1")
+    (db.app / "build.sh").write_text("#!/bin/bash\nenv > " + str(db.tmp / "direnv.txt") + "\nexit 1\n")
+    (db.app / "build.sh").chmod(0o755)
+    db.dv.cmd_dir_build_run()                                                  # the directory server's build never gets it
+    assert "VMOS_DB_FRESH" not in (db.tmp / "direnv.txt").read_text()

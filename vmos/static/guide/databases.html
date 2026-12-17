@@ -157,6 +157,15 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p>Press <strong>Perform maintenance</strong> on a row, choose <strong>Quick</strong> or <strong>Full</strong>, read what it will do and about how long it takes, and start it. The last three saved copies are kept on the encrypted disk.</p>
 <p>During a <strong>full</strong> maintenance the database is <strong>closed to its program</strong> (so nothing changes under the rebuild) and the machine shows <strong>Database in maintenance</strong> on the Machines page. To keep visitors from seeing errors, put the program into its own maintenance mode first: the dialog and the settings page show the commands for the common programs (for example <code>wp maintenance-mode activate</code> for WordPress, <code>occ maintenance:mode --on</code> for Nextcloud) and for the afterwards. VMOS <strong>always opens the database again</strong>: when it finishes, when something goes wrong, and even if VMOS restarts in the middle. If it ever could not, the row says <strong>Still closed: needs you</strong>, VMOS keeps trying, and pressing Perform maintenance (Full) opens it as its last step.</p>
 <p><strong>Scheduling.</strong> <strong>Schedule it</strong> lets VMOS do this by itself: every day, week or month, at a quiet time, quick or full. No password is needed when the time comes, and a scheduled run never touches the firewall. If VMOS was off at that time and is more than six hours late, the run is skipped, not run at a busy time. One database is looked after at a time.</p>
+<h2>If something goes wrong: Reset to default</h2>
+<p>If the set-up stops (the card says <strong>Something stopped the set-up</strong>, for example because VMOS was restarted or lost power while the server's system was being built) you have two buttons:</p>
+<ul>
+<li><strong>Try again</strong> carries on where it stopped.</li>
+<li><strong>Reset to default</strong> clears the message and whatever was half-made, shows the first page again, and builds the server's system <strong>from scratch</strong> next time. Use it if <strong>Try again</strong> stops the same way.</li>
+</ul>
+<p>Once the server is working, <strong>The database server</strong> card has <strong>Reset this page to default</strong>. It clears stuck messages and warnings, forgets half-finished choices in the wizard, and checks everything again.</p>
+<p><strong>No database is ever touched by a reset.</strong> Your databases, their data, their passwords, the firewall rules and the restore points stay exactly as they were. Both buttons ask for the admin password and are written to the audit log. A reset waits (and says so) while an update, a maintenance or a build is running.</p>
+<p>If a build is cut short, VMOS notices the next time: it starts again from a clean base system and repairs half-installed software, instead of building on top of something unfinished.</p>
 <h2>Security and patches</h2>
 <p>Databases are a favourite target, so the page watches them for you:</p>
 <ul>

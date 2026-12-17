@@ -406,7 +406,10 @@ def read_request() -> dict | None:
     rf = str(d.get("restored_from") or "")
     if rf and not ID_RE.match(rf):
         return {"bad": "bad id"}
-    return {"id": d["id"], "action": d["action"], "expect": expect, "kind": kind, "restored_from": rf}
+    out = {"id": d["id"], "action": d["action"], "expect": expect, "kind": kind, "restored_from": rf}
+    if d["action"] == "db-build" and d.get("fresh") is True:                           # "build from scratch": the saved base system is not trusted (Reset on the Databases page)
+        out["fresh"] = True
+    return out
 
 
 def systemctl(*args, check=False, log=None):
@@ -693,8 +696,9 @@ def do_dir_build(req, st: Status, log: Log, conf, kind="dir"):
     os.chmod(out, 0o755)
     jwrite(out / "status.json", {"state": "running", "step": "Starting", "started": now(), "updated": now(), "message": "", "iso": "", "tail": ""})
     subprocess.run([SYSTEMCTL, "reset-failed", k["unit"]], capture_output=True, text=True, timeout=30)
+    fresh = [] if not (kind == "db" and req.get("fresh")) else ["--setenv=VMOS_DB_FRESH=1"]
     cmd = [SYSTEMD_RUN, f"--unit={k['unit']}", "--collect", "--no-block", f"--description=VMOS {k['label']}: building the system disc",
-           f"--setenv=VMOS_DEVOPS={DEVOPS}", f"--setenv={k['app_env']}={k['app']}", f"--setenv={k['dir_env']}={k['state']}", f"--setenv=VMOS_DIR_UID={DIR_UID}",
+           f"--setenv=VMOS_DEVOPS={DEVOPS}", f"--setenv={k['app_env']}={k['app']}", f"--setenv={k['dir_env']}={k['state']}", f"--setenv=VMOS_DIR_UID={DIR_UID}", *fresh,
            "/usr/bin/python3", str(Path(__file__).resolve()), k["cmd"]]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     log(f"systemd-run: rc={r.returncode} {(r.stdout + r.stderr).strip()[:300]}")
@@ -725,6 +729,8 @@ def cmd_dir_build_run(kind="dir") -> int:
         write()
         return 1
     env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive", k["state_env"]: str(k["state"]), "HOME": "/root"}
+    if kind == "db" and os.environ.get("VMOS_DB_FRESH") == "1":
+        env["VMOS_DB_FRESH"] = "1"                                  # the only thing from the unit's own environment that the script is given
     logf = open(out / "build.log", "w")
     os.chmod(out / "build.log", 0o644)
     write()

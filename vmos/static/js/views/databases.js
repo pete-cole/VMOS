@@ -85,6 +85,27 @@ export function mount() {
     try { const r = await fn(pw); if (ok) toast(ok, "ok"); sig = ""; await load(); return r || true; } catch (e) { err(e); }
   };
 
+  // ---- reset to default: forget the trouble, keep every database ---------------------------------------------------------------------------------------
+  const forgetWizard = () => {
+    step = null; kind = ""; detect = null; detecting = false; planned = null; result = null; nameErr = ""; open = {}; sig = "";
+    Object.assign(wiz, { vid: "", app: "", engine: "", name: "", label: "", sched: { on: false, every: "week", day: 6, time: "03:30", level: "quick" } });
+    try { sessionStorage.removeItem(SEL); } catch { /* private window */ }
+  };
+  const resetPage = async (why) => {
+    const taking = st && !ready();
+    if (!(await confirmDialog({ title: "Reset the Databases page to default?", confirm: "Reset it",
+      message: taking
+        ? "This clears the failed attempt and takes away the half-made database server, so the first page shows again and the next set-up starts from scratch. No database that already exists is touched."
+        : "This clears stuck messages and warnings, forgets half-finished choices in the wizard, and checks everything again. Your databases, their data, passwords and restore points are not touched." }))) return;
+    await act(why || "Reset the Databases page to default. No database is touched.", async (pw) => {
+      const r = await api("/api/db/server/reset", { admin_password: pw });
+      forgetWizard();
+      const n = (r.reset && r.reset.databases) || 0;
+      toast(r.reset && r.reset.taken_away ? "Reset. The half-made server was taken away: you can set it up again." : n ? `Reset. All ${n} database${n === 1 ? "" : "s"} kept.` : "Reset.", "ok");
+      return r;
+    });
+  };
+
   // ---- the page --------------------------------------------------------------------------------------------------------------------------------------
   const ready = () => st && ["ready", "starting", "down"].includes(st.phase);
   function draw() {
@@ -161,7 +182,8 @@ export function mount() {
     const j = st.job || {};
     return h("div", { class: "card dir-status bad" }, h("h2", {}, "Something stopped the set-up"), note("bad", j.error || (st.vm && st.vm.error) || "The database server did not come up."), jobSteps(j),
       h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => act("Try the set-up again.", (pw) => api("/api/db/server/retry", { admin_password: pw }), "Trying again.") }, icon("refresh", 16), "Try again"),
-        h("button", { class: "btn danger", onclick: () => act("Remove what was made so far.", (pw) => api("/api/db/server/off", { admin_password: pw, delete_data: true, confirm: "delete all databases" }), "Removed. You can start again.") }, icon("trash", 16), "Start over")),
+        h("button", { class: "btn", onclick: () => resetPage("Reset the Databases page to default and take away what was made so far.") }, icon("rewind", 16), "Reset to default")),
+      h("p", { class: "hint" }, "Try again carries on where it stopped. Reset to default clears this message and what was half-made, shows the first page again and builds the system from scratch next time. A database that already exists is never touched. This often helps after VMOS was restarted while the server was being built."),
       j.tail ? h("details", { class: "dir-log" }, h("summary", {}, "Details for the technically minded"), h("pre", {}, j.tail)) : null);
   }
 
@@ -459,7 +481,9 @@ export function mount() {
         h("div", { class: "dir-facts" }, [["Memory", `${(c.mem || 0) / 1024} GB`], ["Processors", c.cpus], ["Security fixes", c.auto_update ? `by themselves at ${c.window}` : "when you press Apply patch"], ["Checks every", `${c.checks_hours} h`], ["System built", (st.image && st.image.built || "").slice(0, 10) || "–"]].map(([k, v]) => h("div", {}, h("small", {}, k), h("b", {}, String(v))))),
         h("div", { class: "row" }, h("button", { class: "btn", onclick: optionsDialog }, icon("sliders", 15), "Settings"), h("button", { class: "btn", onclick: runTest }, icon("shield", 15), "Run the self-test"),
           h("button", { class: "btn", onclick: () => act("Make every machine's address and firewall rule agree with the databases again.", (pw) => api("/api/db/server/repair", { admin_password: pw }), "Repaired.") }, icon("refresh", 15), "Repair the links"),
-          h("button", { class: "btn", onclick: () => act("Build the newest system for the database server now.", (pw) => api("/api/db/server/build", { admin_password: pw }), "Building it.") }, icon("download", 15), "Build the newest system")),
+          h("button", { class: "btn", onclick: () => act("Build the newest system for the database server now.", (pw) => api("/api/db/server/build", { admin_password: pw }), "Building it.") }, icon("download", 15), "Build the newest system"),
+          h("button", { class: "btn", onclick: () => resetPage() }, icon("rewind", 15), "Reset this page to default")),
+        h("p", { class: "hint" }, "Reset this page to default clears stuck messages and warnings and forgets half-finished choices in the wizard, then checks everything again. Your databases, their data, passwords and restore points are not touched."),
         t ? h("ul", { class: "dir-checks" }, t.checks.map((x) => h("li", { class: x.ok ? "ok" : x.level === "critical" ? "bad" : "warn" }, icon(x.ok ? "check" : "x", 16), h("div", {}, h("b", {}, x.title), !x.ok && x.detail ? h("div", { class: "muted" }, x.detail) : null, !x.ok && x.fix ? h("div", { class: "fix" }, x.fix) : null)))) : null,
         h("div", {}, h("div", { class: "row" }, h("h4", {}, "Restore points"), tip("A restore point is a saved picture of the whole database server, taken before every update and once a day. Going back to one undoes everything after it, including databases made since.", "Restore points"), h("span", { class: "spacer" }),
           h("button", { class: "btn sm", onclick: () => act("Save a restore point of the database server now.", (pw) => api("/api/db/server/snapshots", { admin_password: pw }), "Saved.") }, "Make one now")),

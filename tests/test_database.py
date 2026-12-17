@@ -13,6 +13,7 @@ import pytest
 from conftest import ADM, VOL
 from test_portal import FakeRuntime
 from vmos import database as DB
+from vmos import dbmodel as DM
 from vmos.core import VMOS
 from vmos.dbmodel import DB_VID, DbError
 from vmos.dirchan import ChanError
@@ -303,6 +304,117 @@ def test_a_failed_security_test_stops_the_set_up_and_keeps_the_data(rig):
     rig.g.selftest[0]["ok"] = True
     rig.d.retry(ADM)
     assert rig.wait_job()["state"] == "done" and rig.d.conf()["ready"]
+
+
+# ---- Reset: the page goes back to its default, whatever state it got stuck in, and no database is touched ---------------------------------------------------
+def stuck_set_up(rig):
+    rig.d.preflight = lambda: {"ok": True, "checks": []}
+    rig.g.selftest[0]["ok"] = False
+    rig.d.create_server({}, ADM)
+    assert rig.wait_job()["state"] == "failed" and rig.d.status()["phase"] == "error"
+    return rig.d
+
+
+def test_resetting_a_set_up_that_stopped_takes_the_half_made_server_away_and_the_page_is_the_first_one_again(rig):
+    d = stuck_set_up(rig)
+    assert d.vm_dir.exists() and "databases" in [z["id"] for z in rig.core.fw.policy()["zones"]]
+    with pytest.raises(Exception):
+        d.reset_page("not the admin password")
+    assert d.status()["phase"] == "error" and d.conf()["enabled"]                                   # a wrong password changes nothing
+    st = d.reset_page(ADM)
+    assert st["phase"] == "off" and st["reset"] == {"databases": 0, "taken_away": True} and "job" not in st
+    assert not d.conf()["enabled"] and d.job is None and d.records() == {} and not d.vm_dir.exists()
+    assert "databases" not in [z["id"] for z in rig.core.fw.policy()["zones"]] and "preflight" in st      # no network left behind; the first page asks its questions again
+    assert d.fresh is True
+    rig.g.selftest[0]["ok"] = True
+    d.preflight = lambda: {"ok": True, "checks": []}
+    d.create_server({}, ADM)                                                                         # and a new set-up works from the beginning
+    assert rig.wait_job()["state"] == "done" and d.conf()["ready"]
+    assert [e for e in rig.core.audit.read(80) if e["event"] == "database.reset"][-1]["taken_away"] is True
+
+
+def test_the_next_build_after_a_reset_starts_from_a_clean_base_system_once(rig, monkeypatch):
+    d = stuck_set_up(rig)
+    d.reset_page(ADM)
+    for f in (rig.core.cfg.db_dir / "images").iterdir():
+        f.unlink()
+    asked = []
+    monkeypatch.setattr(d, "start_build", lambda fresh=False: asked.append(fresh) or True)
+    monkeypatch.setattr(d, "_wait_build", lambda job, t0: rig.add_image(IMG1))
+    d._s_image({"detail": "", "tail": ""})
+    assert asked == [True] and d.fresh is False
+    for f in (rig.core.cfg.db_dir / "images").iterdir():
+        f.unlink()
+    d._s_image({"detail": "", "tail": ""})
+    assert asked == [True, False]                                                                    # only the first build after a reset
+
+
+def test_the_request_to_the_helper_says_fresh_only_when_asked(rig):
+    asked = []
+    rig.d._dev = type("D", (), {"_request": lambda self, action, **kw: asked.append((action, kw)) or "id"})()
+    assert rig.d.start_build() is True and rig.d.start_build(fresh=True) is True
+    assert asked == [("db-build", {}), ("db-build", {"fresh": True})]
+
+
+def test_resetting_a_working_server_keeps_every_database_and_forgets_only_the_trouble(rig):
+    d = up(rig)
+    vid = machine(rig.core)
+    r1 = d.create_db({"engine": "postgres", "name": "crm", "mode": "vm", "vid": vid}, ADM)
+    d.create_db({"engine": "mariadb", "name": "shop"}, ADM)
+    before_recs, before_conf = json.dumps(d.records(), sort_keys=True), json.dumps(d.conf(), sort_keys=True)
+    d.job = {"id": "x", "kind": "update", "state": "failed", "error": "The update did not pass its tests", "step": "test", "detail": "", "tail": "", "started": 1, "finished": 2, "steps": []}
+    d._set_alerts("job", [DM.alert("job-failed", "high", "An update did not finish", "details", "fix")])
+    d._set_alerts("update", [DM.alert("update-failed", "critical", "An update failed", "details", "fix")])
+    d.update = {"state": "failed", "message": "bad", "at": 5, "snapshot": "s"}
+    rig.mon.updates["error"] = "could not reach the archive"
+    assert d.status()["level"] != "ok" and d.status()["job"]["state"] == "failed"
+    st = d.reset_page(ADM)
+    assert st["reset"] == {"databases": 2, "taken_away": False}
+    assert json.dumps(d.records(), sort_keys=True) == before_recs and json.dumps(d.conf(), sort_keys=True) == before_conf       # not one database, password or setting changed
+    assert d.vm_dir.exists() and d.conf()["enabled"] and d.conf()["ready"] and d.fresh is False
+    assert "job" not in st and d.job is None and d.all_alerts() == [] and d.update["state"] == "" and rig.mon.updates["error"] == ""
+    assert st["phase"] in ("ready", "starting") and len(st["databases"]) == 2 and any(x["id"] == r1["db"]["id"] for x in st["databases"])
+    assert any(r["id"] == f"sys-db-{vid}-postgres" for r in rig.core.fw.policy()["rules"])           # the firewall still lets the machine reach its database
+
+
+def test_a_reset_that_finds_databases_in_an_unfinished_set_up_keeps_them(rig):
+    d = up(rig)
+    d.create_db({"engine": "postgres", "name": "crm"}, ADM)
+    d.update_conf(ready=False)                                                                       # (a state that should not happen, but must never cost a database)
+    st = d.reset_page(ADM)
+    assert st["reset"] == {"databases": 1, "taken_away": False} and len(d.records()) == 1 and d.conf()["enabled"] and d.vm_dir.exists()
+
+
+def test_reset_on_a_page_with_nothing_wrong_is_harmless(rig):
+    assert rig.d.reset_page(ADM)["phase"] == "off"
+    d = up(rig)
+    assert d.reset_page(ADM)["phase"] in ("ready", "starting") and d.conf()["ready"]
+
+
+def test_reset_waits_while_something_is_really_going_on(rig, monkeypatch):
+    d = up(rig)
+    d.job = {"id": "x", "kind": "update", "state": "running", "error": "", "step": "", "detail": "", "tail": "", "started": 1, "finished": 0, "steps": []}
+    with pytest.raises(DbError, match="being set up or changed"):
+        d.reset_page(ADM)
+    d.job = None
+    d.mjob = {"state": "running"}
+    with pytest.raises(DbError, match="looked after"):
+        d.reset_page(ADM)
+    d.mjob = None
+    monkeypatch.setattr(d, "build_status", lambda: {"state": "running"})
+    with pytest.raises(DbError, match="being built"):
+        d.reset_page(ADM)
+    assert d.conf()["enabled"] and d.conf()["ready"]
+
+
+def test_reset_will_not_touch_a_server_whose_records_cannot_be_opened(rig):
+    d = up(rig)
+    d.sealed_error = "the key does not fit"
+    d.doc = None
+    d.key = None
+    assert d.sealed
+    with pytest.raises(DbError, match="Nothing was changed"):
+        d.reset_page(ADM)
 
 
 # ---- the wizard's plan --------------------------------------------------------------------------------------------------------------------

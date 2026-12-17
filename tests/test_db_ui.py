@@ -201,3 +201,68 @@ def test_every_field_has_a_help_bubble(browser, site):
     assert pg.locator(".dir-field > label .dir-tip").count() >= 2
     pg.hover(".dir-field > label .dir-tip >> nth=0")
     assert pg.is_visible(".dir-tipwrap:hover .dir-bubble")
+
+
+# ---- reset to default -------------------------------------------------------------------------------------------------------------------------------------
+
+def test_resetting_the_page_forgets_the_wizard_and_keeps_every_database(browser, site):
+    pg = opened(browser, site)
+    set_up_server(pg)
+    d = site.core.database
+    rec = d.create_db({"engine": "postgres", "name": "shop", "mode": "later"}, ADM)["db"]
+    pg.reload()
+    pg.wait_for_selector(".dir-step, .db-row")
+    # half-finish the wizard, so there is something to forget
+    pg.click(".db-start >> nth=0")
+    pg.wait_for_selector(".dir-flow")
+    pg.click(".dir-opt >> nth=0")
+    assert pg.evaluate("sessionStorage.getItem('vmos.db.wizard')")
+    # the dashboard's server card carries the button and says what it does
+    pg.click(".dir-lazy:has-text('The database server') summary")
+    assert "not touched" in pg.inner_text(".dir-lazy:has-text('The database server')")
+    pg.click("button:has-text('Reset this page to default')")
+    pg.wait_for_selector("dialog[open]")
+    assert "Your databases" in pg.inner_text("dialog[open]") and "not touched" in pg.inner_text("dialog[open]")
+    pg.click("dialog[open] button:has-text('Reset it')")
+    approve(pg)
+    until(lambda: pg.locator(".dir-flow").count() == 0)                                              # the half-finished wizard is gone
+    until(lambda: pg.evaluate("sessionStorage.getItem('vmos.db.wizard')") is None)                   # what the wizard remembered is forgotten
+    assert [r["name"] for r in d.records().values()] == ["shop"] and rec["id"] in d.records()        # the database is still there
+    assert d.conf()["enabled"] and d.conf()["ready"]
+    until(lambda: pg.locator(".db-row").count() == 1 and "shop" in pg.inner_text(".db-row"))
+    assert pg.errors == []
+
+
+def test_a_failed_set_up_offers_reset_to_default_instead_of_deleting_everything(browser, site):
+    pg = opened(browser, site)
+    failed = {"on": True}
+
+    def fake(route):
+        resp = route.fetch()
+        body = resp.json()
+        if failed["on"]:
+            body.update({"phase": "error", "job": {"id": "j1", "kind": "create", "state": "failed", "error": "Building the database server's system failed: The build stopped (exit 1). ERROR: PostgreSQL's programs are missing from the image.",
+                                                   "step": "image", "detail": "", "tail": "", "started": 1, "finished": 2,
+                                                   "steps": [{"id": "net", "title": "Setting up its private network", "state": "done"}, {"id": "image", "title": "Getting the database server's system ready", "state": "failed"}]}})
+        route.fulfill(response=resp, json=body)
+
+    pg.route("**/api/db/status", fake)
+    pg.reload()                                                                                      # the gate stays open for 20 minutes
+    pg.wait_for_selector(".dir-status.bad")
+    card = pg.inner_text(".dir-status.bad")
+    assert "Something stopped the set-up" in card and "Try again" in card and "Reset to default" in card
+    assert "Start over" not in card                                                                  # the button that deleted everything is gone
+    assert "A database that already exists is never touched" in card
+    posted = []
+    pg.on("request", lambda r: posted.append(r.url) if r.method == "POST" and "/api/db/server/" in r.url else None)
+    pg.click(".dir-status.bad button:has-text('Reset to default')")
+    pg.wait_for_selector("dialog[open]")
+    assert "half-made" in pg.inner_text("dialog[open]")
+    pg.click("dialog[open] button:has-text('Reset it')")
+    failed["on"] = False                                                                             # the real program answers from now on: nothing was set up
+    approve(pg)
+    until(lambda: pg.wait_for_timeout(50) or any(u.endswith("/api/db/server/reset") for u in posted))   # (the browser's events arrive while we call it)
+    until(lambda: pg.locator(".dir-status.bad").count() == 0 and "Set up the database server" in pg.inner_text(".dir-step"))
+    assert not any(u.endswith("/api/db/server/off") for u in posted)                                 # nothing was deleted
+    pg.unroute("**/api/db/status")
+    assert pg.errors == []

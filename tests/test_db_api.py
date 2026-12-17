@@ -14,6 +14,7 @@ from vmos.dbmodel import DB_VID
 
 CHANGES = [
     ("/api/db/server", {"form": {}}),
+    ("/api/db/server/reset", {}),
     ("/api/db/server/retry", {}),
     ("/api/db/server/off", {"delete_data": True, "confirm": "x"}),
     ("/api/db/server/on", {}),

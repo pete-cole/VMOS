@@ -9,6 +9,8 @@
 #
 # What goes into the image: Ubuntu (minimal), the Linux kernel, PostgreSQL, MariaDB and Redis from Ubuntu's own signed archive, OpenSSL, nftables, Python for the agent
 # (tools/database/overlay/usr/local/lib/vmos-db/agent.py). No ssh, no login prompt, no shell for anyone, no package manager use at run time.
+# A build that is cut short (the server rebooted, the power went) leaves a marker in the scratch folder; the next build then starts again from a clean base system instead of trusting
+# a half-installed one. VMOS_DB_FRESH=1 asks for the same on purpose.
 # Environment: VMOS_DB_WORK (scratch, default /var/tmp/vmos-db-build), VMOS_DB_MIRROR (default: the Ubuntu mirror this server's own apt uses, else archive.ubuntu.com;
 # the proxy apt uses, if any, is used too), VMOS_DB_SUITE (default resolute; falls back to noble if the mirror
 # does not have it yet), VMOS_DB_STATE (where images are kept, default /var/lib/vmos/database).
@@ -26,7 +28,8 @@ ID="$(basename "$OUT" .iso)"
 ROOT="$WORK/root"
 
 say() { printf '\n==> %s\n' "$*"; }
-die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+ORDERLY=0
+die() { printf 'ERROR: %s\n' "$*" >&2; ORDERLY=1; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "Run this as root: sudo $0"
 need=""
@@ -73,11 +76,29 @@ unmount_all() {
   done
 }
 safe_rm() { unmount_all; if mounts_left; then die "Something is still mounted inside $ROOT. Unmount it (or reboot) and run this again. Nothing was deleted."; fi; rm -rf --one-file-system "$@"; }
-trap unmount_all EXIT
+# --- exit handling ---
+# The marker says "a build is in the middle of the base system". It is taken away when the build ends in an orderly way (done, or stopped by a check of this script that said why);
+# a build that was killed, or cut off by a reboot, leaves it behind.
+MARK="$WORK/.building"
+on_exit() { local rc=$?; unmount_all; if [ "$rc" -eq 0 ] || [ "$ORDERLY" -eq 1 ]; then rm -f "$MARK"; fi; }
+trap on_exit EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
+# --- end exit handling ---
 unmount_all
 mounts_left && die "Something is still mounted inside $ROOT. Unmount it (or reboot) and run this again. Nothing was deleted."
 
 # ---- 1. base system (cached per release: delete $WORK to start over) ------------------------------------------------------
+# --- fresh start ---
+if [ -e "$MARK" ]; then
+  say "An earlier build was cut short: starting again from a clean base system"
+  rm -f "$WORK"/.stage-* "$MARK"
+elif [ "${VMOS_DB_FRESH:-}" = 1 ]; then
+  say "Starting again from a clean base system, as asked"
+  rm -f "$WORK"/.stage-*
+fi
+# --- end fresh start ---
 if [ ! -f "$WORK/.stage-base-$SUITE" ]; then
   say "Downloading the Ubuntu $SUITE base system"
   safe_rm "$ROOT"
@@ -86,6 +107,7 @@ if [ ! -f "$WORK/.stage-base-$SUITE" ]; then
   rm -f "$WORK"/.stage-*
   touch "$WORK/.stage-base-$SUITE"
 fi
+: > "$MARK"
 
 unmount_all
 mount -t proc proc "$ROOT/proc"
@@ -116,7 +138,9 @@ mkdir -p "$ROOT/etc/initramfs-tools/conf.d"
 cp "$HERE/overlay/etc/initramfs-tools/conf.d/vmos.conf" "$ROOT/etc/initramfs-tools/conf.d/vmos.conf"
 printf 'APT::Install-Recommends "false";\nAPT::Install-Suggests "false";\n' > "$ROOT/etc/apt/apt.conf.d/90vmos"
 [ -z "$PROXY" ] || printf 'Acquire::http::Proxy "%s";\n' "$PROXY" >> "$ROOT/etc/apt/apt.conf.d/90vmos"
+run dpkg --configure -a || true                  # finishes what an earlier, stopped run left half set up (nothing to do in a clean system)
 run apt-get update
+run apt-get -y -o Dpkg::Options::=--force-confold -f install
 run apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade
 for cand in "redis-server redis-tools" "valkey-server valkey-tools"; do
   if run apt-cache show ${cand%% *} >/dev/null 2>&1; then REDIS_PKGS="$cand"; break; fi
@@ -157,7 +181,17 @@ printf 'VMOS database server\nimage %s\nbuilt %s from Ubuntu %s\n' "$ID" "$(date
 for t in psql mariadb mariadb-dump mariadb-check mariadb-install-db mariadbd openssl nft ss ip mkfs.ext4 blkid runuser gzip python3; do
   run sh -c "command -v $t >/dev/null" || die "The image lacks the program '$t'."
 done
-[ -x "$ROOT/usr/lib/vmos-db/pg/bin/postgres" ] && [ -x "$ROOT/usr/lib/vmos-db/pg/bin/initdb" ] || die "PostgreSQL's programs are missing from the image."
+# --- image checks ---
+# /usr/lib/vmos-db/pg is a link to an absolute path that only exists INSIDE the image: looked at from here, it would lead to this machine's own /usr/lib/postgresql (which may be another
+# version, or not there at all). So look at the real folder in the image, and go through the link only from inside it, as the agent will.
+pg_ok() {
+  local d; d="$(ls -d "$1"/usr/lib/postgresql/[0-9]* 2>/dev/null | sort -V | tail -1)"
+  [ -n "$d" ] && [ -x "$d/bin/postgres" ] && [ -x "$d/bin/initdb" ] && [ "$(readlink "$1/usr/lib/vmos-db/pg" 2>/dev/null)" = "/usr/lib/postgresql/${d##*/}" ]
+}
+# --- end image checks ---
+pg_ok "$ROOT" || die "PostgreSQL's programs are missing from the image."
+run sh -c 'test -x /usr/lib/vmos-db/pg/bin/postgres && test -x /usr/lib/vmos-db/pg/bin/initdb' || die "PostgreSQL's programs cannot be reached through /usr/lib/vmos-db/pg inside the image."
+[ -z "$(run dpkg --audit 2>&1)" ] || die "Some software in the image was not set up completely. Run the build again; if it happens again, press Reset on the Databases page to build from scratch."
 run python3 -I -m py_compile /usr/local/lib/vmos-db/agent.py
 rm -rf --one-file-system "$ROOT/usr/local/lib/vmos-db/__pycache__"
 run update-initramfs -u -k all

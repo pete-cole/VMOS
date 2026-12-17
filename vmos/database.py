@@ -92,6 +92,7 @@ class Database:
         self.starting = False
         self.restarts, self.since, self.fails = 0, 0.0, 0
         self.next_try = 0.0
+        self.fresh = False                        # the next build of the system starts from a clean base system (set by a reset)
         self.guest = {"status": {}, "hello": {}, "selftest": None, "tls": None, "at": 0}
         self.alerts: dict[str, list] = {}
         self.update = {"state": "", "message": "", "at": 0, "snapshot": ""}
@@ -474,13 +475,14 @@ class Database:
             out.update(state="failed", message="The build stopped answering. Look at:  journalctl -u vmos-dbbuild  and  /var/lib/vmos-devops/dbbuild/build.log")
         return out
 
-    def start_build(self) -> bool:
-        """Asks the root helper to build a new system disc (about 10 to 25 minutes, in the background). False: one is already being built."""
+    def start_build(self, fresh=False) -> bool:
+        """Asks the root helper to build a new system disc (about 10 to 25 minutes, in the background). False: one is already being built.
+        fresh: do not trust the base system saved by earlier builds; make it again."""
         if self.build_status()["state"] == "running":
             return False
         from .dev import DevError
         try:
-            self.dev._request("db-build")
+            self.dev._request("db-build", **({"fresh": True} if fresh else {}))
         except DevError as e:
             raise DbError(str(e)) from None
         self.last["build"] = self.now()
@@ -881,11 +883,12 @@ class Database:
             return
         t0 = self.now()
         if self.build_status()["state"] != "running":
-            self.start_build()
+            self.start_build(fresh=self.fresh)
         self._wait_build(job, t0)
         img = self.newest_image()
         if not img:
             raise DbError("The build finished but no system disc was found. Look at /var/lib/vmos-devops/dbbuild/build.log")
+        self.fresh = False
         self.update_conf(image=img["name"], image_sha="")
 
     def _wait_build(self, job, t0, limit=3600):
@@ -1884,6 +1887,54 @@ class Database:
             self.guest = {"status": {}, "hello": {}, "selftest": None, "tls": None, "at": 0}
             self._sync_flags()
         return self.status()
+
+    def reset_page(self, admin_pw: str) -> dict:
+        """Puts the Databases page back to how it looks when nothing is wrong, whatever state it got stuck in (a set-up that stopped, a build that was cut short by a reboot, a warning that
+        will not go away). It never touches a database: the records, their data, passwords and restore points stay exactly as they are.
+        * A set-up that never finished, with no database in it, is taken away completely and the next build of the system starts from scratch: the page shows the first screen again.
+        * A server that is set up keeps everything, and only what the page remembers about trouble is forgotten: the failed job, the warnings, what was last heard from the server. It is all
+          looked at again straight away."""
+        with self.wmu:
+            if self.sealed:
+                raise DbError("A database server exists, but VMOS cannot open its records right now" + (f" ({self.sealed_error})" if self.sealed_error else "") + ". Nothing was changed.")
+            if self.busy():
+                raise DbError("The database server is being set up or changed right now. Wait for that to finish, or until it says it stopped, then reset.")
+            if self.maintenance_busy():
+                raise DbError("A database is being looked after right now. Wait for that to finish, then reset.")
+            if not self.preview and self.build_status()["state"] == "running":
+                raise DbError("The database server's system is being built right now (10 to 25 minutes). Resetting would not stop it. Wait for it to finish; if it has stopped answering for 5 minutes it is counted as failed and you can reset.")
+            c = self.conf()
+            recs = self.records()
+            self.c.admin(admin_pw, "database.reset", databases=len(recs), ready=bool(c["ready"]))
+            taken_away = bool(c["enabled"] and not c["ready"] and not recs)
+            if taken_away:
+                self.update_conf(enabled=False)
+                if not self.preview and not c["demo"]:
+                    deadline = self.now() + 30
+                    while self.starting and self.now() < deadline:
+                        self.sleep(0.5)
+                    self.stop_vm(graceful=True)
+                    try:
+                        self.fw.forget(DB_VID)
+                        self.remove_network(admin_pw)
+                    except Exception:
+                        self.update_conf(enabled=True)
+                        raise
+                self.wipe()
+                shutil.rmtree(self.vm_dir, ignore_errors=True)
+                self.fresh = True
+            self.job, self.alerts = None, {}
+            self.guest = {"status": {}, "hello": {}, "selftest": None, "tls": None, "at": 0}
+            self.update = {"state": "", "message": "", "at": 0, "snapshot": ""}
+            self.mon.updates = {"checked": 0, "outdated": [], "urgent": [], "error": ""}
+            self.mon.exposures = {"checked": 0, "items": [], "error": ""}
+            self.last = {k: 0.0 for k in self.last}
+            self.fails, self.next_try = 0, 0.0
+            self.audit("reset", databases=len(recs), taken_away=taken_away)
+            self._sync_flags()
+        out = self.status()
+        out["reset"] = {"databases": len(recs), "taken_away": taken_away}
+        return out
 
     def switch_on(self, admin_pw: str) -> dict:
         with self.wmu:
