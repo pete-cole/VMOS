@@ -1,20 +1,19 @@
 {
- "id": "c-20261217-131508",
- "title": "Directory: always on, Mac join, guided tour",
- "summary": "The Active Directory now keeps running when VMOS locks, restarts or updates, and comes back by itself at your first unlock after the whole server restarts. The Directory page has an animated guided tour at the top (set it up, connect Windows, Linux and Mac computers, run it day to day), the same tour is at the top of its Guide page, and Mac computers now have their own join steps.",
+ "id": "c-20261217-160148",
+ "title": "Share and network: a guided Start here",
+ "summary": "The firewall page now opens on a step-by-step guide. Pick what you are trying to do, answer a few plain questions, see what will change, and VMOS sets up the zones, rules and VPN and shows proof it works. There is a My set-ups tab to change or switch off what you made, and an Outside computers tab so Windows, Linux and Mac computers outside VMOS can sign in to your Active Directory.",
  "changes": [
-  "The directory keeps running when VMOS locks, restarts or is updated",
-  "After the whole server is shut down it starts again by itself at your first unlock",
-  "Switching it off needs your admin password",
-  "Mac computers can join: a new Mac tab with the exact steps",
-  "An animated guided tour at the top of the Directory page and of its Guide page",
-  "A slow database check no longer shows a false warning"
+  "New Start here tab: scenarios for apps that need the web or a database, one host only, no web access, file sharing, remote access, publishing, VPN for people and sites, protected zones, cutting a machine off, and something else",
+  "Every step has a help bubble, a review of what will change before anything happens, and a check afterwards",
+  "New My set-ups tab: change, test again, switch off or remove what you made, and an easy way to add a VPN device, change the VPN or move a machine",
+  "New Outside computers tab: choose which computers outside VMOS may reach Active Directory, with what to type on Windows, Linux, Mac and your router",
+  "Guide pages and the tour updated"
  ],
  "pages": [
   {
-   "title": "Directory",
-   "route": "directory",
-   "shot": "deploy/previews/directory.png"
+   "title": "Share & network",
+   "route": "share",
+   "shot": "deploy/previews/share.png"
   }
  ]
 }
