@@ -1,17 +1,28 @@
 {
- "id": "c-20261218-233709",
- "title": "VPN app pairs from anywhere",
- "summary": "The VMOS VPN app can now be installed and paired through your public address (yado.one), with no Tailscale and no home Wi-Fi. On the App page, in the VPN card, choose the public address and make the QR code. The VPN app is now version 1.7.",
+ "id": "c-20261219-003435",
+ "title": "VPN app pairs from anywhere, and Preview gets a real machine",
+ "summary": "Two changes. The VMOS VPN app (now 1.7) can be installed and paired through your public address, with no Tailscale and no home Wi-Fi: on the App page, choose the public address in the VPN card. Preview no longer gets a machine from a role: set its password on the Developers page, then on the Machines page open a machine's menu and choose Assign to Preview. The machine stays yours; visitors can use it but not delete it.",
  "changes": [
-  "VPN QR codes can be made for the public address",
-  "The VPN app pairs through that address from anywhere, and only while pairing",
-  "The VPN card says what Cloudflare can see while pairing"
+  "VPN QR codes can be made for the public address, and the app pairs through it from anywhere",
+  "Assign to Preview and Take back from Preview on the machine menu",
+  "A machine given to Preview stays yours and is kept by Revert and by a new password",
+  "The Preview card lists its machines and no longer has a role picker"
  ],
  "pages": [
   {
    "title": "Phone app",
    "route": "app",
    "shot": "deploy/previews/app.png"
+  },
+  {
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
+  },
+  {
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
