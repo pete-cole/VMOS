@@ -1,11 +1,10 @@
 {
- "id": "c-20261218-104314",
- "title": "Yado logo with its name, always moving",
- "summary": "The big Yado logo now has the word Yado in black under the house: on the lock screen (Your vault is sealed), the sign-in page, the Home page and in both phone apps. The logo also keeps moving on phones that are set to remove animations, which is why it stood still on your phone.",
+ "id": "c-20261218-105119",
+ "title": "Bigger sidebar logo, name stays white",
+ "summary": "The logo in the top left corner is bigger and the house fills most of the orange square, so you can see the roof lines flash one by one and the light run along the chip. The name Yado beside it no longer pulses: it stays white.",
  "changes": [
-  "Word Yado under the house on the big logos, including the phone app icons",
-  "Logo animates even when the phone or PC is set to remove animations",
-  "Phone apps are version 1.6 so phones are offered the update"
+  "Sidebar logo is 64 pixels, with the house filling 90 percent of the tile",
+  "The name Yado stays white and sits a little further right"
  ],
  "pages": [
   {
