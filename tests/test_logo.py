@@ -63,3 +63,13 @@ def test_the_phone_app_icons_are_the_new_tile_and_the_vpn_one_has_a_teal_edge():
     assert v.getpixel((96, 5))[:3] == (70, 220, 180)                                                          # the VPN app's edge
     for manifest, label in (("android/AndroidManifest.xml", 'android:label="Yado"'), ("android/vpn/AndroidManifest.xml", 'android:label="Yado VPN"')):
         assert label in (ROOT / manifest).read_text()
+
+
+def test_the_login_screens_show_a_larger_animated_logo_and_every_page_has_a_tab_icon():
+    from PIL import Image
+    assert "mark(132)" in (STATIC / "js" / "unlock.js").read_text() and "mark(132)" in (STATIC / "js" / "portal.js").read_text()   # vault unlock and the people's sign-in
+    for page in (STATIC / "index.html", STATIC / "portal.html", STATIC / "guide" / "index.html", STATIC / "guide" / "signin.html"):
+        html = page.read_text()
+        assert 'rel="icon" href="data:image/svg+xml,' in html and 'href="/static/img/favicon-32.png"' in html and 'rel="apple-touch-icon" href="/static/img/apple-touch-icon.png"' in html, page.name
+    assert Image.open(STATIC / "img" / "favicon-32.png").size == (32, 32) and Image.open(STATIC / "img" / "apple-touch-icon.png").size == (180, 180)
+    assert Image.open(STATIC / "img" / "apple-touch-icon.png").convert("RGBA").getpixel((0, 0))[3] == 255                              # the phone rounds this one itself

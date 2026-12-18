@@ -127,7 +127,7 @@ def test_no_dead_links_in_the_guide():
     names = {p.name for p in GUIDE.glob("*.html")} | {"Yado-How-To-Guide.pdf"}
     for slug in pages():
         t = (GUIDE / f"{slug}.html").read_text(encoding="utf-8")
-        for href in re.findall(r'href="([^"#]+)"', t):
+        for href in re.findall(r'href="([^"#]+)"', re.sub(r"<link [^>]*>", "", t)):      # the tab icon's <link> lines are not links a reader follows
             if href.startswith("/"):
                 assert href in ("/portal", "/"), (slug, href)
             else:

@@ -37,6 +37,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import logo  # noqa: E402  (tools/logo.py: the tab icon every page of the program shows)
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "tools" / "guide" / "src"
 OUT = ROOT / "vmos" / "static" / "guide"
@@ -284,6 +287,7 @@ def page_html(topics: list[Topic], t: Topic) -> str:
     body = f"{crumb}<h1>{html.escape(t.title)}</h1><p class=\"lead\">{html.escape(t.lead)}</p>{t.html}{toc}<div class=\"pn\">{pn(prev_t, 'prev', '← Previous')}{pn(next_t, 'next', 'Next →')}</div>"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+{logo.head_links()}
 <title>{html.escape(t.title)} · Yado How-To Guide</title>
 <meta name="robots" content="noindex">
 <style>{CSS}{PRINT_CSS}</style></head><body>
@@ -311,6 +315,7 @@ def full_html(topics: list[Topic]) -> str:
 <h2>Contents</h2><ul class="toc">{''.join(toc)}</ul>
 <p class="lead" style="margin-top:30px">The same pages are available inside Yado: every screen has a <b>How to use this page</b> link at the top right, and this file can be downloaded again from the <b>Guide</b> button next to it.</p></section>"""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Yado How-To Guide</title>
+{logo.head_links()}
 <style>{CSS}{PRINT_CSS}:root{{color-scheme:light}}</style></head><body><div class="wrap"><main>{cover}{''.join(sections)}</main></div></body></html>"""
 
 

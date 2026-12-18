@@ -148,7 +148,7 @@ def _beams(R, loops, animate: bool, small: bool = False) -> str:
 
 # ---- a whole tile -----------------------------------------------------------------------------------------------------------
 
-def tile(uid: str, detail: str = "full", animate: bool = True, ring: str = "", size: int | None = None, stamp: bool = False, css: bool = False, label: str = "Yado") -> str:
+def tile(uid: str, detail: str = "full", animate: bool = True, ring: str = "", size: int | None = None, stamp: bool = False, css: bool = False, label: str = "Yado", rx: int = 96) -> str:
     """One SVG, 400 x 400 inside. `uid` keeps clip-path names apart when many are on one page. `ring` adds a coloured edge (the VPN app). `css` puts the beam and
     wave rules inside the picture (for a page that is not the program's own); `stamp` adds the rough printed edge (large pictures only)."""
     sz = f' width="{size}" height="{size}"' if size else ""
@@ -166,7 +166,7 @@ def tile(uid: str, detail: str = "full", animate: bool = True, ring: str = "", s
     zoom = ' transform="translate(200 220) scale(1.22) translate(-200 -220)"' if detail == "small" else ""   # a small logo gets a bigger picture in its tile
     edge = f'<rect x="9" y="9" width="382" height="382" rx="88" fill="none" stroke="{ring}" stroke-width="18"/>' if ring else ""
     style = f"<style>{RULES}</style>" if css else ""
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" class="mark" viewBox="0 0 400 400"{sz} role="img" aria-label="{label}">{style}{defs}<rect width="400" height="400" rx="96" fill="{O}"/>'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" class="mark" viewBox="0 0 400 400"{sz} role="img" aria-label="{label}">{style}{defs}<rect width="400" height="400" rx="{rx}" fill="{O}"/>'
             f'<g{zoom}><g{f1}><g transform="translate(50 92) scale(1.25)">{roof(uid, detail, animate)}</g></g>'
             f'<g{f2} fill="{INK}">{posts}{body_chip}</g><g>{beams}</g></g>{edge}</svg>')
 
@@ -191,25 +191,38 @@ def favicon_uri() -> str:
 # ---- the files that hold the logo --------------------------------------------------------------------------------------------
 
 def icons() -> list[str]:
-    """The two phone-app icons (192 x 192, rounded corners clear): the administrator app, and the VPN app with a teal edge so the two can be told apart.
-    Needs Playwright with Chromium and Pillow; drawn four times larger and shrunk, so the stamped edge stays clean."""
+    """The pictures that are files: the two phone-app icons (192 x 192, rounded corners clear; the VPN app has a teal edge so the two can be told apart), the
+    browser tab icon as a small PNG for browsers that do not draw SVG icons, and the icon for a phone's home screen (square, the phone rounds it).
+    Needs Playwright with Chromium and Pillow; each is drawn four times larger and shrunk, so the stamped edge stays clean."""
     import io
     from PIL import Image
     from playwright.sync_api import sync_playwright
     done = []
+    jobs = [(ROOT / "android/res/drawable/ic_launcher.png", 192, dict(detail="full", stamp=True)),
+            (ROOT / "android/vpn/res/drawable/ic_launcher.png", 192, dict(detail="full", stamp=True, ring=TEAL)),
+            (ROOT / "vmos/static/img/favicon-32.png", 32, dict(detail="small")),
+            (ROOT / "vmos/static/img/apple-touch-icon.png", 180, dict(detail="full", stamp=True, rx=0))]
     with sync_playwright() as pw:
         b = pw.chromium.launch()
-        for path, ring in ((ROOT / "android/res/drawable/ic_launcher.png", ""), (ROOT / "android/vpn/res/drawable/ic_launcher.png", TEAL)):
-            pg = b.new_page(viewport={"width": 768, "height": 768}, device_scale_factor=1)
-            pg.set_content(f"<!doctype html><style>html,body{{margin:0;background:transparent}}{RULES}</style>" + tile("ic", "full", animate=False, ring=ring, size=768, stamp=True))
-            png = pg.screenshot(omit_background=True, clip={"x": 0, "y": 0, "width": 768, "height": 768})
+        for path, px, kw in jobs:
+            big = px * 4 if px >= 100 else 512
+            pg = b.new_page(viewport={"width": big, "height": big}, device_scale_factor=1)
+            pg.set_content(f"<!doctype html><style>html,body{{margin:0;background:transparent}}{RULES}</style>" + tile("ic", animate=False, size=big, **kw))
+            png = pg.screenshot(omit_background=True, clip={"x": 0, "y": 0, "width": big, "height": big})
             pg.close()
-            im = Image.open(io.BytesIO(png)).convert("RGBA").resize((192, 192), Image.LANCZOS)
+            im = Image.open(io.BytesIO(png)).convert("RGBA").resize((px, px), Image.LANCZOS)
             buf = io.BytesIO(); im.save(buf, "PNG")
+            path.parent.mkdir(parents=True, exist_ok=True)
             if not path.exists() or path.read_bytes() != buf.getvalue():
                 path.write_bytes(buf.getvalue()); done.append(str(path.relative_to(ROOT)))
         b.close()
     return done
+
+
+def head_links() -> str:
+    """The lines that give a page its tab icon: the drawn one, a small PNG for browsers that cannot draw it, and the home-screen icon."""
+    return (f'<link rel="icon" href="{favicon_uri()}">\n<link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png">\n'
+            '<link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">')
 
 
 def main(argv: list[str]) -> int:
@@ -245,11 +258,10 @@ def main(argv: list[str]) -> int:
     else:
         t = re.sub(r'<svg viewBox="0 0 156 156".*?</svg>', lambda m: hero, t, count=1, flags=re.S)
     put(sh, t)
-    uri = favicon_uri()
     for name in ("index.html", "portal.html"):
         p = ROOT / "vmos/static" / name
         t = p.read_text()
-        n = re.sub(r'<link rel="icon" href="[^"]*">', lambda m: f'<link rel="icon" href="{uri}">', t, count=1)
+        n = re.sub(r'<link rel="icon" href="[^"]*">(\n<link rel="icon" type="image/png"[^\n]*>\n<link rel="apple-touch-icon"[^\n]*>)?', lambda m: head_links(), t, count=1)
         put(p, n)
     if "--icons" in argv:
         changed += icons()
