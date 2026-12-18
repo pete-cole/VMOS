@@ -1,15 +1,18 @@
 {
- "id": "c-20261218-110259",
- "title": "Sidebar logo is a still picture",
- "summary": "The logo in the top left corner no longer moves, because at that size the animation was too small to see. The big logos on the lock screen, sign-in page and Home page still animate.",
+ "id": "c-20261218-130843",
+ "title": "Yado apps for Windows and Ubuntu",
+ "summary": "The sign-in page offers a Windows download and an Ubuntu install command for an app made by your own server, for your server. It opens straight to Yado, only talks to your server, and updates itself.",
  "changes": [
-  "Top left corner logo is a still picture"
+  "New card on the sign-in page: Yado for your computer",
+  "Windows installer that installs for you only, no administrator needed",
+  "Ubuntu package installed with one command, removed with apt",
+  "The server makes both apps itself and signs their updates"
  ],
  "pages": [
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
+   "title": "Sign-in page",
+   "route": "portal",
+   "shot": "deploy/previews/portal.png"
   }
  ]
 }
