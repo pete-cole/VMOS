@@ -1,28 +1,16 @@
 {
- "id": "c-20261219-003435",
- "title": "VPN app pairs from anywhere, and Preview gets a real machine",
- "summary": "Two changes. The VMOS VPN app (now 1.7) can be installed and paired through your public address, with no Tailscale and no home Wi-Fi: on the App page, choose the public address in the VPN card. Preview no longer gets a machine from a role: set its password on the Developers page, then on the Machines page open a machine's menu and choose Assign to Preview. The machine stays yours; visitors can use it but not delete it.",
+ "id": "c-20261219-005208",
+ "title": "Windows machines wait less on their disk",
+ "summary": "Windows asks the disk to save everything very often. Yado used to rewrite a 2 MB list of changes each time, which kept the disk of a Windows 11 machine at 100%. It now saves only the part that changed, and does nothing when nothing changed. Nothing looks different on the screen.",
  "changes": [
-  "VPN QR codes can be made for the public address, and the app pairs through it from anywhere",
-  "Assign to Preview and Take back from Preview on the machine menu",
-  "A machine given to Preview stays yours and is kept by Revert and by a new password",
-  "The Preview card lists its machines and no longer has a role picker"
+  "Saving the list of changed parts of a disk is about 25 times quicker",
+  "A save request when nothing has changed costs nothing"
  ],
  "pages": [
-  {
-   "title": "Phone app",
-   "route": "app",
-   "shot": "deploy/previews/app.png"
-  },
   {
    "title": "Machines",
    "route": "machines",
    "shot": "deploy/previews/machines.png"
-  },
-  {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
   }
  ]
 }
