@@ -34,10 +34,10 @@ async function hostCommands() {
   let c;
   try { c = await api("/api/vuln/host"); } catch (e) { toast(e.message, "error"); return; }
   const text = c.commands.join("\n");
-  modal({ title: "Updating this server", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "10px" } }, "VMOS does not patch the computer it runs on, because changing the system underneath a running control program is a job to do deliberately. Run these in a terminal on the server."),
+  modal({ title: "Updating this server", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "10px" } }, "Yado does not patch the computer it runs on, because changing the system underneath a running control program is a job to do deliberately. Run these in a terminal on the server."),
     c.commands.length ? h("div", { class: "codebox" }, h("pre", { class: "mono", style: { margin: 0, whiteSpace: "pre-wrap" } }, text)) : h("p", { class: "hint" }, "There is nothing to install right now."),
     c.other ? h("p", { class: "hint", style: { marginTop: "10px" } }, `${plural(c.other, "other weakness", "other weaknesses")} ha${c.other === 1 ? "s" : "ve"} no packaged fix yet.`) : null,
-    h("p", { class: "hint", style: { marginTop: "10px" } }, "Afterwards choose “Check now” on this card. VMOS reads the server again and tells you what is left.")],
+    h("p", { class: "hint", style: { marginTop: "10px" } }, "Afterwards choose “Check now” on this card. Yado reads the server again and tells you what is left.")],
   actions: [{ label: "Close", kind: "ghost" }, c.commands.length ? { label: "Copy the commands", kind: "primary", close: false, onclick: () => copyText(text) } : null].filter(Boolean) });
 }
 
@@ -49,7 +49,7 @@ export function mount(app) {
     const ready = !m.private && (m.scanned > 0);
     return h("div", { class: `card mcard ${m.exploited ? "hot" : ""}`, "data-vid": m.vid },
       h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon(m.host ? "cpu" : "cube", 22, "faint"), h("div", { style: { flex: 1, minWidth: 0 } }, h("h3", {}, m.name),
-        h("div", { class: "hint" }, m.host ? "The computer VMOS runs on" : m.outside ? `Computer outside VMOS${m.os ? ` · ${m.os}` : ""}` : m.os || (m.private ? "" : "Not read yet"), m.label ? ` · ${m.label}` : "", m.template ? " · template" : "")), m.outside ? h("span", { class: "chip" }, icon("shield", 13), "Outside VMOS") : m.state === "active" && !m.host ? h("span", { class: "chip lit" }, "Awake") : null),
+        h("div", { class: "hint" }, m.host ? "The computer Yado runs on" : m.outside ? `Computer outside Yado${m.os ? ` · ${m.os}` : ""}` : m.os || (m.private ? "" : "Not read yet"), m.label ? ` · ${m.label}` : "", m.template ? " · template" : "")), m.outside ? h("span", { class: "chip" }, icon("shield", 13), "Outside Yado") : m.state === "active" && !m.host ? h("span", { class: "chip lit" }, "Awake") : null),
       h("div", { class: "chips", style: { margin: "12px 0" } }, coverChip(m), m.reboot ? h("span", { class: "chip warn" }, icon("refresh", 13), "Restart needed") : null, m.pending ? h("span", { class: "chip warn" }, `${plural(m.pending, "update")} waiting in Windows`) : null),
       ready ? h("div", { class: "row", style: { gap: "10px", marginBottom: "10px" } }, m.open ? [...sevs(m), m.exploited ? h("span", { class: "chip bad" }, icon("alert", 13), `${m.exploited} being exploited`) : null] : h("span", { class: "chip ok" }, icon("check", 13), "No known weaknesses"), h("span", { class: "hint" }, `${m.items} programs checked`)) : null,
       m.why && m.cover !== "ok" ? h("p", { class: "hint", style: { marginBottom: "10px" } }, m.why) : null,
@@ -63,8 +63,8 @@ export function mount(app) {
   };
   const real = d.machines.filter((m) => !m.host), host = d.machines.find((m) => m.host);
   return { el: h("div", { class: "stack" },
-    h("p", { class: "hint" }, "VMOS keeps a list of what is installed on each machine, read straight from its disk (nothing is installed inside the machine). The list is compared with new public vulnerabilities every day, even for machines that are switched off. Refresh the list from time to time by checking the machine."),
-    real.length ? h("div", { class: "grid mgrid" }, real.map(card)) : h("div", { class: "card empty" }, icon("cube", 30, "faint"), h("b", {}, "No machines yet"), h("p", { class: "hint" }, "Create a machine first. VMOS reads what it contains straight from its disk.")),
+    h("p", { class: "hint" }, "Yado keeps a list of what is installed on each machine, read straight from its disk (nothing is installed inside the machine). The list is compared with new public vulnerabilities every day, even for machines that are switched off. Refresh the list from time to time by checking the machine."),
+    real.length ? h("div", { class: "grid mgrid" }, real.map(card)) : h("div", { class: "card empty" }, icon("cube", 30, "faint"), h("b", {}, "No machines yet"), h("p", { class: "hint" }, "Create a machine first. Yado reads what it contains straight from its disk.")),
     host ? h("div", { class: "grid mgrid" }, card(host)) : null) };
 }
 export { when, safeUrl };

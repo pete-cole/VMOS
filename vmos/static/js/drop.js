@@ -1,5 +1,5 @@
 // Sending files from your own computer into the machine that is awake: drop them on its screen, or copy files (in Explorer or Finder) and press Ctrl+V over the screen.
-// Nothing has to be installed in the machine: VMOS puts the files on a disc image kept in memory and plugs it into the running machine as a USB CD drive,
+// Nothing has to be installed in the machine: Yado puts the files on a disc image kept in memory and plugs it into the running machine as a USB CD drive,
 // where they can be copied from.
 import { h, toast } from "./dom.js";
 import { api } from "./api.js";

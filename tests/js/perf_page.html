@@ -44,7 +44,7 @@ window.fetch = async (url, o) => {
   const used = last[2];
   const body = { time: last[0], interval: 1.9, cpu: { cores: window.cores, busy: 40, load: [1.5, 1.2, 0.9], model: "Test CPU", count: window.cores.length },
     memory: { total, used, available: total - used, free: GB, cache: 2 * GB, swap_total: 0, swap_used: 0 },
-    uses: [{ key: "vm:1", label: "Windows Server", kind: "machine", bytes: 3.5 * GB, count: 1, given: 4 * GB }, { key: "vmos", label: "VMOS", kind: "vmos", bytes: 0.4 * GB, count: 1 },
+    uses: [{ key: "vm:1", label: "Windows Server", kind: "machine", bytes: 3.5 * GB, count: 1, given: 4 * GB }, { key: "vmos", label: "Yado", kind: "vmos", bytes: 0.4 * GB, count: 1 },
       { key: "p:firefox", label: "firefox", kind: "program", bytes: 0.3 * GB, count: 4 }, { key: "system", label: "System and drivers", kind: "system", bytes: 0.2 * GB, count: 0 }],
     history: hist.filter((p) => p[0] > since) };
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });

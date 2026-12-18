@@ -26,7 +26,7 @@ The page has two parts:
 ![A new published service](shot:36-publish-new)
 
 !!! warning "Your router must pass the port on"
-    People connect to the server's own address and port. If they come from the Internet, your router has to forward that port to this server. VMOS never changes your router or the server's own firewall.
+    People connect to the server's own address and port. If they come from the Internet, your router has to forward that port to this server. Yado never changes your router or the server's own firewall.
 
 ## Share the server's address
 

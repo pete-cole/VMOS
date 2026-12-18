@@ -119,28 +119,28 @@ def _check_header(vh) -> dict:
         for f in ("vol_salt", "wrapped_mk", "admin_salt", "wrapped_admin", "admin_pub"):
             bytes.fromhex(vh[f])
     except (KeyError, TypeError, ValueError):
-        raise ConfigError("That is not a VMOS configuration file (its header is damaged).") from None
+        raise ConfigError("That is not a Yado configuration file (its header is damaged).") from None
     if not (1 <= t <= 20 and 8 <= m <= (2 << 20) and 1 <= p <= 16):                    # a file must not be able to ask for an absurd amount of memory
-        raise ConfigError("That file asks for settings VMOS will not use, so it was not opened.")
+        raise ConfigError("That file asks for settings Yado will not use, so it was not opened.")
     return {"t": t, "m": m, "p": p}
 
 
 def open_file(data: bytes, volume_password: str) -> dict:
     """Check the file and open it with the volume password of the server it was saved from. Nothing is written. Returns head, mk (the vault's master key), files, counts."""
     if len(data) > MAX_FILE:
-        raise ConfigError("That file is too big to be a VMOS configuration.")
+        raise ConfigError("That file is too big to be a Yado configuration.")
     if not data.startswith(MAGIC) or len(data) < len(MAGIC) + 4 + 64:
-        raise ConfigError("That is not a VMOS configuration file.")
+        raise ConfigError("That is not a Yado configuration file.")
     n = int.from_bytes(data[len(MAGIC):len(MAGIC) + 4], "big")
     start = len(MAGIC) + 4
     if n < 2 or n > (1 << 20) or len(data) < start + n + 28:
-        raise ConfigError("That is not a VMOS configuration file (it is cut short).")
+        raise ConfigError("That is not a Yado configuration file (it is cut short).")
     hb = data[start:start + n]
     try:
         head = json.loads(hb)
         vh = head["vault"]
     except (ValueError, KeyError, TypeError):
-        raise ConfigError("That is not a VMOS configuration file (its header is damaged).") from None
+        raise ConfigError("That is not a Yado configuration file (its header is damaged).") from None
     k = _check_header(vh)
     try:
         mk = unwrap(derive(volume_password, bytes.fromhex(vh["vol_salt"]), k["t"], k["m"], k["p"]), bytes.fromhex(vh["wrapped_mk"]), b"mk")
@@ -161,7 +161,7 @@ def open_file(data: bytes, volume_password: str) -> dict:
         raise ConfigError("The file is damaged, or it was changed after it was saved.") from None
     bad = [name for name in files if not allowed(name)]
     if bad or "vault/index.enc" not in files:
-        raise ConfigError("The file holds something a VMOS configuration never has, so it was not used.")
+        raise ConfigError("The file holds something a Yado configuration never has, so it was not used.")
     return {"head": head, "mk": mk, "files": files, "counts": doc.get("counts") or {}}
 
 

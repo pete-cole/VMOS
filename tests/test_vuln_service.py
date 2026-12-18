@@ -29,13 +29,13 @@ def test_the_first_check_reads_the_awake_machine_finds_what_is_known_and_tells_t
     gs = lab.svc.groups()
     assert [g["cve"] for g in gs] == ["CVE-2024-0001", "CVE-2024-0002"]                                      # being exploited first
     g = gs[0]
-    assert g["kev"] and g["sev"] == "high" and names(g) == ["Alpha", "This server (VMOS)"] and g["fixable"]
+    assert g["kev"] and g["sev"] == "high" and names(g) == ["Alpha", "This server (Yado)"] and g["fixable"]
     m = g["machines"][0]
     assert (m["software"], m["have"], m["fixed"], m["how"], m["state"], m["auto"]) == ("openssl (libssl3, openssl)", "3.0.2-0ubuntu1.12", "3.0.2-0ubuntu1.18", "apt", "open", True)
     assert gs[1]["machines"][0]["how"] == "none" and not gs[1]["fixable"]                                    # nobody has published a fix for curl yet
     notes = lab.svc._get("notes", [])
     assert len(notes) == 1 and notes[0]["title"] == "First check: 2 known weaknesses on 2 machines, 1 being exploited in attacks"
-    assert "Alpha and This server (VMOS) have openssl 3.0.2-0ubuntu1.12 installed" in notes[0]["body"] and "attackers are already exploiting it" in notes[0]["body"] and "Fixed in 3.0.2-0ubuntu1.18" in notes[0]["body"]
+    assert "Alpha and This server (Yado) have openssl 3.0.2-0ubuntu1.12 installed" in notes[0]["body"] and "attackers are already exploiting it" in notes[0]["body"] and "Fixed in 3.0.2-0ubuntu1.18" in notes[0]["body"]
     s = lab.svc.summary()
     assert (s["cves"], s["exploited"], s["fixable"], s["machines"], s["scanned"], s["level"], s["unread"]) == (2, 1, 1, 1, 1, "act", 1) and s["sev"]["high"] >= 1
     j = lab.run(lambda: lab.svc.check("awake"))                                                              # again: nothing new, nobody is nagged
@@ -114,12 +114,12 @@ def test_a_cve_published_overnight_is_reported_for_every_machine_whatever_state_
     assert j["state"] == "done" and j["detail"]["scope"] == "auto"
     assert lab.core.runtime.active == a and lab.rt.starts == [(a, "boot")] and [lab.state(x) for x in (b, c)] == ["dormant", "dormant"]
     g = next(g for g in lab.svc.groups() if g["cve"] == "CVE-2024-9001")
-    assert names(g) == ["Alpha", "Bravo", "Charlie", "This server (VMOS)"] and g["published_today"] and g["new"]
+    assert names(g) == ["Alpha", "Bravo", "Charlie", "This server (Yado)"] and g["published_today"] and g["new"]
     notes = lab.svc._get("notes", [])
     assert len(notes) == before + 1
     n = notes[0]
-    assert n["title"] == "1 new weakness on 4 machines" and "Alpha, Bravo, Charlie and This server (VMOS) have bash 5.1-6ubuntu1.1 installed" in n["body"] and "published in the last two days" in n["body"]
-    assert n["machines"] == ["Alpha", "Bravo", "Charlie", "This server (VMOS)"] and n["cves"] == ["CVE-2024-9001"] and not n["read"]
+    assert n["title"] == "1 new weakness on 4 machines" and "Alpha, Bravo, Charlie and This server (Yado) have bash 5.1-6ubuntu1.1 installed" in n["body"] and "published in the last two days" in n["body"]
+    assert n["machines"] == ["Alpha", "Bravo", "Charlie", "This server (Yado)"] and n["cves"] == ["CVE-2024-9001"] and not n["read"]
     assert lab.svc.summary()["new"] >= 1
 
 

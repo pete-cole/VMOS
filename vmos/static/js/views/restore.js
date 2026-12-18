@@ -26,9 +26,9 @@ export function mount() {
   let vmId = S.restoreVm && S.shared.find((v) => v.id === S.restoreVm) ? S.restoreVm : (S.shared.find((v) => v.id === S.active)?.id || S.shared[0]?.id), snaps = [];
   delete S.restoreVm;
   const chips = h("div", { class: "seg" }), film = h("div", { class: "film" }), head = h("div"), roll = h("div", { "aria-live": "polite" });
-  const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Restore points"), h("p", {}, "A rewind button for each machine. VMOS keeps the four most recent, and you can lock any of them so it is never thrown away.")),
+  const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Restore points"), h("p", {}, "A rewind button for each machine. Yado keeps the four most recent, and you can lock any of them so it is never thrown away.")),
     h("button", { class: "btn primary", id: "take-point", onclick: take }, icon("plus", 18), "Make a restore point")), chips, h("div", { style: { height: "16px" } }), roll, film,
-    h("div", { class: "card", style: { marginTop: "10px" } }, h("h3", {}, "How this works"), h("p", { class: "muted", style: { marginTop: "6px" } }, "Restoring puts the machine's disk back exactly as it was at that moment. Before it does, VMOS makes a “Before a rollback” point, so you can undo the undo. A machine restored this way starts fresh (it boots from its disk) rather than continuing from frozen memory.")));
+    h("div", { class: "card", style: { marginTop: "10px" } }, h("h3", {}, "How this works"), h("p", { class: "muted", style: { marginTop: "6px" } }, "Restoring puts the machine's disk back exactly as it was at that moment. Before it does, Yado makes a “Before a rollback” point, so you can undo the undo. A machine restored this way starts fresh (it boots from its disk) rather than continuing from frozen memory.")));
   async function load() {
     if (!vmId) { clear(film).append(emptyState("rewind", "No machines yet", "Create a machine first.")); return; }
     try { snaps = (await api(`/api/vms/${vmId}/snapshots`)).snapshots; } catch (e) { toast(e.message, "error"); snaps = []; }
@@ -89,7 +89,7 @@ export function mount() {
     try { await api(`/api/vms/${vmId}/snapshots`, {}); await load(); refreshExtra(); toast("Restore point made.", "ok"); }
     catch (e) {
       if (!/protected/i.test(e.message)) return toast(e.message, "error");
-      const m = modal({ title: "All four slots are full", kind: "admin", body: h("p", { class: "muted" }, "The oldest restore point is locked, so VMOS won't replace it by itself. You can unlock it, or let an admin override and discard that oldest point to make room."),
+      const m = modal({ title: "All four slots are full", kind: "admin", body: h("p", { class: "muted" }, "The oldest restore point is locked, so Yado won't replace it by itself. You can unlock it, or let an admin override and discard that oldest point to make room."),
         actions: [{ label: "Cancel", kind: "ghost" }, { label: "Override…", kind: "admin", icon: "key", close: false, onclick: async () => { m.close(); try { await withAdmin("Discard the oldest locked restore point to make room.", async (pw) => { await api(`/api/vms/${vmId}/snapshots/override`, { admin_password: pw }); await load(); toast("Made room and saved a new restore point.", "ok"); }); } catch { /* shown */ } } }] });
     }
   }
@@ -98,7 +98,7 @@ export function mount() {
   }
   async function restore(s, i) {
     const vm = S.vms.find((v) => v.id === vmId), running = S.active === vmId;
-    if (!(await confirmDialog({ title: `Restore ${vm.name}?`, message: `Its disk goes back to ${ago(s.created)}${i ? ` (${i + 1} points back)` : ""}. Anything done since then is rolled back, but VMOS first saves a “Before a rollback” point so you can undo this. The page shows how far it has got and how long is left; a disk with many changes since then can take a while.${running ? " The machine will be suspended first." : ""}`, confirm: "Restore" }))) return;
+    if (!(await confirmDialog({ title: `Restore ${vm.name}?`, message: `Its disk goes back to ${ago(s.created)}${i ? ` (${i + 1} points back)` : ""}. Anything done since then is rolled back, but Yado first saves a “Before a rollback” point so you can undo this. The page shows how far it has got and how long is left; a disk with many changes since then can take a while.${running ? " The machine will be suspended first." : ""}`, confirm: "Restore" }))) return;
     try {
       if (running) await suspendActive();
       job = (await api(`/api/vms/${vmId}/snapshots/${s.id}/rollback`, {})).job;

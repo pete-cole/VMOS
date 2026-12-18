@@ -16,7 +16,7 @@ const FROM_KEYBOARD = { Escape: "Esc", Tab: "Tab", ArrowLeft: "Left", ArrowUp: "
 for (let i = 1; i <= 12; i++) FROM_KEYBOARD["F" + i] = "F" + i;
 const FILL = 40;                                         // the box always holds some text, so that the phone's Backspace has something to delete
 
-/** Whether this looks like a device with a touch screen and no keyboard of its own (or the VMOS phone app). */
+/** Whether this looks like a device with a touch screen and no keyboard of its own (or the Yado phone app). */
 export function wantsSoftKeys() {
   try { return navigator.maxTouchPoints > 0 || matchMedia("(pointer: coarse)").matches || /VMOSApp/.test(navigator.userAgent); } catch { return false; }
 }

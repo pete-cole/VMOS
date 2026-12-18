@@ -548,7 +548,7 @@ class VulnService(PatchMixin):
                     raise VulnError("This server's package list could not be read here.")
                 inv = collect.linux_inventory
             rep = I.clean_report(inv(), now=self.now())
-            self._save_m(HOST, dict(self._mdoc(HOST), vid=HOST, name="This server (VMOS)", host=True, report=rep, scanned=rep["at"], error=""))
+            self._save_m(HOST, dict(self._mdoc(HOST), vid=HOST, name="This server (Yado)", host=True, report=rep, scanned=rep["at"], error=""))
             self._end(step, True, f"{len(rep['items'])} packages")
         except Exception as e:
             self._end(step, False, str(e)[:160])
@@ -739,7 +739,7 @@ class VulnService(PatchMixin):
         now, rules = self.now(), self._ignores()
         att = self._get("attempts", {})
         out = []
-        rows = [dict(t, host=False) for t in tg] + [{"vid": HOST, "name": "This server (VMOS)", "state": "active", "private": False, "template": False, "label": "", "host": True}]
+        rows = [dict(t, host=False) for t in tg] + [{"vid": HOST, "name": "This server (Yado)", "state": "active", "private": False, "template": False, "label": "", "host": True}]
         rows += [{"vid": n[2:], "name": self._get(n, {}).get("name", n[2:]), "state": "outside", "private": False, "template": False, "label": "", "host": False, "outside": True}
                  for n in self.store.names("m-" + OUTSIDE)]
         for t in rows:
@@ -1028,9 +1028,9 @@ class VulnService(PatchMixin):
     def test_notify(self, admin_pw, channel) -> dict:
         self.c.admin(admin_pw, "vuln.notify.test", channel=channel)
         s = self.settings()
-        note = {"title": "Test notification", "body": "This is a test from VMOS. If you can read this, vulnerability alerts will reach you here.", "sev": "info", "cves": [], "machines": []}
+        note = {"title": "Test notification", "body": "This is a test from Yado. If you can read this, vulnerability alerts will reach you here.", "sev": "info", "cves": [], "machines": []}
         if channel == "email":
-            ok, msg = self.notifier.email(s["email"], "VMOS: test notification", note["body"])
+            ok, msg = self.notifier.email(s["email"], "Yado: test notification", note["body"])
         elif channel == "hook":
             ok, msg = self.notifier.hook(s["hook"], {"text": note["body"], "title": note["title"], "severity": "info", "cves": [], "machines": []})
         else:
@@ -1099,7 +1099,7 @@ class VulnService(PatchMixin):
         src = [{"id": i, "label": st[i]["label"], "url": st[i]["url"], "auto": True, "at": st[i]["at"], "ok": st[i]["ok"], "n": st[i]["n"], "note": st[i]["note"], "error": st[i]["error"], "warn": st[i]["warn"],
                 "relevant": st[i]["relevant"]} for i in ("mshealth", "askwoody")]
         src.append({"id": "manual", "label": "patchmanagement.org (added by hand)", "url": "https://patchmanagement.org/", "auto": False, "n": len(self._get("kbmanual", [])),
-                    "note": "A mailing list for administrators. It has no feed VMOS can read, so add the updates it reports problems with below."})
+                    "note": "A mailing list for administrators. It has no feed Yado can read, so add the updates it reports problems with below."})
         listed = {v["kb"] for v in out}
         rej = [dict(self._kb_rejected_view(r), listed=r["kb"] in listed) for r in no.values()]
         rej.sort(key=lambda r: -r["at"])

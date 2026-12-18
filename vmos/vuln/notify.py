@@ -172,7 +172,7 @@ class Notifier:
         out = {}
         e, h = settings.get("email") or {}, settings.get("hook") or {}
         if e.get("on"):
-            ok, msg = self.email(e, f"VMOS: {note['title']}", note["body"] + "\n\n— VMOS vulnerability check")
+            ok, msg = self.email(e, f"Yado: {note['title']}", note["body"] + "\n\n— Yado vulnerability check")
             out["email"] = {"ok": ok, "message": msg}
         if h.get("on"):
             ok, msg = self.hook(h, {"text": f"{note['title']}\n{note['body']}", "title": note["title"], "severity": note.get("sev", "info"), "cves": note.get("cves", []), "machines": note.get("machines", [])})

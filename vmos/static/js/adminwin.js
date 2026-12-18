@@ -116,7 +116,7 @@ export function openWindows() {
     if (sig === shown) { body.querySelectorAll("[data-left]").forEach((el) => { el.textContent = clockText(left(el.dataset.left)); }); return; }
     shown = sig;
     body.replaceChildren(
-      h("p", { class: "muted" }, "Type the admin password once, pick how long, and VMOS stops asking until the time is up. Back to normal is always one press, and never needs the password."),
+      h("p", { class: "muted" }, "Type the admin password once, pick how long, and Yado stops asking until the time is up. Back to normal is always one press, and never needs the password."),
       card("admin"), card("lock"),
       h("p", { class: "hint" }, "A window covers only this browser sign-in. It ends by itself when the time is up, when the system is locked and when the server restarts. Changing a password always asks, even in a window. Everything done in a window is still written to the activity log."));
   };

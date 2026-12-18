@@ -57,7 +57,10 @@ export function icon(name, size = 20, cls = "") {
   return document.importNode(svg, true);
 }
 
-/** The VMOS mark: a building of dark windows with one lit. */
+/** The soft hint shown when the mouse rests on the logo: where the name comes from. */
+export const BRAND_NOTE = "Yado (宿) is the Japanese word for “inn”: a safe place to stay.";
+
+/** The Yado mark: a building of dark windows with one lit. */
 export function mark(size = 28, lit = 4, dance = true) {
   const s = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" class="mark" viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true">${
     [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => `<rect x="${5 + c * 8}" y="${5 + r * 8}" width="6" height="6" rx="1.5" fill="var(--line)"${r * 3 + c === lit ? ' class="on"' : ""}/>`)).join("")}</svg>`, "image/svg+xml").documentElement;

@@ -103,10 +103,10 @@ def kvm_problem(path="/dev/kvm") -> dict | None:
         kvm_gid = None
     if kvm_gid is not None and kvm_gid != gid:
         who = f"the group '{owner}'" if owner else f"group number {gid}, which does not exist"
-        return {"detail": f"KVM is there, but {path} belongs to {who}, not to the 'kvm' group that VMOS is in, so VMOS cannot use it and machines run in slow software emulation.",
-                "fix": "Give the device to the kvm group (takes effect at once; updating VMOS makes this happen by itself at every start):",
+        return {"detail": f"KVM is there, but {path} belongs to {who}, not to the 'kvm' group that Yado is in, so Yado cannot use it and machines run in slow software emulation.",
+                "fix": "Give the device to the kvm group (takes effect at once; updating Yado makes this happen by itself at every start):",
                 "cmd": f"sudo chgrp kvm {path} && sudo chmod 660 {path}"}
-    return {"detail": "KVM exists but VMOS is not allowed to use it, so machines will be slow.",
+    return {"detail": "KVM exists but Yado is not allowed to use it, so machines will be slow.",
             "fix": "Give the vmos service access to KVM, then restart it.", "cmd": "sudo usermod -aG kvm vmos && sudo systemctl restart vmos"}
 
 
@@ -191,7 +191,7 @@ def accel_note() -> str:
     """Why a Windows machine is about to run slowly and may crash, and what to do about it (shown when it starts)."""
     if os.path.exists("/dev/kvm"):
         pr = kvm_problem() or {}
-        return ("This Windows machine is running in very slow software emulation and is likely to crash (blue screen). " + pr.get("detail", "VMOS cannot use hardware virtualization.")
+        return ("This Windows machine is running in very slow software emulation and is likely to crash (blue screen). " + pr.get("detail", "Yado cannot use hardware virtualization.")
                 + " Run on the server:  " + pr.get("cmd", "sudo usermod -aG kvm vmos && sudo systemctl restart vmos") + "  then start the machine again.")
     return ("This server has no hardware virtualization, so this Windows machine runs in very slow software emulation, and Windows 11 may crash (blue screen) or take hours to install. "
             "If the server is a Hyper-V machine, shut it down and run on the Windows computer, in PowerShell as Administrator:  Set-VMProcessor -VMName <name of the server> -ExposeVirtualizationExtensions $true  then start it again.")
@@ -262,7 +262,7 @@ class Runtime:
         except RuntimeError_ as e:
             if net == "tap" and re.search(r"/dev/net/tun|ifname|tap", str(e), re.I):   # tap exists but cannot be attached (permissions): still start
                 info = self._launch(vm, nbd_sock, ram_state, key, vnc_display, rvm, "none", netdev, export_prefix)
-                note = "VMOS couldn't attach this machine to its private network (permission problem on /dev/net/tun), so it started without network access. See the System page."
+                note = "Yado couldn't attach this machine to its private network (permission problem on /dev/net/tun), so it started without network access. See the System page."
             else:
                 raise
         info["network_note"] = note
@@ -338,7 +338,7 @@ class Runtime:
             try:
                 with open(path, "rb") as f:
                     if f.read(8) != b"VMOSRAM1":
-                        raise ValueError("not a VMOS memory image")
+                        raise ValueError("not a Yado memory image")
                     for chunk in stream_decrypt(key, f.read):
                         os.write(w, chunk)
             except Exception as e:

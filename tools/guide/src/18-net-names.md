@@ -4,12 +4,12 @@ lead: Choose a machine's fixed address, give names to equipment, and send compan
 
 ![Addresses & names](shot:38-names)
 
-VMOS hands every machine **one fixed address** in its zone (a DHCP reservation), so rules about a machine never go stale. Machines cannot use any other address.
+Yado hands every machine **one fixed address** in its zone (a DHCP reservation), so rules about a machine never go stale. Machines cannot use any other address.
 
 ## Choose a machine's address
 
 1. Make sure the machine is **asleep** (frozen or switched off). It is given its address when it starts.
-2. In the *Machine addresses* table (machine, zone, address, now, speed limit) press **Change address** on the machine's row. The **Now** column says *chosen* (you set it) or *automatic* (VMOS picked the next free address).
+2. In the *Machine addresses* table (machine, zone, address, now, speed limit) press **Change address** on the machine's row. The **Now** column says *chosen* (you set it) or *automatic* (Yado picked the next free address).
 3. Type a free address inside the machine's zone. The last four addresses of every zone are kept for web filtering and cannot be used.
 4. Save with the admin password.
 5. To go back to an automatic address, press **Use an automatic address instead**, or save with the box empty.

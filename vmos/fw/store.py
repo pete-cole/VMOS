@@ -776,7 +776,7 @@ class Firewall(WizardMixin):
                     raise RuntimeError(err)
                 return {"ifname": tap, "mac": a["mac"]}, ""
         except Exception as e:
-            return None, f"VMOS couldn't connect this machine to its network, so it started without network access. ({str(e)[:160]}) See Share & network."
+            return None, f"Yado couldn't connect this machine to its network, so it started without network access. ({str(e)[:160]}) See Share & network."
 
     def forget(self, vid: str):
         """A machine was deleted."""

@@ -1,4 +1,4 @@
-// Share & network, "Seclusion": the computers outside VMOS that are watched by the check-in program, which of them are cut off and why, and the way back (Begin Remediation).
+// Share & network, "Seclusion": the computers outside Yado that are watched by the check-in program, which of them are cut off and why, and the way back (Begin Remediation).
 import { h, icon, toast, clear, copyText, ago, modal, editing } from "../dom.js";
 import { api } from "../api.js";
 import { change, send, note, sel, input, check } from "./netkit.js";
@@ -17,11 +17,11 @@ export function mount(app) {
   function enrolDialog(pre) {
     const name = input({ placeholder: "Name, for example Front desk", maxlength: 40, "aria-label": "Computer name" }, pre ? pre.name : ""), ip = input({ placeholder: "192.168.1.50", maxlength: 15, class: "input mono", "aria-label": "Its address" }, pre ? pre.ip : "");
     const kind = sel(Object.entries(KIND), pre ? pre.kind : "windows", { "aria-label": "Kind of computer" });
-    const host = input({ placeholder: "VMOS server address, for example 192.168.1.10", maxlength: 253, class: "input mono", "aria-label": "This server's address on your local network" });
+    const host = input({ placeholder: "Yado server address, for example 192.168.1.10", maxlength: 253, class: "input mono", "aria-label": "This server's address on your local network" });
     const out = h("div", {});
     modal({ title: "Enrol a computer", wide: true, body: h("div", { class: "stack" },
-      h("p", { class: "muted" }, "A small program on the computer tells VMOS whether it is kept up to date and protected. You make a one-time code here, then type two lines on the computer."),
-      h("div", { class: "nw-comp" }, name, ip, kind), h("div", { class: "field" }, h("label", {}, "Address of this VMOS server"), host, h("span", { class: "hint" }, "Leave empty to use the address VMOS found for itself on your local network.")), out),
+      h("p", { class: "muted" }, "A small program on the computer tells Yado whether it is kept up to date and protected. You make a one-time code here, then type two lines on the computer."),
+      h("div", { class: "nw-comp" }, name, ip, kind), h("div", { class: "field" }, h("label", {}, "Address of this Yado server"), host, h("span", { class: "hint" }, "Leave empty to use the address Yado found for itself on your local network.")), out),
       actions: [{ label: "Close", kind: "ghost" }, { label: "Make the code", kind: "primary", icon: "key", close: false, onclick: async () => {
         const r = await change(`Enrol ${name.value.trim() || "a computer"} in the health check.`, (pw) => send("/api/health/enrol", pw, { name: name.value.trim(), ip: ip.value.trim(), kind: kind.value, host: host.value.trim() }));
         if (!r || r === true) return false;
@@ -62,8 +62,8 @@ export function mount(app) {
       if (await change(`Let ${c.name} back in for ${m} hour${m === 1 ? "" : "s"}.`, (pw) => send(`/api/health/${c.id}/release`, pw, { hours: m }))) { toast("Let back in.", "ok"); load(); } } }, "Let back in…"));
     if (c.status === "healthy" || c.status === "warning") bits.push(h("button", { class: "btn", onclick: async () => {
       const why = input({ maxlength: 160, placeholder: "Why? It is shown on this page", "aria-label": "Why it is cut off" });
-      if (!(await ask(`Cut ${c.name} off`, h("div", { class: "stack" }, h("p", { class: "muted" }, "It cannot reach anything in VMOS until you let it back in."), why), "Cut it off", "danger"))) return;
-      if (await change(`Cut ${c.name} off from VMOS.`, (pw) => send(`/api/health/${c.id}/seclude`, pw, { why: why.value.trim() }))) { toast("Cut off.", "ok"); load(); } } }, "Cut off…"));
+      if (!(await ask(`Cut ${c.name} off`, h("div", { class: "stack" }, h("p", { class: "muted" }, "It cannot reach anything in Yado until you let it back in."), why), "Cut it off", "danger"))) return;
+      if (await change(`Cut ${c.name} off from Yado.`, (pw) => send(`/api/health/${c.id}/seclude`, pw, { why: why.value.trim() }))) { toast("Cut off.", "ok"); load(); } } }, "Cut off…"));
     bits.push(h("button", { class: "btn danger", onclick: async () => { if (await change(`Stop watching ${c.name}. It is no longer enrolled.`, (pw) => send(`/api/health/${c.id}/remove`, pw))) { toast("Removed.", "ok"); app.stale && app.stale(); load(); } } }, icon("trash", 16), "Remove"));
     return h("div", { class: `card nw-comp-card ${c.status}` },
       h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, h("span", { class: "nw-ic" }, icon(c.kind === "linux" ? "terminal" : "monitor", 22)),
@@ -101,15 +101,15 @@ export function mount(app) {
     const n = d.counts, total = d.computers.length;
     clear(root).append(
       h("div", { class: "card" }, h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon("shield", 22, "faint"), h("div", { style: { flex: 1 } }, h("h2", {}, "Seclusion"),
-        h("p", { class: "muted", style: { margin: "4px 0 0" } }, total ? `${n.healthy} healthy · ${n.warning} need attention · ${n.secluded} cut off${n.waiting ? ` · ${n.waiting} waiting to enrol` : ""}.` : "Computers outside VMOS that are not kept up to date and protected can be cut off by themselves, and let back in when they are fixed. Nothing is watched yet.")),
+        h("p", { class: "muted", style: { margin: "4px 0 0" } }, total ? `${n.healthy} healthy · ${n.warning} need attention · ${n.secluded} cut off${n.waiting ? ` · ${n.waiting} waiting to enrol` : ""}.` : "Computers outside Yado that are not kept up to date and protected can be cut off by themselves, and let back in when they are fixed. Nothing is watched yet.")),
         h("button", { class: "btn primary", onclick: () => enrolDialog() }, icon("plus", 16), "Enrol a computer"))),
       total ? h("div", { class: "stack" }, d.computers.map(card)) : h("div", { class: "card" }, h("p", { class: "muted" }, "No computers are enrolled. Enrol one to see how it works: it takes about a minute."),
-        h("p", { class: "hint" }, "Computers inside VMOS (virtual machines) are checked on the Security page. This tab is for real computers on your local network.")),
+        h("p", { class: "hint" }, "Computers inside Yado (virtual machines) are checked on the Security page. This tab is for real computers on your local network.")),
       settings(d),
       h("div", { class: "card" }, h("h3", {}, "How it works"), h("ul", { class: "nw-lines" }, [
         "A small program on each computer checks in about every hour (every two minutes while it is cut off). It reports what is installed, which updates are waiting, and whether the antivirus and firewall are on.",
-        "VMOS compares that with the lists of weaknesses being used in attacks that the Security page already keeps. A computer with one of them not fixed, or with a virus, is cut off at once.",
-        "A cut-off computer cannot reach anything in VMOS, including the directory. It can still open this server's web page and report, so that it can be let back in as soon as it is fixed.",
+        "Yado compares that with the lists of weaknesses being used in attacks that the Security page already keeps. A computer with one of them not fixed, or with a virus, is cut off at once.",
+        "A cut-off computer cannot reach anything in Yado, including the directory. It can still open this server's web page and report, so that it can be let back in as soon as it is fixed.",
         "The cut-off is by the computer's address on your network. If you give computers fixed addresses (a reservation on your router), it cannot be dodged by changing the address.",
         "Begin Remediation asks the program to do only fixed things: install updates, switch the antivirus or firewall on, update or scan, and, only if you tick it, restart."].map((t) => h("li", {}, t)))));
   }

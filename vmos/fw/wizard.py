@@ -28,7 +28,7 @@ MAX_SETUPS = 100
 GROUPS = [["machines", "Give a machine or app access", "Say what a machine may reach, and nothing more."],
           ["people", "Let people or other computers in", "Publish a service, connect people from outside, join another office."],
           ["safe", "Keep things safe", "Keep groups apart, cut a machine off, block, filter and test."],
-          ["ad", "Active Directory", "Computers outside VMOS that need to sign in to your directory."],
+          ["ad", "Active Directory", "Computers outside Yado that need to sign in to your directory."],
           ["other", "Something else", "A rule of your own, built step by step."],
           ["adjust", "Change something that already exists", "Add a device to the VPN, change its settings, move a machine, or change a set-up you made here."]]
 WINDOWS = {"weekend": ("Weekends 02:00 to 05:00", [{"days": [5, 6], "start": "02:00", "end": "05:00"}]),
@@ -61,13 +61,13 @@ def s_name(default, text="Give it a name you will recognise later, for example t
 
 
 def s_machine(key="machine", label="Which machine?", title="Which machine is it for?", text="Pick the machine this is about.", short="Machine"):
-    return step(key, title, text, f(key, "machine", label, "Machines are the virtual computers VMOS runs. The list shows each one with its zone (the separate network it lives in)."), short=short)
+    return step(key, title, text, f(key, "machine", label, "Machines are the virtual computers Yado runs. The list shows each one with its zone (the separate network it lives in)."), short=short)
 
 
 def s_zone_mode(text="A machine shares its zone with the others in it, and they can talk to each other freely. A zone of its own keeps it apart from them."):
     return step("zonemode", "Where should it live?", text,
-                f("zone_mode", "choice", "Where should it live?", "Moving a machine to a new zone changes its network address. VMOS does it for you when the machine is switched off or frozen.", default="keep",
-                  options=[opt("keep", "Leave it where it is", "Only add the rules."), opt("own", "Put it in a zone of its own (recommended)", "Nothing else in VMOS can reach it unless a rule allows it.")]), short="Zone")
+                f("zone_mode", "choice", "Where should it live?", "Moving a machine to a new zone changes its network address. Yado does it for you when the machine is switched off or frozen.", default="keep",
+                  options=[opt("keep", "Leave it where it is", "Only add the rules."), opt("own", "Put it in a zone of its own (recommended)", "Nothing else in Yado can reach it unless a rule allows it.")]), short="Zone")
 
 
 def _svc_field(key="service", label="What does it use?", only=None, default="all", help="The kind of traffic. “Everything” means every port and protocol."):
@@ -89,10 +89,10 @@ SCENARIOS = [
      "steps": [s_name("App and database"),
                s_machine("app", "The app's machine", "Which machine runs the app?", "This is the machine that will connect to the database.", short="App"),
                s_machine("db", "The database machine", "Which machine runs the database?", "This is the machine that holds the database.", short="Database"),
-               step("dbtype", "Which database?", "VMOS opens only the one port it listens on.",
+               step("dbtype", "Which database?", "Yado opens only the one port it listens on.",
                     _svc_field("dbtype", "Database", only=["mysql", "postgres", "mssql"], default="mysql", help="MySQL and MariaDB use port 3306, PostgreSQL 5432, SQL Server 1433. Choose “A port number I choose” for anything else."),
                     f("private", "choice", "Keep the database private?", "Machines in the same zone can reach each other whatever the rules say. A zone of its own makes the rule below the only way in.", default="own",
-                      options=[opt("own", "Put the database in a zone of its own (recommended)", "VMOS moves it there when it is asleep."), opt("keep", "Leave it where it is", "Only if the app and the database are in different zones already.")]),
+                      options=[opt("own", "Put the database in a zone of its own (recommended)", "Yado moves it there when it is asleep."), opt("keep", "Leave it where it is", "Only if the app and the database are in different zones already.")]),
                     f("web", "choice", "Should the app also reach the Internet?", "Many apps fetch updates or call web services.", default="none",
                       options=[opt("none", "No", "It can only reach the database."), opt("web", "Web pages and web services only", ""), opt("all", "Any Internet service", "")]), short="Database type")]},
     {"id": "one-host", "group": "machines", "icon": "arrow", "title": "A machine may talk to one other host only",
@@ -100,17 +100,17 @@ SCENARIOS = [
      "steps": [s_name("Talks to one host"), s_machine(),
                step("target", "Which host may it reach?", "It will be able to reach this one and nothing else.",
                     f("target_kind", "choice", "Where is that host?", "", default="machine",
-                      options=[opt("machine", "Another VMOS machine", ""), opt("lan", "A computer or server on my local network", "For example a file server or a printer."), opt("wan", "A server on the Internet", "")]),
+                      options=[opt("machine", "Another Yado machine", ""), opt("lan", "A computer or server on my local network", "For example a file server or a printer."), opt("wan", "A server on the Internet", "")]),
                     f("target_machine", "machine", "Which machine?", "", when={"target_kind": ["machine"]}),
                     f("target", "address", "Its address", "An address like 192.168.1.20, a whole network like 192.168.1.0/24, or a web name like api.example.com.", when={"target_kind": ["lan", "wan"]}, placeholder="192.168.1.20"),
                     _svc_field("service", "Which service?")),
                s_zone_mode()]},
     {"id": "no-web", "group": "machines", "icon": "eyeoff", "title": "A machine must not use the Internet",
-     "blurb": "Blocked web access: it can still work with other VMOS machines, but nothing reaches out to the Internet.",
+     "blurb": "Blocked web access: it can still work with other Yado machines, but nothing reaches out to the Internet.",
      "steps": [s_name("No Internet"), s_machine(),
                step("level", "How strict?", "Choose how much to cut off.",
                     f("level", "choice", "What should be blocked?", "", default="wan",
-                      options=[opt("wan", "The Internet only", "It can still reach my local network."), opt("all", "The Internet and my local network", "It can only work with VMOS machines.")]),
+                      options=[opt("wan", "The Internet only", "It can still reach my local network."), opt("all", "The Internet and my local network", "It can only work with Yado machines.")]),
                     f("window", "choice", "Allow the Internet for updates at certain times?", "A short window lets it fetch updates while staying closed the rest of the time.", default="none",
                       options=[opt("none", "Never", ""), opt("weekend", WINDOWS["weekend"][0], "Web pages only, in that window."), opt("daily", WINDOWS["daily"][0], "Web pages only, in that window.")])),
                s_zone_mode()]},
@@ -131,34 +131,34 @@ SCENARIOS = [
                       options=[opt("vpn", "The VMOS VPN (people connected from outside)", "Safest. They need the VPN first."), opt("lan", "My local network", "Through a port on this server."),
                                opt("zone", "Another zone of machines", "")]),
                     f("from_zone", "zone", "Which zone?", "", when={"from": ["zone"]}),
-                    f("lan_port", "number", "Port to use on this server", "On the local network you connect to this server's address and this port, and VMOS passes it on to the machine. Leave empty to use the tool's own port.",
+                    f("lan_port", "number", "Port to use on this server", "On the local network you connect to this server's address and this port, and Yado passes it on to the machine. Leave empty to use the tool's own port.",
                       when={"from": ["lan"]}, min=1, max=65535, optional=True),
                     f("only_from", "address", "Only from this computer or network (optional)", "Recommended for the local network: type the address of your own computer, like 192.168.1.50.", when={"from": ["lan"]}, optional=True))]},
 
     # ---------------------------------------------------------------------------------------------------------------- let people or computers in
     {"id": "publish", "group": "people", "icon": "upload", "title": "Publish a service to the Internet or my network",
-     "blurb": "Let outside visitors reach a web site or service running on a VMOS machine.",
+     "blurb": "Let outside visitors reach a web site or service running on a Yado machine.",
      "steps": [s_name("Published service"), s_machine("machine", "Which machine runs it?", "Which machine runs the service?"),
-               step("what", "What should be reachable?", "VMOS passes connections that arrive at this server on to the machine.",
+               step("what", "What should be reachable?", "Yado passes connections that arrive at this server on to the machine.",
                     _svc_field("service", "Service", only=["http", "https", "web", "ssh", "rdp", "smtp", "ftp"], default="https", help="The kind of traffic to pass on."),
                     f("from", "choice", "Who may reach it?", "", default="wan", options=[opt("wan", "Anyone on the Internet", "Needs your router or cloud to pass the port to this server."), opt("lan", "Computers on my local network", ""), opt("any", "Both", "")]),
                     f("ext_port", "number", "Port people connect to (optional)", "Leave empty to use the service's own port.", min=1, max=65535, optional=True),
                     f("only_from", "address", "Only from this address or network (optional)", "Strongly recommended if you know who needs it.", optional=True))]},
     {"id": "vpn-people", "group": "people", "icon": "shield", "title": "Let people connect from outside (VPN)",
-     "blurb": "Phones and laptops connect to VMOS with WireGuard. Turn it on, say what they may reach, and add the first device.",
+     "blurb": "Phones and laptops connect to Yado with WireGuard. Turn it on, say what they may reach, and add the first device.",
      "steps": [s_name("Remote access VPN"),
                step("server", "Where do people connect?", "People connect to a name or address that works from outside: your public address, a dynamic DNS name, or your cloud hub's.",
                     f("endpoint", "text", "Public name or address", "For example vpn.example.com or 203.0.113.7. A cloud hub (Oracle Cloud) gives you one that never changes: see “Cloud hub” on the VPN tab.", required=True, placeholder="vpn.example.com"),
                     f("port", "number", "Port", "UDP port WireGuard listens on. 51820 is the usual one. Your router or cloud must pass it to this server.", default=51820, min=1, max=65535)),
-               step("reach", "What may they reach?", "Choose the zones of machines people on the VPN may use, and whether all their traffic goes through VMOS.",
+               step("reach", "What may they reach?", "Choose the zones of machines people on the VPN may use, and whether all their traffic goes through Yado.",
                     f("zones", "zones", "Zones they may reach", "People on the VPN reach only the zones ticked here.", default=[]),
                     f("route", "choice", "Their other traffic", "", default="split",
-                      options=[opt("split", "Only traffic for VMOS goes through the VPN (recommended)", "Their normal Internet use is not slowed down."), opt("full", "Everything goes through VMOS", "Their Internet use leaves from here.")])),
-               step("device", "Add the first device", "VMOS makes the device's file and QR code at the end. It is shown once.",
+                      options=[opt("split", "Only traffic for Yado goes through the VPN (recommended)", "Their normal Internet use is not slowed down."), opt("full", "Everything goes through Yado", "Their Internet use leaves from here.")])),
+               step("device", "Add the first device", "Yado makes the device's file and QR code at the end. It is shown once.",
                     f("device", "text", "Device name", "For example Anna's phone.", default="My phone", max=40, required=True),
                     f("person", "person", "Whose is it?", "Optional. The device then follows that person: if they are switched off, so is the device.", optional=True))]},
     {"id": "site-vpn", "group": "people", "icon": "net", "title": "Connect another office or site",
-     "blurb": "A tunnel between this VMOS and another network, so both can reach each other.",
+     "blurb": "A tunnel between this Yado and another network, so both can reach each other.",
      "steps": [s_name("Other site"),
                step("them", "The other site", "You need the details of the other end: its public address and port, its public key and the networks behind it.",
                     f("endpoint", "text", "Its public address and port", "Like office.example.com:51821.", required=True, placeholder="office.example.com:51821"),
@@ -196,27 +196,27 @@ SCENARIOS = [
     {"id": "tab-threat", "group": "safe", "icon": "shield", "title": "Block known bad addresses and countries", "blurb": "Threat blocking: lists of attackers, countries, flood limits.", "tab": "threat"},
     {"id": "tab-limits", "group": "safe", "icon": "pulse", "title": "Limit a machine's speed", "blurb": "Speed limits: stop one machine from using all the bandwidth.", "tab": "limits"},
     {"id": "tab-test", "group": "safe", "icon": "check", "title": "Test: can this reach that?", "blurb": "Ask the firewall what would happen to a connection, and which rule decides.", "tab": "test"},
-    {"id": "tab-hub", "group": "people", "icon": "wifi", "title": "Reach VMOS through a cloud hub (Oracle Cloud)", "blurb": "A small free server in the cloud that gives your VPN a fixed address. It has its own guided set-up.", "tab": "vpn"},
+    {"id": "tab-hub", "group": "people", "icon": "wifi", "title": "Reach Yado through a cloud hub (Oracle Cloud)", "blurb": "A small free server in the cloud that gives your VPN a fixed address. It has its own guided set-up.", "tab": "vpn"},
 
     # ---------------------------------------------------------------------------------------------------------------- Active Directory
-    {"id": "ad-outside", "group": "ad", "icon": "key", "title": "Computers outside VMOS need to reach Active Directory",
-     "blurb": "Your directory lives in a VMOS zone. This opens it to computers on your local network or on the VPN, only the ones you list, and tells you what to type on each.",
+    {"id": "ad-outside", "group": "ad", "icon": "key", "title": "Computers outside Yado need to reach Active Directory",
+     "blurb": "Your directory lives in a Yado zone. This opens it to computers on your local network or on the VPN, only the ones you list, and tells you what to type on each.",
      "needs": "directory",
      "steps": [s_name("Outside computers", "Give it a name you will recognise later, for example “Office computers”."),
-               step("who", "Who needs to reach it?", "Choose who may sign in to the directory from outside VMOS.",
+               step("who", "Who needs to reach it?", "Choose who may sign in to the directory from outside Yado.",
                     f("lan", "bool", "Computers on my local network", "Windows, Linux and Mac computers on the same network as this server.", default=True),
                     f("vpn", "bool", "People connected through the VMOS VPN", "Only if the VPN is switched on.", default=False),
                     f("mode", "choice", "Which computers on my local network?", "Listing them is safer: only these addresses can reach the directory, and nothing else on your network can even try.", default="listed", when={"lan": [True]},
                       options=[opt("listed", "Only the computers I list (recommended)", "You list them on the next page."), opt("any", "Any computer on my local network", "Anyone who plugs in can try to sign in.")])),
                step("computers", "List the computers", "Type each computer's name and its address on your local network. Reserve the address in your router so that it never changes.",
                     f("computers", "computers", "Computers", "One line for each computer. The name is only for you.", when={"lan": [True], "mode": ["listed"]})),
-               step("health", "Keep out computers that are not healthy?", "A small check-in program on each computer tells VMOS whether it is kept up to date and protected. VMOS then cuts off, by itself, a computer that is not, and lets it back in when it is fixed.",
+               step("health", "Keep out computers that are not healthy?", "A small check-in program on each computer tells Yado whether it is kept up to date and protected. Yado then cuts off, by itself, a computer that is not, and lets it back in when it is fixed.",
                     f("health", "bool", "Only enrolled, healthy computers may reach the directory", "A listed computer reaches the directory only after you have enrolled it on the Seclusion tab. A computer that has a weakness being used in attacks right now, or a virus, is cut off at once; one with a lesser problem gets a few days to fix it.",
                       default=True, when={"lan": [True], "mode": ["listed"]}))]},
 
     # ---------------------------------------------------------------------------------------------------------------- change something that already exists
     {"id": "vpn-add-device", "group": "adjust", "icon": "phone", "title": "Add a phone or laptop to the VPN", "blurb": "Make one more device's file and QR code for the VPN you already have.", "action": True,
-     "steps": [step("device", "Which device?", "VMOS makes the device's file and QR code at the end. It is shown once.",
+     "steps": [step("device", "Which device?", "Yado makes the device's file and QR code at the end. It is shown once.",
                     f("device", "text", "Device name", "For example Anna's phone.", default="My phone", max=40, required=True),
                     f("person", "person", "Whose is it?", "Optional. The device then follows that person: if they are switched off, so is the device.", optional=True))]},
     {"id": "vpn-settings", "group": "adjust", "icon": "wifi", "title": "Change the VPN settings", "blurb": "Switch remote access on or off, or change the address people connect to, the port, and what goes through it.", "action": True,
@@ -224,7 +224,7 @@ SCENARIOS = [
                     f("enabled", "bool", "Remote access is on", "Switching it off disconnects everyone at once. Devices are kept.", ctx_default="vpn.enabled"),
                     f("endpoint", "text", "Public name or address", "What devices connect to, for example vpn.example.com.", ctx_default="vpn.endpoint", placeholder="vpn.example.com"),
                     f("port", "number", "Port (UDP)", "51820 is the usual one. Your router or cloud must pass it to this server.", ctx_default="vpn.port", min=1, max=65535),
-                    f("route", "choice", "What goes through the VPN", "", default="split", options=[opt("split", "Only traffic for VMOS (recommended)", ""), opt("full", "Everything a device does", "")]))]},
+                    f("route", "choice", "What goes through the VPN", "", default="split", options=[opt("split", "Only traffic for Yado (recommended)", ""), opt("full", "Everything a device does", "")]))]},
     {"id": "move-machine", "group": "adjust", "icon": "share", "title": "Move a machine to another zone", "blurb": "Put a machine in a different zone. It must be asleep, because its network connection moves with it.", "action": True,
      "steps": [s_machine(), step("zone", "Which zone?", "", f("zone", "zone", "Move it to", "The machine gets a new address in that zone."))]},
     {"id": "tab-zones", "group": "adjust", "icon": "net", "title": "Edit zones and networks directly", "blurb": "The full list of zones, with every setting.", "tab": "zones"},
@@ -513,7 +513,7 @@ class Build:
     def own_or_keep(self, a: dict, m: dict) -> tuple[str, bool]:
         if a.get("zone_mode") == "own":
             if m.get("fixed"):
-                raise PolicyError(f"“{m['name']}” is part of VMOS (the directory server) and cannot be moved to another zone.")
+                raise PolicyError(f"“{m['name']}” is part of Yado (the directory server) and cannot be moved to another zone.")
             zid = self.new_zone(self.name, "allow", f"Made by the set-up “{self.name}”: “{m['name']}” lives here alone.")
             self.move(m, zid)
             return zid, True
@@ -739,7 +739,7 @@ def b_publish(b: Build, a: dict):
     if frm in ("wan", "any") and src == "any":
         b.warn("Anyone on the Internet may connect. Keep the machine's software up to date, and put it in a zone of its own if you can.")
     if frm in ("wan", "any"):
-        b.warn("Your router (or your cloud's firewall) must also pass this port to this server. VMOS cannot do that part.")
+        b.warn("Your router (or your cloud's firewall) must also pass this port to this server. Yado cannot do that part.")
 
 
 def b_vpn(b: Build, a: dict):
@@ -757,11 +757,11 @@ def b_vpn(b: Build, a: dict):
         b.say("People on the VPN will not reach any machine yet. Add rules, or run this set-up again and tick a zone.")
     if v["route"] == "full":
         b.rule("VPN users may use the Internet", M.VPN_ZONE, "wan", src="any", dst="any", service="all")
-        b.say("Everything a device does goes through VMOS, and leaves from here.")
+        b.say("Everything a device does goes through Yado, and leaves from here.")
     dev = _text(a.get("device"), "The device's name", 40)
     b.say(f"Make the first device, “{dev}”. Its file and QR code are shown once when you finish.")
     b.extra("vpn-device", name=dev, person=str(a.get("person") or ""), host=endpoint)
-    b.warn("Your router (or your cloud's firewall) must pass the UDP port to this server. VMOS cannot do that part.")
+    b.warn("Your router (or your cloud's firewall) must pass the UDP port to this server. Yado cannot do that part.")
 
 
 def b_site(b: Build, a: dict):
@@ -927,7 +927,7 @@ def make(p: dict, ctx: dict, scenario: str, answers: dict, sid: str | None = Non
     if not new and (not old or old["scenario"] != scenario):
         raise PolicyError("That set-up no longer exists.")
     if new and len(p.get("setups") or []) >= MAX_SETUPS:
-        raise PolicyError("There are already as many set-ups as VMOS keeps. Remove one you no longer need.")
+        raise PolicyError("There are already as many set-ups as Yado keeps. Remove one you no longer need.")
     if new and scenario in SINGLE and any(s["scenario"] == scenario for s in p.get("setups") or []):
         raise PolicyError("This is already set up. Open it from “My set-ups” to change it.")
     prior = list((old or {}).get("made", {}).get("zones", []))

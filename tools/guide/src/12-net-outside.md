@@ -1,20 +1,20 @@
 title: Share & network: Outside computers
 group: Share & network
-lead: Computers that are not inside VMOS but need to sign in to your Active Directory: which ones may, and exactly what to type on each.
+lead: Computers that are not inside Yado but need to sign in to your Active Directory: which ones may, and exactly what to type on each.
 
 ![Outside computers: who can reach the directory, and what to type](shot:59-net-outside)
 
-Your [directory](topic:directory) lives in a zone of its own, behind the VMOS server, so a Windows, Linux or Mac computer on your local network cannot reach it until you let it. Three things must be true for a computer to join and sign in:
+Your [directory](topic:directory) lives in a zone of its own, behind the Yado server, so a Windows, Linux or Mac computer on your local network cannot reach it until you let it. Three things must be true for a computer to join and sign in:
 
-1. **The firewall lets it in.** The guided set-up makes this rule: only the computers you list (recommended), or any computer on your local network, and/or the people connected through the [VPN](topic:net-vpn). Nothing else outside VMOS can reach the directory, and the directory itself cannot reach the Internet.
-2. **It knows the way.** The directory's network is behind the VMOS server, so the computer needs a **route** to it through the VMOS server's address. You can add it on each computer, or once on your router.
+1. **The firewall lets it in.** The guided set-up makes this rule: only the computers you list (recommended), or any computer on your local network, and/or the people connected through the [VPN](topic:net-vpn). Nothing else outside Yado can reach the directory, and the directory itself cannot reach the Internet.
+2. **It knows the way.** The directory's network is behind the Yado server, so the computer needs a **route** to it through the Yado server's address. You can add it on each computer, or once on your router.
 3. **It asks the directory for the domain's names.** The directory answers only for its own domain (it is deliberately not an open resolver), so each computer sends **only** names that end in your domain to it, and keeps its normal name service for everything else. A router that can forward one domain to another server can do this for every computer at once.
 
 Then the computer joins with the same steps as any other: see [Directory](topic:directory).
 
 ## The guided set-up
 
-On **Start here** choose **Computers outside VMOS need to reach Active Directory**. It asks:
+On **Start here** choose **Computers outside Yado need to reach Active Directory**. It asks:
 
 * **Who needs to reach it**: computers on your local network, and/or people on the VPN (if it is switched on).
 * **Which computers**: only the ones you list (name, address and kind), or any computer on your local network. Listing is safer.
@@ -30,7 +30,7 @@ The **Outside computers** tab shows, with your real addresses filled in and a Co
 ## Good to know
 
 * **Same address every time.** The rule is by address, so a computer whose address changes loses access. Reserve addresses in your router.
-* **The way back.** If a computer is on a different network from the VMOS server, the router between them must also know the way to the directory's network, because the directory answers through the VMOS server.
+* **The way back.** If a computer is on a different network from the Yado server, the router between them must also know the way to the directory's network, because the directory answers through the Yado server.
 * **Spoofing.** On a local network, a computer that takes another's address can use its access. Treat the list as a way to keep the rest of the network out, not as a proof of who is who.
-* **Looked into only if you enrol them.** VMOS lets in exactly the computers you list. To also keep out the ones that are not kept up to date and protected, enrol each one on the [Seclusion](topic:net-seclusion) tab.
+* **Looked into only if you enrol them.** Yado lets in exactly the computers you list. To also keep out the ones that are not kept up to date and protected, enrol each one on the [Seclusion](topic:net-seclusion) tab.
 * **Untested here.** The rules are tested in this version. The steps for each kind of computer are written to the commands each system documents; try them on one computer of each kind first.

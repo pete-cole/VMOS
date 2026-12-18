@@ -104,7 +104,7 @@ export async function libraryDialog() {
   async function draw() {
     const info = await api("/api/images");
     clear(body).append(h("p", { class: "muted" }, "ISOs and disk images you can turn into machines. Everything here is stored on the server, in ", h("code", {}, info.folder), "."),
-      info.kiosk && !info.kiosk.ready && !info.kiosk.why.startsWith("This file") ? h("div", { class: "card", style: { padding: "12px 16px" } }, h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon("disc", 20), h("div", {}, h("b", {}, "VMOS Kiosk Browser: not built yet"),
+      info.kiosk && !info.kiosk.ready && !info.kiosk.why.startsWith("This file") ? h("div", { class: "card", style: { padding: "12px 16px" } }, h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon("disc", 20), h("div", {}, h("b", {}, "Yado Kiosk Browser: not built yet"),
         h("div", { class: "hint" }, "A machine that shows one locked-down web browser with a fixed set of bookmarks, for people who only need your intranet and web apps. To build it, run this on the server (about 15 minutes) and it appears here: "), h("code", {}, info.kiosk.build)))) : null,
       info.images.length ? h("div", { class: "stack", style: { gap: "8px" } }, info.images.map((i) => h("div", { class: "libitem" }, icon(i.kind === "cd" ? "disc" : "drive", 20), h("div", { style: { flex: 1, minWidth: 0 } }, h("b", { style: { wordBreak: "break-all" } }, i.name), h("div", { class: "hint" }, `${fmtBytes(i.size)} · ${i.kind === "cd" ? "installer CD" : "disk"}`), i.note ? h("div", { class: "hint", style: { marginTop: "2px" } }, i.note) : null, i.warning ? h("div", { class: "err", style: { fontSize: "12.5px" } }, i.warning) : null),
         h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDialog({ title: `Remove ${i.name}?`, message: "Machines already created from it are not affected.", confirm: "Remove", danger: true })) { await api(`/api/images/${encodeURIComponent(i.name)}`, undefined, "DELETE"); draw(); } } }, icon("trash", 16), "Remove")))) : h("p", { class: "hint" }, "Nothing here yet."),
@@ -154,9 +154,9 @@ export function createMachineDialog() {
       if (picker) { content = [h("div", { class: "row", style: { gap: "10px", marginBottom: "2px" } }, h("h3", { style: { margin: "6px 0", flex: 1 } }, "Download an operating system"),
           h("button", { class: "btn sm", onclick: () => { st.source = null; draw(); } }, "Other ways to start")), pick]; ok = picker.ok; }
       else content = [h("h3", { style: { margin: "6px 0 12px" } }, "What do you want to run?"), h("div", { class: "choice", role: "radiogroup" },
-        tile("download", "Download an operating system", "Pick Ubuntu, Debian, Fedora, Rocky, Windows and more from a live list. VMOS downloads it, checks it, and deletes the installer when you're done.", st.source === "online", () => { st.source = "online"; st.image = null; draw(); }),
-        tile("disc", "Install a new operating system", "You have an installer file (.iso) for Linux, Windows or similar. VMOS acts like a CD drive.", st.source === "iso", () => { st.source = "iso"; st.image = null; draw(); }),
-        tile("drive", "Bring an existing machine", "You have a disk file from VMware, VirtualBox, Hyper-V or a raw image. VMOS encrypts and imports it.", st.source === "disk", () => { st.source = "disk"; st.image = null; draw(); }),
+        tile("download", "Download an operating system", "Pick Ubuntu, Debian, Fedora, Rocky, Windows and more from a live list. Yado downloads it, checks it, and deletes the installer when you're done.", st.source === "online", () => { st.source = "online"; st.image = null; draw(); }),
+        tile("disc", "Install a new operating system", "You have an installer file (.iso) for Linux, Windows or similar. Yado acts like a CD drive.", st.source === "iso", () => { st.source = "iso"; st.image = null; draw(); }),
+        tile("drive", "Bring an existing machine", "You have a disk file from VMware, VirtualBox, Hyper-V or a raw image. Yado encrypts and imports it.", st.source === "disk", () => { st.source = "disk"; st.image = null; draw(); }),
         tile("box", "Start empty", "A blank machine with no system on it. For advanced use.", st.source === "blank", () => { st.source = "blank"; st.image = null; draw(); })), pick];
       if (!picker) ok = st.source === "blank" || (st.source && st.image);
     } else if (st.step === 1) {
@@ -171,7 +171,7 @@ export function createMachineDialog() {
         h("div", { class: "grid g3" }, slider("CPUs", st.cpus, 1, maxCpu, 1, (v) => String(v), (v) => (st.cpus = v, st.preset = "")), slider("Memory", st.mem, 1024, Math.max(2048, Math.floor(ram * 0.75) * 1024), 512, (v) => `${(v / 1024).toFixed(1)} GB`, (v) => (st.mem = v, st.preset = "")), slider("Disk", st.disk, 5, 500, 5, (v) => `${v} GB`, (v) => (st.disk = v, st.preset = ""))), w,
         h("p", { class: "hint", style: { marginBottom: "14px" } }, "Disk space is only used as the machine fills it, so a big disk costs nothing up front."),
         st.source === "online" && st.os?.entry?.win11 ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.bypass, onchange: (e) => { st.bypass = e.target.checked; } }),
-          h("span", {}, " Skip Windows 11's TPM, Secure Boot and memory checks automatically ", h("span", { class: "hint" }, "(recommended: VMOS attaches a small setup disc, and it is removed with the installer)"))) : null,
+          h("span", {}, " Skip Windows 11's TPM, Secure Boot and memory checks automatically ", h("span", { class: "hint" }, "(recommended: Yado attaches a small setup disc, and it is removed with the installer)"))) : null,
         st.source === "online" ? h("label", { class: "check", style: { margin: "0 0 14px" } }, h("input", { type: "checkbox", checked: st.keep, onchange: (e) => { st.keep = e.target.checked; } }),
           " Keep a copy of the installer in my image library ", h("span", { class: "hint" }, "(unencrypted; by default it is deleted once sealed in the vault)")) : null,
         h("div", { class: "field" }, h("label", { for: "mname" }, "Name"), h("input", { class: "input", id: "mname", value: st.name, placeholder: "e.g. Work Linux", maxlength: 80, oninput: (e) => { st.name = e.target.value; refresh(); } })),
@@ -213,7 +213,7 @@ export function createMachineDialog() {
         if (e.custom && o.sha) body.sha256 = o.sha;
         await api("/api/downloads", body);
         m.close("ok"); bus.dispatchEvent(new Event("downloads")); go("machines");
-        toast("Download started. You can leave this page; VMOS keeps going and will tell you when it's ready.", "info", 6500);
+        toast("Download started. You can leave this page; Yado keeps going and will tell you when it's ready.", "info", 6500);
       } catch (er) { toast(er.message, "error"); draw(); }
       return;
     }
@@ -223,8 +223,8 @@ export function createMachineDialog() {
       const base = { name: st.name.trim(), mem_mb: st.mem, cpus: st.cpus, profile: st.profile };
       const vm = st.source === "disk" ? await api("/api/vms/import", { ...base, image: st.image }) : await api("/api/vms", { ...base, size_gb: st.disk, iso_image: st.source === "iso" ? st.image : null, owner: st.owner || null, recovery: !!(st.owner && st.recovery), internet: st.internet });
       await refreshCore(); refreshExtra().catch(() => {}); m.close("ok");
-      if (vm.adjusted && vm.adjusted.length) toast(`That is a Windows disc, so VMOS set the machine up for Windows: ${vm.adjusted.join(", ")}.`, "info", 14000);
-      else if (vm.drivers) toast("That is a Windows disc, so VMOS also attaches the Windows drivers disc and adds the drivers while Windows sets up.", "info", 9000);
+      if (vm.adjusted && vm.adjusted.length) toast(`That is a Windows disc, so Yado set the machine up for Windows: ${vm.adjusted.join(", ")}.`, "info", 14000);
+      else if (vm.drivers) toast("That is a Windows disc, so Yado also attaches the Windows drivers disc and adds the drivers while Windows sets up.", "info", 9000);
       const next = modal({ title: "Your machine is ready", body: [h("div", { class: "row", style: { gap: "14px", marginBottom: "10px" } }, mark(40, 4), h("div", {}, h("b", {}, vm.name), h("div", { class: "hint" }, `${vm.cpus} CPU${vm.cpus > 1 ? "s" : ""} · ${(vm.mem / 1024).toFixed(1)} GB memory · ${OS_NAME[vm.profile]}`))),
         vm.recovery_code ? recoveryBox(vm.recovery_code) : null,
         st.owner ? h("p", { class: "muted", style: { marginTop: "10px" } }, "It is private: the person signs in at the portal to start it. You cannot open it from here.") : h("p", { class: "muted" }, st.source === "iso" || st.source === "online" ? "Start it and the installer will boot from the CD. Follow the installer's steps inside the machine's screen. When it asks to restart, restart it." : "Start it to see it run.")],
@@ -267,7 +267,7 @@ export function machineSettingsDialog(vm) {
     h("div", { class: "field" }, h("label", {}, "Network"), net, h("p", { class: "hint", style: { marginTop: "6px" } }, "Connected machines use the zone shown under Share & network. A machine with no network at all cannot reach the internet, this server or other machines.")),
     h("div", { class: "field" }, h("label", {}, "Display"), disp, h("p", { class: "hint", style: { marginTop: "6px" } }, "Standard works everywhere but keeps Windows at one screen size. Improved lets Windows change it (Settings, System, Display) and follow the size of this window, once the Windows drivers are inside Windows. If the screen stays black after switching, set it back to Standard.")),
     h("div", { class: "field" }, h("label", { class: "check", for: "sdrv", style: { display: "flex", gap: "8px", alignItems: "center" } }, drvBox, "Windows drivers disc (an extra CD drive)"), h("div", { class: "row", style: { gap: "10px", marginTop: "4px" } }, drvText, drvGet),
-      h("p", { class: "hint", style: { marginTop: "6px" } }, "New Windows machines get it automatically and VMOS adds the drivers while Windows sets up. For a Windows that is already installed: tick this, set Display to Improved, save, start the machine, then press “Install display driver…” on its card."))],
+      h("p", { class: "hint", style: { marginTop: "6px" } }, "New Windows machines get it automatically and Yado adds the drivers while Windows sets up. For a Windows that is already installed: tick this, set Display to Improved, save, start the machine, then press “Install display driver…” on its card."))],
     actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save", kind: "primary", close: false, onclick: async () => {
       try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, internet: st.internet, drivers: st.drivers, display: st.display }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
   drvLook();
@@ -276,7 +276,7 @@ export function machineSettingsDialog(vm) {
 /* An installed Windows with its drivers added: switch to the display that lets it change the screen size. */
 export function improvedDisplayDialog(vm) {
   confirmDialog({ title: "Use the improved display?", confirm: "Yes, switch the display",
-    message: `${vm.name} will start with a display that lets Windows change the screen size (Settings, System, Display). It needs the Windows drivers that VMOS added while Windows was being set up. ` +
+    message: `${vm.name} will start with a display that lets Windows change the screen size (Settings, System, Display). It needs the Windows drivers that Yado added while Windows was being set up. ` +
       (S.awake.includes(vm.id) ? "Shut it down first (from inside Windows, or use Power off), then try again. " : "") + "If the screen stays black the next time it starts, open the machine's settings and set Display back to Standard." }).then(async (yes) => {
     if (!yes) return;
     try { await api(`/api/vms/${vm.id}`, { display: "virtio" }, "PATCH"); await refreshCore(); toast("Done. The improved display is used the next time the machine starts.", "ok", 7000); } catch (e) { toast(e.message, "error"); }
@@ -311,7 +311,7 @@ export function displayHelperDialog(vm) {
 export function installDoneDialog(vm) {
   confirmDialog({ title: "Remove the install disc?", confirm: "Yes, installation is finished",
     message: `Only do this once ${vm.name} has finished installing and starts from its own disk. ` +
-      (S.awake.includes(vm.id) ? "Shut it down from inside (or use Power off) and VMOS removes the disc and deletes its sealed copy the moment it stops." : "VMOS will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
+      (S.awake.includes(vm.id) ? "Shut it down from inside (or use Power off) and Yado removes the disc and deletes its sealed copy the moment it stops." : "Yado will remove the disc and delete its sealed copy from the vault right now.") }).then(async (yes) => {
     if (!yes) return;
     try {
       const r = await api(`/api/vms/${vm.id}/install-done`, {});

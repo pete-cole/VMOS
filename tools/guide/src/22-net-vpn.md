@@ -11,7 +11,7 @@ There are two parts on this tab: **Remote access** (phones and laptops connectin
 
 ## Before you start
 
-* Open **UDP port 51820** (or the port you choose) on the server's own firewall, for example `sudo ufw allow 51820/udp`, and forward it from your router to this server. **VMOS opens nothing on the outside by itself.**
+* Open **UDP port 51820** (or the port you choose) on the server's own firewall, for example `sudo ufw allow 51820/udp`, and forward it from your router to this server. **Yado opens nothing on the outside by itself.**
 * Tunnels start only after the vault is unlocked.
 
 ## Switch on remote access
@@ -21,7 +21,7 @@ There are two parts on this tab: **Remote access** (phones and laptops connectin
 3. Check the **UDP port** (1024 to 65535) and the **Tunnel network** for devices. The server takes the first address; the network must not overlap a zone. The tunnel network is fixed while devices exist: remove them first to change it.
 4. Optionally list up to three **DNS servers for devices**, comma separated.
 5. Choose **what a device sends through the tunnel**: *Only my networks* (the rest of the phone's traffic goes the normal way) or *Everything* (the Internet goes through this server, and needs a role that gives Internet over the VPN).
-6. Tick the options you want: **Devices may talk to each other**, **Devices may ping the server**, **Devices may open the VMOS sign-in page** (so people can open their machine over the VPN; nothing else of the server is reachable unless you add a rule).
+6. Tick the options you want: **Devices may talk to each other**, **Devices may ping the server**, **Devices may open the Yado sign-in page** (so people can open their machine over the VPN; nothing else of the server is reachable unless you add a rule).
 7. Press **Save** and type the admin password.
 
 ## Add a device
@@ -31,7 +31,7 @@ One device per phone or laptop. A device is switched off automatically when its 
 1. Press **Add a device**.
 2. Give it a **name** (for example *Anna's phone*) and choose the **person** it belongs to. A device that belongs to nobody gets no access from roles: add a rule if it should reach something.
 3. Save with the admin password.
-4. VMOS shows the device's **QR code** and a file. **This is the only time the key is shown.** VMOS does not keep it, and whoever has the file or picture can connect as this device, so do not send it by e-mail or leave it on a shared screen.
+4. Yado shows the device's **QR code** and a file. **This is the only time the key is shown.** Yado does not keep it, and whoever has the file or picture can connect as this device, so do not send it by e-mail or leave it on a shared screen.
 5. **Phone:** open the WireGuard app, tap **+**, then **Scan from QR code**. **Laptop:** press **Download file** and choose **Import tunnel(s) from file** in the WireGuard app.
 
 ![The device list](shot:49-vpn-devices)
@@ -55,7 +55,7 @@ Each device shows when it last connected and how much data it moved.
 
 ## Join another office (site tunnel)
 
-A tunnel joins this server to another office's WireGuard (another VMOS, a router, a Linux box). Traffic between the two sites is then judged by your [access rules](topic:net-rules) like traffic between any two zones: **nothing passes until you add a rule**. The addresses at the two sites must be different, because there is no address translation between them.
+A tunnel joins this server to another office's WireGuard (another Yado, a router, a Linux box). Traffic between the two sites is then judged by your [access rules](topic:net-rules) like traffic between any two zones: **nothing passes until you add a rule**. The addresses at the two sites must be different, because there is no address translation between them.
 
 1. Press **Add a site tunnel**.
 2. Name it (for example *Head office*).
@@ -68,6 +68,6 @@ A tunnel joins this server to another office's WireGuard (another VMOS, a router
 
 Each tunnel shows whether it is connected, when it was last seen and the data moved. It can be switched off, edited, given a **New key** or removed.
 
-## Reach VMOS from a phone without opening your router
+## Reach Yado from a phone without opening your router
 
-The **Cloud hub** card at the bottom of this tab prepares a small relay on a cloud machine for the **VMOS VPN** phone app, so a phone can reach VMOS without Tailscale and without opening your router. See [Cloud hub](topic:net-cloud-hub) and [Phone app](topic:phone-app).
+The **Cloud hub** card at the bottom of this tab prepares a small relay on a cloud machine for the **VMOS VPN** phone app, so a phone can reach Yado without Tailscale and without opening your router. See [Cloud hub](topic:net-cloud-hub) and [Phone app](topic:phone-app).

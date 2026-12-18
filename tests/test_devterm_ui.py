@@ -139,10 +139,10 @@ def test_locking_the_page_closes_the_terminal_and_nothing_is_left_on_screen(brow
 
 def test_the_update_button_needs_a_tick_asks_the_helper_and_follows_its_progress(browser, world):
     pg = open_page(browser, world)
-    c = card(pg, "Update VMOS on this server")
+    c = card(pg, "Update Yado on this server")
     assert "cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan" in c.inner_text()
-    c.get_by_role("button", name="Update VMOS now").click()
-    pg.wait_for_selector("text=Update VMOS on this server now?")
+    c.get_by_role("button", name="Update Yado now").click()
+    pg.wait_for_selector("text=Update Yado on this server now?")
     go = pg.get_by_role("button", name="Update now")
     assert go.is_disabled()
     pg.check("#dv-upd")
@@ -168,4 +168,4 @@ def test_both_fit_a_phone(browser, world):
     pg.wait_for_function("() => document.querySelector('.dv-term .xterm-rows')?.innerText.includes('READY')")
     over = pg.evaluate("() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, t: document.querySelector('.dv-term').getBoundingClientRect().right })")
     assert over["sw"] <= over["iw"] and over["t"] <= over["iw"], over
-    assert pg.get_by_role("button", name="Update VMOS now").is_visible()
+    assert pg.get_by_role("button", name="Update Yado now").is_visible()

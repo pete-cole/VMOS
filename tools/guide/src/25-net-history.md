@@ -4,7 +4,7 @@ lead: Every firewall change is kept. Go back to any of the last 30 versions.
 
 ![History](shot:45-history)
 
-Each time you change zones, rules, publishing, objects, limits, filtering, threat blocking or VPN settings, VMOS keeps the previous version. The list shows each change with the time and what it was.
+Each time you change zones, rules, publishing, objects, limits, filtering, threat blocking or VPN settings, Yado keeps the previous version. The list shows each change with the time and what it was.
 
 ## Go back
 

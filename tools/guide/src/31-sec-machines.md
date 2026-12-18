@@ -4,11 +4,11 @@ lead: See what is installed on each machine, how recently it was read, and what 
 
 ![Machines & software](shot:56-vuln-machines)
 
-VMOS keeps a list of what is installed on each machine, read straight from its disk (nothing is installed inside the machine). The list is compared with new public vulnerabilities every day, **even for machines that are switched off**. Refresh the list from time to time by checking the machine.
+Yado keeps a list of what is installed on each machine, read straight from its disk (nothing is installed inside the machine). The list is compared with new public vulnerabilities every day, **even for machines that are switched off**. Refresh the list from time to time by checking the machine.
 
-## Computers outside VMOS
+## Computers outside Yado
 
-Real computers that you enrolled on the [Seclusion](topic:net-seclusion) tab appear here too, marked **Outside VMOS**. They are read by the small check-in program on each one (not from a disk), and compared with the same lists. VMOS cannot patch them from here: the card has a **Seclusion and Begin Remediation** button instead, which opens the tab where you can ask the computer to fix itself. A weakness being used in attacks that such a computer has not fixed cuts it off from VMOS.
+Real computers that you enrolled on the [Seclusion](topic:net-seclusion) tab appear here too, marked **Outside Yado**. They are read by the small check-in program on each one (not from a disk), and compared with the same lists. Yado cannot patch them from here: the card has a **Seclusion and Begin Remediation** button instead, which opens the tab where you can ask the computer to fix itself. A weakness being used in attacks that such a computer has not fixed cuts it off from Yado.
 
 ## Each machine's card
 
@@ -17,23 +17,23 @@ Real computers that you enrolled on the [Seclusion](topic:net-seclusion) tab app
 * **When it was last read.**
 * Buttons: **Check now** (reads just this machine), **Patch**, and **Restart** if an update is waiting for one.
 
-A sleeping machine is read **from its disk, without starting it**. A machine whose disk cannot be read from outside (an encrypted or unusual disk) is listed as unreadable, with the reason; VMOS never starts a machine or asks anything inside it to read it.
+A sleeping machine is read **from its disk, without starting it**. A machine whose disk cannot be read from outside (an encrypted or unusual disk) is listed as unreadable, with the reason; Yado never starts a machine or asks anything inside it to read it.
 
 ## Look through the software
 
 1. Open a machine's **Software** list.
 2. Type in **Search installed software** to find a program.
-3. The list shows each program and its version. If a program matters and VMOS does not recognise it, teach it the name (see [Sources & alerts](topic:sec-sources)).
+3. The list shows each program and its version. If a program matters and Yado does not recognise it, teach it the name (see [Sources & alerts](topic:sec-sources)).
 
 ![The installed software](shot:57-vuln-software)
 
-## The computer VMOS runs on
+## The computer Yado runs on
 
-The server itself is listed as the last card. **VMOS does not patch the computer it runs on**: changing the system underneath a running control program is a job to do deliberately.
+The server itself is listed as the last card. **Yado does not patch the computer it runs on**: changing the system underneath a running control program is a job to do deliberately.
 
 1. Press **Show update commands**.
 2. Run the commands in a terminal on the server.
-3. Press **Check now** on that card. VMOS reads the server again and tells you what is left.
+3. Press **Check now** on that card. Yado reads the server again and tells you what is left.
 
 ## Private machines
 

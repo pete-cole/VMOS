@@ -8,7 +8,7 @@ import { tip } from "./directory.js";
 const fmtMem = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`;
 const KIND = { user: "Uses their own machine", admin: "Runs the system", auditor: "Reads the audit log" };
 
-/** The local accounts: people who sign in to the VMOS portal with a password that only VMOS knows, and who get a machine of their own. (Domain users are the ones in the directory above.) */
+/** The local accounts: people who sign in to the Yado portal with a password that only Yado knows, and who get a machine of their own. (Domain users are the ones in the directory above.) */
 export function mountLocal(host) {
   const url = `${location.origin}/portal`;
   let roles = [];
@@ -20,7 +20,7 @@ export function mountLocal(host) {
       h("p", { class: "hint", style: { marginTop: "10px" } }, "One address for everyone. Local accounts land on their own machine, domain users on the computer they were given, administrators on this console, auditors on the audit log. After a restart, unlock the vault once here before anyone can sign in.")),
     h("h3", { style: { margin: "6px 0 0" } }, "Signed in to the portal now"), sess,
     h("div", { class: "row", style: { margin: "14px 0 0" } }, h("h2", { style: { margin: 0 } }, "Local accounts"),
-      tip("People who sign in to the VMOS portal with a password that only VMOS knows. Give them a role and their own machine is built; the machine is sealed with a key only they hold, so nobody, including you, can open or watch it. They can be given a Windows or Linux machine that is not a computer of the domain. People who sign in with a domain account are the domain users above.", "Local accounts"),
+      tip("People who sign in to the Yado portal with a password that only Yado knows. Give them a role and their own machine is built; the machine is sealed with a key only they hold, so nobody, including you, can open or watch it. They can be given a Windows or Linux machine that is not a computer of the domain. People who sign in with a domain account are the domain users above.", "Local accounts"),
       h("span", { class: "spacer" }), h("button", { class: "btn primary", onclick: addDialog }, icon("plus", 18), "Add a local account")),
     h("p", { class: "muted", style: { marginTop: "-6px" } }, "Add a person, give them a role, and they sign in with their own password. The role decides their machine and what they can reach."), tbl);
   host.append(el);
@@ -39,7 +39,7 @@ export function mountLocal(host) {
     const row = (label, value, secret) => h("div", { class: "kv" }, h("b", {}, label), h("code", {}, value), h("button", { class: "btn sm", onclick: () => copyText(value) }, icon("copy", 14), "Copy"));
     const msg = `Sign in at ${url}\nUser name: ${r.user.name}\nFirst password: ${r.initial_password}\nYou will be asked to choose your own password straight away. This first password only works for ${r.days || 7} days.`;
     modal({ title, kind: "admin", wide: true, body: [
-      h("p", { class: "muted", style: { marginBottom: "14px" } }, `Give ${r.user.display || r.user.name} the first three lines privately. This is the only time VMOS shows them: it keeps none of it.`),
+      h("p", { class: "muted", style: { marginBottom: "14px" } }, `Give ${r.user.display || r.user.name} the first three lines privately. This is the only time Yado shows them: it keeps none of it.`),
       h("div", { class: "given" }, row("Sign in at", url), row("User name", r.user.name), row("First password", r.initial_password)),
       r.recovery_code ? h("div", { class: "given", style: { marginTop: "18px" } }, h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px" } }, icon("alert", 15), "Recovery code: keep it offline, and do NOT give it to the person. It lets you give someone access to their machine if they can never open it themselves. It is not shown again."), row("Recovery code", r.recovery_code)) : null,
       h("p", { class: "hint", style: { marginTop: "16px" } }, "Their key is made when they choose their own password, so nothing you typed here can ever open their machine.")],
@@ -49,7 +49,7 @@ export function mountLocal(host) {
   async function addDialog() {
     try { roles = (await api("/api/roles")).roles; } catch (e) { return toast(e.message, "error"); }
     const name = h("input", { class: "input", autocomplete: "off", "aria-label": "User name", maxlength: 40 }), disp = h("input", { class: "input", autocomplete: "off", "aria-label": "Full name", maxlength: 60 });
-    const pw = h("input", { class: "input", type: "text", autocomplete: "off", spellcheck: false, placeholder: "Leave empty and VMOS makes one", "aria-label": "First password" });
+    const pw = h("input", { class: "input", type: "text", autocomplete: "off", spellcheck: false, placeholder: "Leave empty and Yado makes one", "aria-label": "First password" });
     const role = h("select", { class: "input", "aria-label": "Role" }, roles.map((r) => h("option", { value: r.name }, r.label)));
     role.value = roles.some((r) => r.name === "user") ? "user" : roles[0].name;
     const info = h("div", { class: "hint", style: { whiteSpace: "pre-line" } });
@@ -98,7 +98,7 @@ export function mountLocal(host) {
     try { await api(`/api/users/${u.id}`, { disabled: !u.disabled, admin_password: apw }, "PATCH"); toast(u.disabled ? `${u.name} can sign in again.` : `${u.name} is signed out.`, "ok"); load(); } catch (e) { toast(e.message, "error"); }
   }
   async function remove(u) {
-    if (!(await confirmDialog({ title: `Remove ${u.name}?`, message: "They are signed out and can't sign in again. Machines that only they could open must be deleted or recovered first. VMOS will refuse if any would be lost.", confirm: "Remove", danger: true }))) return;
+    if (!(await confirmDialog({ title: `Remove ${u.name}?`, message: "They are signed out and can't sign in again. Machines that only they could open must be deleted or recovered first. Yado will refuse if any would be lost.", confirm: "Remove", danger: true }))) return;
     const apw = await askAdmin(`Removing ${u.name} needs your admin password.`); if (!apw) return;
     try { await api(`/api/users/${u.id}/delete`, { admin_password: apw }); toast(`${u.name} was removed.`, "ok"); load(); } catch (e) { toast(e.message, "error"); }
   }
@@ -108,7 +108,7 @@ export function mountLocal(host) {
     const ok = vms.filter((v) => !v.private && !v.template && !v.domain);
     if (!ok.length) return toast("There is no machine to give. Every machine is private already, a template, or a computer of the domain (those go to domain users). Make a new machine on the Machines page.", "info", 9000);
     const pick = h("select", { class: "input", "aria-label": "Machine" }, ok.map((v) => h("option", { value: v.id }, v.name)));
-    modal({ title: `Give a machine to ${u.display || u.name}`, body: [h("p", { class: "muted" }, "Pick one of the machines that belongs to nobody yet. It must be switched off completely. Next you confirm, and VMOS seals it under a key only this person holds."), h("div", { class: "field" }, h("label", {}, "Machine"), pick)],
+    modal({ title: `Give a machine to ${u.display || u.name}`, body: [h("p", { class: "muted" }, "Pick one of the machines that belongs to nobody yet. It must be switched off completely. Next you confirm, and Yado seals it under a key only this person holds."), h("div", { class: "field" }, h("label", {}, "Machine"), pick)],
       actions: [{ label: "Cancel", kind: "ghost" }, { label: "Next", kind: "primary", onclick: () => { const vm = ok.find((v) => v.id === pick.value); setTimeout(() => assignDialog(vm, u.id), 60); } }] });
   }
   async function endSession(s) {

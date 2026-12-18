@@ -4,7 +4,7 @@ lead: Block whole categories of websites (adult, malware, gambling and more) for
 
 ![Web filtering](shot:40-filter)
 
-A machine asks for a website by name before it connects. For a machine under a profile, VMOS answers blocked names with a dead address, so the page never loads.
+A machine asks for a website by name before it connects. For a machine under a profile, Yado answers blocked names with a dead address, so the page never loads.
 
 !!! warning "What it cannot do"
     It checks names only. It cannot see inside encrypted pages, block one page of a site, or stop someone who uses a VPN, a proxy site or a web address made of numbers. A browser's own "secure DNS" setting can also get round it: lock that setting inside the machine if it matters.
@@ -24,7 +24,7 @@ A **profile** says which categories to block and for whom. Up to four profiles a
 
 ## Download the lists
 
-The categories come from the free public lists of The Block List Project. VMOS downloads the ones your profiles use and refreshes them every week.
+The categories come from the free public lists of The Block List Project. Yado downloads the ones your profiles use and refreshes them every week.
 
 1. After making a profile press **Download all** if the page says some lists are not downloaded yet. A progress count shows ("Downloading 3 of 9").
 2. If a list cannot be downloaded the old copy stays in use, and the page says which list failed.

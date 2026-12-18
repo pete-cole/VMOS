@@ -17,7 +17,7 @@ def update(db, http, cves=(), **_) -> dict:
             data = http.get_json(URL + ",".join(cves[i:i + 80]))
             rows = data.get("data") if isinstance(data, dict) else None
             if not isinstance(rows, list):
-                return {"ok": False, "error": "The scores came back in a shape VMOS does not understand."}
+                return {"ok": False, "error": "The scores came back in a shape Yado does not understand."}
             for r in rows:
                 try:
                     db.put_flags(str(r["cve"]), epss=float(r["epss"]), epss_pct=float(r["percentile"]))

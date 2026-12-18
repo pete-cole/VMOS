@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Build the VMOS How-To Guide that the web app links to.
+"""Build the Yado How-To Guide that the web app links to.
 
 Sources:  tools/guide/src/NN-slug.md   (one file per page or function of the site)
 Output:   vmos/static/guide/           (committed, so the installer ships it as is)
             index.html                 the start page and contents
             <slug>.html                one standalone page per topic (opens in a new tab from the app)
             img/*.jpg                  screenshots, scaled down
-            VMOS-How-To-Guide.pdf      the whole guide in one file (the "Download" link)
+            Yado-How-To-Guide.pdf      the whole guide in one file (the "Download" link)
 
 Usage:
     python tools/build_guide.py                    # pages and PDF from the sources and the images already in place
@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "tools" / "guide" / "src"
 OUT = ROOT / "vmos" / "static" / "guide"
 IMG = OUT / "img"
-PDF_NAME = "VMOS-How-To-Guide.pdf"
+PDF_NAME = "Yado-How-To-Guide.pdf"
 
 sys.path.insert(0, str(ROOT))
 try:
@@ -91,8 +91,8 @@ def load_topics() -> list[Topic]:
 # The Directory's animated tour. On a page it is drawn by vmos/static/js/dirtour.js (the one script a guide page may load: it is the program's own file, which the server's
 # Content-Security-Policy allows); the list inside is what a reader without scripts, and the printed PDF, sees.
 TOUR_STEPS = [
-    ("Set it up", ["Check: VMOS looks at memory, disk, the private network and the always-on directory service.", "Name: choose the domain, for example lab.local.", "Network: tick the zones whose computers may sign in. The directory server sits alone in its own protected zone with no Internet.",
-                   "Security: the safe settings are already on.", "Password: let VMOS make the Administrator password and save it in your password manager.", "Create: one button, 10 to 25 minutes the first time.", "Ready: “Your Active Directory service is ready”, with the exact commands for your computers."]),
+    ("Set it up", ["Check: Yado looks at memory, disk, the private network and the always-on directory service.", "Name: choose the domain, for example lab.local.", "Network: tick the zones whose computers may sign in. The directory server sits alone in its own protected zone with no Internet.",
+                   "Security: the safe settings are already on.", "Password: let Yado make the Administrator password and save it in your password manager.", "Create: one button, 10 to 25 minutes the first time.", "Ready: “Your Active Directory service is ready”, with the exact commands for your computers."]),
     ("Connect computers", ["Windows PC or Server: Add-Computer in PowerShell, then sign in as SHORTNAME\\username.", "Linux: run the ready-made script with bash.", "Mac: one Terminal command (dsconfigad), plus one setting for a .local domain."]),
     ("Run it", ["Dashboard: status, alerts, people, computers, last self-test.", "People and groups: add, disable, reset passwords. Each change asks for your admin password.", "Computers: see who joined, remove retired ones.", "Watching for flaws: automatic fixes with a restore point first, and Pause access when no fix exists.",
                 "Restore points: daily, before updates, and on demand.", "Locks and restarts: it keeps running; after a server shutdown it starts by itself at your first unlock; only your admin password switches it off."]),
@@ -104,7 +104,7 @@ def _tour_list() -> str:
 
 
 TOUR_PAGE = f'<div class="gtour" data-vmos-tour><div class="gtour-fallback"><p><b>The tour in short</b> (the animated version needs scripts, which your browser is not running here):</p>{_tour_list()}</div></div>'
-TOUR_PDF = f'<div class="gtour"><p><b>The tour in short.</b> The animated version is on this page in VMOS itself.</p>{_tour_list()}</div>'
+TOUR_PDF = f'<div class="gtour"><p><b>The tour in short.</b> The animated version is on this page in Yado itself.</p>{_tour_list()}</div>'
 
 
 def render_markdown(topic: Topic, known: set[str], mode: str) -> str:
@@ -284,14 +284,14 @@ def page_html(topics: list[Topic], t: Topic) -> str:
     body = f"{crumb}<h1>{html.escape(t.title)}</h1><p class=\"lead\">{html.escape(t.lead)}</p>{t.html}{toc}<div class=\"pn\">{pn(prev_t, 'prev', '← Previous')}{pn(next_t, 'next', 'Next →')}</div>"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(t.title)} · VMOS How-To Guide</title>
+<title>{html.escape(t.title)} · Yado How-To Guide</title>
 <meta name="robots" content="noindex">
 <style>{CSS}{PRINT_CSS}</style></head><body>
-<header class="gtop"><a class="brand" href="index.html">VMOS How-To Guide</a><span class="sp"></span>
+<header class="gtop"><a class="brand" href="index.html">Yado How-To Guide</a><span class="sp"></span>
 <a class="gbtn" href="{PDF_NAME}" download><span class="t">Download the whole guide (PDF)</span><span aria-hidden="true">⬇</span></a>
-<a class="gbtn primary" href="/portal"><span class="t">Open VMOS</span></a></header>
+<a class="gbtn primary" href="/portal"><span class="t">Open Yado</span></a></header>
 <div class="wrap">{nav_html(topics, t.slug)}<main id="top">{body}</main></div>
-{TOUR_SCRIPT if "data-vmos-tour" in t.html else ""}<footer class="gfoot">VMOS {html.escape(VERSION)} · This guide is served by your VMOS server, so it is always the version that matches what you installed.</footer>
+{TOUR_SCRIPT if "data-vmos-tour" in t.html else ""}<footer class="gfoot">Yado {html.escape(VERSION)} · This guide is served by your Yado server, so it is always the version that matches what you installed.</footer>
 </body></html>
 """
 
@@ -306,11 +306,11 @@ def full_html(topics: list[Topic]) -> str:
         if items:
             toc.append(f"<li><h3>{html.escape(g)}</h3></li>")
             toc += [f'<li><a href="#{x.slug}">{html.escape(x.title)}</a></li>' for x in items]
-    cover = f"""<section class="topic" id="cover"><h1 style="font-size:44px;margin-top:90px">VMOS How-To Guide</h1>
-<p class="lead">Every page and function of VMOS, step by step. Version {html.escape(VERSION)}.</p>
+    cover = f"""<section class="topic" id="cover"><h1 style="font-size:44px;margin-top:90px">Yado How-To Guide</h1>
+<p class="lead">Every page and function of Yado, step by step. Version {html.escape(VERSION)}.</p>
 <h2>Contents</h2><ul class="toc">{''.join(toc)}</ul>
-<p class="lead" style="margin-top:30px">The same pages are available inside VMOS: every screen has a <b>How to use this page</b> link at the top right, and this file can be downloaded again from the <b>Guide</b> button next to it.</p></section>"""
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>VMOS How-To Guide</title>
+<p class="lead" style="margin-top:30px">The same pages are available inside Yado: every screen has a <b>How to use this page</b> link at the top right, and this file can be downloaded again from the <b>Guide</b> button next to it.</p></section>"""
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Yado How-To Guide</title>
 <style>{CSS}{PRINT_CSS}:root{{color-scheme:light}}</style></head><body><div class="wrap"><main>{cover}{''.join(sections)}</main></div></body></html>"""
 
 
@@ -342,7 +342,7 @@ def make_pdf(topics: list[Topic]) -> None:
             pg.goto(tmp.as_uri(), wait_until="load")
             pg.wait_for_function("Array.from(document.images).every(i => i.complete)")
             pg.emulate_media(media="print")
-            footer = '<div style="font:9px sans-serif;color:#777;width:100%;text-align:center">VMOS How-To Guide · page <span class="pageNumber"></span> of <span class="totalPages"></span></div>'
+            footer = '<div style="font:9px sans-serif;color:#777;width:100%;text-align:center">Yado How-To Guide · page <span class="pageNumber"></span> of <span class="totalPages"></span></div>'
             pg.pdf(path=str(OUT / PDF_NAME), format="A4", print_background=True, display_header_footer=True, header_template="<span></span>", footer_template=footer, margin={"top": "16mm", "bottom": "18mm", "left": "14mm", "right": "14mm"})
             b.close()
     finally:

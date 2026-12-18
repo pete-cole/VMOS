@@ -153,9 +153,9 @@ def test_the_pages_the_guide_and_the_style_sheet_are_kept_too_but_data_never_is(
 
 
 def test_the_guide_as_a_pdf_is_never_squeezed_and_can_still_be_read_in_parts(web):
-    r = web.get("/guide/VMOS-How-To-Guide.pdf", headers={"Accept-Encoding": "gzip"})
+    r = web.get("/guide/Yado-How-To-Guide.pdf", headers={"Accept-Encoding": "gzip"})
     assert r.status_code == 200 and "content-encoding" not in r.headers and r.content[:4] == b"%PDF"
-    part = web.get("/guide/VMOS-How-To-Guide.pdf", headers={"Accept-Encoding": "gzip", "Range": "bytes=0-99"})
+    part = web.get("/guide/Yado-How-To-Guide.pdf", headers={"Accept-Encoding": "gzip", "Range": "bytes=0-99"})
     assert part.status_code == 206 and len(part.content) == 100 and "content-encoding" not in part.headers
 
 

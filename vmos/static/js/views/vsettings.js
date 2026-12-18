@@ -52,7 +52,7 @@ export function mount(app) {
     let r;
     try { r = await api("/api/vuln/kbissues"); } catch (er) { clear(kbList).append(h("p", { class: "hint bad" }, er.message)); return; }
     const rej = r.rejected || [];
-    clear(kbList).append(...(rej.length ? [h("h4", { style: { margin: "4px 0" } }, "Rejected by you"), h("p", { class: "hint" }, "Windows updates that VMOS runs leave these out, on every machine, until you approve them again."),
+    clear(kbList).append(...(rej.length ? [h("h4", { style: { margin: "4px 0" } }, "Rejected by you"), h("p", { class: "hint" }, "Windows updates that Yado runs leave these out, on every machine, until you approve them again."),
       ...rej.map((x) => h("div", { class: "stack", style: { gap: "6px" } }, h("div", { class: "row", style: { gap: "8px" } }, h("b", { class: "mono" }, `KB${x.kb}`), h("span", { class: "hint" }, `rejected ${when(x.at)}`), x.listed ? null : h("span", { class: "hint" }, "· no site lists it any more; it stays rejected until you approve it")),
         ...x.reasons.slice(0, 2).map((e) => kbNote(e)), h("div", { class: "row", style: { justifyContent: "flex-end" } }, h("button", { class: "btn sm admin", onclick: () => kbApprove(x) }, icon("key", 13), "Approve again")))),
       h("h4", { style: { margin: "14px 0 4px" } }, "Everything the sites list")] : []),
@@ -64,7 +64,7 @@ export function mount(app) {
     try { await api("/api/vuln/kbissues/add", { admin_password: pw, kb: kbIn.value, problem: kbWhat.value, site: kbSite.value, url: kbUrl.value.trim() }); kbIn.value = kbWhat.value = kbUrl.value = ""; toast("Added.", "ok"); await kbLoad(); } catch (er) { toast(er.message, "error"); }
   }
   async function kbApprove(x) {
-    const pw = await askAdmin(`Approve KB${x.kb} again. Windows updates that VMOS runs may install it.`); if (pw == null) return;
+    const pw = await askAdmin(`Approve KB${x.kb} again. Windows updates that Yado runs may install it.`); if (pw == null) return;
     try { await api("/api/vuln/kbissues/decide", { admin_password: pw, choices: [{ kb: x.kb, reject: false }] }); toast("It may be installed again.", "ok"); await kbLoad(); } catch (er) { toast(er.message, "error"); }
   }
   async function kbRemove(x) {
@@ -77,7 +77,7 @@ export function mount(app) {
     h("div", { class: "hint faint" }, link(f.url, "About this source")))));
 
   return { el: h("div", { class: "stack", style: { gap: "18px" } },
-    h("div", { class: "card" }, h("h3", {}, "Where the information comes from"), h("p", { class: "lead" }, "Several independent public sources are read, because none of them knows everything. Only the names and versions of software ever leave VMOS (to ask “is this version known to be vulnerable?”). Nothing about your files or users."),
+    h("div", { class: "card" }, h("h3", {}, "Where the information comes from"), h("p", { class: "lead" }, "Several independent public sources are read, because none of them knows everything. Only the names and versions of software ever leave Yado (to ask “is this version known to be vulnerable?”). Nothing about your files or users."),
       h("div", { class: "stack", style: { gap: "8px" } }, feeds), d.summary.data_age_h != null ? h("p", { class: "hint", style: { marginTop: "10px" } }, `The oldest of the sources in use was read ${d.summary.data_age_h < 1 ? "less than an hour" : `${Math.round(d.summary.data_age_h)} hours`} ago.`) : null),
     h("div", { class: "card" }, h("h3", {}, "When it checks"), h("div", { class: "stack", style: { gap: "4px", marginTop: "8px" } },
       line("Check every day", d.summary.next_check ? `Next check: ${when(d.summary.next_check)}` : "Switched off: it only checks when you ask it to.", daily.el),
@@ -86,8 +86,8 @@ export function mount(app) {
     h("div", { class: "card" }, h("h3", {}, "When patching"), h("div", { class: "stack", style: { gap: "4px", marginTop: "8px" } },
       line("Make a restore point first", "You can rewind a machine if an update breaks something. This is the default each time you patch.", restore.el),
       line("Restart afterwards when an update needs it", "Kernel and Windows updates only protect a machine once it has restarted. Each machine is read again after its restart to confirm.", restart.el),
-      line("How Windows is told to run its update job", "Windows machines are updated by a one-time job VMOS puts on the switched-off disk. Automatic tries the start-up script first and the service entry if Windows did not run it.", h("div", { style: { width: "260px" } }, launcher)))),
-    h("div", { class: "card" }, h("h3", {}, "Updates that are known to cause problems"), h("p", { class: "lead" }, "VMOS flags a Windows update as a Problem KB when one of three sites lists it as having a problem, and recommends skipping it. Microsoft's Windows release health and AskWoody's patch lists are read by every check. patchmanagement.org is a mailing list with no feed to read, so add what you find there below. A flag is advice, not a verdict: read the report before you decide."),
+      line("How Windows is told to run its update job", "Windows machines are updated by a one-time job Yado puts on the switched-off disk. Automatic tries the start-up script first and the service entry if Windows did not run it.", h("div", { style: { width: "260px" } }, launcher)))),
+    h("div", { class: "card" }, h("h3", {}, "Updates that are known to cause problems"), h("p", { class: "lead" }, "Yado flags a Windows update as a Problem KB when one of three sites lists it as having a problem, and recommends skipping it. Microsoft's Windows release health and AskWoody's patch lists are read by every check. patchmanagement.org is a mailing list with no feed to read, so add what you find there below. A flag is advice, not a verdict: read the report before you decide."),
       kbList, h("h4", { style: { margin: "18px 0 10px" } }, "Add a problem update by hand"),
       h("div", { class: "grid g2" }, field("KB number", kbIn), field("Where it is listed", kbSite), field("What goes wrong", kbWhat), field("Link (optional)", kbUrl)),
       h("div", { class: "row", style: { marginTop: "10px" } }, h("button", { class: "btn sm admin", onclick: kbAdd }, icon("key", 14), "Add to the list"))),
@@ -99,7 +99,7 @@ export function mount(app) {
       h("h4", { style: { margin: "22px 0 10px" } }, "Web hook"), h("p", { class: "hint", style: { marginBottom: "10px" } }, "For chat tools and monitoring systems that accept a simple JSON message (Slack, Teams, Discord and others do, sometimes through a small adapter)."), line("Call a web hook", "", hookOn.el),
       h("div", { style: { marginTop: "10px" } }, field("Address", hookUrl)), h("div", { class: "row" }, h("button", { class: "btn sm admin", onclick: () => test("hook") }, icon("key", 14), "Save and send a test message"))),
     h("div", { class: "card" }, h("h3", {}, "Public database key (optional)"), h("p", { class: "lead" }, "The US government's vulnerability database (NVD) answers anyone, but faster with a free key from nvd.nist.gov. It is only used to look up programs on Windows machines."), field("NVD API key", nvd, s.nvd_key_set ? "A key is saved. It is never shown again." : "")),
-    h("div", { class: "card" }, h("h3", {}, "Teaching VMOS a program's name"), h("p", { class: "lead" }, "Programs are recognised by name. If VMOS does not recognise one you care about, tell it which vendor and product the public database uses for it. Find them on nvd.nist.gov: they are in the program's “CPE” entry, for example vendor “videolan”, product “vlc_media_player”."),
+    h("div", { class: "card" }, h("h3", {}, "Teaching Yado a program's name"), h("p", { class: "lead" }, "Programs are recognised by name. If Yado does not recognise one you care about, tell it which vendor and product the public database uses for it. Find them on nvd.nist.gov: they are in the program's “CPE” entry, for example vendor “videolan”, product “vlc_media_player”."),
       alist, h("div", { class: "row", style: { marginTop: "10px" } }, h("button", { class: "btn sm", onclick: () => { aliases.push({ match: "", vendor: "", product: "" }); paintAliases(); } }, icon("plus", 14), "Add a name"))),
     h("div", { class: "row", style: { justifyContent: "flex-end" } }, h("button", { class: "btn admin", onclick: () => save() }, icon("key", 16), "Save settings"))) };
 }

@@ -22,7 +22,7 @@ The lengths are **15 minutes**, **30 minutes**, **1 hour** and **24 hours**.
 The button turns purple and counts down. Any admin change (a firewall rule, a new person, saving a file edit) now goes straight through.
 
 !!! tip "A shortcut"
-    Every time VMOS asks for the admin password it also offers **After this, stop asking for**. Choose a length there, press **Approve**, and the window opens as part of the same step.
+    Every time Yado asks for the admin password it also offers **After this, stop asking for**. Choose a length there, press **Approve**, and the window opens as part of the same step.
 
 ![The password question with the length to choose](shot:62-window-prompt)
 

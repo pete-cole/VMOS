@@ -50,12 +50,12 @@ export function mount(app) {
     const dns = input({ "aria-label": "DNS servers", placeholder: "for example the server's address in a zone", autocomplete: "off" }, s.dns.join(", "));
     const intra = check("Devices may talk to each other", s.intra === "allow", "Off: two people's phones cannot reach each other, only what the rules give them.");
     const ping = check("Devices may ping the server", s.ping);
-    const portal = check("Devices may open the VMOS sign-in page", s.portal, `So people can sign in and open their machine over the VPN (port ${data.web_port}). Nothing else of the server is reachable unless you add a rule.`);
+    const portal = check("Devices may open the Yado sign-in page", s.portal, `So people can sign in and open their machine over the VPN (port ${data.web_port}). Nothing else of the server is reachable unless you add a rule.`);
     const keyRow = h("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } }, h("span", { class: "hint" }, "Server public key"), h("code", { style: { wordBreak: "break-all" } }, data.server_pub),
       h("button", { class: "btn sm ghost", onclick: () => copyText(data.server_pub) }, icon("copy", 14), "Copy"), h("button", { class: "btn sm danger", onclick: () => newKey("access", "remote access", data.devices.length) }, icon("refresh", 14), "Make a new key"));
     return card("Remote access", "People connect from their own phone or laptop with the free WireGuard app. Each device gets its own key and address. What a person may reach is set by their role (Roles → Network → Remote access); you can also add rules for VPN users under Access rules.",
       h("div", { class: "stack", style: { gap: "12px" } }, on.el,
-        h("div", { class: "grid g2", style: { gap: "12px", alignItems: "start" } }, field("Name or address people connect to", host, `How this server is seen from outside, for example vpn.example.com. Open UDP port ${s.port} on your router or firewall and forward it to this server (VMOS does not do that for you).`),
+        h("div", { class: "grid g2", style: { gap: "12px", alignItems: "start" } }, field("Name or address people connect to", host, `How this server is seen from outside, for example vpn.example.com. Open UDP port ${s.port} on your router or firewall and forward it to this server (Yado does not do that for you).`),
           field("UDP port", port, "Between 1024 and 65535.")),
         h("div", { class: "grid g2", style: { gap: "12px", alignItems: "start" } }, field("Tunnel network", subnet, data.devices.length ? "Fixed while devices exist: remove them first to change it." : "Private addresses for devices; the server is the first one. Must not overlap a zone."),
           field("DNS servers for devices", dns, "Optional, up to three, comma separated.")),
@@ -98,7 +98,7 @@ export function mount(app) {
     const dev = r.device;
     const qr = r.qr ? h("img", { src: r.qr, alt: `QR code for the device ${dev.name}`, style: { width: "min(320px, 100%)", height: "auto", background: "#fff", borderRadius: "10px", padding: "6px", imageRendering: "pixelated" } }) : null;
     const m = modal({ title: `“${dev.name}” is ready`, wide: true, body: [
-      note("warn", h("b", {}, "This is the only time the key is shown. "), "VMOS does not keep it. Whoever has this file or picture can connect as this device, so don't send it by e-mail or leave it on a shared screen."),
+      note("warn", h("b", {}, "This is the only time the key is shown. "), "Yado does not keep it. Whoever has this file or picture can connect as this device, so don't send it by e-mail or leave it on a shared screen."),
       h("div", { class: "grid g2", style: { gap: "18px", marginTop: "14px", alignItems: "start" } },
         h("div", { style: { textAlign: "center" } }, qr || h("p", { class: "hint" }, "The QR code library is not installed on the server, so use the file."), h("p", { class: "hint", style: { marginTop: "8px" } }, "Phone: open the WireGuard app, tap +, then “Scan from QR code”.")),
         h("div", { class: "stack", style: { gap: "10px" } }, h("div", {}, h("b", {}, "Laptop: "), "download the file and choose “Import tunnel(s) from file” in the WireGuard app."),
@@ -154,7 +154,7 @@ export function mount(app) {
     const on = check("Tunnel switched on", st ? st.enabled : true);
     const noteIn = input({ "aria-label": "Note", maxlength: 200 }, st && st.note);
     const m = modal({ title: make ? "Add a site tunnel" : `Edit “${st.name}”`, wide: true, body: [h("div", { class: "stack", style: { gap: "12px" } },
-      note("info", "A tunnel joins this server to another office's WireGuard (another VMOS, a router, a Linux box). Traffic between the two is then judged by your access rules like traffic between any two zones: nothing passes until you add a rule. The addresses at the two sites must be different (no NAT between them)."),
+      note("info", "A tunnel joins this server to another office's WireGuard (another Yado, a router, a Linux box). Traffic between the two is then judged by your access rules like traffic between any two zones: nothing passes until you add a rule. The addresses at the two sites must be different (no NAT between them)."),
       field("Name", name), field("Networks at the other site", nets, "Private networks only, one per line, for example 192.168.50.0/24. They must not overlap your zones or each other."),
       field("Their public key", pub, make ? "The other site's WireGuard shows it (wg show, or the router's WireGuard page). On the next screen you get ours to give them." : "The key the other site gave you."),
       field("Their address (optional)", endpoint, "host:port the other site listens on. Leave empty if only they connect to you."),
@@ -216,10 +216,10 @@ export function mount(app) {
       stat("Devices", String(data.devices.length), data.live && s.enabled ? `${connected} connected now` : "none can connect now"),
       stat("Site tunnels", String(data.sites.length), data.live ? `${tunnels} connected now` : "not enforced"));
     const warn = [];
-    if (!data.wg && (s.enabled || data.sites.some((x) => x.enabled))) warn.push(note("bad", h("b", {}, "WireGuard is not installed on this server. "), "Nothing can connect. Install it with ", h("code", {}, "sudo apt install wireguard-tools"), ", then press Save again (or reinstall VMOS with deploy/install.sh, which installs it)."));
+    if (!data.wg && (s.enabled || data.sites.some((x) => x.enabled))) warn.push(note("bad", h("b", {}, "WireGuard is not installed on this server. "), "Nothing can connect. Install it with ", h("code", {}, "sudo apt install wireguard-tools"), ", then press Save again (or reinstall Yado with deploy/install.sh, which installs it)."));
     for (const [id, msg] of errs) warn.push(note("bad", h("b", {}, `${id === "access" ? "Remote access" : (data.sites.find((x) => x.id === id) || {}).name || id} could not start. `), msg));
     if (!data.live) warn.push(note("warn", h("b", {}, "Saved but not running. "), "Machine networking is switched off on this server (VMOS_NET=none), so no tunnel is created. Settings still work as a preview."));
-    warn.push(note("info", h("b", {}, "Before you start. "), "The tunnel only works if its UDP port is open on this server's firewall (for example ", h("code", {}, "sudo ufw allow 51820/udp"), ") and forwarded from your router. VMOS opens nothing on the outside by itself. The tunnels start only after the vault is unlocked, and use WireGuard's encryption (no pre-shared keys)."));
+    warn.push(note("info", h("b", {}, "Before you start. "), "The tunnel only works if its UDP port is open on this server's firewall (for example ", h("code", {}, "sudo ufw allow 51820/udp"), ") and forwarded from your router. Yado opens nothing on the outside by itself. The tunnels start only after the vault is unlocked, and use WireGuard's encryption (no pre-shared keys)."));
     clear(body).append(...warn, status, accessCard(), devicesCard(), sitesCard(), hub.el);
   }
 

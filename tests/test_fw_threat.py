@@ -130,7 +130,7 @@ def test_a_list_that_is_too_big_is_refused_whether_or_not_the_server_says_so(tmp
     for srv, why in ((RawServe(body), "no length announced"), (RawServe(body, len(body)), "length announced"), (RawServe(b"1.2.3.4\n", 5000), "length announced and untrue")):
         try:
             lists = T.ThreatLists(tmp_path / "t", srv.url)
-            with pytest.raises(PolicyError, match="bigger than VMOS is willing to load"):
+            with pytest.raises(PolicyError, match="bigger than Yado is willing to load"):
                 lists.fetch_one("ipsum5")
             assert not (tmp_path / "t" / "ipsum5.net").exists(), why
         finally:
@@ -163,12 +163,12 @@ def test_a_failed_download_leaves_the_old_copy_alone(tmp_path, source):
 def test_a_list_that_is_too_big_is_refused(tmp_path, source, monkeypatch):
     lists = T.ThreatLists(tmp_path / "t", source.url)
     monkeypatch.setattr(T, "MAX_FILE_BYTES", 20)
-    with pytest.raises(PolicyError, match="bigger than VMOS is willing to load"):
+    with pytest.raises(PolicyError, match="bigger than Yado is willing to load"):
         lists.fetch_one("ipsum5")
     assert not list((tmp_path / "t").glob("ipsum5.net*"))
     monkeypatch.setattr(T, "MAX_FILE_BYTES", 1 << 20)
     monkeypatch.setattr(M, "MAX_THREAT_ENTRIES", 1)
-    with pytest.raises(PolicyError, match="bigger than VMOS is willing to load"):
+    with pytest.raises(PolicyError, match="bigger than Yado is willing to load"):
         lists.fetch_one("ipsum5")
 
 

@@ -1,4 +1,4 @@
-// Share & network, "Outside computers": computers that are not inside VMOS but need to sign in to Active Directory, which lives in a VMOS zone.
+// Share & network, "Outside computers": computers that are not inside Yado but need to sign in to Active Directory, which lives in a Yado zone.
 import { h, icon, toast, clear, copyText } from "../dom.js";
 import { api } from "../api.js";
 import { change, send, note, sel, input, seg } from "./netkit.js";
@@ -15,13 +15,13 @@ export function mount(app) {
     try { d = await api("/api/fw/outside"); } catch (e) { clear(root).append(note("bad", e.message)); return; }
     if (dead) return;
     if (!d.directory) {
-      clear(root).append(h("div", { class: "card" }, h("h2", {}, "Computers outside VMOS and Active Directory"), h("p", { class: "muted", style: { margin: "6px 0 12px" } }, "Your directory is not set up yet. When it is, you can let computers on your network, and people on the VPN, sign in to it from here."),
+      clear(root).append(h("div", { class: "card" }, h("h2", {}, "Computers outside Yado and Active Directory"), h("p", { class: "muted", style: { margin: "6px 0 12px" } }, "Your directory is not set up yet. When it is, you can let computers on your network, and people on the VPN, sign in to it from here."),
         h("a", { class: "btn primary", href: "#/directory" }, icon("key", 16), "Open Directory Services")));
       return;
     }
     if (!d.setup) {
-      clear(root).append(h("div", { class: "card" }, h("h2", {}, "Computers outside VMOS and Active Directory"), h("p", { class: "muted", style: { margin: "6px 0 12px" } },
-        `Your directory (${d.domain}) lives in a zone of its own, so nothing outside VMOS can reach it yet. A short guided set-up lets in only the computers you choose, then tells you exactly what to type on each.`),
+      clear(root).append(h("div", { class: "card" }, h("h2", {}, "Computers outside Yado and Active Directory"), h("p", { class: "muted", style: { margin: "6px 0 12px" } },
+        `Your directory (${d.domain}) lives in a zone of its own, so nothing outside Yado can reach it yet. A short guided set-up lets in only the computers you choose, then tells you exactly what to type on each.`),
         h("button", { class: "btn primary", onclick: () => { app.pending = { scenario: "ad-outside" }; app.go("start"); } }, "Start the guided set-up", icon("right", 16))));
       return;
     }
@@ -41,14 +41,14 @@ export function mount(app) {
     function paintHelp() {
       clear(help).append(h("h3", {}, "What to type on each computer"), h("p", { class: "hint", style: { margin: "4px 0 12px" } }, "Do these in order on the computer. Each box has a Copy button."),
         h("div", { class: "grid g3 dir-facts" }, ins.facts.map(([k, v]) => h("div", {}, h("small", {}, k), h("b", {}, v)))),
-        ins.host_ip ? null : note("warn", "VMOS could not read its own address on your local network. Replace “<VMOS server address>” below with the address this server has on your local network."),
+        ins.host_ip ? null : note("warn", "Yado could not read its own address on your local network. Replace “<Yado server address>” below with the address this server has on your local network."),
         seg([...OS, ["router", "On my router (all computers at once)"]], which, (v) => { which = v; paintHelp(); }).el,
         which === "router" ? h("ol", { class: "dir-steps" }, ins.router.map((t) => h("li", {}, h("p", {}, t)))) : h("ol", { class: "dir-steps" }, ins[which].map((st) => h("li", {}, h("b", {}, st.title), h("p", {}, st.text), code(st.code, st.title)))),
         h("h4", { style: { marginTop: "18px" } }, "Good to know"), h("ul", { class: "hint nw-lines" }, ins.limits.map((l) => h("li", {}, l))));
     }
     clear(root).append(
       h("div", { class: "card" }, h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon("key", 22, "faint"), h("div", { style: { flex: 1 } }, h("h2", {}, `Who can reach ${d.domain}`),
-        h("p", { class: "muted", style: { margin: "4px 0 0" } }, `${who.join(" and ")} can sign in to the directory (${d.dc_ip}). Nothing else outside VMOS can.`)), h("span", { class: `chip ${s.enabled ? "ok" : "warn"}` }, s.enabled ? "In force" : "Switched off")),
+        h("p", { class: "muted", style: { margin: "4px 0 0" } }, `${who.join(" and ")} can sign in to the directory (${d.dc_ip}). Nothing else outside Yado can.`)), h("span", { class: `chip ${s.enabled ? "ok" : "warn"}` }, s.enabled ? "In force" : "Switched off")),
         h("div", { class: "row", style: { marginTop: "12px" } }, h("button", { class: "btn", onclick: () => { app.pending = { scenario: "ad-outside", setup: s.id }; app.go("start"); } }, icon("sliders", 16), "Change who may reach it"))),
       h("div", { class: "card" }, h("h3", {}, "Computers that may reach the directory"), table, s.lan && s.mode === "listed" ? h("div", { class: "nw-addcomp" }, h("h4", {}, "Add a computer"),
         h("div", { class: "nw-comp" }, add.n, add.ip, add.os, h("button", { class: "btn admin", onclick: async () => {

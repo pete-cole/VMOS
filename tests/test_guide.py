@@ -53,7 +53,7 @@ def test_the_guide_is_served_to_anyone_even_before_the_vault_is_set_up_or_while_
         r = c.get("/guide/")
         assert r.status_code == 200 and "How-To Guide" in r.text, state
         assert c.get("/guide/net-vpn.html").status_code == 200, state
-        pdf = c.get("/guide/VMOS-How-To-Guide.pdf")
+        pdf = c.get("/guide/Yado-How-To-Guide.pdf")
         assert pdf.status_code == 200 and pdf.content[:5] == b"%PDF-" and pdf.headers["content-type"] == "application/pdf", state
         assert "script-src 'self'" in r.headers["content-security-policy"]
 
@@ -118,13 +118,13 @@ def test_the_console_top_bar_the_portal_and_the_sign_in_pages_carry_the_links():
     assert "floatingGuide(" in portal and "setHowto(" in portal and "removeFloatingGuide()" in portal
     assert "setHowto(ROUTE_GUIDE[id]" in main
     assert 'target: "_blank"' in g and 'rel: "noopener"' in g                       # the how-to opens in a new tab
-    assert 'download: "VMOS-How-To-Guide.pdf"' in g and 'GUIDE_PDF = "/guide/VMOS-How-To-Guide.pdf"' in g
-    assert (GUIDE / "VMOS-How-To-Guide.pdf").read_bytes()[:5] == b"%PDF-"
+    assert 'download: "Yado-How-To-Guide.pdf"' in g and 'GUIDE_PDF = "/guide/Yado-How-To-Guide.pdf"' in g
+    assert (GUIDE / "Yado-How-To-Guide.pdf").read_bytes()[:5] == b"%PDF-"
 
 
 # ------------------------------------------------------------------------------------------------ the built guide matches its sources, links resolve
 def test_no_dead_links_in_the_guide():
-    names = {p.name for p in GUIDE.glob("*.html")} | {"VMOS-How-To-Guide.pdf"}
+    names = {p.name for p in GUIDE.glob("*.html")} | {"Yado-How-To-Guide.pdf"}
     for slug in pages():
         t = (GUIDE / f"{slug}.html").read_text(encoding="utf-8")
         for href in re.findall(r'href="([^"#]+)"', t):
@@ -157,8 +157,8 @@ def test_the_built_guide_is_up_to_date_with_its_sources():
 def test_a_guide_page_has_the_same_title_in_its_header_and_a_next_and_previous_link():
     for slug in pages():
         t = (GUIDE / f"{slug}.html").read_text(encoding="utf-8")
-        assert "<h1>" in t and "VMOS How-To Guide" in t
-        assert 'href="VMOS-How-To-Guide.pdf" download' in t
+        assert "<h1>" in t and "Yado How-To Guide" in t
+        assert 'href="Yado-How-To-Guide.pdf" download' in t
         if slug != "limits":
             assert "Next →" in t
         if slug != "index":
@@ -173,4 +173,4 @@ def test_the_directory_page_has_the_animated_tour_at_the_top_and_the_server_serv
     r = c.get("/static/js/dirtour.js")
     assert r.status_code == 200 and "mountTour" in r.text and "script-src 'self'" in r.headers["content-security-policy"]
     pdf = (ROOT / "tools" / "guide" / "src" / "46-directory.md").read_text(encoding="utf-8")
-    assert "[[tour]]" in pdf and "Mac." in pdf and "always on" in pdf and "only available while VMOS is unlocked" not in pdf
+    assert "[[tour]]" in pdf and "Mac." in pdf and "always on" in pdf and "only available while Yado is unlocked" not in pdf

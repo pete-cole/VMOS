@@ -253,7 +253,7 @@ class FirstPw(BaseModel):
 
 def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     core = core or VMOS(cfg)
-    app = FastAPI(title="VMOS", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Yado", docs_url=None, redoc_url=None, openapi_url=None)
     # Cookies belong to a host name, not to a port, so the live site (8443) and the Hot Staging Zone (8444) would otherwise overwrite each other's sign-in. The preview uses names of its own.
     CK, CKU = ("vmos_s", "vmos_u_s") if core.cfg.staging else ("vmos", "vmos_u")
     sessions: dict[str, float] = {}
@@ -308,7 +308,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         ph = core.phone
         if ph:
             return ph.gate(ip, cookie, path)
-        return None if any(path == o or path.startswith(o) for o in (VPN_OPEN_PATHS if is_vpn(ip) else OPEN_PATHS)) else "VMOS is locked."
+        return None if any(path == o or path.startswith(o) for o in (VPN_OPEN_PATHS if is_vpn(ip) else OPEN_PATHS)) else "Yado is locked."
 
     slow_seen: dict[str, float] = {}
 
@@ -409,7 +409,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def trust_file():
         raw = trust.der(os.environ.get("VMOS_TLS_CERT", "") or "/nonexistent")
         if raw is None:
-            raise HTTPException(404, "VMOS is not using HTTPS here, so there is no certificate to download.")
+            raise HTTPException(404, "Yado is not using HTTPS here, so there is no certificate to download.")
         return Response(raw, media_type="application/x-x509-ca-cert", headers={"Content-Disposition": f'attachment; filename="{trust.FILE_NAME}"'})
 
     def _secure(request: Request):
@@ -444,7 +444,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def init(b: InitIn, response: Response):
         need = core.cfg.setup_code
         if need and not hmac.compare_digest(b.setup_code.strip().upper().encode(), need.strip().upper().encode()):
-            raise AuthError("That setup code is not right. It was printed in the terminal when VMOS was installed.")
+            raise AuthError("That setup code is not right. It was printed in the terminal when Yado was installed.")
         core.init(b.volume_password, b.admin_password)
         return _login(response)
 
@@ -616,7 +616,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 async for chunk in request.stream():
                     size += len(chunk)
                     if size > room:
-                        raise VMOSError(f"That is more than the {core.cfg.max_drop_mb} MB VMOS sends into a machine at once. Send fewer files at a time.")
+                        raise VMOSError(f"That is more than the {core.cfg.max_drop_mb} MB Yado sends into a machine at once. Send fewer files at a time.")
                     f.write(chunk)
         except BaseException:
             path.unlink(missing_ok=True)
@@ -647,7 +647,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 async for chunk in request.stream():
                     size += len(chunk)
                     if size > room:
-                        raise VMOSError(f"That is more than the {core.cfg.max_upload_mb} MB VMOS puts into a machine at once. Upload fewer files at a time.")
+                        raise VMOSError(f"That is more than the {core.cfg.max_upload_mb} MB Yado puts into a machine at once. Upload fewer files at a time.")
                     f.write(chunk)
         except BaseException:
             path.unlink(missing_ok=True)
@@ -1278,7 +1278,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"                 # no look-alike characters
         code = "".join(secrets.choice(alphabet) for _ in range(8))
         core.cfg.setup_code = f"{code[:4]}-{code[4:]}"
-        print(f"\n  VMOS setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
+        print(f"\n  Yado setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
     app.state.core = core
     from . import dbapi, devapi, dirapi, fwapi, healthapi, hubapi, phoneapi, vulnapi
     fwapi.register(app, core, S)

@@ -89,7 +89,7 @@ def test_the_menu_has_a_databases_entry_and_the_page_asks_for_the_admin_password
 def test_first_set_up_the_wizard_for_a_machine_then_the_list_with_maintenance(browser, site):
     pg = opened(browser, site)
     assert "Set up the database server" in pg.inner_text(".dir-step") and pg.locator(".dir-checks li").count() >= 3
-    assert "Every kind of database VMOS knows" in pg.inner_text(".dbp")
+    assert "Every kind of database Yado knows" in pg.inner_text(".dbp")
     set_up_server(pg)
     # the landing page of the wizard
     assert "Set up your first database" in pg.inner_text(".dbp") and "For a machine" in pg.inner_text(".db-start >> nth=0") and "In advance" in pg.inner_text(".dir-purpose")

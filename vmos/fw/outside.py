@@ -63,7 +63,7 @@ def build_ad_outside(b, a: dict):
     comps = parse_computers(a.get("computers"))
     dst = f"machine:{dvid}"
     zn = b.zname(dzone)
-    b.say(f"Active Directory lives in the zone “{zn}” ({dc['ip']}). Nothing outside VMOS can reach it unless the rules below allow it.")
+    b.say(f"Active Directory lives in the zone “{zn}” ({dc['ip']}). Nothing outside Yado can reach it unless the rules below allow it.")
     if lan:
         if mode == "listed":
             if not comps:
@@ -76,7 +76,7 @@ def build_ad_outside(b, a: dict):
         else:
             b.rule("Any computer on the local network may sign in to the directory", "lan", dzone, src="any", dst=dst, service="ad")
             b.say("Allow any computer on my local network to sign in to the directory.")
-            b.warn("Any computer on your local network can now try to sign in. Listing the computers is safer, and enrolling them on the Seclusion tab lets VMOS also keep out the ones that are not kept up to date.")
+            b.warn("Any computer on your local network can now try to sign in. Listing the computers is safer, and enrolling them on the Seclusion tab lets Yado also keep out the ones that are not kept up to date.")
     if vpn:
         if not b.p["vpn"]["enabled"]:
             raise PolicyError("The VPN is switched off. Use “Let people connect from outside (VPN)” first, or untick the VPN here.")
@@ -113,14 +113,14 @@ def host_lan_ip(egress_if: str) -> str:
 
 def instructions(info: dict) -> dict:
     """The facts and the exact text, per kind of computer. `info`: domain, netbios, fqdn, dc_ip, subnet (CIDR of the directory's zone), host_ip ('' if unknown), kind."""
-    d, dc_ip, host = info["domain"], info["dc_ip"], info.get("host_ip") or "<VMOS server address>"
+    d, dc_ip, host = info["domain"], info["dc_ip"], info.get("host_ip") or "<Yado server address>"
     net = ipaddress.ip_network(info["subnet"])
     nb = info["netbios"]
     j = D.join_info(d, nb, info["fqdn"], dc_ip, "", info.get("kind", "other"))
-    facts = [["The directory's network", f"{net.network_address} / {net.netmask}   ({net})"], ["The way to it (gateway)", host if not info.get("host_ip") else f"{host}  (this VMOS server)"],
+    facts = [["The directory's network", f"{net.network_address} / {net.netmask}   ({net})"], ["The way to it (gateway)", host if not info.get("host_ip") else f"{host}  (this Yado server)"],
              ["The directory server", f"{info['fqdn']}  at  {dc_ip}"], ["The domain", d], ["Sign in with", j["login"]]]
     win = [
-        {"title": "Add the route", "text": "The computer must know that the directory's network is reached through the VMOS server. Run this in PowerShell as Administrator (“-p” keeps it after a restart). To do it once for every computer instead, add the same route in your router.",
+        {"title": "Add the route", "text": "The computer must know that the directory's network is reached through the Yado server. Run this in PowerShell as Administrator (“-p” keeps it after a restart). To do it once for every computer instead, add the same route in your router.",
          "code": f"route -p add {net.network_address} mask {net.netmask} {host}"},
         {"title": "Ask the directory for the domain's names", "text": "This sends only names that end in the domain to the directory. Everything else keeps using your normal name service.",
          "code": f'Add-DnsClientNrptRule -Namespace ".{d}" -NameServers "{dc_ip}"\nAdd-DnsClientNrptRule -Namespace "{d}" -NameServers "{dc_ip}"\nClear-DnsClientCache'},
@@ -150,5 +150,5 @@ def instructions(info: dict) -> dict:
               f"If your router or DNS server can forward one domain to another server, forward “{d}” to {dc_ip}. Then no computer needs its own name setting."]
     return {"facts": facts, "windows": win, "linux": lin, "mac": mac, "router": router, "domain": d, "dc_ip": dc_ip, "host_ip": info.get("host_ip") or "", "subnet": str(net),
             "limits": ["Computers must keep the same address: reserve each one in your router.",
-                       "The route makes traffic go through the VMOS server. If a computer is on a different network from the VMOS server, the router between them must also know the way back to the directory's network.",
-                       "VMOS looks inside a computer only if you enrol it on the Seclusion tab (a small check-in program). Until then, whether it is kept up to date is not checked."]}
+                       "The route makes traffic go through the Yado server. If a computer is on a different network from the Yado server, the router between them must also know the way back to the directory's network.",
+                       "Yado looks inside a computer only if you enrol it on the Seclusion tab (a small check-in program). Until then, whether it is kept up to date is not checked."]}

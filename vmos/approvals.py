@@ -164,9 +164,9 @@ class Approvals:
         with self.mu:
             p = self.conf["phones"].get(did)
             if p is None or self.c.cfg.staging:
-                raise ApprovalError("Fingerprint approval is not on for that phone, so VMOS has no way to send it a notice.", 404, "unknown")
+                raise ApprovalError("Fingerprint approval is not on for that phone, so Yado has no way to send it a notice.", 404, "unknown")
             if not meta:
-                raise ApprovalError("This VMOS has no phone app to offer.", 409, "no-app")
+                raise ApprovalError("This Yado has no phone app to offer.", 409, "no-app")
             if int(p.get("ver") or 0) >= meta["code"]:
                 raise ApprovalError("This phone's app is already up to date.", 409, "current")
             if "upd" not in (p.get("caps") or []):
@@ -240,7 +240,7 @@ class Approvals:
             return "The cloud hub is not switched on. Do that first (VPN page, Cloud hub)."
         v = (getattr(hub, "st", None) or {}).get("version") or ""
         if not v:                                                            # right after VMOS starts, before the first check of the hub: do not guess (a hub that was never updated would pass)
-            return "VMOS has not read the cloud hub's version yet. Open the VPN page, Cloud hub card, press Test the hub now, then try again."
+            return "Yado has not read the cloud hub's version yet. Open the VPN page, Cloud hub card, press Test the hub now, then try again."
         if _vtuple(v) < _vtuple(P.MAILBOX_MIN_VERSION):
             return f"The cloud hub runs version {v}; approvals need {P.MAILBOX_MIN_VERSION} or newer. Update the hub: run its install command again on the cloud machine (VPN page, Cloud hub)."
         return ""
@@ -250,7 +250,7 @@ class Approvals:
         v = ((getattr(getattr(self.c, "hub", None), "st", None) or {}).get("version")) or ""
         if v and _vtuple(v) < _vtuple(P.MAILBOX_MIN_VERSION):
             return f"The cloud hub runs version {v} and phone approval needs {P.MAILBOX_MIN_VERSION}. Update the hub: run its install command again on the cloud machine. {tail}"
-        return f"VMOS cannot reach the cloud hub's phone mailbox right now. The usual cause is a hub that has not been updated to version {P.MAILBOX_MIN_VERSION}. {tail}"
+        return f"Yado cannot reach the cloud hub's phone mailbox right now. The usual cause is a hub that has not been updated to version {P.MAILBOX_MIN_VERSION}. {tail}"
 
     def mailbox_note(self, did: str) -> str:
         """For the APP page, for a phone that is switched on: empty while the hub answers VMOS's hellos, else why the phone would not hear a request."""
@@ -270,7 +270,7 @@ class Approvals:
         with self.mu:
             a = self.armed.get(did)
             if not a or a["exp"] < self.now():
-                raise ApprovalError("Fingerprint approval is not switched on in VMOS for this phone yet. In VMOS open the APP page, find this phone, choose Switch on fingerprint approval and type the admin password. Then tap the button in the app within five minutes.", 403, "not-armed")
+                raise ApprovalError("Fingerprint approval is not switched on in Yado for this phone yet. In Yado open the APP page, find this phone, choose Switch on fingerprint approval and type the admin password. Then tap the button in the app within five minutes.", 403, "not-armed")
             why = self.hub_ready()
             if why:
                 raise ApprovalError(why, 409, "hub")
@@ -336,7 +336,7 @@ class Approvals:
         try:
             return socket.gethostname()[:40]
         except OSError:
-            return "VMOS"
+            return "Yado"
 
     # ------------------------------------------------------------------------------------------------------------------ requests
     def start_request(self, purpose: str, ip: str = "", tok: str = "", minutes: int = 0) -> dict:
@@ -578,7 +578,7 @@ class Approvals:
                 r["state"], r["did"], r["secret"] = "approved", did, bytearray(secret)
                 r["acked"] = True
             else:
-                why = {"denied": "You said no on the phone.", "wrong": "The number picked on the phone was not the one VMOS showed."}.get(str(plain.get("why")), "The phone did not approve it.")
+                why = {"denied": "You said no on the phone.", "wrong": "The number picked on the phone was not the one Yado showed."}.get(str(plain.get("why")), "The phone did not approve it.")
                 r["phones"].discard(did)
                 self.by_rid.pop(rid, None)
                 if not r["phones"]:

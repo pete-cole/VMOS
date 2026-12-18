@@ -67,7 +67,7 @@ export function mountStart(app) {
     find.oninput = paint; paint();
     clear(root).append(
       h("div", { class: "card nw-hero" }, h("div", {}, h("h2", {}, "What are you trying to do?"),
-        h("p", {}, "Pick the thing closest to what you want. VMOS asks a few plain questions, shows you exactly what it will do, checks that it works, and only then changes anything. You can undo it from History."),
+        h("p", {}, "Pick the thing closest to what you want. Yado asks a few plain questions, shows you exactly what it will do, checks that it works, and only then changes anything. You can undo it from History."),
         h("div", { class: "row", style: { marginTop: "10px" } }, mine ? h("button", { class: "btn", onclick: () => app.go("setups") }, icon("list", 16), `My set-ups (${mine})`) : null,
           h("button", { class: "btn ghost", onclick: () => app.go("overview") }, "Show me the zones and machines instead"))), h("div", { class: "nw-find" }, find)), list);
   }
@@ -118,7 +118,7 @@ export function mountStart(app) {
         const ms = c.machines.filter((m) => !m.fixed);
         el = cards(ms.map((m) => [m.vid, m.name, `${(c.zones.find((z) => z.id === m.zone) || {}).name || m.zone} · ${m.ip}${m.awake ? " · awake now" : ""}`]), v || [], true, set);
       } else if (k === "zone") {
-        const list = [...(f.any ? c.all_zones : c.zones).map((z) => [z.id, z.name]), ...(f.host ? [["host", "VMOS server"]] : [])];
+        const list = [...(f.any ? c.all_zones : c.zones).map((z) => [z.id, z.name]), ...(f.host ? [["host", "Yado server"]] : [])];
         el = sel([["", "Choose a zone…"], ...list], v || "", { "aria-label": f.label }); el.onchange = () => set(el.value);
       } else if (k === "zones") {
         el = cards(c.zones.map((z) => [z.id, z.name, z.subnet]), v || [], true, set);
@@ -180,7 +180,7 @@ export function mountStart(app) {
         const p = st.plan;
         body.append(h("ol", { class: "nw-will" }, p.will.map((t) => h("li", {}, t))));
         if (p.warnings.length) body.append(h("div", { class: "stack", style: { gap: "8px", marginTop: "14px" } }, p.warnings.map((w) => note("warn", w))));
-        if (p.checks.length) body.append(h("div", { class: "nw-checks" }, h("h3", {}, "What VMOS will check afterwards", tip("After the change, VMOS asks the firewall itself whether each of these connections would be allowed or blocked, and tells you the answer. This is the same as the Test tab.", "Checks")),
+        if (p.checks.length) body.append(h("div", { class: "nw-checks" }, h("h3", {}, "What Yado will check afterwards", tip("After the change, Yado asks the firewall itself whether each of these connections would be allowed or blocked, and tells you the answer. This is the same as the Test tab.", "Checks")),
           h("ul", {}, p.checks.map((c) => h("li", { class: c.ok ? "ok" : "bad" }, icon(c.ok ? "check" : "alert", 16), h("span", {}, c.text, h("small", {}, c.ok ? ` — ${c.expect === "allow" ? "allowed" : "blocked"}` : ` — would not work as expected (${c.rule})`)))))));
         if (p.moves.length) body.append(note("info", h("b", {}, "Machines that move: "), p.moves.map((m) => `${m.name} → ${m.zone_name}${m.awake ? " (awake: you will be asked to switch it off or freeze it)" : ""}`).join("; ") + "."));
       }
@@ -203,7 +203,7 @@ export function mountStart(app) {
       const ex = r.extras || {};
       clear(body).append(h("div", { class: "nw-done" }, h("span", { class: "dir-bigok" }, icon("check", 34)), h("div", {}, h("h2", {}, existing ? "Saved" : scenario.action ? "Done" : "It is done"),
         h("p", { class: "muted" }, r.setup ? `“${r.setup.name}” is now in force. It is one line in History, so you can go back.` : "The change is in force."))));
-      if (r.checks && r.checks.length) body.append(h("div", { class: "nw-checks" }, h("h3", {}, "VMOS checked it"), h("ul", {}, r.checks.map((c) => h("li", { class: c.ok ? "ok" : "bad" }, icon(c.ok ? "check" : "alert", 16),
+      if (r.checks && r.checks.length) body.append(h("div", { class: "nw-checks" }, h("h3", {}, "Yado checked it"), h("ul", {}, r.checks.map((c) => h("li", { class: c.ok ? "ok" : "bad" }, icon(c.ok ? "check" : "alert", 16),
         h("span", {}, c.text, h("small", {}, c.ok ? ` — ${c.expect === "allow" ? "allowed" : "blocked"}, as it should be` : ` — NOT as expected (${c.rule})`)))))));
       if (r.moved && r.moved.length) body.append(note("ok", `Moved: ${r.moved.map((m) => `${m.name} → ${m.zone_name}`).join(", ")}. They get their new address the next time they start.`));
       for (const m of r.pending || []) body.append(note("warn", h("b", {}, `${m.name} has not moved yet. `), m.why, " Then use “Move a machine to another zone” to finish."));

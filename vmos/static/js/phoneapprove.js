@@ -29,12 +29,12 @@ export function phonePanel({ start, poll, onEnd }) {
     let r;
     try { r = await poll(token); errs = 0; } catch (e) {
       if (e && (e.status === 404 || e.status === 409 || e.status === 401 || e.status === 403)) return end({ ok: false, why: e.message });
-      if (++errs > 6) return end({ ok: false, why: "Lost touch with VMOS." });
+      if (++errs > 6) return end({ ok: false, why: "Lost touch with Yado." });
       return;
     }
     if (r.state === "waiting") {
       left.textContent = r.expires_in ? `${r.expires_in}s left` : "";
-      msg.textContent = r.hint || (r.reached ? "Request sent. On your phone tap the VMOS notification, pick the number above and touch the fingerprint sensor." : "Asking your phone…");
+      msg.textContent = r.hint || (r.reached ? "Request sent. On your phone tap the Yado notification, pick the number above and touch the fingerprint sensor." : "Asking your phone…");
       return;
     }
     end(r.state === "done" ? { ok: true, res: r } : { ok: false, why: r.why || "The phone did not approve it." });
@@ -63,7 +63,7 @@ export function unlockWithPhone({ done }) {
     box.replaceChildren(phonePanel({
       start: () => api("/api/approve/unlock", {}),
       poll: (t) => api(`/api/approve/unlock/${t}`),
-      onEnd: (r) => { if (r.ok) { box.replaceChildren(h("p", { class: "ok", role: "status" }, "Approved. Opening VMOS…")); done(); } else { idle(); note.textContent = `${r.why} You can still type the volume password.`; } },
+      onEnd: (r) => { if (r.ok) { box.replaceChildren(h("p", { class: "ok", role: "status" }, "Approved. Opening Yado…")); done(); } else { idle(); note.textContent = `${r.why} You can still type the volume password.`; } },
     }));
   });
   idle();

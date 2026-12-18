@@ -338,17 +338,17 @@ class Directory:
         if self.preview:
             add("preview", "info", "This is the preview", "You can go through every step here. Nothing is created in the preview; the real thing is made after you publish.")
         elif cfg.net_mode != "tap":
-            add("network", "block", "Networking is switched off on this server", "The directory server needs the private machine network.", "Turn networking on (VMOS_NET=tap) and restart VMOS.")
+            add("network", "block", "Networking is switched off on this server", "The directory server needs the private machine network.", "Turn networking on (VMOS_NET=tap) and restart Yado.")
         else:
             add("network", "ok", "The private machine network is on")
         if not self.preview:
             if cfg.dir_runner != "service":
-                add("service", "info", "The directory server runs inside VMOS", "This is a test set-up: the directory stops whenever VMOS restarts.")
+                add("service", "info", "The directory server runs inside Yado", "This is a test set-up: the directory stops whenever Yado restarts.")
             else:
                 try:
                     st = self.rn.call("vm.status")
                 except RunnerError:
-                    add("service", "block", "The directory service is not running", "The directory server runs in its own always-on service, so that locking or updating VMOS never stops it.",
+                    add("service", "block", "The directory service is not running", "The directory server runs in its own always-on service, so that locking or updating Yado never stops it.",
                         "Run on the server:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan")
                 else:
                     if st.get("proto") != PROTO:
@@ -469,9 +469,9 @@ class Directory:
             pass
         if (expect and got != expect) or (sibling and got != sibling):
             self._set_alerts("image", [D.alert("image", "critical", "The directory server's system disc was changed",
-                                               "Its fingerprint no longer matches the one recorded when it was built. Something other than VMOS wrote to it.",
-                                               "VMOS will not start it. Build a new system disc from the Directory page, and look into who can write to the server's folders.")])
-            raise DirError("The directory server's system disc does not match its fingerprint, so VMOS will not start it. Build a new system disc from the Directory page.")
+                                               "Its fingerprint no longer matches the one recorded when it was built. Something other than Yado wrote to it.",
+                                               "Yado will not start it. Build a new system disc from the Directory page, and look into who can write to the server's folders.")])
+            raise DirError("The directory server's system disc does not match its fingerprint, so Yado will not start it. Build a new system disc from the Directory page.")
         self._set_alerts("image", [])
         return got
 
@@ -529,7 +529,7 @@ class Directory:
         if hl.get("phase") != "running" or isinstance(v, bool) or not isinstance(v, int) or v >= D.AGENT_VERIFY:
             return None
         return dict(D.alert("agent-old", "warn", "Domain users cannot sign in to the portal yet",
-                            "The directory server is running a system disc from before VMOS could check a person's password for the portal. Everything else works.",
+                            "The directory server is running a system disc from before Yado could check a person's password for the portal. Everything else works.",
                             "Press “Build a newer system disc” (10 to 25 minutes, nothing is interrupted), then “Switch to the newer system”."), source="agent")
 
     def all_alerts(self) -> list[dict]:
@@ -650,7 +650,7 @@ class Directory:
             return net
         net = self._doc_get("net") or {}
         if not net.get("mac") or (net.get("ifname") and not self._port_exists(net["ifname"])):
-            raise DirError("The directory server's network port is not there and VMOS is locked, so it cannot be made now. The directory starts by itself as soon as VMOS is unlocked.")
+            raise DirError("The directory server's network port is not there and Yado is locked, so it cannot be made now. The directory starts by itself as soon as Yado is unlocked.")
         return net
 
     def boot(self):
@@ -690,7 +690,7 @@ class Directory:
         connected = False
         while self.now() < end:
             if self._stop.is_set():
-                raise DirError("VMOS is shutting down.")
+                raise DirError("Yado is shutting down.")
             if not self.alive():
                 raise DirError("The directory server stopped while starting. " + (_tail(self.p("err"), 300) or _tail(self.p("serial"), 300)).strip()[-300:])
             if not connected:
@@ -794,7 +794,7 @@ class Directory:
         """Creates the directory: checks, the network (done here, while the administrator's password is at hand) and then a background job for the rest."""
         with self.mu:
             if self.sealed:
-                raise DirError("A directory already exists, but VMOS cannot open its records right now" + (f" ({self.sealed_error})" if self.sealed_error else "") + ". Nothing was changed.")
+                raise DirError("A directory already exists, but Yado cannot open its records right now" + (f" ({self.sealed_error})" if self.sealed_error else "") + ". Nothing was changed.")
             if self.conf()["enabled"] or self.conf()["kept"] or self.busy():
                 raise DirError("A directory already exists. Switch it off first if you want to make a different one.")
             conf = self.clean_form(form)
@@ -865,7 +865,7 @@ class Directory:
                     continue
                 self._mark(job, st["id"], "doing", "")
                 if self._stop.is_set():
-                    raise DirError("VMOS is locking, so this stopped. It carries on when VMOS is unlocked: press Try again.")
+                    raise DirError("Yado is locking, so this stopped. It carries on when Yado is unlocked: press Try again.")
                 if self.preview or self.conf()["demo"]:
                     self.sleep(0.7)
                 else:
@@ -920,7 +920,7 @@ class Directory:
         seen = False
         while self.now() < end:
             if self._stop.is_set():
-                raise DirError("VMOS is locking. The build carries on by itself; press Try again after unlocking.")
+                raise DirError("Yado is locking. The build carries on by itself; press Try again after unlocking.")
             st = self.build_status()
             if st["state"] == "running" or (st["started"] or 0) >= t0 - 2:
                 seen = True
@@ -948,7 +948,7 @@ class Directory:
         end = self.now() + limit
         while self.now() < end:
             if self._stop.is_set():
-                raise DirError("VMOS is locking, so this stopped. It carries on when VMOS is unlocked.")
+                raise DirError("Yado is locking, so this stopped. It carries on when Yado is unlocked.")
             if not self.alive():
                 raise DirError("The directory server stopped while starting. " + (_tail(self.p("err"), 300) or _tail(self.p("serial"), 300)).strip()[-300:])
             try:
@@ -1176,14 +1176,14 @@ class Directory:
             self.last.update(ping=n, time=0.0, status=0.0, events=n - 100, integrity=n - 280, selftest=n, snapshot=n, checks=0.0)
             if was_up:
                 self.restarts += 1
-                self._set_alerts("vm", [D.alert("vm", "warn", "The directory server stopped by itself and was started again", f"It has restarted {self.restarts} time(s) since VMOS was unlocked.",
+                self._set_alerts("vm", [D.alert("vm", "warn", "The directory server stopped by itself and was started again", f"It has restarted {self.restarts} time(s) since Yado was unlocked.",
                                                 "If this keeps happening, look at the self-test on this page and consider building a new system disc.")])
             else:
                 self._set_alerts("vm", [])
         except DirError as e:
             self.fails += 1
             self.next_try = self.now() + min(600, 15 * 2 ** min(self.fails, 6))
-            self._set_alerts("vm", [D.alert("vm-down", "high", "The directory server cannot start", str(e)[:400], "VMOS tries again by itself. If the message mentions the system disc, press “Build a new system disc”.")])
+            self._set_alerts("vm", [D.alert("vm-down", "high", "The directory server cannot start", str(e)[:400], "Yado tries again by itself. If the message mentions the system disc, press “Build a new system disc”.")])
             self.audit("start.failed", error=str(e)[:200])
         finally:
             self.starting = False
@@ -1290,15 +1290,15 @@ class Directory:
         if upd.get("urgent"):
             u = upd["urgent"][0]
             items.append(D.alert("upd-urgent", "high", "A security update for Samba is available", ", ".join(f"{x['name']} {x['have']} → {x['new']}" for x in upd["urgent"][:3]),
-                                 "VMOS installs it by itself" + (" now." if c["auto_update"] else " when you press Update.") if u else ""))
+                                 "Yado installs it by itself" + (" now." if c["auto_update"] else " when you press Update.") if u else ""))
         elif upd.get("count"):
             items.append(D.alert("upd", "info", f"{upd['count']} system update(s) are available", "Ordinary updates; none is marked urgent for the domain server's own programs.", "They are installed at the update time you chose."))
         if upd.get("error"):
-            items.append(D.alert("upd-error", "warn", "VMOS could not check for updates", upd["error"], "Check the server's Internet connection."))
+            items.append(D.alert("upd-error", "warn", "Yado could not check for updates", upd["error"], "Check the server's Internet connection."))
         self._set_alerts("updates", items)
         ex = [{k: v for k, v in a.items() if k in ("id", "level", "title", "detail", "fix", "cve")} for a in exp.get("items", [])]
         if exp.get("error"):
-            ex.append(D.alert("exp-error", "warn", "VMOS could not read Ubuntu's security list", exp["error"], "Check the server's Internet connection."))
+            ex.append(D.alert("exp-error", "warn", "Yado could not read Ubuntu's security list", exp["error"], "Check the server's Internet connection."))
         self._set_alerts("exposure", ex)
 
     def _in_window(self, window: str) -> bool:
@@ -1328,7 +1328,7 @@ class Directory:
                 self.start_build()
                 self.audit("build.auto", urgent=urgent)
             except DirError as e:
-                self._set_alerts("build", [D.alert("build", "warn", "VMOS could not start the build of a newer system disc", str(e)[:300], "Open the Directory page and press “Build a new system disc”.")])
+                self._set_alerts("build", [D.alert("build", "warn", "Yado could not start the build of a newer system disc", str(e)[:300], "Open the Directory page and press “Build a new system disc”.")])
 
     # ---- what the administrator can do ----------------------------------------------------------------------------------------------------
     def _live(self) -> dict:

@@ -67,7 +67,7 @@ export function mount() {
     test: (a) => rules.mountTest(a), connections: (a) => connections(a), history: (a) => history(a),
   };
   const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Share & network"),
-      h("p", {}, "Not sure where to begin? Start here: say what you are trying to do and VMOS asks the questions, shows what it will change, and checks that it works. Under the hood, machines live in zones (separate networks), rules decide who may talk to whom, and anything you haven't allowed is blocked. Changes need your admin password and can be undone from History.")), lockChip),
+      h("p", {}, "Not sure where to begin? Start here: say what you are trying to do and Yado asks the questions, shows what it will change, and checks that it works. Under the hood, machines live in zones (separate networks), rules decide who may talk to whom, and anything you haven't allowed is blocked. Changes need your admin password and can be undone from History.")), lockChip),
     tourNudge("network"), banner, strip, body);
   paint();
   return { el, update() {}, destroy() { dead = true; clearInterval(tick); clearInterval(soft); off(); view && view.destroy && view.destroy(); } };
@@ -91,11 +91,11 @@ function overview(app) {
   const dns = input({ "aria-label": "DNS servers", placeholder: "9.9.9.9, 149.112.112.112" }, pol.dns.join(", "));
   const tile = (n, t, sub) => h("div", { class: "card tile" }, h("div", {}, h("div", { class: "big" }, n), h("div", { class: "hint" }, t), sub ? h("div", { class: "hint faint" }, sub) : null));
   const el = h("div", { class: "stack", style: { gap: "18px" } },
-    h("div", { class: "outers" }, outer("wan", "globe", "The wider Internet"), outer("lan", "wifi", "Your home or office network"), outer("host", "cpu", "This computer, which runs VMOS")),
+    h("div", { class: "outers" }, outer("wan", "globe", "The wider Internet"), outer("lan", "wifi", "Your home or office network"), outer("host", "cpu", "This computer, which runs Yado")),
     h("div", { class: "grid zones" }, ov.zones.map(zoneCard)),
     h("div", { class: "grid g3" }, tile(ov.rules, "rules you made", `${d.generated.filter((r) => r.origin.startsWith("role:")).length} more come from roles`), tile(ov.nat, "port forwards and address sharing"),
       tile(ov.last && ov.last.at ? ago(ov.last.at) : "never", "last applied", ov.last && ov.last.ok === false ? "it failed" : ov.live ? "all good" : "not enforced")),
-    h("div", { class: "card" }, h("h3", {}, "Name servers machines use"), h("p", { class: "hint", style: { margin: "6px 0 12px" } }, "Machines ask the VMOS server to look up website names, and it asks these servers. Separate them with commas."),
+    h("div", { class: "card" }, h("h3", {}, "Name servers machines use"), h("p", { class: "hint", style: { margin: "6px 0 12px" } }, "Machines ask the Yado server to look up website names, and it asks these servers. Separate them with commas."),
       h("div", { class: "row" }, h("div", { style: { flex: 1, minWidth: "220px" } }, dns), h("button", { class: "btn admin", onclick: async () => {
         const servers = dns.value.split(/[\s,]+/).filter(Boolean);
         if (await change("Change the name servers machines use.", (pw) => send("/api/fw/dns", pw, { servers }))) { toast("Saved.", "ok"); app.reload(); } } }, icon("key", 16), "Save"))));
@@ -113,7 +113,7 @@ function zonesTab(app) {
   const { cx } = app, pol = cx.pol;
   const row = (z) => h("tr", {}, h("td", {}, h("b", {}, z.name), h("div", { class: "hint mono" }, z.id)), h("td", { class: "mono" }, z.subnet), h("td", {}, z.intra === "allow" ? "talk to each other" : "kept apart"), h("td", {}, z.dhcp ? "automatic" : "none"),
     h("td", {}, String(cx.d.overview.zones.find((x) => x.id === z.id).machines.length)), h("td", { class: "end" }, h("button", { class: "btn sm", onclick: () => zoneEditor(app, z) }, "Edit"), " ", h("button", { class: "btn sm danger", onclick: () => delZone(app, z) }, "Remove")));
-  const el = h("div", { class: "stack" }, h("div", { class: "row" }, h("p", { class: "hint", style: { flex: 1, minWidth: "260px" } }, "A zone is a separate network, like a VLAN. Each one has its own address range, and the VMOS server is the gateway inside it. Which zone a person's machine joins is set on their role."),
+  const el = h("div", { class: "stack" }, h("div", { class: "row" }, h("p", { class: "hint", style: { flex: 1, minWidth: "260px" } }, "A zone is a separate network, like a VLAN. Each one has its own address range, and the Yado server is the gateway inside it. Which zone a person's machine joins is set on their role."),
       h("button", { class: "btn primary", onclick: () => zoneEditor(app, null) }, icon("plus", 18), "New zone")),
     h("div", { class: "card", style: { padding: 0, overflowX: "auto" } }, h("table", { class: "tbl" }, h("thead", {}, h("tr", {}, ["Zone", "Network", "Machines", "Addresses", "In it", ""].map((t) => h("th", {}, t)))), h("tbody", {}, pol.zones.map(row)))));
   return { el };
@@ -133,7 +133,7 @@ export function zoneEditor(app, z) {
   const lock = check("Stop machines from using addresses that aren't theirs", z ? z.lock : true, "Blocks spoofed network and hardware addresses. Leave on unless a machine needs to act as a router.");
   const dlg = modal({ title: make ? "New zone" : `Edit ${z.name}`, kind: "admin", wide: true, body: [
     h("div", { class: "grid g2" }, field("Name", name), make ? field("Short name", sid, "Letters and digits. It can't be changed later.") : null),
-    field("Network", subnet, make ? "A private range, /20 to /28. VMOS uses the first address as its own." : "Changing the network gives machines new addresses the next time they start."), field("Note (optional)", noteIn),
+    field("Network", subnet, make ? "A private range, /20 to /28. Yado uses the first address as its own." : "Changing the network gives machines new addresses the next time they start."), field("Note (optional)", noteIn),
     h("div", { class: "stack", style: { gap: "10px", marginBottom: "6px" } }, intra.el, make ? net.el : null, dhcp.el, dns.el, ping.el, lock.el)],
     actions: [{ label: "Cancel", kind: "ghost" }, { label: make ? "Create zone" : "Save", kind: "admin", icon: "key", close: false, onclick: async () => {
       const body = { name: name.value.trim(), subnet: subnet.value.trim(), note: noteIn.value, intra: intra.i.checked ? "allow" : "deny", dhcp: dhcp.i.checked, lock: lock.i.checked, host: { dhcp: dhcp.i.checked, dns: dns.i.checked, ping: ping.i.checked } };

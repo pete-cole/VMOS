@@ -19,7 +19,7 @@ import secrets
 from ..crypto import PolicyError
 
 PRIVATE_NETS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"]
-FIXED_ZONES = {"wan": "Internet", "lan": "Local network", "host": "VMOS server"}
+FIXED_ZONES = {"wan": "Internet", "lan": "Local network", "host": "Yado server"}
 VPN_ZONE = "vpn"                                                 # the zone of people connecting from outside with WireGuard
 VPN_IF = "vmos-wg"
 RESERVED = set(FIXED_ZONES) | {"any", "none", VPN_ZONE}
@@ -94,7 +94,7 @@ def default_policy(subnet: str = "10.77.0.0/24") -> dict:
         "schedules": [],
         "rules": [
             {"id": "sys-machines-wan", "name": "Machines may use the Internet", "enabled": True, "src_zone": "machines", "dst_zone": "wan", "src": "any", "dst": "any",
-             "service": "all", "action": "allow", "log": False, "schedule": "", "comment": "The way VMOS has always worked.", "origin": "system", "pin": False},
+             "service": "all", "action": "allow", "log": False, "schedule": "", "comment": "The way Yado has always worked.", "origin": "system", "pin": False},
         ],
         "nat": [
             {"id": "sys-masq-machines", "name": "Share the server's Internet connection with Machines", "enabled": True, "kind": "masquerade", "src_zone": "machines", "src": "any",
@@ -567,13 +567,13 @@ def _ref(v, ids, what, allow_any=True):
 def clean_rule(r: dict, zids, aids, sids, schids) -> dict:
     sz, dz = str(r.get("src_zone") or ""), str(r.get("dst_zone") or "")
     if sz not in zids or sz == "host":
-        raise PolicyError("A rule's source is a zone (the VMOS server itself can't be a source).")
+        raise PolicyError("A rule's source is a zone (the Yado server itself can't be a source).")
     if dz not in zids:
         raise PolicyError("A rule's destination is a zone.")
     if sz in ("wan", "lan") and dz in ("wan", "lan"):
-        raise PolicyError("Traffic between the Internet and the local network doesn't pass through VMOS.")
+        raise PolicyError("Traffic between the Internet and the local network doesn't pass through Yado.")
     if sz in ("wan", "lan") and dz == "host":
-        raise PolicyError("Access to the VMOS server from outside is controlled by the server's own firewall, not here.")
+        raise PolicyError("Access to the Yado server from outside is controlled by the server's own firewall, not here.")
     action = r.get("action", "allow")
     if action not in ACTIONS:
         raise PolicyError("A rule allows, denies or discards.")

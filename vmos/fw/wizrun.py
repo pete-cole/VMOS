@@ -153,7 +153,7 @@ class WizardMixin:
             will.append("Remote access will be " + ("on." if data["enabled"] else "off. Everyone connected is disconnected at once; devices are kept."))
             if data["enabled"]:
                 will.append(f"Devices connect to {data['endpoint']} on port {data['port']} (UDP).")
-                will.append("Everything a device does goes through VMOS." if data["route"] == "full" else "Only traffic for VMOS goes through the VPN.")
+                will.append("Everything a device does goes through Yado." if data["route"] == "full" else "Only traffic for Yado goes through the VPN.")
                 if ctx["vpn"]["devices"] and (data["endpoint"] != ctx["vpn"]["endpoint"] or data["port"] != ctx["vpn"]["port"]):
                     warns.append("Devices that are already set up connect to the old address or port. They need a new file (replace them in the VPN tab).")
             if pw is not None:
@@ -230,7 +230,7 @@ class WizardMixin:
         pol = self.policy()
         s = next((s for s in pol["setups"] if s["scenario"] == "ad-outside"), None)
         if not s:
-            raise PolicyError("Outside computers are not set up yet. Start with “Computers outside VMOS need to reach Active Directory”.")
+            raise PolicyError("Outside computers are not set up yet. Start with “Computers outside Yado need to reach Active Directory”.")
         a = dict(s["answers"])
         comps = O.parse_computers(a.get("computers"))
         if op == "add":

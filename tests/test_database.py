@@ -422,7 +422,7 @@ def test_the_plan_explains_in_words_and_refuses_what_cannot_work(rig):
     d = up(rig)
     p = d.plan({"engine": "postgres", "app": "nextcloud"})
     assert p["name"] == "nextcloud" and p["mode"] == "later" and any("Nobody can connect" in s for s in p["steps"])
-    for form, word in (({"engine": "mssql"}, "kinds of database that VMOS can run"), ({"engine": "redis", "app": "gitlab"}, "cannot use Redis"), ({"engine": "postgres", "app": "nope"}, "not on the list"),
+    for form, word in (({"engine": "mssql"}, "kinds of database that Yado can run"), ({"engine": "redis", "app": "gitlab"}, "cannot use Redis"), ({"engine": "postgres", "app": "nope"}, "not on the list"),
                        ({"engine": "postgres", "name": "Bad Name"}, "must start with a letter"), ({"engine": "postgres", "name": "postgres"}, "reserved"), ({"engine": "postgres", "mode": "vm", "vid": "x" * 10}, "not there")):
         with pytest.raises(DbError) as e:
             d.plan(form)

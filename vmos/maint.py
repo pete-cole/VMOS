@@ -66,11 +66,11 @@ class Maintenance:
         if not getattr(self.c.cfg, "maint", True):
             return "Changing a switched-off machine from the host is turned off on this server (VMOS_MAINT=0)."
         if not (self.which("virt-customize") and self.which("guestfish")):
-            return "The tools that change a switched-off machine from the host (libguestfs) are not installed on this server. Run the VMOS installer again, or: sudo apt-get install libguestfs-tools python3-guestfs"
+            return "The tools that change a switched-off machine from the host (libguestfs) are not installed on this server. Run the Yado installer again, or: sudo apt-get install libguestfs-tools python3-guestfs"
         if not self.python():
             return "libguestfs is installed, but its Python part is not (sudo apt-get install python3-guestfs)."
         if not self.appliance():
-            return ("libguestfs is installed, but it has no small Linux it may read to open a disk with (Ubuntu keeps its kernel private). Run the VMOS installer again, or: "
+            return ("libguestfs is installed, but it has no small Linux it may read to open a disk with (Ubuntu keeps its kernel private). Run the Yado installer again, or: "
                     "sudo libguestfs-make-fixed-appliance /var/lib/vmos/guestfs-appliance && sudo chmod a+r /var/lib/vmos/guestfs-appliance/*")
         return ""
 

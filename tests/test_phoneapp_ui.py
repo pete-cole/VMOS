@@ -139,9 +139,9 @@ def test_auth_key_is_sent_once_and_the_field_is_emptied(page):
 def test_tailscale_missing_and_refused_show_the_one_command_to_run(page):
     page.evaluate("window.S.tailscale = { ...window.S.tailscale, state: 'missing', message: 'Tailscale is not installed on this server.' }")
     page.wait_for_selector("text=curl -fsSL https://tailscale.com/install.sh | sh", timeout=8000)
-    assert "The VMOS installer adds it" in page.inner_text("#root") and "sudo ./deploy/install.sh --lan" in page.inner_text("#root")     # the installer is the first answer, the two commands are the fallback
+    assert "The Yado installer adds it" in page.inner_text("#root") and "sudo ./deploy/install.sh --lan" in page.inner_text("#root")     # the installer is the first answer, the two commands are the fallback
     page.evaluate("window.S.tailscale = { ...window.S.tailscale, state: 'no-access' }")
-    page.wait_for_selector("text=Tailscale is installed. VMOS runs without special rights", timeout=8000)
+    page.wait_for_selector("text=Tailscale is installed. Yado runs without special rights", timeout=8000)
     assert "sudo tailscale set --operator=vmos" in page.inner_text("#root")
 
 
@@ -154,19 +154,19 @@ def test_qr_code_for_one_phone_then_the_phone_appears_and_can_be_removed(page):
     approve(page)
     page.wait_for_selector(".qrimg img")
     assert calls(page, "/api/app/invite")[0]["body"] == {"label": "Pete's Pixel", "host": "100.64.0.1", "admin_password": "test-admin-pw"}
-    assert page.get_attribute(".qrimg img", "alt") == "QR code that installs the VMOS app for Pete's Pixel"
+    assert page.get_attribute(".qrimg img", "alt") == "QR code that installs the Yado app for Pete's Pixel"
     t = page.inner_text(".qrbox")
-    assert "For Pete's Pixel" in t and "Shown once" in t and "check it is connected" in t and "Install anyway" in t and "downloads the VMOS app" in t
+    assert "For Pete's Pixel" in t and "Shown once" in t and "check it is connected" in t and "Install anyway" in t and "downloads the Yado app" in t
     assert page.locator(".qrleft").inner_text().startswith("14:") or page.locator(".qrleft").inner_text().startswith("15:")
     assert "Unused QR codes" in page.inner_text("#root")
     shot(page, "3-qr")
     # the phone used it: the code disappears, the phone is listed with its rule
     page.evaluate("""() => { const S = window.S; S.invites = []; S.devices = [{ id: 'p_0a1b2c3d', name: 'Pixel 8', created: 1, last_seen: Date.now() / 1000, ip: '100.101.102.103', node: 'pixel-8', state: 'ready', note: '', online: true, account: 'pete@example.com', install: 'aaaa', auth: true, hw: true,
-      rule: 'Allow 100.101.102.103 to reach VMOS on port 8443, in and out, on tailscale0' }]; S.firewall.plan.devices = [{ id: 'p_0a1b2c3d', ip: '100.101.102.103' }]; }""")
+      rule: 'Allow 100.101.102.103 to reach Yado on port 8443, in and out, on tailscale0' }]; S.firewall.plan.devices = [{ id: 'p_0a1b2c3d', ip: '100.101.102.103' }]; }""")
     page.wait_for_selector(".appphone", timeout=8000)
     assert page.locator(".qrbox").count() == 0
     t = page.inner_text(".appphone")
-    assert "Pixel 8" in t and "Paired" in t and "100.101.102.103" in t and "Allow 100.101.102.103 to reach VMOS on port 8443" in t
+    assert "Pixel 8" in t and "Paired" in t and "100.101.102.103" in t and "Allow 100.101.102.103 to reach Yado on port 8443" in t
     assert "100.101.102.103" in page.inner_text("#root") and "In force" in page.inner_text("#root")
     shot(page, "4-paired")
     page.click(".appphone button:has-text('Remove')")
@@ -301,13 +301,13 @@ def test_a_firewall_that_would_not_take_the_rule_is_said_plainly(page):
 
 def test_https_missing_is_explained_and_blocks_the_code(page):
     page.evaluate("window.S.enabled = true; window.S.https = { ok: false, fingerprint: '', note: 'Set VMOS_TLS_CERT and VMOS_TLS_KEY.' }")
-    page.wait_for_selector("text=VMOS has to use HTTPS", timeout=8000)
+    page.wait_for_selector("text=Yado has to use HTTPS", timeout=8000)
     assert page.locator("button:has-text('Make a QR code')").is_disabled()
 
 
 def test_a_server_that_listens_only_on_one_address_is_called_out(page):
-    page.evaluate("window.S.listen = { host: '172.28.101.198', ok: false, note: 'VMOS only listens on 172.28.101.198, so a phone cannot reach it over Tailscale. Set VMOS_HOST=0.0.0.0.' }")
-    page.wait_for_selector("text=Phones cannot reach VMOS over Tailscale yet", timeout=8000)
+    page.evaluate("window.S.listen = { host: '172.28.101.198', ok: false, note: 'Yado only listens on 172.28.101.198, so a phone cannot reach it over Tailscale. Set VMOS_HOST=0.0.0.0.' }")
+    page.wait_for_selector("text=Phones cannot reach Yado over Tailscale yet", timeout=8000)
     assert "VMOS_HOST=0.0.0.0" in page.inner_text("#root")
 
 
@@ -353,7 +353,7 @@ def test_vpn_phones_are_listed_with_their_tunnel_address_and_removed_like_any_ot
     page.evaluate("""() => { const S = window.S; S.enabled = true; S.vpn.ready = true; S.vpn.hub_host = '130.61.140.128';
       S.vpn.applied = { up: true, error: '', phones: 1 }; S.vpn.phones = [{ id: 'p_5e6f7a8b', ip: '10.78.0.2' }];
       S.devices = [{ id: 'p_5e6f7a8b', name: 'Pixel 8', created: 1, last_seen: Date.now() / 1000, ip: '', node: '', state: 'ready', note: '', online: true, account: '', install: 'bbbb', auth: true, hw: true, app: 'vpn', vpn_ip: '10.78.0.2',
-        rule: 'Allow 10.78.0.2 to reach VMOS on port 8443, inside the hub tunnel (vmoshub0), and nothing else' }]; }""")
+        rule: 'Allow 10.78.0.2 to reach Yado on port 8443, inside the hub tunnel (vmoshub0), and nothing else' }]; }""")
     page.wait_for_selector(".appphone", timeout=8000)
     t = page.inner_text(".appphone")
     assert "Pixel 8" in t and "Paired" in t and "VMOS VPN app" in t and "Connected now" in t and "Tunnel address 10.78.0.2" in t and "inside the hub tunnel" in t
@@ -387,7 +387,7 @@ def one_vpn_phone(page, approvals, appver=None):
     page.evaluate("""([approvals, appver]) => { const S = window.S; S.enabled = true; S.vpn.ready = true; S.vpn.hub_host = '130.61.140.128';
       S.vpn.applied = { up: true, error: '', phones: 1 }; S.vpn.phones = [{ id: 'p_5e6f7a8b', ip: '10.78.0.2' }];
       S.devices = [{ id: 'p_5e6f7a8b', name: 'Pixel 8', created: 1, last_seen: Date.now() / 1000, ip: '', node: '', state: 'ready', note: '', online: true, account: '', install: 'bbbb', auth: true, hw: true, app: 'vpn', vpn_ip: '10.78.0.2', approvals, appver,
-        rule: 'Allow 10.78.0.2 to reach VMOS on port 8443, inside the hub tunnel (vmoshub0), and nothing else' }]; }""", [approvals, appver])
+        rule: 'Allow 10.78.0.2 to reach Yado on port 8443, inside the hub tunnel (vmoshub0), and nothing else' }]; }""", [approvals, appver])
     page.wait_for_selector(".appphone", timeout=8000)
 
 
@@ -448,7 +448,7 @@ def test_a_phone_with_an_app_update_waiting_says_so_and_the_button_tells_it_agai
     shot(page, "10-app-update-ready")
     assert not calls(page, "/api/app/device/p_5e6f7a8b/update-notice")                                  # looking is not doing
     page.click(".appphone .appver button:has-text('Send the update notice again')")
-    page.wait_for_selector(".appphone .appver :text('VMOS is telling the phone')", timeout=8000)
+    page.wait_for_selector(".appphone .appver :text('Yado is telling the phone')", timeout=8000)
     assert calls(page, "/api/app/device/p_5e6f7a8b/update-notice")[-1]["body"] == {}                      # no password: it only sends a notice, the phone still asks the person
 
 

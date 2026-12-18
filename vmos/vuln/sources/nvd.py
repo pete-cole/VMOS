@@ -97,7 +97,7 @@ def update(db, http, products=(), api_key="", now=None, **_) -> dict:
                 data = http.get_json(BASE + "?" + qs, headers=hdr, max_bytes=64 << 20)
                 vulns = data.get("vulnerabilities") if isinstance(data, dict) else None
                 if not isinstance(vulns, list):
-                    raise FeedError("NVD answered in a shape VMOS does not understand.")
+                    raise FeedError("NVD answered in a shape Yado does not understand.")
                 total = int(data.get("totalResults") or 0)
                 for v in vulns:
                     if isinstance(v, dict) and isinstance(v.get("cve"), dict) and parse(v["cve"], db, vendor, product):

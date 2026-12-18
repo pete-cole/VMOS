@@ -454,7 +454,7 @@ class Portal:
             if vid not in self._mine(s):
                 raise VMLocked("That machine isn't assigned to you.")
             if s.domain:
-                raise VMOSError("A computer of the domain is backed up by the people who run VMOS, not from here.")
+                raise VMOSError("A computer of the domain is backed up by the people who run Yado, not from here.")
             self.touch(s)
             c = self.core
             with c.mu:

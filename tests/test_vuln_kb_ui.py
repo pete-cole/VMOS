@@ -333,12 +333,12 @@ def test_the_sources_tab_lists_what_was_rejected_with_its_reasons_and_approves_i
     pg.wait_for_selector(".card:has-text('Updates that are known to cause problems') h4:text-is('Rejected by you')")
     card = pg.locator(".card:has-text('Updates that are known to cause problems')").first
     t = card.inner_text()
-    assert "Windows updates that VMOS runs leave these out, on every machine, until you approve them again." in t and t.count("Rejected by you") >= 3
+    assert "Windows updates that Yado runs leave these out, on every machine, until you approve them again." in t and t.count("Rejected by you") >= 3
     assert card.locator("button:text-is('Approve again')").count() == 2                            # the list of rejected updates, and the update in the full list (one button, though two sites list it)
     card.locator("button:text-is('Approve again')").first.click()
     pg.fill("dialog[open] input[aria-label='Admin password']", "pw")
     pg.click("dialog[open] button:has-text('Approve') >> nth=-1")
-    pg.wait_for_function("() => !document.body.innerText.includes('Windows updates that VMOS runs leave these out')")
+    pg.wait_for_function("() => !document.body.innerText.includes('Windows updates that Yado runs leave these out')")
     assert srv.posted("/api/vuln/kbissues/decide")[0]["body"] == {"admin_password": "pw", "choices": [{"kb": "5044277", "reject": False}]} and srv.rejected == []
 
 

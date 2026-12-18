@@ -16,7 +16,7 @@ If you see **Your machine is being prepared**, it is being copied from your role
 
 ## When the system is busy
 
-Several people's machines can be awake at the same time while the server has room for them. If it has not, you see *Waiting for room on the server* (or *Waiting for the next free slot*, when the administrator has limited VMOS to one awake machine). Your machine wakes by itself the moment there is room, and the page shows where you are in the queue. You can leave the page open. A person who has been away for a while gives up their machine to make room for you.
+Several people's machines can be awake at the same time while the server has room for them. If it has not, you see *Waiting for room on the server* (or *Waiting for the next free slot*, when the administrator has limited Yado to one awake machine). Your machine wakes by itself the moment there is room, and the page shows where you are in the queue. You can leave the page open. A person who has been away for a while gives up their machine to make room for you.
 
 ## Buttons above the screen
 

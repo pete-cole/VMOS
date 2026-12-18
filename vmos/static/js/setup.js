@@ -1,5 +1,5 @@
 // First-run wizard: welcome -> system check -> two passwords -> live self-test -> ready.
-import { h, icon, mark, clear, toast } from "./dom.js";
+import { h, icon, mark, clear, toast, BRAND_NOTE } from "./dom.js";
 import { api } from "./api.js";
 import { pwField, RULES } from "./actions.js";
 import { checkCard, loadChecks, selfTestPanel } from "./views/system.js";
@@ -19,7 +19,7 @@ export function mountSetup(root, info, { done }) {
   const art = h("div", { class: "art" }, h("div", { style: { textAlign: "center", maxWidth: "380px" } }, building(), h("h2", { style: { marginTop: "26px" } }, "One lit window at a time"), h("p", { class: "muted", style: { marginTop: "8px" } }, "Every machine you run is sealed and encrypted. Only the one you're using is awake.")));
   clear(root).append(h("div", { class: "stage" }, art, pane));
   const bar = () => h("div", { class: "steps", "aria-label": "Setup progress" }, STEPS.map((t, i) => h("div", { class: `s ${i === step ? "on" : ""} ${i < step ? "done" : ""}`, "aria-current": i === step ? "step" : null }, h("i", {}, i < step ? icon("check", 13) : String(i + 1)), t)));
-  const show = (...kids) => { clear(pane).append(h("div", { class: "row", style: { marginBottom: "22px", gap: "10px" } }, mark(30, 4), h("b", { style: { font: "650 20px var(--display)" } }, "VMOS")), bar(), ...kids); window.scrollTo(0, 0); };
+  const show = (...kids) => { clear(pane).append(h("div", { class: "row", title: BRAND_NOTE, style: { marginBottom: "22px", gap: "10px" } }, mark(30, 4), h("b", { style: { font: "650 20px var(--display)" } }, "Yado")), bar(), ...kids); window.scrollTo(0, 0); };
 
   function welcome() {
     step = 0;
@@ -62,9 +62,9 @@ export function mountSetup(root, info, { done }) {
       catch (e) { msg.textContent = e.message; go.disabled = false; go.replaceChildren(icon("lock", 17), "Create my vault"); }
     }
     show(h("h1", {}, "Choose your two passwords"), h("p", { class: "muted", style: { margin: "8px 0 20px" } }, "They protect different things, so they must be different. Pick ones you can remember. Nobody, including us, can recover them."),
-      code ? h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "field", style: { margin: 0 } }, h("label", { for: "sc" }, "Setup code"), code, h("div", { class: "hint" }, "Printed in the terminal when VMOS was installed. It stops anyone else on your network from creating the vault first."))) : null,
+      code ? h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "field", style: { margin: 0 } }, h("label", { for: "sc" }, "Setup code"), code, h("div", { class: "hint" }, "Printed in the terminal when Yado was installed. It stops anyone else on your network from creating the vault first."))) : null,
       h("div", { class: "grid g2", style: { alignItems: "start" } },
-        h("div", { class: "card" }, h("div", { class: "row", style: { gap: "8px", marginBottom: "4px" } }, icon("unlock", 20, "faint"), h("h3", {}, "Volume password")), h("p", { class: "hint", style: { marginBottom: "12px" } }, "Opens your vault every time you start VMOS."), v.el, h("div", { class: "field", style: { margin: 0 } }, h("label", { for: "vp2" }, "Repeat it"), vc)),
+        h("div", { class: "card" }, h("div", { class: "row", style: { gap: "8px", marginBottom: "4px" } }, icon("unlock", 20, "faint"), h("h3", {}, "Volume password")), h("p", { class: "hint", style: { marginBottom: "12px" } }, "Opens your vault every time you start Yado."), v.el, h("div", { class: "field", style: { margin: 0 } }, h("label", { for: "vp2" }, "Repeat it"), vc)),
         h("div", { class: "card", style: { borderColor: "color-mix(in srgb,var(--admin) 45%,var(--line))" } }, h("div", { class: "row", style: { gap: "8px", marginBottom: "4px" } }, icon("key", 20, "faint"), h("h3", { style: { color: "var(--admin)" } }, "Admin password")), h("p", { class: "hint", style: { marginBottom: "12px" } }, "Approves things with consequences: saving edits, deleting, sending files between machines."), a.el)),
       h("label", { class: "row", style: { gap: "12px", margin: "18px 0 8px", flexWrap: "nowrap", alignItems: "flex-start", cursor: "pointer" } }, ack, h("span", {}, "I understand there is no way to recover these passwords, and I've stored them somewhere safe.")), msg,
       h("div", { class: "row", style: { marginTop: "14px" } }, h("button", { class: "btn ghost", onclick: check }, "Back"), h("span", { class: "spacer" }), go));
@@ -74,7 +74,7 @@ export function mountSetup(root, info, { done }) {
     step = 3;
     let result = null; const foot = h("div", { class: "row", style: { marginTop: "18px" } });
     const panel = selfTestPanel({ autoStart: true, onDone: (job) => { result = job; clear(foot).append(h("span", { class: "spacer" }), job.ok ? null : h("span", { class: "hint", style: { alignSelf: "center" } }, "You can continue and fix this later under System."), h("button", { class: job.ok ? "btn primary" : "btn", onclick: ready }, job.ok ? "Continue" : "Continue anyway", icon("arrow", 17))); } });
-    show(h("h1", {}, "Your vault is created. Now let's prove it works"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, "VMOS is booting a tiny test machine from your new encrypted vault, then freezing and resuming it. This is a real run, not a simulation."), panel.el, foot);
+    show(h("h1", {}, "Your vault is created. Now let's prove it works"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, "Yado is booting a tiny test machine from your new encrypted vault, then freezing and resuming it. This is a real run, not a simulation."), panel.el, foot);
   }
   function ready() {
     step = 4;

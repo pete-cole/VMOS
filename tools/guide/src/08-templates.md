@@ -32,4 +32,4 @@ A template is never started. To update one, make a machine from it, start that m
 * **Used by** shows which roles use a template. A template a role uses cannot be removed.
 * **Remove template** needs the admin password. The template copy is deleted. The machine it was copied from, machines made from it, and people who already have a copy keep theirs.
 * A template is not listed in Machines and is not scanned on the Security page: what is found in the machines made from it is what counts.
-* Templates made with an earlier version of VMOS are machines that were marked as templates. They stay in Machines; **Remove template** only takes the mark off.
+* Templates made with an earlier version of Yado are machines that were marked as templates. They stay in Machines; **Remove template** only takes the mark off.

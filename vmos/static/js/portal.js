@@ -1,4 +1,4 @@
-import { $, h, icon, mark, clear, toast, modal, confirmDialog } from "./dom.js";
+import { $, h, icon, mark, clear, toast, modal, confirmDialog, BRAND_NOTE } from "./dom.js";
 import { api } from "./api.js";
 import { attachPaste } from "./clip.js";
 import { loadViewer, stageWriter, watchStall, facts } from "./screenload.js";
@@ -39,7 +39,7 @@ function render(st) {
   app(st);
 }
 function card(...kids) { clear(root).append(h("div", { class: "lockcard" }, h("div", { style: { display: "grid", placeItems: "center", marginBottom: "18px" } }, mark(64, 4)), ...kids)); floatingGuide("signin", "signing in"); }
-function fatal(msg) { stopAll(); card(h("h1", {}, "Can't reach VMOS"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg), h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Try again")); floatingGuide("index", "VMOS"); }
+function fatal(msg) { stopAll(); card(h("h1", {}, "Can't reach Yado"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg), h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Try again")); floatingGuide("index", "Yado"); }
 
 /* ---------- sealed, sign in, locked ---------- */
 function sealed() {
@@ -134,7 +134,7 @@ function app(st) {
     const shut = h("button", { class: "btn sm", style: { display: "none" }, title: "Switch your machine off", onclick: () => shutDown() }, icon("power", 15), "Shut down");
     const pwBtn = h("button", { class: "btn sm", onclick: changePassword, style: { display: st.domain ? "none" : "" } }, icon("key", 15), "Password");
     ui = { idle, main, nm, key: "", shut };
-    clear(root).append(h("div", { class: "pshell" }, h("header", { class: "ptop" }, h("div", { class: "brand", style: { padding: 0 } }, mark(28, 4), h("span", {}, "VMOS")), h("span", { class: "spacer" }), idle,
+    clear(root).append(h("div", { class: "pshell" }, h("header", { class: "ptop" }, h("div", { class: "brand", style: { padding: 0 }, title: BRAND_NOTE }, mark(28, 4), h("span", {}, "Yado")), h("span", { class: "spacer" }), idle,
       h("span", { class: "chip" }, icon("user", 14), nm),
       pwBtn, h("button", { class: "btn sm", onclick: lockNow }, icon("lock", 15), "Lock"), shut, h("button", { class: "btn sm", onclick: signOut }, "Sign out"), guideLinks()), main));
     timer = setInterval(poll, 2500);

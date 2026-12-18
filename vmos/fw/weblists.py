@@ -140,7 +140,7 @@ class Lists:
             req = urllib.request.Request(url, headers={"User-Agent": "vmos-web-filter"})
             with urllib.request.urlopen(req, timeout=30) as resp, open(tmp, "wb") as out:
                 if int(resp.headers.get("Content-Length") or 0) > MAX_FILE_BYTES:
-                    raise PolicyError("The list is bigger than VMOS is willing to load.")
+                    raise PolicyError("The list is bigger than Yado is willing to load.")
                 pending = b""
                 while True:
                     chunk = resp.read(1 << 20)
@@ -148,7 +148,7 @@ class Lists:
                         break
                     size += len(chunk)
                     if size > MAX_FILE_BYTES:
-                        raise PolicyError("The list is bigger than VMOS is willing to load.")
+                        raise PolicyError("The list is bigger than Yado is willing to load.")
                     pending += chunk
                     *lines, pending = pending.split(b"\n")
                     if len(pending) > 4 * MAX_LINE:

@@ -9,7 +9,7 @@ Test uses your current rules, schedules and port forwards. Nothing is sent and n
 ## Ask a question
 
 1. Open **Test**.
-2. Under **From**, choose where the connection starts: one of your machines, the VMOS server (on a zone's side), or **An address I'll type**.
+2. Under **From**, choose where the connection starts: one of your machines, the Yado server (on a zone's side), or **An address I'll type**.
 3. Under **To**, choose where it goes in the same way. By default it is an address you type, with an Internet web address filled in.
 4. Choose the **Kind of traffic**: **TCP**, **UDP** or **Ping**.
 5. Type the **Port**, or pick one from **Pick a common service…** (for example web is TCP 443). Ping has no port.

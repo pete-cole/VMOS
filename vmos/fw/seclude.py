@@ -32,7 +32,7 @@ def _ips(raw, what: str) -> list[str]:
         if str(ip) not in out:
             out.append(str(ip))
     if len(out) > MAX_IPS:
-        raise PolicyError(f"There are more computers in the {what} list than VMOS allows.")
+        raise PolicyError(f"There are more computers in the {what} list than Yado allows.")
     return out
 
 
@@ -45,9 +45,9 @@ def check(plan, web_port: int = 8443) -> dict | None:
     try:
         port = int(plan["port"] if plan.get("port") is not None else web_port)
     except (TypeError, ValueError):
-        raise PolicyError("The VMOS port is not valid.") from None
+        raise PolicyError("The Yado port is not valid.") from None
     if not 1 <= port <= 65535:
-        raise PolicyError("The VMOS port is not valid.")
+        raise PolicyError("The Yado port is not valid.")
     return {"port": port, "secluded": _ips(plan.get("secluded"), "secluded"), "hold": _ips(plan.get("hold"), "waiting"), "hold_to": _ips(plan.get("hold_to"), "directory")}
 
 

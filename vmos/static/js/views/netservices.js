@@ -36,13 +36,13 @@ export function mountNames(app) {
   const { cx } = app, pol = cx.pol, zones = app.d.overview.zones;
   const machines = zones.flatMap((z) => z.machines.map((m) => ({ ...m, zone: z.id })));
   const addrRow = (m) => h("tr", {}, h("td", {}, h("b", {}, m.name), m.role ? h("div", { class: "hint" }, `role ${m.role}`) : null), h("td", {}, zoneLabel(pol, m.zone)),
-    h("td", {}, h("code", {}, m.ip), " ", m.fixed ? h("span", { class: "chip", title: "You chose this address" }, "chosen") : h("span", { class: "chip faint", title: "VMOS picked the next free address" }, "automatic")),
+    h("td", {}, h("code", {}, m.ip), " ", m.fixed ? h("span", { class: "chip", title: "You chose this address" }, "chosen") : h("span", { class: "chip faint", title: "Yado picked the next free address" }, "automatic")),
     h("td", {}, m.awake ? h("span", { class: "chip ok" }, "awake") : h("span", { class: "chip" }, "asleep")), h("td", { class: "hint" }, limitText(m.limit).replace(/^No limit$/, "—")),
     h("td", { class: "end" }, h("button", { class: "btn sm", onclick: () => addressEditor(app, m) }, "Change address")));
   const nameRow = (n) => h("tr", {}, h("td", {}, h("b", {}, n.name), n.note ? h("div", { class: "hint" }, n.note) : null), h("td", { class: "mono" }, n.ip), rowActions(app, "name", n, `the name ${n.name}`, (o) => nameEditor(app, o)));
   const fwdRow = (f) => h("tr", {}, h("td", {}, h("b", {}, f.domain), f.note ? h("div", { class: "hint" }, f.note) : null), h("td", { class: "mono" }, f.server), rowActions(app, "forwarder", f, `the name server for ${f.domain}`, (o) => forwarderEditor(app, o)));
   const el = h("div", { class: "stack", style: { gap: "20px" } },
-    note("info", h("b", {}, "How addresses work. "), "VMOS hands every machine one fixed address in its zone (a DHCP reservation), so rules about a machine never go stale. Machines can't use any other address. You can choose the address below, which is handy for a server others point at."),
+    note("info", h("b", {}, "How addresses work. "), "Yado hands every machine one fixed address in its zone (a DHCP reservation), so rules about a machine never go stale. Machines can't use any other address. You can choose the address below, which is handy for a server others point at."),
     section("Machine addresses", "Every machine, the zone it lives in and the address it is given when it starts. A machine must be asleep to change its address.", null, "", ["Machine", "Zone", "Address", "Now", "Speed limit", ""],
       machines.length ? machines.map(addrRow) : empty(6, "No machines yet.")),
     section("Names for equipment", "Give a name to a printer, server or any address, and every machine can use it. For example “files” for 192.168.1.20.", () => nameEditor(app, null), "New name", ["Name", "Address", ""],
@@ -82,7 +82,7 @@ export function mountLimits(app) {
   const nowRow = (m) => h("tr", {}, h("td", {}, h("b", {}, m.name)), h("td", {}, m.limit ? [m.limit.name, h("div", { class: "hint" }, `given to: ${whoText(cx, m.limit.from)}`)] : h("span", { class: "hint" }, "No limit")),
     h("td", {}, m.limit && m.limit.down ? speedText(m.limit.down) : "—"), h("td", {}, m.limit && m.limit.up ? speedText(m.limit.up) : "—"));
   const el = h("div", { class: "stack", style: { gap: "20px" } },
-    note("info", h("b", {}, "How limits work. "), "Download is what a machine receives, upload is what it sends. A limit applies to everything the machine does through VMOS: the Internet, your local network and other machines. Downloads are paced smoothly. Uploads over the limit are dropped, so the speed settles around the limit after a few seconds."),
+    note("info", h("b", {}, "How limits work. "), "Download is what a machine receives, upload is what it sends. A limit applies to everything the machine does through Yado: the Internet, your local network and other machines. Downloads are paced smoothly. Uploads over the limit are dropped, so the speed settles around the limit after a few seconds."),
     section("Speed limits", "Make a limit once, then give it to people, zones or single machines.", () => classEditor(app, null), "New limit", ["Name", "Download", "Upload", "Used", ""], pol.bw_classes.length ? pol.bw_classes.map(classRow) : empty(5, "No limits yet. Machines run at full speed.")),
     section("Who gets which limit", "A machine's own limit beats its role's, which beats its zone's, which beats the one for everyone.", pol.bw_classes.length ? () => assignEditor(app, null) : null, "Give a limit", ["Who", "Limit", ""], pol.bw_assign.length ? pol.bw_assign.map(assignRow) : empty(3, pol.bw_classes.length ? "Nobody has a limit yet." : "Make a limit first.")),
     section("What applies now", "The limit each machine ends up with.", null, "", ["Machine", "Limit", "Download", "Upload"], machines.length ? machines.map(nowRow) : empty(4, "No machines yet.")),

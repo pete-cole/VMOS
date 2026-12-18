@@ -2,20 +2,20 @@ title: Users and groups
 group: People and access
 lead: Domain users, local accounts, and which machine each person is given.
 
-Open **Directory Services** in the menu and choose the **Users and groups** tab. It is the one place for everybody who signs in to something VMOS looks after. There are two kinds of person, and they get machines differently:
+Open **Directory Services** in the menu and choose the **Users and groups** tab. It is the one place for everybody who signs in to something Yado looks after. There are two kinds of person, and they get machines differently:
 
 | | **Domain user** | **Local account** |
 |---|---|---|
 | Made in | **Domain users and groups** (the directory) | **Local accounts** (this tab) |
-| Signs in to the portal with | `CORP\name` (the short domain name, a backslash, the name) and the domain password | the user name and the password VMOS gave them |
+| Signs in to the portal with | `CORP\name` (the short domain name, a backslash, the name) and the domain password | the user name and the password Yado gave them |
 | Gets | the **domain computer** you give them | their own **private machine**, sealed with a key only they hold |
 | Machine can be | only a machine that is a **computer of the domain** | only a machine that is **not** a computer of the domain |
 
-Everyone signs in at the same address, `https://<server-ip>:8443/portal`. The address is shown at the top of the local accounts, with a copy button. The people who run VMOS use the admin console, which reaches every machine, and use a domain administrator account to sign in to the domain on a domain computer.
+Everyone signs in at the same address, `https://<server-ip>:8443/portal`. The address is shown at the top of the local accounts, with a copy button. The people who run Yado use the admin console, which reaches every machine, and use a domain administrator account to sign in to the domain on a domain computer.
 
 ## Domain users and their computers
 
-A machine is a **computer of the domain** when it has joined the domain (see [Directory](topic:directory)). VMOS binds it by itself when the machine's name in VMOS is the joined computer's name. If the names differ, open **Computers of the domain**, choose the computer in the machine's row and press **Bind**. **Unbind** takes it back.
+A machine is a **computer of the domain** when it has joined the domain (see [Directory](topic:directory)). Yado binds it by itself when the machine's name in Yado is the joined computer's name. If the names differ, open **Computers of the domain**, choose the computer in the machine's row and press **Bind**. **Unbind** takes it back.
 
 Once a machine is a computer of the domain, **only a domain user** can be given it. Giving it to a local account is refused, and so is binding a machine that is already private to a person.
 
@@ -25,7 +25,7 @@ Once a machine is a computer of the domain, **only a domain user** can be given 
 
 One computer each: giving a person a new one replaces the old. Several people can share one computer. The accounts that run the domain (`Administrator`, `krbtgt`, `Guest`) cannot be given a computer.
 
-**What the person does.** They open the portal and type `CORP\name` and their domain password (just the name works too, unless a local account has the same name). VMOS asks the directory to check the password and never keeps it. The portal then shows **their computer** and starts it. They sign in to the domain on its screen with the same name and password. If their password has expired, they are told to change it first on a computer of the domain.
+**What the person does.** They open the portal and type `CORP\name` and their domain password (just the name works too, unless a local account has the same name). Yado asks the directory to check the password and never keeps it. The portal then shows **their computer** and starts it. They sign in to the domain on its screen with the same name and password. If their password has expired, they are told to change it first on a computer of the domain.
 
 A wrong domain password counts towards the domain's own lock-out rule, just as at a Windows sign-in screen. If the person is switched off or deleted in the directory, or their computer is taken away, they are signed out at once and their computer is frozen.
 
@@ -42,10 +42,10 @@ A local account has a user name, a role and their own password. The role decides
 2. Type a **User name** (3 to 40 letters, digits, dots or dashes; not case sensitive) and, if you like, a **Full name (optional)**.
 3. Pick a **Role**. A line under it says what the role gives.
 4. If the role is a browser-only (kiosk) role, **Web sites for this person** appears: tick the sites they should get and add more, one per line as `Name | address`.
-5. **First password:** leave it empty and VMOS makes one, or type your own. It only gets them as far as choosing their own, and it expires in 7 days.
+5. **First password:** leave it empty and Yado makes one, or type your own. It only gets them as far as choosing their own, and it expires in 7 days.
 6. Tick **Also make a recovery code for their machine** if you want one. It is shown once, to you. Without one, a forgotten password means the machine can never be opened again.
 7. Press **Add account** and type the admin password.
-8. VMOS shows a box (*… is added*) with the address, user name and first password. Press **Copy the message for them** and send it privately: the first password is not shown again. A recovery code, if you made one, is shown here too. Keep it offline and do **not** give it to the person.
+8. Yado shows a box (*… is added*) with the address, user name and first password. Press **Copy the message for them** and send it privately: the first password is not shown again. A recovery code, if you made one, is shown here too. Keep it offline and do **not** give it to the person.
 
 ## What the person does
 
@@ -65,7 +65,7 @@ A local account has a user name, a role and their own password. The role decides
 | **New first password** | Makes a new first password. The old one stops working. Needs the admin password. |
 | **Sign out** | Signs them out now and freezes their machine. |
 | **Turn off** / **Turn on** | Stops them signing in, or allows it again. |
-| **Remove** | Deletes the person. VMOS refuses if a machine only they could open would be lost: delete or recover it first. |
+| **Remove** | Deletes the person. Yado refuses if a machine only they could open would be lost: delete or recover it first. |
 
 The dot beside a name shows who is signed in now and how long they have been idle.
 

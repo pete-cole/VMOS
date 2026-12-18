@@ -192,7 +192,7 @@ def test_a_file_that_was_changed_cut_short_or_is_not_one_is_refused(servers):
     data, _ = configbak.make(old.core)
     flipped = bytearray(data)
     flipped[-20] ^= 1
-    for bad, why in ((bytes(flipped), "damaged"), (data[:-50], "damaged"), (data[:30], "not a VMOS"), (b"hello" * 100, "not a VMOS"), (b"", "not a VMOS")):
+    for bad, why in ((bytes(flipped), "damaged"), (data[:-50], "damaged"), (data[:30], "not a Yado"), (b"hello" * 100, "not a Yado"), (b"", "not a Yado")):
         with pytest.raises(configbak.ConfigError, match=why):
             configbak.open_file(bad, VOL)
     n = int.from_bytes(data[len(configbak.MAGIC):len(configbak.MAGIC) + 4], "big")
@@ -214,7 +214,7 @@ def test_a_file_cannot_ask_for_an_absurd_amount_of_memory_or_time(servers, monke
     head["vault"]["kdf"]["m"] = 1 << 30
     hb = json.dumps(head, separators=(",", ":")).encode()
     monkeypatch.setattr(configbak, "derive", lambda *a, **k: pytest.fail("the password was stretched with the file's own settings"))
-    with pytest.raises(configbak.ConfigError, match="settings VMOS will not use"):
+    with pytest.raises(configbak.ConfigError, match="settings Yado will not use"):
         configbak.open_file(configbak.MAGIC + len(hb).to_bytes(4, "big") + hb + data[start + n:], VOL)
 
 

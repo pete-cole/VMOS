@@ -98,7 +98,7 @@ export function mount() {
     const chip = ro ? h("span", { class: "chip warn" }, "You are in it") : s.running ? h("span", { class: "chip ok" }, h("span", { class: "dot lit" }), "Running") : h("span", { class: "chip" }, "Not started");
     return h("div", { class: "card" },
       h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Hot Staging Zone"), chip),
-      h("p", { class: "lead", style: { marginTop: "6px" } }, "A separate copy of VMOS that runs the changes waiting for you, on its own address, with PREVIEW across every page. It starts with a copy of your live people, roles and settings (never what is inside your machines), and nothing you do there reaches the live site, your network or your phone app."),
+      h("p", { class: "lead", style: { marginTop: "6px" } }, "A separate copy of Yado that runs the changes waiting for you, on its own address, with PREVIEW across every page. It starts with a copy of your live people, roles and settings (never what is inside your machines), and nothing you do there reaches the live site, your network or your phone app."),
       inst ? h("p", { class: "muted" }, `It is showing: ${inst.short} · ${inst.subject || "—"} ${inst.pending ? "(changes waiting for you)" : "(same as the live site)"}`) : h("div", {}, h("p", { class: "muted" }, "It has not been built yet."), !ro ? [h("div", { style: { margin: "8px 0" } }, updateBtn()), orRun()] : null),
       s.cloned_at ? h("p", { class: "hint" }, `Live site copied in: ${fmtDate(s.cloned_at)}.`) : null,
       behind ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, h("b", {}, "GitHub has newer changes than the Hot Staging Zone is showing. "), "Press Update the Hot Staging Zone to bring them in.")) : null,
@@ -231,13 +231,13 @@ export function mount() {
   function keyCard() {
     const r = st.repo, k = r.key, ro = st.staging_mode;
     if (ro) return null;
-    const body = [h("h3", {}, "GitHub connection"), h("p", { class: "lead" }, `To publish, this server needs permission to write to ${r.slug || "your GitHub repository"}. VMOS makes a key that works for that one repository only, and keeps it encrypted in your vault. You never type a GitHub password or token into VMOS.`)];
+    const body = [h("h3", {}, "GitHub connection"), h("p", { class: "lead" }, `To publish, this server needs permission to write to ${r.slug || "your GitHub repository"}. Yado makes a key that works for that one repository only, and keeps it encrypted in your vault. You never type a GitHub password or token into Yado.`)];
     if (!r.ssh && st.helper) body.push(h("p", { class: "muted" }, "This repository is not on github.com, so no key is needed here."));
     else if (!k) body.push(h("button", { class: "btn primary", onclick: async () => { try { await api("/api/dev/key", {}); await load(); } catch (e) { err(e); } } }, icon("key", 17), "Make the GitHub key"));
     else {
       body.push(h("div", { class: "lbl" }, "Public key"), h("div", { class: "codebox" }, k.public, h("button", { class: "btn sm ghost", "aria-label": "Copy the key", onclick: () => copyText(k.public) }, icon("copy", 15))),
         h("ol", { class: "dv-list dv-steps" }, h("li", {}, "Open ", h("a", { href: `https://github.com/${r.slug}/settings/keys/new`, target: "_blank", rel: "noopener" }, `github.com/${r.slug}/settings/keys/new`), " (you need to own the repository)."),
-          h("li", {}, "Title: ", h("b", {}, "VMOS Hot Staging"), ". Paste the key above into “Key”."), h("li", {}, "Tick ", h("b", {}, "Allow write access"), ", then press Add key.")),
+          h("li", {}, "Title: ", h("b", {}, "Yado Hot Staging"), ". Paste the key above into “Key”."), h("li", {}, "Tick ", h("b", {}, "Allow write access"), ", then press Add key.")),
         h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap" } },
           h("button", { class: "btn", onclick: async (ev) => { ev.currentTarget.disabled = true; try { testResult = await api("/api/dev/key/test", {}); } catch (e) { testResult = { ok: false, message: e.message }; } draw(); } }, icon("check", 17), "Check the connection"),
           h("button", { class: "btn ghost", onclick: async () => { try { await api("/api/dev/key", undefined, "DELETE"); testResult = null; await load(); } catch (e) { err(e); } } }, icon("trash", 17), "Remove the key"),
@@ -251,18 +251,18 @@ export function mount() {
   function updateCard() {
     const u = st.update || { can: false, why: "" }, ro = st.staging_mode;
     return h("div", { class: "card" },
-      h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Update VMOS on this server"), st.live ? h("span", { class: "chip" }, `Now: ${st.live.short}`) : null),
-      h("p", { class: "lead", style: { marginTop: "6px" } }, "The update command, without logging in to the server: VMOS gets the latest version from GitHub (git pull) and installs it. Use it when a change is on GitHub and this server has not caught up."),
+      h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Update Yado on this server"), st.live ? h("span", { class: "chip" }, `Now: ${st.live.short}`) : null),
+      h("p", { class: "lead", style: { marginTop: "6px" } }, "The update command, without logging in to the server: Yado gets the latest version from GitHub (git pull) and installs it. Use it when a change is on GitHub and this server has not caught up."),
       h("div", { class: "lbl" }, "The command it runs on the server"), cmdBox(),
       h("div", { class: "row", style: { gap: "12px", marginTop: "14px", alignItems: "center", flexWrap: "wrap" } },
-        h("button", { class: "btn primary", disabled: !u.can || ro, title: u.why || "", onclick: updateDialog }, icon("download", 17), "Update VMOS now"),
+        h("button", { class: "btn primary", disabled: !u.can || ro, title: u.why || "", onclick: updateDialog }, icon("download", 17), "Update Yado now"),
         u.why ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, u.why) : null));
   }
 
   function updateDialog() {
     const box = h("input", { type: "checkbox", id: "dv-upd", onchange: sync });
-    const m = modal({ title: "Update VMOS on this server now?", wide: true, body: [
-      h("p", { class: "muted" }, "VMOS will get the latest version from GitHub and install it, exactly as the update command does."),
+    const m = modal({ title: "Update Yado on this server now?", wide: true, body: [
+      h("p", { class: "muted" }, "Yado will get the latest version from GitHub and install it, exactly as the update command does."),
       h("div", { class: "dv-note", style: { marginTop: "12px" } }, icon("alert", 16), h("div", {}, h("b", {}, "What happens. "), "The site restarts: everyone is signed out and the vault locks, so you unlock it again with the volume password. Machines that are switched off or frozen are not touched.",
         st.frozen ? h("div", { class: "hint", style: { marginTop: "4px" } }, `${st.frozen} machine${st.frozen === 1 ? " is" : "s are"} frozen. If one does not wake up after the update, start it fresh.`) : null)),
       h("label", { class: "dv-approve", for: "dv-upd" }, box, h("span", {}, "I want to update this server now"))],
@@ -350,7 +350,7 @@ export function mount() {
     if (!t) return null;
     const ro = st.staging_mode;
     const body = [h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Terminal on this server"), t.enabled ? h("span", { class: "chip ok" }, h("span", { class: "dot lit" }), "On") : h("span", { class: "chip" }, "Off")),
-      h("p", { class: "lead", style: { marginTop: "6px" } }, "A shell on the Ubuntu host inside this page, so updates and fixes do not need a separate SSH program. It signs in as your own Ubuntu login with a key that VMOS made and keeps in its encrypted vault, and that key only works from this machine. Opening and closing it is written to the Activity log; what you type is not recorded.")];
+      h("p", { class: "lead", style: { marginTop: "6px" } }, "A shell on the Ubuntu host inside this page, so updates and fixes do not need a separate SSH program. It signs in as your own Ubuntu login with a key that Yado made and keeps in its encrypted vault, and that key only works from this machine. Opening and closing it is written to the Activity log; what you type is not recorded.")];
     if (ro || !t.live) { body.push(h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, t.why || "The terminal only works on the live site."))); return h("div", { class: "card" }, body); }
     if (!t.lib) { body.push(h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, t.why), cmdBox())); return h("div", { class: "card" }, body); }
     if (!t.key) {
@@ -531,7 +531,7 @@ export function mount() {
     }
     if (s.state === "done" && s.action === "config-write") {
       if (st) { Object.assign(st.deploy, s, { job: s.job || "x" }); draw(); }
-      toast("The configuration is restored. Unlock VMOS with the old server's volume password.", "ok", 7000);
+      toast("The configuration is restored. Unlock Yado with the old server's volume password.", "ok", 7000);
       setTimeout(() => location.reload(), 2500);
       return;
     }

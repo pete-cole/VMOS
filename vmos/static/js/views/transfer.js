@@ -1,5 +1,5 @@
 // File transfer: browse a machine's disk folder by folder, send files from your own computer into a folder you choose, and download a file.
-// Nothing is installed in the machine: VMOS reads the disk with its own reader and writes into it when the machine is off.
+// Nothing is installed in the machine: Yado reads the disk with its own reader and writes into it when the machine is off.
 import { h, icon, toast, clear, fmtBytes, ago } from "../dom.js";
 import { api } from "../api.js";
 import { S, refreshCore } from "../store.js";
@@ -73,7 +73,7 @@ export function mount() {
   function drawList() {
     clear(body);
     if (!info) return body.append(h("p", { class: "hint", style: { padding: "20px" } }, "Opening the disk…"));
-    if (!info.volumes.length) return body.append(emptyState("folder", "No files to show yet", "VMOS found no file system it can read on this machine's disk. It appears once an operating system has been installed."));
+    if (!info.volumes.length) return body.append(emptyState("folder", "No files to show yet", "Yado found no file system it can read on this machine's disk. It appears once an operating system has been installed."));
     if (!listing) return body.append(h("p", { class: "hint", style: { padding: "20px" } }, "Loading…"));
     if (!listing.entries.length) return body.append(h("p", { class: "hint", style: { padding: "24px", textAlign: "center" } }, "This folder is empty.", writable() ? " Press Upload here, or drop files on this panel." : ""));
     const rows = listing.entries.map((e) => {

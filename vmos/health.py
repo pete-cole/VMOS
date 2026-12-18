@@ -140,7 +140,7 @@ class Health:
             c = next((x for x in self.st["computers"].values() if x["ip"] == ip), None)
             if c is None:
                 if len(self.st["computers"]) >= MAX_COMPUTERS:
-                    raise HealthError(f"VMOS keeps up to {MAX_COMPUTERS} computers in the health check.")
+                    raise HealthError(f"Yado keeps up to {MAX_COMPUTERS} computers in the health check.")
                 if any(x["name"].lower() == name.lower() for x in self.st["computers"].values()):
                     raise HealthError("Another computer already has that name.")
                 cid = secrets.token_hex(4)
@@ -284,7 +284,7 @@ class Health:
         if v["secluded"] and pol["auto"] and not exempt:
             if not was:
                 c["secluded"] = {"at": now, "by": "auto", "why": v["why"], "manual": False}
-                self._note(c, "Cut off from VMOS: " + " ".join(v["why"])[:160])
+                self._note(c, "Cut off from Yado: " + " ".join(v["why"])[:160])
                 self._audit("health.seclude", computer=c["id"], name=c["name"], why=" ".join(v["why"])[:300], by="auto")
             elif not was.get("manual"):
                 was["why"] = v["why"]
@@ -309,11 +309,11 @@ class Health:
         s = c.get("secluded")
         status = self._status(c)
         if s:
-            msg = "This computer is cut off from VMOS because: " + " ".join(s["why"]) + " It is let back in by itself as soon as that is fixed."
+            msg = "This computer is cut off from Yado because: " + " ".join(s["why"]) + " It is let back in by itself as soon as that is fixed."
         elif c["level"] == "warn":
             due = c.get("due") or 0
             days = max(0, int((due - self.now()) // 86400)) if due else 0
-            msg = "This computer needs attention" + (f": it will be cut off from VMOS in {days} day{'s' if days != 1 else ''} if this is not fixed." if due else ".")
+            msg = "This computer needs attention" + (f": it will be cut off from Yado in {days} day{'s' if days != 1 else ''} if this is not fixed." if due else ".")
         else:
             msg = "This computer is healthy."
         return {"ok": True, "status": status, "level": c["level"], "message": msg, "findings": [{"text": f["text"], "fix": f["fix"], "level": f["level"]} for f in c["found"]],
@@ -355,7 +355,7 @@ class Health:
             if not c:
                 raise KeyError(cid)
             if not c.get("key"):
-                raise HealthError("This computer has not been enrolled yet, so VMOS cannot ask it to do anything.")
+                raise HealthError("This computer has not been enrolled yet, so Yado cannot ask it to do anything.")
             self._queue(c, bool(restart), "admin")
             self._save()
             view = self._view(c)

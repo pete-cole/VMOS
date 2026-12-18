@@ -46,12 +46,12 @@ ENGINES = [
      "tools": "redis-cli"},
     {"id": "mssql", "name": "Microsoft SQL Server", "kind": "Relational (SQL)", "hosted": False, "port": 1433, "svc": "mssql", "src": [],
      "blurb": "Microsoft's database. Needed by SharePoint, many Windows business programs and ASP.NET sites.",
-     "why": "Microsoft's licence does not let VMOS ship or run it for you, and it is not in Ubuntu's archive.",
+     "why": "Microsoft's licence does not let Yado ship or run it for you, and it is not in Ubuntu's archive.",
      "instead": "Install SQL Server (Express is free) inside the Windows machine that needs it, or on a machine of its own, then use the “An app needs a database” set-up on Share & network to allow only the app to reach it.",
      "good_for": ["SharePoint, Dynamics, many Windows business programs", "ASP.NET sites"]},
     {"id": "mongodb", "name": "MongoDB", "kind": "Document", "hosted": False, "port": 27017, "svc": "", "src": [],
      "blurb": "Stores flexible, JSON-like documents instead of tables.",
-     "why": "MongoDB's licence (SSPL) keeps it out of Ubuntu's archive, so VMOS cannot get it from the one signed source it trusts.",
+     "why": "MongoDB's licence (SSPL) keeps it out of Ubuntu's archive, so Yado cannot get it from the one signed source it trusts.",
      "instead": "Run it inside a machine of its own, or choose PostgreSQL, which stores JSON documents well too.",
      "good_for": ["Node.js apps that were written for it", "Rocket.Chat, Graylog"]},
     {"id": "elasticsearch", "name": "Elasticsearch / OpenSearch", "kind": "Search", "hosted": False, "port": 9200, "svc": "", "src": [],
@@ -262,7 +262,7 @@ def connection(eid: str, host: str, db: str, user: str, password: str = "<the pa
         test_w = f"redis-cli --tls --insecure -h {host} -p {port} --user {user} --pass \"{pw}\" ping"
         tool = "redis-cli (package redis-tools)"
     else:
-        raise DbError("VMOS does not run that kind of database.")
+        raise DbError("Yado does not run that kind of database.")
     return {"engine": eid, "host": host, "port": port, "database": db, "user": user, "password": pw, "url": url, "test_linux": test_l, "test_windows": test_w, "tool": tool, "tls": True,
             "prefix": (db + ":") if eid == "redis" else ""}
 
@@ -303,7 +303,7 @@ def instructions(engine_id: str, host: str, db: str, user: str, password: str, o
     cert = (["Windows: double-click the downloaded certificate, choose “Install Certificate”, “Local Machine”, then place it in “Trusted Root Certification Authorities”."] if win
             else ["Linux: copy the certificate to /usr/local/share/ca-certificates/vmos-database.crt and run:  sudo update-ca-certificates"])
     return {"connection": c, "values": generic, "steps": steps, "test": test, "tool": c["tool"], "certificate": cert,
-            "check": ["The machine must be allowed to reach the database server: VMOS makes that rule for you on Share & network (look for “Database: …”).",
+            "check": ["The machine must be allowed to reach the database server: Yado makes that rule for you on Share & network (look for “Database: …”).",
                       f"From the machine, this should connect and print the database's version (needs {c['tool']}):", test]}
 
 

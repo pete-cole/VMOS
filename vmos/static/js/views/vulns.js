@@ -46,7 +46,7 @@ export function mount(app) {
       h("div", { class: "chips", style: { margin: "10px 0" } }, g.score != null ? h("span", { class: "chip" }, `Score ${g.score}/10`) : null, g.epss != null ? h("span", { class: "chip" }, `${(g.epss * 100).toFixed(1)}% chance of attack in the next month`) : null,
         g.published ? h("span", { class: "chip" }, `Published ${g.published.slice(0, 10)}`) : null, g.kev_due ? h("span", { class: "chip bad" }, `Fix due ${g.kev_due}`) : null),
       h("div", { class: "card flat", style: { padding: 0, overflowX: "auto" } }, h("table", { class: "tbl" }, h("thead", {}, h("tr", {}, ["Machine", "Installed", "Fix", "Status", ""].map((t) => h("th", {}, t)))),
-        h("tbody", {}, g.machines.map((m) => h("tr", {}, h("td", {}, h("b", {}, m.name), m.host ? h("div", { class: "hint" }, "The VMOS server") : null), h("td", {}, m.software, h("div", { class: "hint mono" }, m.have)), h("td", { class: "hint" }, howText(m)), h("td", {}, stateChip(m)),
+        h("tbody", {}, g.machines.map((m) => h("tr", {}, h("td", {}, h("b", {}, m.name), m.host ? h("div", { class: "hint" }, "The Yado server") : null), h("td", {}, m.software, h("div", { class: "hint mono" }, m.have)), h("td", { class: "hint" }, howText(m)), h("td", {}, stateChip(m)),
           h("td", { class: "end" }, m.state === "ignored" ? h("button", { class: "btn sm", onclick: () => unignore(app, g, { vid: (m.ignore && m.ignore.vid) || "", name: m.name }) }, "Stop setting aside")
             : m.host ? h("button", { class: "btn sm", onclick: () => app.go("machines") }, "Show commands") : m.auto && m.state === "open" ? h("button", { class: "btn sm primary", onclick: () => patchDialog(app, { cves: [g.cve], vids: [m.vid], title: `Patch ${g.cve}` }) }, "Patch") : m.state === "restart" ? h("button", { class: "btn sm", onclick: () => app.go("machines") }, "Restart it") : null)))))),
       ((g.refs || []).length) ? h("div", { class: "hint", style: { marginTop: "10px" } }, "Read more: ", g.refs.map((r) => link(r, (() => { try { return new URL(r).hostname.replace(/^www\./, ""); } catch { return "Advisory"; } })())).filter(Boolean).flatMap((a, i) => (i ? [" · ", a] : [a]))) : null);
@@ -59,8 +59,8 @@ export function mount(app) {
       && (!f || `${g.cve} ${g.title} ${g.machines.map((m) => `${m.software} ${m.name}`).join(" ")}`.toLowerCase().includes(f)));
     clear(list);
     if (!rows.length) {
-      list.append(!gs.length ? (d.summary.level === "none" ? empty("shield", "Nothing has been checked yet", "VMOS reads what is installed on each machine and compares it with the public vulnerability lists. Start with “Check now”.")
-        : empty("check", "No known weaknesses", "Nothing installed on the machines VMOS has read matches a known vulnerability. It looks again every day."))
+      list.append(!gs.length ? (d.summary.level === "none" ? empty("shield", "Nothing has been checked yet", "Yado reads what is installed on each machine and compares it with the public vulnerability lists. Start with “Check now”.")
+        : empty("check", "No known weaknesses", "Nothing installed on the machines Yado has read matches a known vulnerability. It looks again every day."))
         : empty("search", "Nothing here", filter === "open" ? "No weakness needs attention with these filters." : "No weakness matches these filters."));
       return;
     }

@@ -16,7 +16,7 @@ pytest.importorskip("playwright.sync_api")
 NOW = 1_797_000_000
 ALPHA = {"vid": "m1", "name": "Win11-Work", "host": False, "exploited": 1, "critical": 2, "high": 3, "fixable": 3}
 BETA = {"vid": "m2", "name": "Ubuntu-Dev", "host": False, "exploited": 0, "critical": 0, "high": 4, "fixable": 4}
-HOST = {"vid": "host", "name": "This server (VMOS)", "host": True, "exploited": 0, "critical": 1, "high": 0, "fixable": 0}
+HOST = {"vid": "host", "name": "This server (Yado)", "host": True, "exploited": 0, "critical": 1, "high": 0, "fixable": 0}
 
 
 def alert(*rows, newest=NOW):
@@ -160,7 +160,7 @@ def test_a_server_only_alert_opens_the_page_and_offers_no_patch_list(browser, si
     c = Console(browser, site, alert(HOST)).open()
     c.box().wait_for(timeout=15000)
     t = c.box().inner_text()
-    assert "Vulnerabilities found on This server (VMOS)" in t and "you run them" in t and "cannot install these by itself" in t
+    assert "Vulnerabilities found on This server (Yado)" in t and "you run them" in t and "cannot install these by itself" in t
     c.box().get_by_role("button", name="Open Vulnerabilities").click()
     c.pg.wait_for_url(re.compile(r"#/security"))
     c.pg.wait_for_selector("#vtab-vulns", timeout=15000)

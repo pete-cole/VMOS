@@ -4,7 +4,7 @@ lead: Keep known attackers out, cut off whole countries if you need to, and stop
 
 ![Threat blocking](shot:41-threat)
 
-Threat blocking judges traffic between your machines and the Internet, **before your access rules see it**, and never judges your local network. It does not cover the VMOS server's own ports (use the server's own firewall for those), and it cannot see inside encrypted traffic.
+Threat blocking judges traffic between your machines and the Internet, **before your access rules see it**, and never judges your local network. It does not cover the Yado server's own ports (use the server's own firewall for those), and it cannot see inside encrypted traffic.
 
 The page has four parts. Each is safe to turn on step by step.
 

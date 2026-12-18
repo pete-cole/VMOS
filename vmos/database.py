@@ -349,17 +349,17 @@ class Database:
         if self.preview:
             add("preview", "info", "This is the preview", "You can go through every step here. Nothing is created in the preview; the real thing is made after you publish.")
         elif cfg.net_mode != "tap":
-            add("network", "block", "Networking is switched off on this server", "The database server needs the private machine network.", "Turn networking on (VMOS_NET=tap) and restart VMOS.")
+            add("network", "block", "Networking is switched off on this server", "The database server needs the private machine network.", "Turn networking on (VMOS_NET=tap) and restart Yado.")
         else:
             add("network", "ok", "The private machine network is on")
         if not self.preview:
             if cfg.db_runner != "service":
-                add("service", "info", "The database server runs inside VMOS", "This is a test set-up: the databases stop whenever VMOS restarts.")
+                add("service", "info", "The database server runs inside Yado", "This is a test set-up: the databases stop whenever Yado restarts.")
             else:
                 try:
                     st = self.rn.call("vm.status")
                 except RunnerError:
-                    add("service", "block", "The database service is not running", "The database server runs in its own always-on service, so that locking or updating VMOS never stops it.",
+                    add("service", "block", "The database service is not running", "The database server runs in its own always-on service, so that locking or updating Yado never stops it.",
                         "Run on the server:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan")
                 else:
                     if st.get("proto") != PROTO:
@@ -456,9 +456,9 @@ class Database:
         except (OSError, IndexError):
             pass
         if (expect and got != expect) or (sibling and got != sibling):
-            self._set_alerts("image", [DM.alert("image", "critical", "The database server's system disc was changed", "Its fingerprint no longer matches the one recorded when it was built. Something other than VMOS wrote to it.",
-                                                "VMOS will not start it. Build a new system disc from the Databases page, and look into who can write to the server's folders.")])
-            raise DbError("The database server's system disc does not match its fingerprint, so VMOS will not start it. Build a new system disc from the Databases page.")
+            self._set_alerts("image", [DM.alert("image", "critical", "The database server's system disc was changed", "Its fingerprint no longer matches the one recorded when it was built. Something other than Yado wrote to it.",
+                                                "Yado will not start it. Build a new system disc from the Databases page, and look into who can write to the server's folders.")])
+            raise DbError("The database server's system disc does not match its fingerprint, so Yado will not start it. Build a new system disc from the Databases page.")
         self._set_alerts("image", [])
         return got
 
@@ -619,7 +619,7 @@ class Database:
             return net
         net = self._doc_get("net") or {}
         if not net.get("mac") or (net.get("ifname") and not self._port_exists(net["ifname"])):
-            raise DbError("The database server's network port is not there and VMOS is locked, so it cannot be made now. The server starts by itself as soon as VMOS is unlocked.")
+            raise DbError("The database server's network port is not there and Yado is locked, so it cannot be made now. The server starts by itself as soon as Yado is unlocked.")
         return net
 
     def boot(self):
@@ -658,7 +658,7 @@ class Database:
         connected = False
         while self.now() < end:
             if self._stop.is_set():
-                raise DbError("VMOS is shutting down.")
+                raise DbError("Yado is shutting down.")
             if not self.alive():
                 raise DbError("The database server stopped while starting. " + (_tail(self.p("err"), 300) or _tail(self.p("serial"), 300)).strip()[-300:])
             if not connected:
@@ -779,7 +779,7 @@ class Database:
         """Sets the database server up: checks, the network (done here, while the administrator's password is at hand) and then a background job for the rest."""
         with self.wmu:
             if self.sealed:
-                raise DbError("A database server already exists, but VMOS cannot open its records right now" + (f" ({self.sealed_error})" if self.sealed_error else "") + ". Nothing was changed.")
+                raise DbError("A database server already exists, but Yado cannot open its records right now" + (f" ({self.sealed_error})" if self.sealed_error else "") + ". Nothing was changed.")
             if self.conf()["enabled"] or self.conf()["kept"] or self.busy():
                 raise DbError("A database server already exists.")
             conf = self.clean_form(form)
@@ -841,7 +841,7 @@ class Database:
                     continue
                 self._mark(job, st["id"], "doing", "")
                 if self._stop.is_set():
-                    raise DbError("VMOS is locking, so this stopped. It carries on when VMOS is unlocked: press Try again.")
+                    raise DbError("Yado is locking, so this stopped. It carries on when Yado is unlocked: press Try again.")
                 if self.preview or self.conf()["demo"]:
                     self.sleep(0.7)
                 else:
@@ -896,7 +896,7 @@ class Database:
         seen = False
         while self.now() < end:
             if self._stop.is_set():
-                raise DbError("VMOS is locking. The build carries on by itself; press Try again after unlocking.")
+                raise DbError("Yado is locking. The build carries on by itself; press Try again after unlocking.")
             st = self.build_status()
             if st["state"] == "running" or (st["started"] or 0) >= t0 - 2:
                 seen = True
@@ -924,7 +924,7 @@ class Database:
         end = self.now() + limit
         while self.now() < end:
             if self._stop.is_set():
-                raise DbError("VMOS is locking, so this stopped. It carries on when VMOS is unlocked.")
+                raise DbError("Yado is locking, so this stopped. It carries on when Yado is unlocked.")
             if not self.alive():
                 raise DbError("The database server stopped while starting. " + (_tail(self.p("err"), 300) or _tail(self.p("serial"), 300)).strip()[-300:])
             try:
@@ -1055,13 +1055,13 @@ class Database:
         """Which software on the machine needs a database, from what the vulnerability check read from its disk. {"scanned": False} until the machine has been read."""
         v = getattr(self.c, "vuln", None)
         if v is None:
-            return {"scanned": False, "apps": [], "why": "Unlock VMOS first: the list of software comes from the vulnerability check."}
+            return {"scanned": False, "apps": [], "why": "Unlock Yado first: the list of software comes from the vulnerability check."}
         if not any(m["vid"] == vid for m in self.machines()):
             raise DbError("That machine is not there.")
         try:
             d = v.machine_detail(vid)
         except KeyError:
-            return {"scanned": False, "apps": [], "why": "This machine has not been read yet. Press “Look inside the machine” and VMOS reads its list of installed software (nothing is started)."}
+            return {"scanned": False, "apps": [], "why": "This machine has not been read yet. Press “Look inside the machine” and Yado reads its list of installed software (nothing is started)."}
         fam = (d.get("os") or {}).get("family", "") if isinstance(d.get("os"), dict) else ""
         return {"scanned": True, "at": d.get("scanned"), "os": fam, "os_name": (d.get("os") or {}).get("name", "") if isinstance(d.get("os"), dict) else "", "apps": DM.detect_apps(d.get("items") or [], fam)}
 
@@ -1069,7 +1069,7 @@ class Database:
         """Asks the vulnerability check to read the machine's software list now (its disk is read from outside: nothing is started and no password is needed)."""
         v = getattr(self.c, "vuln", None)
         if v is None:
-            raise DbError("Unlock VMOS first.")
+            raise DbError("Unlock Yado first.")
         from .vuln.service import VulnError
         try:
             return v.scan(vid)
@@ -1088,7 +1088,7 @@ class Database:
         if self._pretending():
             return c
         if not self.alive() or self.guest["hello"].get("phase") != "running":
-            raise DbError("The database server is not running right now. VMOS is starting it; try again in a minute.")
+            raise DbError("The database server is not running right now. Yado is starting it; try again in a minute.")
         return c
 
     def _vm_ip(self, vid: str) -> tuple[str, dict]:
@@ -1104,7 +1104,7 @@ class Database:
         eid = str(form.get("engine") or "")
         eng = DM.ENGINE.get(eid)
         if not eng or not eng["hosted"]:
-            raise DbError("Choose one of the kinds of database that VMOS can run for you.")
+            raise DbError("Choose one of the kinds of database that Yado can run for you.")
         app_id = str(form.get("app") or "")
         app = DM.APP.get(app_id) if app_id else None
         if app_id and not app:
@@ -1126,7 +1126,7 @@ class Database:
             if self.vault_up():
                 ip, vm = self._vm_ip(vid)
             else:
-                raise DbError("Unlock VMOS first.")
+                raise DbError("Unlock Yado first.")
         label = str(form.get("label") or "").strip()[:60] or (f"{app['name']} on {vm['name']}" if app and vm else f"{app['name']}" if app else name)
         steps = [f"Make a {eng['name']} database called “{name}” with its own user, protected by a long random password that is shown once."]
         warn = []
@@ -1135,7 +1135,7 @@ class Database:
             steps.append(f"Add a firewall rule on Share & network: “{vm['name']}” may reach the database server on port {eng['port']}. Nothing else gets through.")
             steps.append("Show the exact settings to type on the machine" + (f" for {app['name']}" if app else "") + ".")
             if vm["private"]:
-                warn.append("This machine belongs to one person, so VMOS cannot look inside it. The instructions are written for you to pass on to them.")
+                warn.append("This machine belongs to one person, so Yado cannot look inside it. The instructions are written for you to pass on to them.")
         else:
             steps.append("Nobody can connect to it yet. You can give it to a machine later; until then it is closed.")
         return {"engine": eid, "engine_name": eng["name"], "name": name, "user": name, "label": label, "app": app_id, "app_name": (app or {}).get("name", ""), "mode": mode, "vid": vid,
@@ -1414,7 +1414,7 @@ class Database:
                 self._set_maint(rec["id"], {**m, "state": "stuck"})
                 continue
             last = {"at": int(self.now()), "level": m.get("level", "quick"), "ok": False, "seconds": 0, "tasks": [], "source": m.get("source", ""),
-                    "error": "The maintenance was interrupted (VMOS or the server restarted). The database was opened again; run it once more."}
+                    "error": "The maintenance was interrupted (Yado or the server restarted). The database was opened again; run it once more."}
             self.put_record({**rec, "maint": None, "last": last})
             self._sync_flags()
             self.audit("maintain.recovered", name=rec["name"])
@@ -1425,8 +1425,8 @@ class Database:
         for rec in self.records().values():
             m, last = rec.get("maint"), rec.get("last")
             if m and m.get("state") == "stuck":
-                items.append(DM.alert(f"maint-stuck:{rec['id']}", "high", f"“{rec['name']}” is still closed after maintenance", "VMOS could not open it again. Its app cannot connect until it is.",
-                                      "VMOS keeps trying. If this stays, press Perform maintenance and choose Full: opening the database again is the last thing a full maintenance does."))
+                items.append(DM.alert(f"maint-stuck:{rec['id']}", "high", f"“{rec['name']}” is still closed after maintenance", "Yado could not open it again. Its app cannot connect until it is.",
+                                      "Yado keeps trying. If this stays, press Perform maintenance and choose Full: opening the database again is the last thing a full maintenance does."))
             elif last and not last.get("ok") and self.now() - last.get("at", 0) < 3 * 86400:
                 items.append(DM.alert(f"maint-failed:{rec['id']}", "warn", f"Maintenance of “{rec['name']}” did not finish", last.get("error") or "A task reported a problem. Open the details on the database's card.", "Run it again; if it keeps failing, look at the details."))
         self._set_alerts("maintenance", items)
@@ -1601,14 +1601,14 @@ class Database:
             self.last.update(ping=n, time=0.0, status=0.0, selftest=n - 6 * 3600 + 120, snapshot=n, checks=0.0, drift=0.0)
             if was_up:
                 self.restarts += 1
-                self._set_alerts("vm", [DM.alert("vm", "warn", "The database server stopped by itself and was started again", f"It has restarted {self.restarts} time(s) since VMOS was unlocked.",
+                self._set_alerts("vm", [DM.alert("vm", "warn", "The database server stopped by itself and was started again", f"It has restarted {self.restarts} time(s) since Yado was unlocked.",
                                                  "If this keeps happening, look at the self-test on this page and consider building a new system disc.")])
             else:
                 self._set_alerts("vm", [])
         except DbError as e:
             self.fails += 1
             self.next_try = self.now() + min(600, 15 * 2 ** min(self.fails, 6))
-            self._set_alerts("vm", [DM.alert("vm-down", "high", "The database server cannot start", str(e)[:400], "VMOS tries again by itself. If the message mentions the system disc, press “Build the system disc”.")])
+            self._set_alerts("vm", [DM.alert("vm-down", "high", "The database server cannot start", str(e)[:400], "Yado tries again by itself. If the message mentions the system disc, press “Build the system disc”.")])
             self.audit("start.failed", error=str(e)[:200])
         finally:
             self.starting = False
@@ -1685,7 +1685,7 @@ class Database:
             if want != have:
                 items.append(DM.alert("rules-out", "high", "The firewall rules for the databases do not match", "A rule that lets a machine reach its database is missing, or one that should not be there is.", "Press Repair on this page."))
         except Exception as e:  # noqa: BLE001 - a look at the firewall must never stop the watch
-            items.append(DM.alert("drift-error", "info", "VMOS could not compare the databases with the firewall", str(e)[:200], ""))
+            items.append(DM.alert("drift-error", "info", "Yado could not compare the databases with the firewall", str(e)[:200], ""))
         self._set_alerts("assign", items)
 
     def _daily_snapshot(self):
@@ -1711,15 +1711,15 @@ class Database:
         items = []
         if upd.get("urgent"):
             items.append(DM.alert("upd-urgent", "high", "A security update for the database programs is available", ", ".join(f"{x['name']} {x['have']} → {x['new']}" for x in upd["urgent"][:3]),
-                                  "VMOS installs it by itself" + (" now." if c["auto_update"] else " when you press Apply patch.")))
+                                  "Yado installs it by itself" + (" now." if c["auto_update"] else " when you press Apply patch.")))
         elif upd.get("count"):
             items.append(DM.alert("upd", "info", f"{upd['count']} system update(s) are available", "Ordinary updates; none is marked urgent for the database programs.", "They are installed with the next patch, or when you press Apply patch."))
         if upd.get("error"):
-            items.append(DM.alert("upd-error", "warn", "VMOS could not check for updates", upd["error"], "Check the server's Internet connection."))
+            items.append(DM.alert("upd-error", "warn", "Yado could not check for updates", upd["error"], "Check the server's Internet connection."))
         self._set_alerts("updates", items)
         ex = [{k: v for k, v in a.items() if k in ("id", "level", "title", "detail", "fix", "cve")} for a in exp.get("items", [])]
         if exp.get("error"):
-            ex.append(DM.alert("exp-error", "warn", "VMOS could not read Ubuntu's security list", exp["error"], "Check the server's Internet connection."))
+            ex.append(DM.alert("exp-error", "warn", "Yado could not read Ubuntu's security list", exp["error"], "Check the server's Internet connection."))
         self._set_alerts("exposure", ex)
 
     def _in_window(self, window: str) -> bool:
@@ -1753,7 +1753,7 @@ class Database:
                 self.start_build()
                 self.audit("build.auto", urgent=urgent)
             except DbError as e:
-                self._set_alerts("build", [DM.alert("build", "warn", "VMOS could not start the build of a newer system disc", str(e)[:300], "Open the Databases page and press “Apply patch” to try again.")])
+                self._set_alerts("build", [DM.alert("build", "warn", "Yado could not start the build of a newer system disc", str(e)[:300], "Open the Databases page and press “Apply patch” to try again.")])
 
     # ---- what the administrator can do with the server ------------------------------------------------------------------------------------------
     def _not_in_preview(self):
@@ -1896,7 +1896,7 @@ class Database:
           looked at again straight away."""
         with self.wmu:
             if self.sealed:
-                raise DbError("A database server exists, but VMOS cannot open its records right now" + (f" ({self.sealed_error})" if self.sealed_error else "") + ". Nothing was changed.")
+                raise DbError("A database server exists, but Yado cannot open its records right now" + (f" ({self.sealed_error})" if self.sealed_error else "") + ". Nothing was changed.")
             if self.busy():
                 raise DbError("The database server is being set up or changed right now. Wait for that to finish, or until it says it stopped, then reset.")
             if self.maintenance_busy():

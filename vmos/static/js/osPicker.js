@@ -53,7 +53,7 @@ export function osPicker(st, { redraw, refresh, alive }) {
       h("div", { class: "field" }, h("input", { class: "input", type: "url", placeholder: "https://example.com/installer.iso", value: o.url, "aria-label": "Installer address", oninput: (e) => { o.url = e.target.value.trim(); syncCustom(); } })),
       h("div", { class: "field" }, h("label", {}, "Checksum ", h("span", { class: "hint" }, "(optional SHA-256, 64 characters, from the publisher)")),
         h("input", { class: "input mono", placeholder: "paste it here to verify the download", value: o.sha, oninput: (e) => { o.sha = e.target.value.trim(); syncCustom(); } })),
-      h("p", { class: "hint" }, "Only https:// links work. Without a checksum VMOS cannot tell whether the file is the one the publisher intended."));
+      h("p", { class: "hint" }, "Only https:// links work. Without a checksum Yado cannot tell whether the file is the one the publisher intended."));
     o.entry = { id: "custom", family: "custom", custom: true };
     return { el, ok: customOk() };
   }

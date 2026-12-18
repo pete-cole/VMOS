@@ -8,8 +8,8 @@ If you have set up [fingerprint approval](topic:phone-app) on your phone (VMOS V
 
 ## How a change reaches your site
 
-1. Changes to VMOS are **never made live by themselves**. When there is something new, it is put on GitHub as a **preview**, not as the live version.
-2. You press **Update the Hot Staging Zone** on this page. It brings the preview onto the **Hot Staging Zone**: a second copy of VMOS with the word **PREVIEW** written across every page, so nobody can mistake it for the real thing.
+1. Changes to Yado are **never made live by themselves**. When there is something new, it is put on GitHub as a **preview**, not as the live version.
+2. You press **Update the Hot Staging Zone** on this page. It brings the preview onto the **Hot Staging Zone**: a second copy of Yado with the word **PREVIEW** written across every page, so nobody can mistake it for the real thing.
 3. You try the changes there. If you find a problem, you report it, and a corrected preview replaces the old one.
 4. When you are happy, you press **Push to GitHub** on this page. The preview becomes the live version, and the server updates itself.
 5. If you are **not** happy and do not want the changes at all, you press **Reject these changes**. The preview is thrown away, and the Hot Staging Zone goes back to being a copy of the live site. Nothing live changes.
@@ -100,26 +100,26 @@ The program is put back exactly as it was in that version, and the site restarts
 
 ## Connect GitHub
 
-To publish, the server needs permission to write to your VMOS repository on GitHub. You never type a GitHub password or token into VMOS.
+To publish, the server needs permission to write to your Yado repository on GitHub. You never type a GitHub password or token into Yado.
 
-1. Under **GitHub connection**, press **Make the GitHub key**. VMOS makes a key that works for this one repository only, and keeps it sealed in your vault. Only the public half is ever shown.
+1. Under **GitHub connection**, press **Make the GitHub key**. Yado makes a key that works for this one repository only, and keeps it sealed in your vault. Only the public half is ever shown.
 2. Open the GitHub link shown under the key. It is GitHub's *Add deploy key* page for your repository.
-3. Give it a title such as *VMOS Hot Staging*, paste the key, tick **Allow write access** and press **Add key**.
-4. Back here, press **Check the connection**. A green message means VMOS can read your repository, and GitHub accepts a write from this key.
+3. Give it a title such as *Yado Hot Staging*, paste the key, tick **Allow write access** and press **Add key**.
+4. Back here, press **Check the connection**. A green message means Yado can read your repository, and GitHub accepts a write from this key.
 
 **Remove the key** forgets it. Delete it on GitHub too if you no longer want it to work.
 
 ## Update the server from this page
 
-The **Update VMOS on this server** card does what the update command does, without logging in to the server. It gets the latest version from GitHub and installs it. Use it when a change is on GitHub and the server has not caught up (for example after a preview was published from another place, or after a fix you were told about).
+The **Update Yado on this server** card does what the update command does, without logging in to the server. It gets the latest version from GitHub and installs it. Use it when a change is on GitHub and the server has not caught up (for example after a preview was published from another place, or after a fix you were told about).
 
 ![The Update card](shot:37-update)
 
-1. Press **Update VMOS now**.
+1. Press **Update Yado now**.
 2. Read the window, tick **I want to update this server now** and press **Update now**.
 3. A list of steps shows the progress. At the end **the site restarts**: everyone is signed out and the vault locks, so you unlock it again with the volume password.
 
-The card shows the exact command it runs: `cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan`. It is run by the same helper that publishes and goes back, and **not** by typing it into the terminal below, because the update restarts VMOS and would cut the terminal off halfway.
+The card shows the exact command it runs: `cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan`. It is run by the same helper that publishes and goes back, and **not** by typing it into the terminal below, because the update restarts Yado and would cut the terminal off halfway.
 
 The same cautions as for publishing apply: **shut down any machine that is awake first** (frozen ones are fine), and the page waits while a machine is being handed to a person, files are being written or patches are being installed. If the button is grey, the line next to it says why. It only works on the live site, not in the Hot Staging Zone.
 
@@ -141,8 +141,8 @@ The card **Move this setup to another server** saves everything that makes this 
 
 1. Install the new server as usual ([First steps](topic:first-steps)) and make its vault with any two passwords. They are only there to get in, and they are replaced.
 2. Sign in, open **Developers**, type the admin password.
-3. Press **Restore Config from Backup**, choose the file and type the volume password **of the old server**. VMOS opens the file and tells you what is in it. Nothing has changed yet.
-4. Tick the box and press **Replace the configuration**. The new server's own files are kept in the vault folder (`config-before-restore-…`), the certificate is installed, and VMOS restarts.
+3. Press **Restore Config from Backup**, choose the file and type the volume password **of the old server**. Yado opens the file and tells you what is in it. Nothing has changed yet.
+4. Tick the box and press **Replace the configuration**. The new server's own files are kept in the vault folder (`config-before-restore-…`), the certificate is installed, and Yado restarts.
 5. Unlock it with the **old** volume password (or approve on your phone). The old admin password is now the admin password here too.
 
 !!! warning "Only one of the two at a time"
@@ -155,23 +155,23 @@ The card **Move this setup to another server** saves everything that makes this 
 
 ## A terminal on the server, inside the page
 
-The **Terminal on this server** card opens a black box with light blue text **inside this page** (not in a new window or tab), connected to the Ubuntu server VMOS runs on. Use it to run commands, look at logs or fix something without a separate SSH program.
+The **Terminal on this server** card opens a black box with light blue text **inside this page** (not in a new window or tab), connected to the Ubuntu server Yado runs on. Use it to run commands, look at logs or fix something without a separate SSH program.
 
 ![The terminal inside the Developers page](shot:37-terminal)
 
 It is **off until you switch it on**, and it takes four steps, once:
 
-1. **Add the key to your Ubuntu login.** Press **Make the terminal key**. VMOS makes a key and keeps it sealed in the encrypted vault. The private half is never shown, not even to you. Copy the command that appears and run it on the server, signed in as the login you want to use. It adds one line to that login's `~/.ssh/authorized_keys`.
-2. **Say which login, and the SSH port.** The login is your own Ubuntu login (the one that owns VMOS). The port is usually 22. Press **Save**. *root* is not allowed.
-3. **Check the connection.** VMOS signs in once to see that everything is right, and shows *Connected as … on …* in green. If not, it says what is wrong in plain words.
+1. **Add the key to your Ubuntu login.** Press **Make the terminal key**. Yado makes a key and keeps it sealed in the encrypted vault. The private half is never shown, not even to you. Copy the command that appears and run it on the server, signed in as the login you want to use. It adds one line to that login's `~/.ssh/authorized_keys`.
+2. **Say which login, and the SSH port.** The login is your own Ubuntu login (the one that owns Yado). The port is usually 22. Press **Save**. *root* is not allowed.
+3. **Check the connection.** Yado signs in once to see that everything is right, and shows *Connected as … on …* in green. If not, it says what is wrong in plain words.
 4. **Switch the terminal on.** It asks for the admin password once. After that, **Open the terminal** opens the box.
 
-Inside the terminal you are signed in already; nothing asks for a password. Commands that need `sudo` ask for **your Ubuntu password**, which you type yourself. VMOS never sees it.
+Inside the terminal you are signed in already; nothing asks for a password. Commands that need `sudo` ask for **your Ubuntu password**, which you type yourself. Yado never sees it.
 
 !!! note "How it is kept safe"
     * **Off until you switch it on**, and switching it on needs the admin password and a connection check that works.
-    * The key line begins with `restrict,pty,from="127.0.0.1,::1"`: the server only accepts it **from the server itself** (VMOS opens the connection), it can **only open a terminal**, and it **cannot forward ports**. Nobody can use the key from another computer, even if it leaked.
-    * VMOS checks that it is talking to **your own server's** SSH key before it sends anything.
+    * The key line begins with `restrict,pty,from="127.0.0.1,::1"`: the server only accepts it **from the server itself** (Yado opens the connection), it can **only open a terminal**, and it **cannot forward ports**. Nobody can use the key from another computer, even if it leaked.
+    * Yado checks that it is talking to **your own server's** SSH key before it sends anything.
     * **One terminal at a time.** Opening a new one closes the old one.
     * It **closes by itself after 15 minutes** without typing, when you press **Lock this page**, when you sign out of the console, or when you switch it off.
     * The **Activity log** gets a line each time a terminal is opened or closed, with who, from where and for how long. What you type and what appears on screen is **not recorded**, so do not type secrets into it that you would not want on your screen.
@@ -197,12 +197,12 @@ Inside the terminal you are signed in already; nothing asks for a password. Comm
 | *The update helper did not start* | On the server: `systemctl status vmos-devops.path`. |
 | An update **did not finish** | Press **Show the details** for the log. The site keeps running its old version until the installer succeeds. |
 | The Hot Staging Zone does not open | It only runs once the live site has been copied into it. Press **Copy the live site into it**. |
-| The **Update VMOS now** button is grey | The line next to it says why: a machine is awake, the helper is not installed, or an update is already running. |
+| The **Update Yado now** button is grey | The line next to it says why: a machine is awake, the helper is not installed, or an update is already running. |
 | *Make the terminal key first.* | Start at step 1 under **A terminal on the server**. |
 | *This server did not accept the terminal key for …* | The line from step 1 is not in that login's `~/.ssh/authorized_keys` on the server, or the login is spelled differently. Run the command from step 1 again, signed in as that login, then check again. |
-| *What answered is not this server* | The SSH identity VMOS found does not match the one in `/etc/ssh` on this server. Nothing was sent. Do not go on unless you know why. |
+| *What answered is not this server* | The SSH identity Yado found does not match the one in `/etc/ssh` on this server. Nothing was sent. Do not go on unless you know why. |
 | *Nothing is listening for SSH on port …* | The SSH server is not installed or not running: `sudo apt install openssh-server`. Or the port number is not the one it uses. |
-| *The SSH library VMOS needs for this is not installed yet* | Press **Update VMOS now** (or run the update command) once. It installs it. |
+| *The SSH library Yado needs for this is not installed yet* | Press **Update Yado now** (or run the update command) once. It installs it. |
 | The terminal does not open in the Hot Staging Zone | By design. Open the Developers page on the live site. |
 | The terminal closed by itself | Read the grey line under it: usually 15 minutes without typing, or the page was locked. Press **Open a new terminal**. |
 

@@ -84,7 +84,7 @@ def test_the_landing_page_asks_what_you_are_trying_to_do_and_finds_things(browse
         assert any(want in x for x in heads), (want, heads)
     text = pg.inner_text(".nw")
     for want in ("An app or machine needs the web", "An app needs a database", "A machine may talk to one other host only", "A machine must not use the Internet",
-                 "Computers outside VMOS need to reach Active Directory", "Something else: build my own", "Let people connect from outside (VPN)"):
+                 "Computers outside Yado need to reach Active Directory", "Something else: build my own", "Let people connect from outside (VPN)"):
         assert want in text, want
     assert pg.locator(".nw-card").count() >= 20
     pg.fill(".nw-find input", "database")
@@ -120,7 +120,7 @@ def test_a_scenario_is_walked_step_by_step_reviewed_checked_and_made(browser, si
     nxt(pg, "Review what will happen")
     pg.wait_for_selector(".nw-will")
     review = pg.inner_text(".nw-step")
-    assert "Nothing has been changed yet" in review and "Make a new zone called" in review and "web pages and web services" in review and "What VMOS will check afterwards" in review
+    assert "Nothing has been changed yet" in review and "Make a new zone called" in review and "web pages and web services" in review and "What Yado will check afterwards" in review
     assert pg.locator(".nw-checks li.ok").count() >= 2 and pg.locator(".nw-checks li.bad").count() == 0
     assert site.core.fw.policy()["setups"] == []                                                     # the review changed nothing
     pg.click("button:has-text('Make it happen')")
@@ -131,7 +131,7 @@ def test_a_scenario_is_walked_step_by_step_reviewed_checked_and_made(browser, si
         pg.click("button:has-text('Make it happen')")
         admin(pg)
     pg.wait_for_selector(".nw-done")
-    assert "It is done" in pg.inner_text(".nw-step") and "VMOS checked it" in pg.inner_text(".nw-step") and pg.locator(".nw-checks li.bad").count() == 0
+    assert "It is done" in pg.inner_text(".nw-step") and "Yado checked it" in pg.inner_text(".nw-step") and pg.locator(".nw-checks li.bad").count() == 0
     s = site.core.fw.policy()["setups"]
     assert len(s) == 1 and s[0]["name"] == "Accounts web" and s[0]["scenario"] == "web"
     assert pg.locator(".nw-flow li.now b").inner_text() == "Done"
@@ -201,7 +201,7 @@ def test_active_directory_for_outside_computers_from_the_wizard_to_what_to_type(
     with_directory(site)
     pg = open_console(browser, site, route="share")
     pg.wait_for_selector(".nw-card")
-    card(pg, "Computers outside VMOS need to reach Active Directory")
+    card(pg, "Computers outside Yado need to reach Active Directory")
     pg.fill(".nw-step input", "Office computers")
     nxt(pg)
     until(lambda: "Who needs to reach it?" in pg.inner_text(".nw-step"))
@@ -245,7 +245,7 @@ def test_active_directory_for_outside_computers_from_the_wizard_to_what_to_type(
 def test_without_a_directory_the_outside_tab_says_so_and_the_card_says_what_comes_first(browser, site):
     pg = open_console(browser, site, route="share")
     pg.wait_for_selector(".nw-card")
-    assert "Set up the Directory first" in pg.locator(".nw-card", has_text="Computers outside VMOS").first.inner_text()
+    assert "Set up the Directory first" in pg.locator(".nw-card", has_text="Computers outside Yado").first.inner_text()
     pg.click("#ntab-outside")
     pg.wait_for_selector("a:has-text('Open Directory Services')")
     assert "not set up yet" in pg.inner_text(".nw")
