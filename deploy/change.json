@@ -1,5 +1,5 @@
 {
- "id": "c-20261218-223856",
+ "id": "c-20261218-224041",
  "title": "Public Preview visitor log",
  "summary": "The Public Preview card on the Developers page now has a Visitors log: how many different people (IP addresses) have used the Preview sign-in, and each sign-in with its date and time, IP address and place. Comments show the same details. The log and the comments can be downloaded as spreadsheet files and deleted.",
  "changes": [
@@ -8,7 +8,8 @@
   "Download the visitor log and the comments as CSV files (open in Excel)",
   "Delete the log (with a tick) or a single line; deleting comments works as before",
   "The comments window tells visitors that the time, IP address and place are saved",
-  "A visitor can send comments from the Preview's own admin page (they were refused before)"
+  "A visitor can send comments from the Preview's own admin page (they were refused before)",
+  "The Sign out button no longer sticks out of the top bar in a window about 1200 pixels wide"
  ],
  "pages": [
   {
