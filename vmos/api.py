@@ -21,6 +21,7 @@ from .core import VMOS, VMOSError
 from .crypto import PolicyError
 from .phoneapp.service import OPEN_PATHS, VPN_OPEN_PATHS, is_phone_net, is_vpn
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
+from .previewer import NOT_ALLOWED
 from . import approveapi, selftest, syscheck, trust
 from . import desktop as desktopmod
 from .adminwin import CHOICES as WINDOW_CHOICES
@@ -217,6 +218,12 @@ class ReinviteIn(Pw):
     password: str = Field("", max_length=200)
 
 
+class NoteIn(BaseModel):
+    kind: str = Field("comment", max_length=12)
+    text: str = Field(min_length=1, max_length=4000)
+    name: str = Field("", max_length=300)
+
+
 class RoleIn(Pw):
     name: str = ""
     label: str | None = Field(None, max_length=40)
@@ -327,6 +334,31 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         except Exception:
             pass
 
+    PREVIEW_OK = ("/api/portal/", "/api/system/info", "/api/status", "/api/login", "/api/logout", "/api/unlock")        # all a signed-in Preview visitor has any use for (the sign-in pages ask for passwords)
+    denied_seen: dict[str, float] = {}
+
+    def preview_barred(request: Request, tok) -> bool:
+        """Deny by default: the Preview sign-in is a shared one for visitors, so everything in the API that is not the portal's own is refused to it (creating people, roles, the Developers page...)
+        with one plain message. Only a request that carries the Preview's portal sign-in and no live console sign-in of its own is turned back, so an administrator who tried the Preview
+        in the same browser is not locked out of the console."""
+        p = request.url.path
+        if not p.startswith("/api/") or p.startswith(PREVIEW_OK) or not request.cookies.get(CKU):
+            return False
+        try:
+            ps = portal.session(request.cookies.get(CKU), live=False)
+        except (PortalAuth, PortalLocked, PortalMustChange):
+            return False
+        if not core.previewer.is_preview(ps.uid) or alive(tok):
+            return False
+        now = time.time()
+        if now - denied_seen.get(p, 0) > 300:                            # a visitor cannot fill the audit log: one line per path every five minutes
+            denied_seen[p] = now
+            try:
+                core.audit.log("preview.denied", method=request.method, path=p)
+            except Exception:
+                pass
+        return True
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.method not in ("GET", "HEAD") and request.headers.get("x-vmos") != "1":
@@ -335,6 +367,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if why:
             return JSONResponse({"error": why, "code": "no-pass"}, 403)
         tok = request.cookies.get(CK)
+        if preview_barred(request, tok):
+            return JSONResponse({"error": NOT_ALLOWED, "detail": NOT_ALLOWED, "code": "not-allowed"}, 403)
         key = core.windows.admin_key(tok) if tok and alive(tok) else None   # this console's open admin window, for this one request only
         ctx = WINDOW_KEY.set(key)
         t0 = time.monotonic()
@@ -469,7 +503,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         except (PortalAuth, PortalLocked, PortalMustChange):
             pass
         return {"version": __import__("vmos").__version__, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
-                "unlocked": valid_token(tok), "secure": _secure(request), "person": person, "phone_approval": bool(getattr(core, "approvals", None) and core.approvals.available()), "staging": bool(core.cfg.staging), "build": build_info()}
+                "unlocked": valid_token(tok), "secure": _secure(request), "person": person, "preview": core.previewer.enabled(), "phone_approval": bool(getattr(core, "approvals", None) and core.approvals.available()), "staging": bool(core.cfg.staging), "build": build_info()}
 
     @app.get("/api/system/check")
     def sys_check(request: Request):
@@ -583,7 +617,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def vms():
         core.reap()
         out = []
-        names = {u["id"]: u["name"] for u in core.accounts.list()}
+        names = {u["id"]: u["name"] for u in core.accounts.list(hidden=True)}
         tpls = {t["vm_id"]: t for t in core.templates()}
         for v in core.index.vms():
             if v["name"] == selftest.NAME or (v["id"] in tpls and core.is_template_copy(v["id"])):
@@ -1111,7 +1145,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/people/{uid}/provision", dependencies=S)
     def person_provision(uid: str, b: Pw):
-        u = core.accounts.get(uid)
+        u = core.accounts.get(uid, visible=True)
         core.admin(b.admin_password, "person.provision", user=u["name"])
         return core.provision(uid)
 
@@ -1187,6 +1221,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/portal/login")
     def portal_login(b: LoginIn, response: Response):
         s = portal.login(b.name, b.password)
+        if core.previewer.is_preview(s.uid) and s.kind != "user":              # never: whatever its role has become, the Preview sign-in does not get to be an administrator or an auditor
+            portal.logout(s.token)
+            raise HTTPException(403, NOT_ALLOWED)
         response.set_cookie(CKU, s.token, httponly=True, samesite="strict", max_age=core.cfg.portal_max_s,
                             secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"))
         if s.kind == "admin" and not s.pending:
@@ -1199,6 +1236,16 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if s.kind == "admin":
             _login(response, link=s.token)
         return portal.state(s)
+
+    @app.post("/api/portal/comments")
+    def portal_comment(b: NoteIn, s=Depends(psession)):
+        """A comment or an improvement idea from whoever is signed in at the portal (the Public Preview person's visitors). Only while the Public Preview is on."""
+        return core.previewer.add_note(s.name, b.kind, b.text, b.name, key=s.sid)
+
+    @app.post("/api/preview/comments", dependencies=S)
+    def console_comment(b: NoteIn):
+        """The same window on the administrator console's Home page."""
+        return core.previewer.add_note("Administrator", b.kind, b.text, b.name, key="console")
 
     @app.get("/api/portal/audit")
     def portal_audit(s=Depends(psession)):
@@ -1264,6 +1311,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def portal_password(b: OwnPwChange, s=Depends(psession)):
         if s.domain:
             raise HTTPException(400, "Your password belongs to the domain. Change it on your computer (press Ctrl+Alt+Del, then Change a password), not here.")
+        if core.previewer.is_preview(s.uid):
+            raise HTTPException(400, "This is the shared Public Preview sign-in, so its password is set by the person who runs Yado, not here.")
         core.accounts.change_password(s.uid, b.old_password, b.new_password)
         core.index.save()
         core.audit.log("portal.password_changed", actor=s.uid)

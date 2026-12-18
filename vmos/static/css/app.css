@@ -475,3 +475,16 @@ button.db-engine{cursor:pointer}button.db-engine:hover{border-color:var(--faint)
 @media (max-height:860px){.rail{gap:2px}.rail .nav{padding:7px 12px}.rail .hint{padding:4px 12px!important}}
 @media (max-height:700px){.rail .nav{padding:5px 12px;font-size:14px}.rail .brand{gap:10px;font-size:30px}.rail .brand .mark{width:44px;height:44px}}
 .getapp-steps{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.yw{font-family:var(--display);font-weight:650;letter-spacing:-.02em}
+.pv-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px}.pv-head h1{margin:0}
+.pv-welcome{font:500 20px var(--display);color:var(--muted)}.pv-welcome .yw{color:var(--text);font-size:1.12em}
+.pv-under{margin:10px 0 4px}.pv-comments{gap:8px}
+.pv-kinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
+.pv-kind{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;background:var(--surface2)}.pv-kind:has(input:checked){border-color:var(--ice,var(--text))}
+.pv-kind span{display:grid;gap:2px}.pv-kind small{color:var(--muted)}
+.pv-notes{display:grid;gap:0;margin-top:6px;max-height:460px;overflow:auto}
+.pv-note{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:12px 0;border-top:1px solid var(--line)}.pv-note .meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;color:var(--muted);font-size:13px}.pv-note p{grid-column:1/-1;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.pv-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.pv-row .input{max-width:340px}
+
+.dv-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:12px}.dv-facts>div{display:grid;gap:2px;align-content:start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface2)}.dv-facts small{overflow-wrap:anywhere}
+.pv-row .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:40px}.pv-row .input{min-width:0;flex:1 1 200px}

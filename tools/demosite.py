@@ -49,7 +49,7 @@ def free_port() -> int:
 
 
 class Site:
-    def __init__(self, root: Path | None = None, *, staging=False, seed=True, templates=False, **over):
+    def __init__(self, root: Path | None = None, *, staging=False, seed=True, templates=False, previewer=False, **over):
         import sys
         sys.path.insert(0, str(ROOT))
         os.environ.setdefault("VMOS_MAINT", "0")
@@ -70,6 +70,8 @@ class Site:
             self.seed()
         if seed and templates:
             self.seed_template()
+        if seed and previewer:
+            self.seed_previewer()
         self.app = create_app(self.cfg, self.core)
         self.url = f"http://127.0.0.1:{self.port}"
         self.server = None
@@ -89,6 +91,13 @@ class Site:
         tpl = c.make_template(src, "Office desktop", "Browser, office suite and the shared printer", ADM)["vm_id"]
         c.make_machine(tpl, "Front desk PC", 2048, 2, ADM)
         c.tpl_jobs.clear()                                                  # made before anyone looked: no "ready" cards on the page
+
+    def seed_previewer(self):
+        """The Public Preview switched on, with a Preview person (no machine: nothing to copy here) and two made-up visitor notes, for the Developers page and the Home page to show."""
+        c = self.core
+        c.previewer.enable("Preview-Pass-2026!x", "user")
+        c.previewer.add_note("Visitor", "comment", "The portal was quick to open and easy to follow.", "Sam", "demo-1")
+        c.previewer.add_note("Visitor", "idea", "Could the machine list show how much disk each one uses?", "", "demo-2")
 
     def start(self):
         import uvicorn

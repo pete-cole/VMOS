@@ -10,11 +10,12 @@ import uuid
 from pathlib import Path
 from . import backups as _backups, catalog as _catalog, drivers as _drivers, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
 from .accounts import Accounts, make_password
+from .previewer import Previewer
 from .adminwin import Windows
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, IntegrityError, RotationBlocked
 from .config import Config
-from .crypto import hkdf, unwrap, wrap
+from .crypto import PolicyError, hkdf, unwrap, wrap
 from .index import Index
 from .maint import MaintError, Maintenance
 from .nbd import Export, NbdServer
@@ -46,6 +47,7 @@ class VMOS:
         self.mu = threading.RLock()
         self.runtime = runtime or Pool(self.cfg)           # a Pool: several machines may be awake at once (a single Runtime, as some tests give, keeps the older one-at-a-time way)
         self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = None
+        self.previewer = Previewer(self)               # the Public Preview person and its comments (vmos/previewer.py)
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
         self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
@@ -312,7 +314,7 @@ class VMOS:
 
     def reinvite(self, uid, password, admin_pw):
         with self.mu:
-            u = self.accounts.get(uid)
+            u = self.accounts.get(uid, visible=True)
             self.admin(admin_pw, "person.reinvite", user=u["name"])
             password = password or make_password()
             self.accounts.reinvite(uid, password)
@@ -329,6 +331,8 @@ class VMOS:
     def save_role(self, name, fields, admin_pw, create):
         with self.mu:
             self.admin(admin_pw, "role.create" if create else "role.change", role=name)
+            if not create and fields.get("kind", "user") != "user" and (name or "").strip().lower() == self.previewer.role():
+                raise PolicyError("The Public Preview sign-in has this role, so it has to stay an ordinary role. Change what Preview gets on the Developers page first.")
             if "net" in fields:
                 from .fw import model as fwm
                 fields = {**fields, "net": fwm.clean_role_net(fields["net"], self.fw.policy())}
@@ -341,6 +345,8 @@ class VMOS:
     def delete_role(self, name, admin_pw):
         with self.mu:
             self.admin(admin_pw, "role.delete", role=name)
+            if (name or "").strip().lower() == self.previewer.role():
+                raise PolicyError("The Public Preview sign-in has this role. Change what Preview gets on the Developers page first.")
             self.accounts.delete_role(name)
             self.index.save()
         if self.fw:
@@ -525,7 +531,7 @@ class VMOS:
 
     def audit_view(self, n=300):
         ok, bad = self.audit.verify()
-        names = {u["id"]: u["name"] for u in self.accounts.list()}
+        names = {u["id"]: u["name"] for u in self.accounts.list(hidden=True)}
         events = self.audit.read(n)
         for e in events:
             for k in ("actor", "owner", "to"):
@@ -769,7 +775,7 @@ class VMOS:
 
     def set_sites(self, uid, sites, admin_pw):
         with self.mu:
-            u = self.accounts.get(uid)
+            u = self.accounts.get(uid, visible=True)
             self.admin(admin_pw, "person.sites", user=u["name"])
             mine = self.accounts.set_sites(uid, sites)
             self.audit.log("person.sites", user=uid, sites=len(mine))
@@ -778,7 +784,7 @@ class VMOS:
 
     def set_user(self, uid, admin_pw, disabled=None, role=None):
         with self.mu:
-            u = self.accounts.get(uid)
+            u = self.accounts.get(uid, visible=True)
             self.admin(admin_pw, "user.change", user=u["name"], disabled=disabled, role=role)
             if disabled is not None:
                 self.accounts.set_disabled(uid, disabled)
@@ -792,7 +798,7 @@ class VMOS:
 
     def delete_user(self, uid, admin_pw):
         with self.mu:
-            u = self.accounts.get(uid)
+            u = self.accounts.get(uid, visible=True)
             names = {v["id"]: v["name"] for v in self.index.vms()}
             stuck = [names.get(m, m) for m in self.accounts.sole_machines(uid)]
             if stuck:
@@ -807,7 +813,7 @@ class VMOS:
         """Break glass: a recovery code opens a machine's key, which is then given to a person. Logged, and needs the admin password."""
         with self.mu:
             self.index.vm(vid)
-            self.accounts.get(uid)
+            self.accounts.get(uid, visible=True)
             self.admin(admin_pw, "vm.recover", vm=vid, to=uid)
             dek = self.accounts.open_recovery(vid, code)
             if dek is None:
@@ -825,7 +831,7 @@ class VMOS:
         Returns at once; progress is read with assign_status()."""
         with self.mu:
             vm = self.index.vm(vid)
-            who = self.accounts.get(owner)
+            who = self.accounts.get(owner, visible=True)
             if self.accounts.keyed(vid):
                 raise VMOSError("This machine already belongs to a person. Only they can open it, and a machine cannot be moved from one person to another from here.")
             if self.domacc and self.domacc.is_bound(vid):

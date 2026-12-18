@@ -243,6 +243,101 @@ export function mount() {
     }
   }
 
+  // ---- the Public Preview: the hidden Preview person, undoing what visitors did, and the comments they leave ---------------------------------------------------------
+  let pv = null, pvLoading = false, pvTimer = null, pvShow = false;
+  const pvHost = h("div", {});
+  const pvPass = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Password for Preview", placeholder: "A password for Preview", style: { maxWidth: "280px" } });
+  const pvNew = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "New password for Preview", placeholder: "A new password", style: { maxWidth: "280px" } });
+  const pvRole = h("select", { class: "input", "aria-label": "What Preview gets", style: { maxWidth: "340px" } });
+  const KINDS = { comment: "Comment", idea: "Improvement idea" };
+  const makePassword = () => {
+    const sets = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "!@#$%*?"], all = sets.join(""), pick = (z) => z[crypto.getRandomValues(new Uint32Array(1))[0] % z.length];
+    const out = [...sets.map(pick), ...Array.from({ length: 12 }, () => pick(all))];
+    for (let i = out.length - 1; i > 0; i--) { const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1); [out[i], out[j]] = [out[j], out[i]]; }
+    return out.join("");
+  };
+
+  async function pvLoad(quiet) {
+    if (dead || pvLoading) return;
+    pvLoading = true;
+    const before = pv ? JSON.stringify(pv) : "";
+    try { const now = await api("/api/dev/preview"); pv = now; } catch (e) { pvLoading = false; if (e.code !== "dev-locked" && !quiet) err(e); return; }
+    pvLoading = false;
+    if (dead) return;
+    if (!quiet || JSON.stringify(pv) !== before) pvPaint();
+    clearTimeout(pvTimer);
+    if (pv.provision && (pv.provision.status === "queued" || pv.provision.status === "copying")) pvTimer = setTimeout(() => pvLoad(true), 2500);      // its machine is being built: look again
+  }
+
+  function tickDialog({ title, what, label, button, run }) {
+    const box = h("input", { type: "checkbox", id: "pv-tick", onchange: sync });
+    const m = modal({ title, body: [h("div", { class: "dv-note", style: { marginTop: 0 } }, icon("alert", 16), h("div", {}, what)), h("label", { class: "dv-approve", for: "pv-tick" }, box, h("span", {}, label))],
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: button, kind: "danger", disabled: true, close: false, onclick: go }] });
+    function sync() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: button, kind: "danger", disabled: !box.checked, close: false, onclick: go }]); }
+    async function go() { if (!box.checked) return false; try { await run(); m.close("yes"); } catch (e) { err(e); } return false; }
+  }
+  const pvDone = (r, said) => { toast(r && r.note ? `${said} Its machine could not be made again: ${r.note}` : said, r && r.note ? "error" : "ok", r && r.note ? 9000 : 4000); return pvLoad(); };
+
+  async function pvOn() {
+    pvBusy(true);
+    try { const r = await api("/api/dev/preview/on", { password: pvPass.value, role: pvRole.value }); pvPass.value = ""; pvShow = false; pvDone(r, "The Public Preview is on. Visitors sign in as Preview with the password you chose."); } catch (e) { err(e); } finally { pvBusy(false); }
+  }
+  async function pvOff() {
+    try { const r = await api("/api/dev/preview/off", {}); toast(r.signed_out ? `The Public Preview is off. ${r.signed_out} ${r.signed_out === 1 ? "visitor was" : "visitors were"} signed out.` : "The Public Preview is off.", "ok"); await pvLoad(); } catch (e) { err(e); }
+  }
+  const pvRevert = () => tickDialog({ title: "Revert all Previewer changes?", button: "Revert everything",
+    what: ["Everyone signed in as Preview is signed out. Its machine, and everything done in it, is deleted and made again from the role, as it was the first time. ", h("b", {}, "This cannot be undone. "), "Nothing of yours is touched: a machine somebody else can open stays, and so do the comments."],
+    label: "I understand the Previewer will be set back to how it started", run: async () => { pvDone(await api("/api/dev/preview/revert", { approved: true }), "The Previewer is back to how it started."); } });
+  const pvSetPassword = () => {
+    if (!pvNew.value) return toast("Type the new password first.", "error");
+    tickDialog({ title: "Set a new password for Preview?", button: "Set the password",
+      what: ["The old password stops working at once. Because it protects the machine's key, the Previewer is made again: everyone is signed out and its machine is deleted and built again, as in Revert."],
+      label: "I understand the Previewer will be signed out and its machine made again", run: async () => { const r = await api("/api/dev/preview/password", { password: pvNew.value, approved: true }); pvNew.value = ""; pvDone(r, "Preview has a new password."); } });
+  };
+  const pvDelete = async (n) => { try { await api("/api/dev/preview/comments/delete", { id: n.id }); await pvLoad(); } catch (e) { err(e); } };
+  const pvDeleteAll = () => tickDialog({ title: "Delete every comment?", button: "Delete them all", what: "Every comment visitors left is deleted from the list. This cannot be undone.",
+    label: "I understand every comment will be deleted", run: async () => { await api("/api/dev/preview/comments/delete", { all: true, approved: true }); toast("The comments were deleted.", "ok"); await pvLoad(); } });
+  function pvBusy(on) { for (const b of pvHost.querySelectorAll("button")) b.disabled = on; }
+
+  function pvPaint() {
+    if (!pv) return;
+    const ro = !!pv.staging, state = pv.on ? "On" : pv.exists ? "Off" : "Not set up";
+    const roleLabel = (pv.roles.find((r) => r.name === pv.role) || { label: pv.role, gets: "" });
+    const m = pv.machines.find((x) => x.alone) || pv.machines[0], building = pv.provision && (pv.provision.status === "queued" || pv.provision.status === "copying");
+    if (!pvRole.options.length || pvRole.dataset.sig !== JSON.stringify(pv.roles)) {
+      const keep = pvRole.value; clear(pvRole); pvRole.dataset.sig = JSON.stringify(pv.roles);
+      for (const r of pv.roles) pvRole.append(h("option", { value: r.name }, `${r.label} (${r.gets})`));
+      pvRole.value = keep && pv.roles.some((r) => r.name === keep) ? keep : (pv.roles.find((r) => r.gets !== "no machine of its own") || pv.roles[0] || { name: "" }).name;
+    }
+    const setup = !pv.exists ? [
+      h("p", { class: "muted" }, "Visitors sign in at the portal as ", h("b", {}, "Preview"), " with a password you choose here. It is hidden from Directory Services, never gets the console or this page, and you can switch it off or set it back to how it started at any time."),
+      h("div", { class: "pv-row" }, h("span", { class: "hint" }, "What Preview gets:"), pvRole),
+      h("p", { class: "hint" }, "A role that gives a machine lets visitors try Yado for real. Make one on the Roles screen if you have none."),
+      h("div", { class: "pv-row" }, pvPass, h("button", { class: "btn sm", type: "button", disabled: ro, onclick: () => { pvPass.value = makePassword(); pvPass.type = "text"; pvShow = true; } }, icon("key", 15), "Make one"),
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => { pvShow = !pvShow; pvPass.type = pvShow ? "text" : "password"; } }, icon(pvShow ? "eyeoff" : "eye", 15), pvShow ? "Hide" : "Show"),
+        h("button", { class: "btn primary", type: "button", disabled: ro, onclick: pvOn }, icon("power", 17), "Create the Previewer account and turn it on"))] : [
+      h("div", { class: "dv-facts" },
+        h("div", {}, h("span", { class: "hint" }, "Gets"), h("b", {}, roleLabel.label), h("small", { class: "hint" }, roleLabel.gets)),
+        h("div", {}, h("span", { class: "hint" }, "Signed in now"), h("b", {}, String(pv.sessions))),
+        h("div", {}, h("span", { class: "hint" }, "Its machine"), h("b", {}, building ? `Being made… ${pv.provision.pct}%` : m ? `${m.name} · ${m.state}` : roleLabel.gets === "no machine of its own" ? "None (the role gives none)" : "None yet"),
+          pv.provision && pv.provision.status === "error" ? h("small", { class: "hint" }, pv.provision.error) : null),
+        h("div", {}, h("span", { class: "hint" }, "Last set back"), h("b", {}, pv.reverted ? fmtDate(pv.reverted) : "Never"))),
+      h("div", { class: "pv-row", style: { marginTop: "12px" } },
+        pv.on ? h("button", { class: "btn", type: "button", disabled: ro, onclick: pvOff }, icon("power", 17), "Turn off") : h("button", { class: "btn primary", type: "button", disabled: ro, onclick: async () => { try { const r = await api("/api/dev/preview/on", {}); pvDone(r, "The Public Preview is on."); } catch (e) { err(e); } } }, icon("power", 17), "Turn on"),
+        h("button", { class: "btn danger", type: "button", disabled: ro, onclick: pvRevert }, icon("rewind", 17), "Revert all Previewer changes")),
+      h("div", { class: "pv-row", style: { marginTop: "12px" } }, pvNew, h("button", { class: "btn sm", type: "button", disabled: ro, onclick: () => { pvNew.value = makePassword(); pvNew.type = "text"; } }, icon("key", 15), "Make one"),
+        h("button", { class: "btn", type: "button", disabled: ro, onclick: pvSetPassword }, "Set password"))];
+    const notes = h("div", { class: "pv-notes" }, pv.comments.length ? pv.comments.map((n) => h("div", { class: "pv-note" },
+      h("div", { class: "meta" }, h("span", { class: `chip ${n.kind === "idea" ? "ice" : ""}` }, KINDS[n.kind] || n.kind), n.name ? h("b", {}, n.name) : null, h("span", {}, `${n.who} · ${fmtDate(n.created)}`)),
+      h("button", { class: "btn sm ghost", type: "button", disabled: ro, "aria-label": "Delete this comment", onclick: () => pvDelete(n) }, icon("trash", 15), "Delete"), h("p", {}, n.body)))
+      : h("p", { class: "muted", style: { margin: "8px 0 0" } }, "No comments yet. When a visitor uses Leave Comments / Recommend Improvements on the Home page, it appears here."));
+    clear(pvHost).append(h("div", { class: "card", id: "pv-card" },
+      h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Public Preview"), h("span", { class: `chip ${pv.on ? "ok" : pv.exists ? "warn" : ""}` }, state)),
+      ro ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, "This only works on the live site. In the Hot Staging Zone you can look, not change.")) : null, ...setup,
+      h("div", { class: "dv-head", style: { marginTop: "18px" } }, h("h3", { style: { margin: 0, flex: 1 } }, "Comments from visitors"), pv.total ? h("span", { class: "chip" }, String(pv.total)) : null,
+        pv.total ? h("button", { class: "btn sm ghost", type: "button", disabled: ro, onclick: pvDeleteAll }, icon("trash", 15), "Delete all") : null), notes));
+  }
+
   function keyCard() {
     const r = st.repo, k = r.key, ro = st.staging_mode;
     if (ro) return null;
@@ -501,7 +596,8 @@ export function mount() {
       st.blockers.length && !ro ? h("div", { class: "dv-note" }, icon("alert", 16), h("div", {}, st.blockers.join(" "), " Publishing and going back wait until then.")) : null,
       h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
         st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
-      progressCard(), updateCard(), changesCard(), stagingCard(), configCard(), termCard(), historyCard(), keyCard());
+      progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, configCard(), termCard(), historyCard(), keyCard());
+    if (!pv && !pvLoading) pvLoad();
     if (term && term.state !== "closed") requestAnimationFrame(() => { try { term.fit.fit(); } catch { /* hidden */ } });
   }
 
@@ -558,6 +654,6 @@ export function mount() {
   // ---- start ---------------------------------------------------------------------------------------------------------------------------------------------
   clear(el).append(h("div", { class: "row muted" }, h("span", { class: "spin" }), "Opening…"));
   api("/api/dev/gate").then((g) => (g.open ? load() : gate())).catch(err);
-  const poll = setInterval(() => { if (!dead && st && !watch && !term && !document.hidden && !document.querySelector("dialog[open]") && !editing(el)) load(false, true); }, 30000);
-  return { el, destroy() { dead = true; clearInterval(timer); clearInterval(poll); closeTerm(); } };
+  const poll = setInterval(() => { if (!dead && st && !watch && !term && !document.hidden && !document.querySelector("dialog[open]") && !editing(el)) { load(false, true); pvLoad(true); } }, 30000);
+  return { el, destroy() { dead = true; clearInterval(timer); clearInterval(poll); clearTimeout(pvTimer); closeTerm(); } };
 }

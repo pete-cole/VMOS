@@ -46,6 +46,10 @@ If your role is **Auditor** you land on the activity log instead: every sign-in,
 
 If you are an administrator the portal also shows a card with **Open the admin console**: people, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.
 
+## The Public Preview sign-in
+
+If the person who runs Yado has turned on the **Public Preview**, you may be given the shared sign-in **Preview** and its password. Sign in at the portal as usual. The top of the page says *Welcome to Yado Public Preview*, and the button **Leave Comments / Recommend Improvements** opens a window on the same page where you can write a comment or an idea and send it. The person who runs Yado reads them. This sign-in has no console, and it cannot change its password. Anything you change in its machine can be set back by the person who runs Yado, at any time.
+
 ## The Yado app for your computer
 
 Under the sign-in form there may be a card, **Yado for your computer**: a **Windows** download and an **Ubuntu** install command. The app opens straight to the sign-in page (or to the administrator console, from its **Yado** menu), with the same sign-in, your machine, and phone approval, in a window of its own instead of a browser tab.

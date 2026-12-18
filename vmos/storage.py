@@ -134,7 +134,7 @@ class Storage:
             return rows
         from .selftest import NAME as SELFTEST
         tpls = {t["vm_id"]: t for t in c.templates()}
-        names = {u["id"]: u["name"] for u in c.accounts.list()}
+        names = {u["id"]: u["name"] for u in c.accounts.list(hidden=True)}
         for v in c.index.vms():
             if v["name"] == SELFTEST:
                 continue

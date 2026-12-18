@@ -1,0 +1,161 @@
+"""The Public Preview in a real browser, against the real program: the card on the Developers page (make the Preview account, turn it off and on, set it back, read and delete the visitors'
+notes), the Home page's welcome line and its in-page comments window, and the Preview person's own view of the portal. The hypervisor is the pretend one of the demo site."""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+from demosite import Site                                          # noqa: E402
+from test_dev_ui import browser, enter, open_console                     # noqa: E402,F401,F811
+from test_dir_people_ui import until                                     # noqa: E402
+
+PW = "Preview-Pass-2026!x"
+
+
+@pytest.fixture
+def site(tmp_path):
+    s = Site(tmp_path / "s", previewer=True)
+    s.start()
+    yield s
+    s.stop()
+
+
+@pytest.fixture
+def bare(tmp_path):
+    s = Site(tmp_path / "b")
+    s.start()
+    yield s
+    s.stop()
+
+
+def dev_page(browser, site):
+    pg = open_console(browser, site)
+    enter(pg)
+    pg.wait_for_selector("#pv-card")
+    return pg
+
+
+def portal_as_preview(browser, site, name="Preview", pw=PW):
+    ctx = browser.new_context(viewport={"width": 1200, "height": 900}, ignore_https_errors=True)
+    pg = ctx.new_page()
+    pg.errors = []
+    pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+    pg.goto(site.url + "/portal")
+    pg.wait_for_selector("input[aria-label='User name']")
+    pg.fill("input[aria-label='User name']", name)
+    pg.fill("input[aria-label='Password']", pw)
+    pg.click("button:has-text('Sign in')")
+    return pg
+
+
+def test_the_card_is_on_the_developers_page_and_shows_the_visitors_notes(browser, site):
+    pg = dev_page(browser, site)
+    card = pg.inner_text("#pv-card")
+    assert "Public Preview" in card and "On" in card
+    assert "Revert all Previewer changes" in card and "Turn off" in card
+    assert "The portal was quick to open" in card and "Could the machine list show" in card and "Sam" in card
+    assert pg.errors == []
+
+
+def test_deleting_one_note_and_then_all_of_them(browser, site):
+    pg = dev_page(browser, site)
+    pg.locator("#pv-card .pv-note", has_text="The portal was quick").locator("button:has-text('Delete')").click()
+    until(lambda: len(site.core.previewer.notes()) == 1)
+    until(lambda: "The portal was quick" not in pg.inner_text("#pv-card"))
+    pg.click("#pv-card button:has-text('Delete all')")
+    pg.check("dialog input[type=checkbox]")
+    pg.click("dialog button:has-text('Delete them all')")
+    until(lambda: site.core.previewer.count() == 0)
+    until(lambda: "No comments yet" in pg.inner_text("#pv-card"))
+    assert pg.errors == []
+
+
+def test_turning_it_off_signs_the_person_out_and_on_lets_it_in_again(browser, site):
+    pg = dev_page(browser, site)
+    pg.click("#pv-card button:has-text('Turn off')")
+    until(lambda: not site.core.previewer.enabled())
+    until(lambda: "Off" in pg.inner_text("#pv-card .dv-head"))
+    assert site.core.previewer.uid() and site.core.previewer.status()["exists"]                  # kept, only switched off
+    pg.click("#pv-card button:has-text('Turn on')")
+    until(lambda: site.core.previewer.enabled())
+    assert pg.errors == []
+
+
+def test_reverting_asks_for_a_tick_and_sets_everything_the_person_did_back(browser, site):
+    pg = dev_page(browser, site)
+    pg.click("#pv-card button:has-text('Revert all Previewer changes')")
+    pg.wait_for_selector("dialog")
+    assert pg.locator("dialog button:has-text('Revert everything')").is_disabled()                # not until the box is ticked
+    pg.check("dialog input[type=checkbox]")
+    pg.click("dialog button:has-text('Revert everything')")
+    until(lambda: site.core.previewer.status()["reverted"] > 0)
+    until(lambda: "Never" not in pg.inner_text("#pv-card .dv-facts"))
+    assert site.core.previewer.count() == 2                                                       # the visitors' notes are kept
+    assert pg.errors == []
+
+
+def test_making_the_account_from_the_page_then_the_person_can_sign_in(browser, bare):
+    pg = dev_page(browser, bare)
+    assert "Not set up" in pg.inner_text("#pv-card .dv-head")
+    pg.fill("#pv-card input[type=password], #pv-card input[aria-label='Password for Preview']", PW)
+    pg.click("#pv-card button:has-text('Create the Previewer account and turn it on')")
+    until(lambda: bare.core.previewer.enabled())
+    until(lambda: "Turn off" in pg.inner_text("#pv-card"))
+    p2 = portal_as_preview(browser, bare)
+    until(lambda: "Hello, Preview" in p2.inner_text("body"))
+    assert p2.errors == [] and pg.errors == []
+
+
+def test_nothing_on_the_directory_services_page_shows_the_person(browser, site):
+    pg = open_console(browser, site, route="directory")
+    pg.wait_for_timeout(1500)
+    assert "Preview" not in pg.inner_text("main").replace("Public Preview", "")
+    r = pg.context.request.get(site.url + "/api/users")
+    assert "Preview" not in r.text()
+
+
+def test_the_home_page_welcomes_visitors_in_the_logo_lettering_and_the_comments_open_in_the_page(browser, site):
+    pg = open_console(browser, site, route="home")
+    pg.wait_for_selector(".pv-welcome")
+    assert pg.inner_text(".pv-welcome").replace("\n", " ").strip() == "Welcome to Yado Public Preview"
+    assert pg.inner_text(".pv-welcome .yw") == "Yado"
+    assert pg.evaluate("getComputedStyle(document.querySelector('.pv-welcome .yw')).fontWeight") == "650"       # the logo's own lettering
+    heading_y = pg.evaluate("document.querySelector('.pv-head h1').getBoundingClientRect().top")
+    under_y = pg.evaluate("document.querySelector('.pv-under button').getBoundingClientRect().top")
+    assert under_y > heading_y                                                                   # the button is beneath the heading line
+    pg.click(".pv-under button")
+    pg.wait_for_selector("dialog[open]")
+    assert len(pg.context.pages) == 1                                                            # a window in the page, not a new browser window
+    assert pg.locator("dialog button:has-text('Send')").is_disabled()                            # nothing to send yet
+    pg.fill("dialog textarea", "The Home page is a good start.")
+    pg.click("dialog label:has-text('An improvement')")
+    pg.fill("dialog input[aria-label*='Your name']", "Pat")
+    pg.click("dialog button:has-text('Send')")
+    until(lambda: any(n["body"] == "The Home page is a good start." for n in site.core.previewer.notes()))
+    n = next(n for n in site.core.previewer.notes() if n["body"] == "The Home page is a good start.")
+    assert n["kind"] == "idea" and n["name"] == "Pat"
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+    assert pg.errors == []
+
+
+def test_the_home_page_has_none_of_it_when_the_preview_is_off(browser, bare):
+    pg = open_console(browser, bare, route="home")
+    pg.wait_for_selector("h1")
+    pg.wait_for_timeout(600)
+    assert pg.locator(".pv-welcome").count() == 0 and pg.locator(".pv-under").count() == 0
+
+
+def test_the_preview_person_sees_the_welcome_and_can_send_a_comment_but_has_no_console(browser, site):
+    pg = portal_as_preview(browser, site)
+    pg.wait_for_selector(".pv-welcome")
+    assert pg.inner_text(".pv-welcome").replace("\n", " ").strip() == "Welcome to Yado Public Preview"
+    assert pg.locator("text=Open the admin console").count() == 0 and pg.locator("text=Developers").count() == 0
+    assert not pg.locator(".ptop button:has-text('Password')").is_visible()                          # a shared sign-in: its password is the administrator's to set
+    pg.click("button:has-text('Leave Comments')")
+    pg.wait_for_selector("dialog[open]")
+    pg.fill("dialog textarea", "From the portal.")
+    pg.click("dialog button:has-text('Send')")
+    until(lambda: any(n["body"] == "From the portal." and n["who"] == "Preview" for n in site.core.previewer.notes()))
+    assert pg.context.request.get(site.url + "/api/dev/preview").status in (401, 403)             # the Developers page is closed to it
+    assert pg.errors == []

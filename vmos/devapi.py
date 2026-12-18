@@ -38,6 +38,22 @@ class RollbackIn(BaseModel):
     approved: bool = False
 
 
+class PreviewOnIn(BaseModel):
+    password: str = Field(default="", max_length=200)
+    role: str = Field(default="", max_length=40)
+
+
+class PreviewPwIn(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+    approved: bool = False
+
+
+class NoteDelIn(BaseModel):
+    id: str = Field(default="", max_length=40)
+    all: bool = False
+    approved: bool = False
+
+
 class UpdateIn(BaseModel):
     approved: bool = False
 
@@ -194,6 +210,49 @@ def register(app, core, S, CK, ws=None):
     @app.post("/api/dev/config/restore", dependencies=G)
     def dev_config_restore(b: ConfigRestoreIn):
         return dev.config_restore(b.token, b.approved)
+
+    # ---- the Public Preview: the hidden Preview person, undoing what visitors did, and the comments they leave (vmos/previewer.py) ----------------------------------
+    pv = core.previewer
+
+    def live(what):
+        dev.need_live(what)
+
+    @app.get("/api/dev/preview", dependencies=G)
+    def dev_preview():
+        return {**pv.status(), "staging": bool(core.cfg.staging)}
+
+    @app.post("/api/dev/preview/on", dependencies=G)
+    def dev_preview_on(b: PreviewOnIn):
+        live("Turning the Public Preview on")
+        return pv.enable(b.password, b.role)
+
+    @app.post("/api/dev/preview/off", dependencies=G)
+    def dev_preview_off():
+        live("Turning the Public Preview off")
+        return pv.disable()
+
+    @app.post("/api/dev/preview/password", dependencies=G)
+    def dev_preview_password(b: PreviewPwIn):
+        live("Setting the Previewer's password")
+        if not b.approved:
+            raise DevError("Tick the box to say you understand the Previewer will be signed out and its machine made again.")
+        return pv.set_password(b.password)
+
+    @app.post("/api/dev/preview/revert", dependencies=G)
+    def dev_preview_revert(b: UpdateIn):
+        live("Reverting the Previewer's changes")
+        if not b.approved:
+            raise DevError("Tick the box to say you understand the Previewer will be signed out and its machine deleted and made again.")
+        return pv.revert()
+
+    @app.post("/api/dev/preview/comments/delete", dependencies=G)
+    def dev_preview_comment_delete(b: NoteDelIn):
+        live("Deleting comments")
+        if b.all:
+            if not b.approved:
+                raise DevError("Tick the box to say you understand every comment will be deleted.")
+            return {"deleted": pv.delete_all_notes()}
+        return {"deleted": pv.delete_note(b.id)}
 
     @app.post("/api/dev/staging/clone", dependencies=G)
     def dev_clone():

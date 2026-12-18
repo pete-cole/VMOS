@@ -129,6 +129,20 @@ The card shows the exact command it runs: `cd ~/VMOS && git pull && sudo ./deplo
 
 The same cautions as for publishing apply: **shut down any machine that is awake first** (frozen ones are fine), and the page waits while a machine is being handed to a person, files are being written or patches are being installed. If the button is grey, the line next to it says why. It only works on the live site, not in the Hot Staging Zone.
 
+## Public Preview: a shared sign-in for visitors
+
+The card **Public Preview** lets you show Yado to other people without giving them their own account. Turn it on and a person called **Preview** exists at the portal, with a password that **you** choose. Anyone you give that password to can sign in at the portal and try Yado, and they can leave you notes.
+
+- **Make it.** Pick what Preview gets (a role: only ordinary roles are offered, never one that can run the system or read the audit log), type a password or press **Make one**, and press **Create the Previewer account and turn it on**. A role that gives a machine lets visitors try a real one; a role with no machine only shows the portal. Make a role on the [Roles](topic:roles) screen if you have none that suits.
+- **Switch it on and off.** **Turn off** signs every visitor out at once and stops anyone signing in. The account and its machine are kept, so **Turn on** brings it back. While it is on, the Home page shows *Welcome to Yado Public Preview* next to the greeting, with a **Leave Comments / Recommend Improvements** button beneath it.
+- **It is hidden and has no console.** Preview does not appear in [Directory Services](topic:directory) or in the lists of people, and you cannot edit or delete it from there. It never gets the console or this Developers page, and it cannot change its own password: it is a shared sign-in. If someone signed in as Preview tries anything that belongs to an administrator (making people or roles, opening this page, and so on) the answer is **This Action is Not Allowed**, and the attempt is written to the [activity log](topic:sec-log). Preview's role can only be an ordinary one: Yado refuses to turn the role it has into an administrator or auditor role, or to delete it, until you change what Preview gets here.
+- **Revert all Previewer changes.** Signs Preview out, throws away the machine it made changes in, and gives it a fresh one from its role again. Use it after visitors have made a mess. A machine that someone else also holds is never touched, and the visitors' notes are kept. You are asked to tick a box first.
+- **Set a new password.** Type one and press **Set password**. It signs everyone out and starts Preview afresh, like a revert (the old password is not stored, so the account is made again).
+
+**Comments from visitors** are listed under the card, newest first, with who sent them, when, and whether it was a *comment* or an *improvement idea*. Press **Delete** to remove one, or **Delete all** (with a tick) to clear the list. Visitors write them in a window that opens on the page itself, from the Home page or from their portal page. A visitor can send a few notes an hour, up to 2,000 characters each.
+
+This card works on the live site only. In the Hot Staging Zone you can look but not change.
+
 ## Move this setup to another server
 
 The card **Move this setup to another server** saves everything that makes this server *this* server in **one small file** on your own computer, and puts it back on a new server, so the new one is a copy and the old one can be thrown away.

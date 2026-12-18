@@ -514,6 +514,7 @@ class Portal:
                 dom = {"netbios": n["netbios"], "realm": n["realm"], "sign_in": f"{n['netbios']}\\{s.name}" if n["netbios"] else s.name}
             return {"user": {"id": s.uid, "name": s.name, "role": s.role, "kind": s.kind, "role_label": label}, "domain": dom, "locked": s.locked, "machines": machines, "awake": awake,
                     "waiting": waiting, "note": s.note, "pool": {"slots": 1, "busy": busy, "several": c.multi_on()},
+                    "preview": {"on": c.previewer.enabled(), "you": c.previewer.is_preview(s.uid)},
                     "provision": {k: pv[k] for k in ("status", "pct", "error")} if pv and not machines else None,
                     "idle_s": self.idle_for(s), "idle_left": max(0, int(self.idle_for(s) - (self.now() - s.active)))}
 
@@ -521,7 +522,10 @@ class Portal:
         """For the operator: who is signed in and what they hold. Never anything that opens a machine."""
         with self.mu:
             out = []
+            hidden = self.core.previewer.uid()                         # the Public Preview person is managed from the Developers page, not from Users and groups
             for s in self.sessions.values():
+                if hidden and s.uid == hidden:
+                    continue
                 awake = self.runs.get(s.token)
                 name = None
                 if awake:

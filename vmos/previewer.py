@@ -1,0 +1,299 @@
+"""The Public Preview: one shared sign-in for visitors, kept apart from your real people, that you can switch on and off, reset, and collect comments from.
+
+What it is. A person called **Preview**, made in the user portal when you turn the feature on from the Developers page. You choose its password. It is an ordinary person of an ordinary
+role (never an administrator or auditor, so it has no console and no Developers page at all), with one difference: it is *hidden*. The Directory Services page (Users and groups)
+does not list it, and every operator call that changes a person (change, delete, re-invite, bookmarks, provision, assign) answers "not found" for it. Only the Developers page manages it.
+
+Turning it off signs everyone out and stops the account signing in; the account and its machine are kept, and turning it on again brings them back. Resetting the password, and
+**Revert all Previewer changes**, do the same thing to what visitors could have damaged: they sign everyone out, delete the machines only Preview can open, and build them again from the
+role (a copy of its template, or the browser-only machine). Nothing of yours is touched: a machine that somebody else can also open is kept, and so are the comments.
+
+The comments visitors leave (the **Leave Comments / Recommend Improvements** window on the Home page) are kept in the encrypted index, newest first, and read and deleted on the Developers page.
+They are plain text, never markup; length, how often one person may send, and how many are kept are all limited so a public sign-in cannot fill the vault.
+"""
+from __future__ import annotations
+
+import re
+import threading
+import time
+import uuid
+
+from .crypto import PolicyError, check_policy
+
+
+NOT_ALLOWED = "This Action is Not Allowed"                        # what the Preview sign-in is told when it tries anything that belongs to an administrator
+
+
+class PreviewError(PolicyError):                                   # a PolicyError, so the web API answers it as a plain 400 with this message
+    pass
+
+
+NAME = "Preview"
+KINDS = ("comment", "idea")                                         # what the window offers: a comment, or an improvement to recommend
+MAX_BODY, MAX_NAME, MAX_NOTES = 2000, 80, 500
+GAP_S, PER_HOUR = 5, 12                                             # one sender: at least this long between two, and no more than this many in an hour
+CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u2028\u2029\u202a-\u202e\u2066-\u2069]")      # control and direction-changing characters; line breaks are kept
+
+
+def clean(text: str, limit: int, lines: bool = True) -> str:
+    t = CTRL.sub("", str(text or "")).replace("\r\n", "\n").replace("\r", "\n")
+    if not lines:
+        t = " ".join(t.split())
+    return t.strip()[:limit]
+
+
+class Previewer:
+    def __init__(self, core, clock=time.time):
+        self.c, self.now = core, clock
+        self.mu = threading.RLock()
+        self._sent: dict[str, list[float]] = {}
+
+    # ---- the account ---------------------------------------------------------------------------------------------------------------
+    def _kv(self, k, d=""):
+        return self.c.index.kv_get("preview:" + k, d)
+
+    def _set(self, k, v):
+        self.c.index.kv_set("preview:" + k, v)
+
+    def uid(self) -> str:
+        """The Preview person's id, or '' when there is none (never made, or deleted by hand from the database)."""
+        uid = self._kv("uid")
+        if not uid or not self.c.accounts:
+            return ""
+        try:
+            return uid if self.c.accounts.get(uid)["hidden"] else ""
+        except KeyError:
+            return ""
+
+    def enabled(self) -> bool:
+        """On means: the account exists, and it can sign in."""
+        return bool(self.c.accounts) and self._kv("on") == "1" and bool(self.uid())
+
+    def role(self) -> str:
+        """The role the Preview person has now, or ''."""
+        uid = self.uid()
+        try:
+            return self.c.accounts.get(uid)["role"] if uid else ""
+        except KeyError:
+            return ""
+
+    def is_preview(self, uid) -> bool:
+        return bool(uid) and uid == self.uid()
+
+    def _need_open(self):
+        if not self.c.vault.unlocked or self.c.accounts is None or self.c.index is None:
+            raise PreviewError("Yado is locked. Unlock it first.")
+
+    def roles(self) -> list[dict]:
+        """The roles the Preview person can have: ordinary people only. Never one that can run the system or read the audit log."""
+        out = []
+        for r in self.c.accounts.roles():
+            if r["kind"] == "user":
+                gets = {"template": "a copy of its template machine", "kiosk": "a browser-only machine"}.get(r["machine"], "no machine of its own")
+                out.append({"name": r["name"], "label": r["label"], "gets": gets})
+        return out
+
+    def _role_ok(self, role: str) -> str:
+        try:
+            r = self.c.accounts.role(role)
+        except PolicyError:
+            raise PreviewError("There is no such role.") from None
+        if r["kind"] != "user":
+            raise PreviewError("The Preview person can only have an ordinary role, never one that can run the system or read the audit log.")
+        return r["name"]
+
+    def _machines(self, uid: str) -> list[dict]:
+        ac, names = self.c.accounts, {v["id"]: v for v in self.c.index.vms()}
+        return [{"id": r["vm_id"], "name": names[r["vm_id"]]["name"], "state": names[r["vm_id"]]["state"], "alone": ac.holders(r["vm_id"]) == [uid]}
+                for r in self.c.index.q("SELECT vm_id FROM keywraps WHERE subject=?", "u:" + uid) if r["vm_id"] in names]
+
+    def _sessions(self, uid: str) -> list:
+        p = self.c.portal
+        return [s for s in list(p.sessions.values()) if s.uid == uid] if p else []
+
+    def end_sessions(self, uid: str) -> int:
+        n = 0
+        for s in self._sessions(uid):
+            if self.c.portal.end_by_sid(s.sid):
+                n += 1
+        return n
+
+    def status(self) -> dict:
+        self._need_open()
+        uid = self.uid()
+        out = {"on": self.enabled(), "exists": bool(uid), "name": NAME, "roles": self.roles(), "role": "", "sessions": 0, "machines": [], "provision": None,
+               "reverted": float(self._kv("reverted", "0") or 0), "comments": self.notes(), "total": self.count()}
+        if uid:
+            u = self.c.accounts.get(uid)
+            pv = self.c.provisions.get(uid)
+            out.update(role=u["role"], sessions=len(self._sessions(uid)), machines=self._machines(uid),
+                       provision={k: pv[k] for k in ("status", "pct", "error")} if pv else None)
+        return out
+
+    def _make(self, password: str, role: str) -> str:
+        ac = self.c.accounts
+        if ac.by_name(NAME):
+            raise PreviewError("There is already a person called Preview. Rename or delete that one first, then turn this on.")
+        try:
+            u = ac.create(NAME, password, role, hidden=True)
+        except PolicyError as e:
+            raise PreviewError(str(e)) from None
+        self._set("uid", u["id"])
+        return u["id"]
+
+    def _build(self, uid: str) -> str:
+        """Start building the Preview person's machine from its role. Returns a note when there is nothing to build (the role gives no machine) or it could not start."""
+        role = self.c.accounts.role(self.c.accounts.get(uid)["role"])
+        if role["machine"] not in ("template", "kiosk"):
+            return ""
+        try:
+            self.c.provision(uid)
+        except Exception as e:                                       # the role's template or kiosk disc is missing: say so, the account itself is fine
+            return str(e)[:300]
+        return ""
+
+    def enable(self, password: str = "", role: str = "") -> dict:
+        """Turn the Preview person on: made the first time (a password is needed then), signing in again afterwards."""
+        self._need_open()
+        with self.mu, self.c.mu:
+            uid, note = self.uid(), ""
+            if not uid:
+                role = self._role_ok(role or "user")
+                uid = self._make(password, role)
+                note = self._build(uid)
+            else:
+                if role and role != self.c.accounts.get(uid)["role"]:
+                    self.c.accounts.set_role(uid, self._role_ok(role))
+                self.c.accounts.set_disabled(uid, False)
+                if not self._machines(uid) and uid not in self.c.provisions:
+                    note = self._build(uid)                          # it was reverted or reset while off: its machine is made again now
+            self._set("on", "1")
+            self._set("role", self.c.accounts.get(uid)["role"])
+            self.c.index.save()
+            self.c.audit.log("preview.on", user=NAME, role=self._kv("role"))
+        return {"note": note}
+
+    def disable(self) -> dict:
+        """Turn it off: everyone is signed out and the account cannot sign in. The account and its machine stay."""
+        self._need_open()
+        uid = self.uid()
+        with self.mu, self.c.mu:
+            if uid:
+                self.c.accounts.set_disabled(uid, True)
+            self._set("on", "0")
+            self.c.index.save()
+        n = self.end_sessions(uid) if uid else 0                      # the portal's lock is never taken while holding the core's (the portal takes them the other way round)
+        self.c.audit.log("preview.off", user=NAME, signed_out=n)
+        return {"signed_out": n}
+
+    def _wipe(self, uid: str) -> int:
+        """Delete the machines only the Preview person can open (the core's lock is held; everyone is already signed out). Returns how many went."""
+        gone = 0
+        for m in self._machines(uid):
+            if not m["alone"]:
+                continue                                              # somebody else can open it too: it is not Preview's to delete
+            self.c._not_busy(m["id"])
+            self.c._purge_vm(m["id"])
+            gone += 1
+        self.c.provisions.pop(uid, None)
+        return gone
+
+    def revert(self) -> dict:
+        """Undo everything visitors did: the Preview person is put back as it was made. Comments are not touched."""
+        self._need_open()
+        uid = self.uid()
+        if not uid:
+            raise PreviewError("The Preview person has not been made yet.")
+        self.end_sessions(uid)
+        with self.mu, self.c.mu:
+            gone = self._wipe(uid)
+            ac, on = self.c.accounts, self._kv("on") == "1"
+            role = self._kv("role") or ac.get(uid)["role"]
+            if role != ac.get(uid)["role"]:
+                ac.set_role(uid, self._role_ok(role))
+            ac.set_disabled(uid, not on)
+            r = ac.role(ac.get(uid)["role"])
+            if r["machine"] == "kiosk":
+                ac.set_sites(uid, r["sites"])
+            self._set("reverted", self.now())
+            self.c.index.save()
+            note = self._build(uid) if on else ""
+            self.c.audit.log("preview.reverted", user=NAME, machines_deleted=gone)
+        return {"deleted": gone, "note": note}
+
+    def set_password(self, password: str) -> dict:
+        """A new password for the Preview person. Its key cannot be re-wrapped without the old password, which is not kept, so the person is made again: this is Revert
+        with the new password."""
+        self._need_open()
+        uid = self.uid()
+        if not uid:
+            raise PreviewError("The Preview person has not been made yet. Turn it on first.")
+        try:
+            check_policy(password, "password")
+        except PolicyError as e:
+            raise PreviewError(str(e)) from None
+        self.end_sessions(uid)
+        with self.mu, self.c.mu:
+            ac, on = self.c.accounts, self._kv("on") == "1"
+            role = self._role_ok(ac.get(uid)["role"])
+            gone = self._wipe(uid)
+            ac.delete(uid)
+            self._set("uid", "")
+            uid = self._make(password, role)
+            ac.set_disabled(uid, not on)
+            self._set("reverted", self.now())
+            self.c.index.save()
+            note = self._build(uid) if on else ""
+            self.c.audit.log("preview.password", user=NAME, machines_deleted=gone)
+        return {"deleted": gone, "note": note}
+
+    # ---- comments ------------------------------------------------------------------------------------------------------------------
+    def count(self) -> int:
+        return self.c.index.q("SELECT COUNT(*) n FROM preview_notes")[0]["n"]
+
+    def notes(self, limit: int = 300) -> list[dict]:
+        return self.c.index.q("SELECT id, created, kind, name, who, body FROM preview_notes ORDER BY created DESC, rowid DESC LIMIT ?", limit)
+
+    def add_note(self, who: str, kind: str, body: str, name: str = "", key: str = "") -> dict:
+        """One comment from a signed-in visitor. who: the sender's sign-in name. key: what the rate limit is counted on (one sign-in session), the name when it is not given."""
+        self._need_open()
+        if not self.enabled():
+            raise PreviewError("The Public Preview is not switched on.")
+        kind = kind if kind in KINDS else "comment"
+        body, name = clean(body, MAX_BODY), clean(name, MAX_NAME, lines=False)
+        if not body:
+            raise PreviewError("Write something first.")
+        with self.mu:
+            now = self.now()
+            key = key or who
+            sent = self._sent[key] = [t for t in self._sent.get(key, []) if now - t < 3600]
+            if sent and now - sent[-1] < GAP_S:
+                raise PreviewError("One moment, then send it again.")
+            if len(sent) >= PER_HOUR:
+                raise PreviewError("That is a lot of comments for one hour. Please try again later.")
+            if self.count() >= MAX_NOTES:
+                raise PreviewError("The comments box is full right now. Please try again later.")
+            nid = uuid.uuid4().hex[:12]
+            self.c.index.x("INSERT INTO preview_notes(id,created,kind,name,who,body) VALUES(?,?,?,?,?,?)", nid, now, kind, name, clean(who, 40, lines=False), body)
+            self.c.index.save()
+            sent.append(now)
+        self.c.audit.log("preview.comment", kind=kind, length=len(body))
+        return {"ok": True}
+
+    def delete_note(self, nid: str) -> int:
+        self._need_open()
+        with self.mu:
+            n = self.c.index.x("DELETE FROM preview_notes WHERE id=?", nid).rowcount
+            self.c.index.save()
+        if n:
+            self.c.audit.log("preview.comment_deleted", count=n)
+        return n
+
+    def delete_all_notes(self) -> int:
+        self._need_open()
+        with self.mu:
+            n = self.c.index.x("DELETE FROM preview_notes").rowcount
+            self.c.index.save()
+        if n:
+            self.c.audit.log("preview.comment_deleted", count=n)
+        return n

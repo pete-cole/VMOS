@@ -7,6 +7,7 @@ import { attachDrop } from "./drop.js";
 import { attachSoftKeys, wantsSoftKeys } from "./softkeys.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guide.js";
 import { getAppCard } from "./getapp.js";
+import { welcomeLine, commentsButton } from "./previewnote.js";
 
 const root = $("#root");
 let view = "", timer = null, tick = null, secure = true;
@@ -134,7 +135,7 @@ function app(st) {
     const idle = h("span", { class: "chip", title: "Your machine freezes if you stop typing for a while" }), nm = h("span", {});
     const main = h("div", { class: "pmain" });
     const shut = h("button", { class: "btn sm", style: { display: "none" }, title: "Switch your machine off", onclick: () => shutDown() }, icon("power", 15), "Shut down");
-    const pwBtn = h("button", { class: "btn sm", onclick: changePassword, style: { display: st.domain ? "none" : "" } }, icon("key", 15), "Password");
+    const pwBtn = h("button", { class: "btn sm", onclick: changePassword, style: { display: st.domain || (st.preview && st.preview.you) ? "none" : "" } }, icon("key", 15), "Password");
     ui = { idle, main, nm, key: "", shut };
     clear(root).append(h("div", { class: "pshell" }, h("header", { class: "ptop" }, h("div", { class: "brand", style: { padding: 0 }, title: BRAND_NOTE }, mark(28, 4), h("span", {}, "Yado")), h("span", { class: "spacer" }), idle,
       h("span", { class: "chip" }, icon("user", 14), nm),
@@ -178,10 +179,15 @@ function domainList(st) {
   }
   clear(ui.main).append(...body);
 }
+/** The heading of the machine list. For the Public Preview person (while the Preview is on) it also says welcome and offers the comments window. */
+function heading(st, title) {
+  if (!(st.preview && st.preview.on && st.preview.you)) return [h("h1", {}, title)];
+  return [h("div", { class: "pv-head" }, h("h1", {}, title), welcomeLine()), h("div", { class: "pv-under" }, commentsButton("/api/portal/comments"))];
+}
 function list(st) {
   if (st.domain) return domainList(st);
   const isAdmin = st.user.kind === "admin", pv = st.provision, building = pv && (pv.status === "queued" || pv.status === "copying");
-  const body = [h("div", { class: "page-head" }, h("div", {}, h("h1", {}, `Hello, ${st.user.name}`), h("p", {}, st.machines.length ? (isAdmin ? "Your own machines are private to you. Pick one to start for this session, or open the admin console." : "Your machine is private to you. Wake it and its screen appears here.")
+  const body = [h("div", { class: "page-head" }, h("div", {}, ...heading(st, `Hello, ${st.user.name}`), h("p", {}, st.machines.length ? (isAdmin ? "Your own machines are private to you. Pick one to start for this session, or open the admin console." : "Your machine is private to you. Wake it and its screen appears here.")
     : building ? "Your machine is being prepared." : isAdmin ? "You have no machine of your own. The admin console is open to you." : "Nothing is assigned to you yet. Ask the person who runs this system to set up a machine for you.")))];
   if (isAdmin) body.push(h("div", { class: "card", style: { marginBottom: "16px", borderColor: "color-mix(in srgb,var(--admin) 45%,var(--line))" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("key", 22), h("div", { style: { flex: 1 } }, h("b", {}, "Administrator"), h("p", { class: "muted" }, "People, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.")),
     h("a", { class: "btn primary", href: "/admin" }, icon("arrow", 16), "Open the admin console"))));

@@ -31,7 +31,7 @@ KIOSK_MEM = 1024
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{2,39}$")
 ROLE_RE = re.compile(r"^[a-z][a-z0-9-]{1,29}$")
 INVITE = b"vmos-invite-v1"                                 # what an invitation's initial password unlocks: a proof, never a key
-PERSON = "id,name,display,role,state,disabled,created,expires,sites"
+PERSON = "id,name,display,role,state,disabled,created,expires,sites,hidden"
 _RAW = dict(encoding=ser.Encoding.Raw, format=ser.PublicFormat.Raw)
 
 
@@ -108,7 +108,7 @@ class Accounts:
 
     def roles(self) -> list[dict]:
         out = [self._role_out(r) for r in self.ix.q("SELECT * FROM roles ORDER BY builtin DESC, name COLLATE NOCASE")]
-        n = {r["role"]: r["n"] for r in self.ix.q("SELECT role, COUNT(*) n FROM users GROUP BY role")}
+        n = {r["role"]: r["n"] for r in self.ix.q("SELECT role, COUNT(*) n FROM users WHERE hidden=0 GROUP BY role")}
         for r in out:
             r["people"] = n.get(r["name"], 0)
         return out
@@ -189,9 +189,9 @@ class Accounts:
 
     # ---- people ---------------------------------------------------------------------------------------------------------
     def count(self) -> int:
-        return self.ix.q("SELECT COUNT(*) n FROM users")[0]["n"]
+        return self.ix.q("SELECT COUNT(*) n FROM users WHERE hidden=0")[0]["n"]
 
-    def create(self, name: str, password: str, role: str = "user") -> dict:
+    def create(self, name: str, password: str, role: str = "user", hidden: bool = False) -> dict:
         name = (name or "").strip()
         if not NAME_RE.match(name):
             raise PolicyError("A user name is 3 to 40 letters, digits, dots, dashes, underscores or @, and starts with a letter or digit.")
@@ -204,23 +204,25 @@ class Accounts:
         priv = X25519PrivateKey.generate()
         raw = priv.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())
         kek = derive(password, salt, c.kdf_t, c.kdf_m, c.kdf_p)
-        self.ix.x("INSERT INTO users(id,name,role,salt,kt,km,kp,pub,wrapped_priv,disabled,created) VALUES(?,?,?,?,?,?,?,?,?,0,?)",
+        self.ix.x("INSERT INTO users(id,name,role,salt,kt,km,kp,pub,wrapped_priv,disabled,created,hidden) VALUES(?,?,?,?,?,?,?,?,?,0,?,?)",
                   uid, name, role, salt.hex(), c.kdf_t, c.kdf_m, c.kdf_p, priv.public_key().public_bytes(**_RAW).hex(),
-                  wrap(kek, raw, b"user:" + uid.encode()).hex(), time.time())
+                  wrap(kek, raw, b"user:" + uid.encode()).hex(), time.time(), int(hidden))
         return self.get(uid)
 
     def _dress(self, u: dict, kinds: dict | None = None) -> dict:
         u["kind"] = (kinds or {}).get(u["role"]) or self.kind_of(u["role"])
         u["invited"] = u["state"] == "invited"
+        u["hidden"] = bool(u.get("hidden"))                      # the Public Preview person (vmos/previewer.py): kept out of every list the operator manages people from
         try:
             u["sites"] = json.loads(u.get("sites") or "[]")
         except ValueError:
             u["sites"] = []
         return u
 
-    def get(self, uid: str) -> dict:
+    def get(self, uid: str, visible: bool = False) -> dict:
+        """visible=True is for the operator's side (Users and groups): the Public Preview person is then "not found", as if it were not there."""
         r = self.ix.q(f"SELECT {PERSON} FROM users WHERE id=?", uid)
-        if not r:
+        if not r or (visible and r[0]["hidden"]):
             raise KeyError(uid)
         return self._dress(r[0])
 
@@ -228,9 +230,10 @@ class Accounts:
         r = self.ix.q(f"SELECT {PERSON} FROM users WHERE name=? COLLATE NOCASE", (name or "").strip())
         return self._dress(r[0]) if r else None
 
-    def list(self) -> list[dict]:
+    def list(self, hidden: bool = False) -> list[dict]:
+        """The people the operator manages. hidden=True adds the Public Preview person, for a list of names that only turns ids into words (the audit log, storage)."""
         kinds = {r["name"]: r["kind"] for r in self.ix.q("SELECT name,kind FROM roles")}
-        users = self.ix.q(f"SELECT {PERSON} FROM users ORDER BY name COLLATE NOCASE")
+        users = self.ix.q(f"SELECT {PERSON} FROM users" + ("" if hidden else " WHERE hidden=0") + " ORDER BY name COLLATE NOCASE")
         for u in users:
             self._dress(u, kinds)
             u["machines"] = [r["vm_id"] for r in self.ix.q("SELECT vm_id FROM keywraps WHERE subject=?", "u:" + u["id"])]
