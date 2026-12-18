@@ -1,14 +1,20 @@
 {
- "id": "c-20261218-130843",
- "title": "Yado apps for Windows and Ubuntu",
- "summary": "The sign-in page offers a Windows download and an Ubuntu install command for an app made by your own server, for your server. It opens straight to Yado, only talks to your server, and updates itself.",
+ "id": "c-20261218-201317",
+ "title": "Scrolling left menu, and Yado apps for Windows and Ubuntu",
+ "summary": "The menu on the left of the console now scrolls when your window is shorter than the menu, so every entry can be reached, and the name Yado stays at its top. This preview also carries the Yado apps for Windows and Ubuntu that were already waiting for your approval.",
  "changes": [
-  "New card on the sign-in page: Yado for your computer",
-  "Windows installer that installs for you only, no administrator needed",
-  "Ubuntu package installed with one command, removed with apt",
-  "The server makes both apps itself and signs their updates"
+  "The left menu scrolls in a short window, with Yado staying at the top",
+  "A tall window still shows the whole menu with nothing to scroll",
+  "Already waiting here: a new card on the sign-in page, Yado for your computer",
+  "Already waiting here: a Windows installer for you only, and an Ubuntu package installed with one command",
+  "Already waiting here: the server makes both apps itself, for your server, and signs their updates"
  ],
  "pages": [
+  {
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
+  },
   {
    "title": "Sign-in page",
    "route": "portal",
