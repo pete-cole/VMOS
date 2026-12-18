@@ -10,7 +10,8 @@ The tile has three levels of detail, because a logo 28 pixels wide cannot carry 
   small  fewer roof lines and a plainer chip (used at 40 pixels and below, and for the browser tab icon)
 Moving versions (the program's own pages): each roof line in turn flashes orange and goes back to black, one at a time from left to right, then a quick shimmer runs along the blocks under the eave, and small beams of orange light run along the chip's
 wires. A still version (browser tab, phone icons) shows the same picture with the light resting on the wires.
-The animations are plain CSS (vmos/static/css/app.css, `.mark ...`) and stop for people who ask their system for less motion.
+The animations are plain CSS (vmos/static/css/app.css, `.mark ...`). They keep moving even when a phone or PC is set to remove animations (the logo is the one thing the
+owner asked to always move); `mark(size, lit, false)` gives a still one.
 Nothing here is a real photo of anything: every shape is drawn.
 """
 from __future__ import annotations
@@ -22,6 +23,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 O, INK, TEAL = "#F07A1A", "#121212", "#46DCB4"
+# The word "Yado" drawn as letter shapes (the program's own display font, bold, kerned), so it looks the same in a page, an app icon and a printed sheet. Baseline at
+# y = 0 and upward is negative; BOX is its outline: (left, top, right, bottom).
+WORD_D = "M249 0V-206L6 -660H178L319 -336H324L464 -660H635L394 -207V0H249ZM759 14Q716 14 682 -4Q648 -21 628 -54Q609 -87 609 -136Q609 -179 626 -208Q642 -237 674 -255Q706 -273 753 -285Q800 -297 861 -306Q892 -311 912 -316Q933 -320 943 -331Q953 -341 953 -361Q953 -389 933 -409Q913 -429 869 -429Q841 -429 817 -419Q792 -409 775 -389Q757 -369 749 -338L622 -377Q634 -417 656 -448Q678 -478 710 -499Q742 -519 784 -529Q825 -539 873 -539Q949 -539 998 -514Q1047 -490 1070 -438Q1094 -387 1094 -306V-217Q1094 -182 1096 -145Q1097 -109 1100 -72Q1102 -36 1106 0H979Q975 -25 971 -58Q968 -90 966 -124H949Q934 -86 908 -54Q882 -22 845 -4Q807 14 759 14ZM821 -90Q839 -90 859 -97Q879 -103 897 -116Q915 -129 931 -148Q947 -167 956 -191L954 -275L978 -270Q959 -257 935 -250Q911 -242 886 -238Q860 -234 835 -229Q810 -224 791 -216Q771 -209 759 -195Q748 -181 748 -157Q748 -126 768 -108Q788 -90 821 -90ZM1415 14Q1348 14 1300 -20Q1251 -54 1224 -116Q1197 -178 1197 -263Q1197 -343 1221 -405Q1245 -466 1292 -502Q1339 -537 1408 -537Q1459 -537 1494 -518Q1529 -499 1551 -463Q1574 -426 1587 -374H1610Q1604 -407 1598 -438Q1593 -469 1589 -496Q1586 -524 1586 -545V-715H1730V-257V0H1611L1611 -152H1590Q1579 -96 1556 -59Q1533 -22 1497 -4Q1462 14 1415 14ZM1463 -104Q1496 -104 1519 -118Q1542 -132 1557 -155Q1572 -178 1579 -204Q1586 -230 1586 -253V-272Q1586 -291 1581 -312Q1576 -332 1566 -352Q1556 -372 1540 -387Q1525 -403 1505 -412Q1485 -422 1461 -422Q1425 -422 1399 -402Q1374 -382 1361 -346Q1348 -311 1348 -263Q1348 -215 1361 -179Q1375 -143 1401 -123Q1428 -104 1463 -104ZM2100 14Q2022 14 1961 -18Q1901 -49 1867 -111Q1833 -173 1833 -264Q1833 -356 1867 -417Q1902 -478 1963 -509Q2023 -539 2100 -539Q2178 -539 2239 -508Q2299 -477 2334 -415Q2368 -354 2368 -262Q2368 -169 2333 -107Q2298 -46 2237 -16Q2176 14 2100 14ZM2105 -93Q2144 -93 2170 -111Q2197 -129 2211 -165Q2224 -202 2224 -254Q2224 -309 2210 -348Q2195 -386 2167 -407Q2139 -428 2096 -428Q2059 -428 2032 -410Q2005 -392 1991 -356Q1977 -320 1977 -266Q1977 -181 2011 -137Q2045 -93 2105 -93Z"
+WORD_BOX = (6.3, -715.2, 2368.5, 13.7)
 ROOF = "M6 80 C34 78 60 62 82 34 L88 27 L152 27 L158 34 C180 62 206 78 234 80 L228 92 L12 92 Z"
 
 
@@ -148,7 +153,7 @@ def _beams(R, loops, animate: bool, small: bool = False) -> str:
 
 # ---- a whole tile -----------------------------------------------------------------------------------------------------------
 
-def tile(uid: str, detail: str = "full", animate: bool = True, ring: str = "", size: int | None = None, stamp: bool = False, css: bool = False, label: str = "Yado", rx: int = 96) -> str:
+def tile(uid: str, detail: str = "full", animate: bool = True, ring: str = "", size: int | None = None, stamp: bool = False, css: bool = False, label: str = "Yado", rx: int = 96, word: bool = False) -> str:
     """One SVG, 400 x 400 inside. `uid` keeps clip-path names apart when many are on one page. `ring` adds a coloured edge (the VPN app). `css` puts the beam and
     wave rules inside the picture (for a page that is not the program's own); `stamp` adds the rough printed edge (large pictures only)."""
     sz = f' width="{size}" height="{size}"' if size else ""
@@ -163,20 +168,25 @@ def tile(uid: str, detail: str = "full", animate: bool = True, ring: str = "", s
     posts = ('<rect x="100" y="205" width="11" height="112"/><rect x="289" y="205" width="11" height="112"/><rect x="76" y="314" width="248" height="9" rx="4"/>' if detail == "full"
              else '<rect x="96" y="205" width="18" height="112"/><rect x="286" y="205" width="18" height="112"/><rect x="70" y="312" width="260" height="14" rx="6"/>')
     beams = beams_full(animate) if detail == "full" else beams_small(animate)
-    zoom = ' transform="translate(200 220) scale(1.22) translate(-200 -220)"' if detail == "small" else ""   # a small logo gets a bigger picture in its tile
+    zoom = ' transform="translate(200 220) scale(1.22) translate(-200 -220)"' if detail == "small" else ""
+    text = ""
+    if word and detail == "full":     # the house moves up and gets a little smaller; the word goes under it, in black
+        zoom = ' transform="translate(200 58) scale(.95) translate(-200 -116)"'
+        k = 64 / -WORD_BOX[1]
+        tx, ty = 200 - (WORD_BOX[0] + WORD_BOX[2]) / 2 * k, 279 + 64
+        text = f'<g{f2}><path class="word" transform="translate({_f(tx)} {_f(ty)}) scale({k:.4f})" d="{WORD_D}" fill="{INK}"/></g>'   # a small logo gets a bigger picture in its tile
     edge = f'<rect x="9" y="9" width="382" height="382" rx="88" fill="none" stroke="{ring}" stroke-width="18"/>' if ring else ""
     style = f"<style>{RULES}</style>" if css else ""
     return (f'<svg xmlns="http://www.w3.org/2000/svg" class="mark" viewBox="0 0 400 400"{sz} role="img" aria-label="{label}">{style}{defs}<rect width="400" height="400" rx="{rx}" fill="{O}"/>'
             f'<g{zoom}><g{f1}><g transform="translate(50 92) scale(1.25)">{roof(uid, detail, animate)}</g></g>'
-            f'<g{f2} fill="{INK}">{posts}{body_chip}</g><g>{beams}</g></g>{edge}</svg>')
+            f'<g{f2} fill="{INK}">{posts}{body_chip}</g><g>{beams}</g></g>{text}{edge}</svg>')
 
 
 RULES = (f".mark .st{{fill:{INK};animation:ywave {CYCLE:g}s linear infinite}}@keyframes ywave{{0%{{fill:{INK}}}2%{{fill:{O}}}3.5%{{fill:{O}}}6%{{fill:{INK}}}100%{{fill:{INK}}}}}"
          f".mark .bl{{fill:{INK};animation:yshim {CYCLE:g}s linear infinite}}@keyframes yshim{{0%{{fill:{INK}}}1.2%{{fill:{O}}}2.5%{{fill:{O}}}4%{{fill:{INK}}}100%{{fill:{INK}}}}}"
          f".mark .beam,.mark .halo{{fill:none;stroke:{O};stroke-linecap:round;animation-name:yflow;animation-timing-function:linear;animation-iteration-count:infinite}}"
          ".mark .beam{stroke-width:1.9}.mark .halo{stroke-width:3.6;opacity:.55}.mark .d14{stroke-dasharray:20 80}.mark .d18{stroke-dasharray:24 76}"
-         "@keyframes yflow{from{stroke-dashoffset:20}to{stroke-dashoffset:-80}}@keyframes flow18{from{stroke-dashoffset:24}to{stroke-dashoffset:-76}}"
-         "@media (prefers-reduced-motion:reduce){.mark .st,.mark .bl,.mark .beam,.mark .halo{animation:none}.mark .beam,.mark .halo{display:none}}")
+         "@keyframes yflow{from{stroke-dashoffset:20}to{stroke-dashoffset:-80}}@keyframes flow18{from{stroke-dashoffset:24}to{stroke-dashoffset:-76}}")
 
 
 def favicon_uri() -> str:
@@ -198,8 +208,8 @@ def icons() -> list[str]:
     from PIL import Image
     from playwright.sync_api import sync_playwright
     done = []
-    jobs = [(ROOT / "android/res/drawable/ic_launcher.png", 192, dict(detail="full", stamp=True)),
-            (ROOT / "android/vpn/res/drawable/ic_launcher.png", 192, dict(detail="full", stamp=True, ring=TEAL)),
+    jobs = [(ROOT / "android/res/drawable/ic_launcher.png", 192, dict(detail="full", stamp=True, word=True)),
+            (ROOT / "android/vpn/res/drawable/ic_launcher.png", 192, dict(detail="full", stamp=True, ring=TEAL, word=True)),
             (ROOT / "vmos/static/img/favicon-32.png", 32, dict(detail="small")),
             (ROOT / "vmos/static/img/apple-touch-icon.png", 180, dict(detail="full", stamp=True, rx=0))]
     with sync_playwright() as pw:
@@ -238,10 +248,11 @@ def main(argv: list[str]) -> int:
 
     import json
     put(ROOT / "vmos/static/js/logo.js",
-        "// GENERATED by tools/logo.py: the Yado logo as two pictures (full detail from 48 pixels, small below). Do not edit by hand.\n"
+        "// GENERATED by tools/logo.py: the Yado logo as three pictures (small below 48 pixels, full detail, and full detail with the word Yado under the house). Do not edit by hand.\n"
         "// \"@\" in the clip-path names stands for a number that mark() puts in, so many logos can share one page.\n"
         f"export const LOGO_FULL = {json.dumps(tile('@', 'full').replace(' xmlns=\"http://www.w3.org/2000/svg\"', ''))};\n"
-        f"export const LOGO_SMALL = {json.dumps(tile('@', 'small').replace(' xmlns=\"http://www.w3.org/2000/svg\"', '').replace('class=\"mark\"', 'class=\"mark small\"'))};\n")
+        f"export const LOGO_SMALL = {json.dumps(tile('@', 'small').replace(' xmlns=\"http://www.w3.org/2000/svg\"', '').replace('class=\"mark\"', 'class=\"mark small\"'))};\n"
+        f"export const LOGO_WORD = {json.dumps(tile('@', 'full', word=True).replace(' xmlns=\"http://www.w3.org/2000/svg\"', ''))};\n")
     css = ROOT / "vmos/static/css/app.css"
     t = css.read_text()
     block = "/*logo*/" + RULES + ".mark.small .beam{stroke-width:9}.mark.small .halo{stroke-width:16}.mark.still .st,.mark.still .bl,.mark.still .beam,.mark.still .halo{animation:none}.mark.still .beam,.mark.still .halo{display:none}/*end logo*/"
@@ -252,7 +263,7 @@ def main(argv: list[str]) -> int:
     put(css, t)
     sh = ROOT / "docs/START-HERE.html"
     t = sh.read_text()
-    hero = "<!--logo-->" + tile("sh", "full", animate=True, css=True, stamp=True, label="Yado: an old Japanese roof over a computer chip").replace(' class="mark"', ' class="mark"') + "<!--end logo-->"
+    hero = "<!--logo-->" + tile("sh", "full", animate=True, css=True, stamp=True, word=True, label="Yado: an old Japanese roof over a computer chip").replace(' class="mark"', ' class="mark"') + "<!--end logo-->"
     if "<!--logo-->" in t:
         t = re.sub(r"<!--logo-->.*?<!--end logo-->", lambda m: hero, t, count=1, flags=re.S)
     else:

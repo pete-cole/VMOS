@@ -1,7 +1,7 @@
 // DOM helpers, icons, toasts and dialogs. Nothing here ever injects raw HTML: every string is a text node.
 // Native append()/replaceChildren() turn null into the text "null". Conditional children are everywhere in this UI, so skip them globally.
 import { WINDOW_PW } from "./api.js";
-import { LOGO_FULL, LOGO_SMALL } from "./logo.js";
+import { LOGO_FULL, LOGO_SMALL, LOGO_WORD } from "./logo.js";
 for (const m of ["append", "prepend", "replaceChildren"]) {
   const native = Element.prototype[m];
   Element.prototype[m] = function (...kids) { return native.apply(this, kids.flat(Infinity).filter((k) => k != null && k !== false)); };
@@ -62,20 +62,22 @@ export function icon(name, size = 20, cls = "") {
 export const BRAND_NOTE = "Yado (宿) is the Japanese word for “inn”: a safe place to stay.";
 
 /** The Yado mark: an orange tile with an old Japanese roof over a computer chip. The roof's tile lines turn orange one after another, left to right, and small
- *  beams of orange light run along the chip's wires. Small sizes get a plainer chip so it still reads. Both stand still for people who ask their system for
- *  less motion (app.css). The pictures are drawn by tools/logo.py. The two older arguments are kept so no caller changes: `lit` is no longer used, and
- *  `dance = false` gives a mark that does not move. */
-/** The big logo on the lock screen and the Home page: as wide as the words "Your vault is sealed" in the lock screen's heading (271 pixels at 30 pixel type). */
-export const HERO_MARK = 272;
+ *  beams of orange light run along the chip's wires. Small sizes get a plainer chip so it still reads; from 64 pixels up the word Yado stands under the house in
+ *  black (`word`, on by default from 64, never in the sidebar where the name sits beside it). The logo keeps moving even when the phone or PC is set to remove
+ *  animations (app.css exempts it). The pictures are drawn by tools/logo.py. `lit` is no longer used; `dance = false` gives a mark that does not move. */
 let logoCount = 0;
-export function mark(size = 28, lit = 4, dance = true) {
-  const src = (size >= 48 ? LOGO_FULL : LOGO_SMALL).replaceAll("@", `y${++logoCount}`).replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" `);
+export function mark(size = 28, lit = 4, dance = true, word = size >= 64) {
+  const pic = size < 48 ? LOGO_SMALL : word ? LOGO_WORD : LOGO_FULL;
+  const src = pic.replaceAll("@", `y${++logoCount}`).replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" `);
   const svg = document.importNode(new DOMParser().parseFromString(src, "image/svg+xml").documentElement, true);
   svg.setAttribute("aria-hidden", "true");
   svg.removeAttribute("role"); svg.removeAttribute("aria-label");
   if (!dance) svg.classList.add("still");
   return svg;
 }
+
+/** The big logo on the lock screen, the sign-in page and the Home page: as wide as the words "Your vault is sealed" in the lock screen's heading (271 pixels at 30 pixel type). */
+export const HERO_MARK = 272;
 
 export const fmtBytes = (b) => (b == null ? "–" : b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(0)} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(b < 1024 ** 2 * 10 ? 1 : 0)} MB` : `${(b / 1024 ** 3).toFixed(b < 1024 ** 3 * 10 ? 1 : 0)} GB`);
 export function ago(ts) {

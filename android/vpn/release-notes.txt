@@ -1,2 +1,3 @@
+The Yado logo now shows its name and keeps moving.
 New Yado name and logo.
 VMOS now tells this phone when an app update is ready, and shows which version this phone runs.

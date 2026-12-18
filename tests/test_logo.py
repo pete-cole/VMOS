@@ -14,7 +14,7 @@ import logo  # noqa: E402
 
 def test_the_mark_is_the_drawn_tile_with_a_plainer_one_for_small_sizes_and_the_old_squares_are_gone():
     dom = (STATIC / "js" / "dom.js").read_text()
-    assert 'import { LOGO_FULL, LOGO_SMALL } from "./logo.js"' in dom and "size >= 48 ? LOGO_FULL : LOGO_SMALL" in dom
+    assert 'import { LOGO_FULL, LOGO_SMALL, LOGO_WORD } from "./logo.js"' in dom and "size < 48 ? LOGO_SMALL : word ? LOGO_WORD : LOGO_FULL" in dom
     assert "function hop(" not in dom and "Math.random()" not in dom and 'fill="var(--line)"' not in dom       # the hopping squares are gone
     assert 'replaceAll("@"' in dom and "++logoCount" in dom                                                   # every logo drawn gets its own clip-path name
     assert "BRAND_NOTE" in dom and "Japanese word for" in dom                                                  # the hint when the mouse rests on it stays
@@ -44,7 +44,8 @@ def test_each_roof_line_flashes_alone_in_turn_then_a_quick_shimmer_runs_along_th
     assert f"yshim {cycle:g}s linear infinite" in css and ".mark .bl{fill:#121212" in css
     assert ",87 " in full and ",93 " in full                         # the roof lines stop at the eave line (87); the blocks fill the band below it
     assert 'class="bl"' not in logo.tile("s", "small") and full.count('class="beam d14"') >= 20 and ".mark .beam" in css
-    assert "@media (prefers-reduced-motion:reduce){.mark .st,.mark .bl,.mark .beam,.mark .halo{animation:none}.mark .beam,.mark .halo{display:none}}" in css
+    # the logo keeps moving on a phone or PC that is set to remove animations: its own rules do not switch it off, and the site-wide rule leaves it out
+    assert "prefers-reduced-motion:reduce){.mark" not in css and "@media (prefers-reduced-motion:reduce){*:not(.mark *),*::before,*::after{animation-duration:.001ms!important" in css
 
 
 def test_the_small_tile_is_plainer_and_a_still_one_has_no_moving_parts():
@@ -86,3 +87,18 @@ def test_the_name_beside_the_logo_in_the_sidebar_is_big_and_pulses_from_white_to
     assert "[data-theme=light] .brand span{--b:var(--text)}" in css                                           # on the light theme the letters start dark instead of white
     assert ".rail .brand{gap:12px;padding:0 4px 8px;font-size:42px}" in css and "mark(56)" in (STATIC / "js" / "main.js").read_text()
     assert ".rail .brand .mark{width:46px;height:46px}" in css                                                # the narrow sidebar (icon only) keeps the logo inside it
+
+
+def test_from_64_pixels_up_the_word_yado_stands_under_the_house_in_black_and_the_phone_icons_have_it_too():
+    word, plain = logo.tile("w", "full", word=True), logo.tile("p", "full")
+    assert 'class="word"' in word and 'class="word"' not in plain and 'fill="#121212"' in word.split('class="word"')[1].split("/>")[0]   # black ink letters
+    assert logo.tile("s", "small", word=True).count('class="word"') == 0                                    # a small logo has no room for letters
+    js = (STATIC / "js" / "logo.js").read_text()
+    assert "export const LOGO_WORD = " in js and 'class=\\"word\\"' in js
+    dom = (STATIC / "js" / "dom.js").read_text()
+    assert "word = size >= 64" in dom and "size < 48 ? LOGO_SMALL : word ? LOGO_WORD : LOGO_FULL" in dom       # the sidebar's 56 pixel logo stays without letters: the name sits beside it
+    from PIL import Image
+    icon = Image.open(ROOT / "android/res/drawable/ic_launcher.png").convert("RGBA")
+    dark = [(x, y) for y in range(130, 175) for x in range(40, 152) if sum(icon.getpixel((x, y))[:3]) < 150]   # letters in the lower part of the icon
+    assert len(dark) > 300, len(dark)
+    assert 'android:versionCode="7"' in (ROOT / "android/AndroidManifest.xml").read_text() and 'android:versionCode="7"' in (ROOT / "android/vpn/AndroidManifest.xml").read_text()
