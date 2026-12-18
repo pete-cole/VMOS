@@ -1,24 +1,20 @@
 {
- "id": "c-20261218-202113",
- "title": "Main address opens the sign-in page, scrolling left menu, and Yado apps",
- "summary": "Anyone who opens your main address (yado.one, or the local one) now lands on the sign-in page. The unlock screen still shows there when Yado is sealed or not set up yet. The administrator's console has its own door at /admin. The left menu now scrolls in a short window. This preview also carries the Yado apps for Windows and Ubuntu that were already waiting for your approval.",
+ "id": "c-20261218-204128",
+ "title": "Android app through your public address",
+ "summary": "The Yado Android app can now be installed and used through your public name (for example yado.one) with no Tailscale and no home Wi-Fi. A new Public address box on the Phone app page switches it on: QR codes then use the plain name with no port number, and the app accepts the normal public certificate for that one name only. Also fixes the Android apps being refused at the main address after it started pointing people to the sign-in page.",
  "changes": [
-  "The main address opens the sign-in page for people instead of the administrator's unlock screen",
-  "When Yado is sealed after a restart, or not set up yet, the main address still shows the unlock or set-up screen",
-  "The administrator's console has its own address, /admin; the Open the Hot Staging Zone button, the Open the admin console button and the Yado app use it",
-  "The left menu scrolls in a short window, with Yado staying at the top",
-  "Already waiting here: the Yado apps for Windows and Ubuntu, with a new card on the sign-in page"
+  "New Public address box on the Phone app page",
+  "QR codes for the Yado app use the plain public name, with no port",
+  "The Yado app (version 1.7) trusts the public certificate for that one exact name, and still only this server's own certificate for every other address",
+  "The VMOS VPN app does not use the public name",
+  "Phones that carry their own pass are no longer sent to the sign-in page at the main address",
+  "Visitors coming through the tunnel are counted by their own public address, so one person's tries no longer use up everyone's"
  ],
  "pages": [
   {
-   "title": "Sign-in page",
-   "route": "portal",
-   "shot": "deploy/previews/portal.png"
-  },
-  {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
+   "title": "Phone app",
+   "route": "app",
+   "shot": "deploy/previews/app.png"
   }
  ]
 }
