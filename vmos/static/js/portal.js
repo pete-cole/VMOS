@@ -1,4 +1,4 @@
-import { $, h, icon, mark, clear, toast, modal, confirmDialog, BRAND_NOTE } from "./dom.js";
+import { $, h, icon, mark, clear, toast, modal, confirmDialog, BRAND_NOTE, HERO_MARK } from "./dom.js";
 import { api } from "./api.js";
 import { attachPaste } from "./clip.js";
 import { loadViewer, stageWriter, watchStall, facts } from "./screenload.js";
@@ -38,7 +38,7 @@ function render(st) {
   if (st.must_change) return first(st);
   app(st);
 }
-function card(...kids) { clear(root).append(h("div", { class: "lockcard" }, h("div", { title: BRAND_NOTE, style: { display: "grid", placeItems: "center", marginBottom: "18px" } }, mark(132)), ...kids)); floatingGuide("signin", "signing in"); }
+function card(...kids) { clear(root).append(h("div", { class: "lockcard" }, h("div", { title: BRAND_NOTE, style: { display: "grid", placeItems: "center", marginBottom: "18px" } }, mark(HERO_MARK)), ...kids)); floatingGuide("signin", "signing in"); }
 function fatal(msg) { stopAll(); card(h("h1", {}, "Can't reach Yado"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg), h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Try again")); floatingGuide("index", "Yado"); }
 
 /* ---------- sealed, sign in, locked ---------- */

@@ -1,4 +1,4 @@
-import { h, icon, mark, fmtBytes, ago } from "../dom.js";
+import { h, icon, mark, fmtBytes, ago, HERO_MARK, BRAND_NOTE } from "../dom.js";
 import { S, active } from "../store.js";
 import { go } from "../nav.js";
 import { thumb, emptyState } from "./common.js";
@@ -32,7 +32,7 @@ export function mount() {
           h("button", { class: "btn primary", onclick: () => go("console") }, icon("monitor", 18), "Open screen"), h("button", { class: "btn", onclick: suspendActive }, icon("pause", 17), "Suspend"), h("button", { class: "btn ghost", onclick: shutdownActive }, icon("power", 17), "Shut down")));
     } else {
       const last = S.shared.find((v) => v.id === S.last) || S.shared[0];
-      bay = h("div", { class: "bay empty" }, h("div", { class: "bay-top" }, h("span", { class: "dot" }), "Memory bay · empty"), h("div", { class: "thumb" }, h("div", { class: "empty-art", style: { position: "relative" } }, mark(54, 4), h("h3", {}, S.shared.length ? "Nothing is awake" : "Welcome to Yado"),
+      bay = h("div", { class: "bay empty" }, h("div", { class: "bay-top" }, h("span", { class: "dot" }), "Memory bay · empty"), h("div", { class: "thumb" }, h("div", { class: "empty-art", title: BRAND_NOTE, style: { position: "relative" } }, mark(HERO_MARK), h("h3", {}, S.shared.length ? "Nothing is awake" : "Welcome to Yado"),
         h("p", {}, S.shared.length ? "Your machines are sealed in the vault. Wake one to use it." : "Let's create your first machine. It takes about a minute."),
         h("div", { class: "row", style: { justifyContent: "center", marginTop: "14px" } }, S.shared.length ? h("button", { class: "btn primary", onclick: () => openMachine(last) }, icon("play", 17), `Start ${last.name}`) : h("button", { class: "btn primary", onclick: createMachineDialog }, icon("plus", 18), "Create a machine"), S.shared.length ? h("button", { class: "btn", onclick: () => go("machines") }, "See all machines") : null))));
     }

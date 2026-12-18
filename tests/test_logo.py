@@ -67,7 +67,10 @@ def test_the_phone_app_icons_are_the_new_tile_and_the_vpn_one_has_a_teal_edge():
 
 def test_the_login_screens_show_a_larger_animated_logo_and_every_page_has_a_tab_icon():
     from PIL import Image
-    assert "mark(132)" in (STATIC / "js" / "unlock.js").read_text() and "mark(132)" in (STATIC / "js" / "portal.js").read_text()   # vault unlock and the people's sign-in
+    dom = (STATIC / "js" / "dom.js").read_text()
+    assert "export const HERO_MARK = 272;" in dom                                                              # as wide as "Your vault is sealed" (271 pixels at 30 pixel type)
+    for f in ("unlock.js", "portal.js", "views/home.js"):                                                       # the vault unlock, the people's sign-in, and the Home page's empty bay
+        assert "mark(HERO_MARK)" in (STATIC / "js" / f).read_text(), f
     for page in (STATIC / "index.html", STATIC / "portal.html", STATIC / "guide" / "index.html", STATIC / "guide" / "signin.html"):
         html = page.read_text()
         assert 'rel="icon" href="data:image/svg+xml,' in html and 'href="/static/img/favicon-32.png"' in html and 'rel="apple-touch-icon" href="/static/img/apple-touch-icon.png"' in html, page.name

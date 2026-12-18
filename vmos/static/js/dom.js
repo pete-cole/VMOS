@@ -65,6 +65,8 @@ export const BRAND_NOTE = "Yado (宿) is the Japanese word for “inn”: a safe
  *  beams of orange light run along the chip's wires. Small sizes get a plainer chip so it still reads. Both stand still for people who ask their system for
  *  less motion (app.css). The pictures are drawn by tools/logo.py. The two older arguments are kept so no caller changes: `lit` is no longer used, and
  *  `dance = false` gives a mark that does not move. */
+/** The big logo on the lock screen and the Home page: as wide as the words "Your vault is sealed" in the lock screen's heading (271 pixels at 30 pixel type). */
+export const HERO_MARK = 272;
 let logoCount = 0;
 export function mark(size = 28, lit = 4, dance = true) {
   const src = (size >= 48 ? LOGO_FULL : LOGO_SMALL).replaceAll("@", `y${++logoCount}`).replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" `);

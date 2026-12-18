@@ -78,7 +78,7 @@ textarea.input{height:auto;padding:12px 14px;min-height:140px;resize:vertical;fo
 .bay.lit .bay-top{color:var(--lit);border-bottom-color:color-mix(in srgb,var(--lit) 30%,var(--line))}
 .bay .thumb{aspect-ratio:16/8.5}.bay-body{padding:18px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .bay.empty{border-style:dashed;background:transparent}.bay.empty .thumb{background:repeating-linear-gradient(135deg,transparent 0 14px,color-mix(in srgb,var(--line) 40%,transparent) 14px 15px)}
-.empty-art{text-align:center;color:var(--muted);padding:20px}.empty-art h3{color:var(--text);margin:10px 0 4px}
+.empty-art{text-align:center;color:var(--muted);padding:20px}.empty-art .mark,.lockcard .mark{max-width:100%;height:auto}.bay.empty .thumb{aspect-ratio:auto;padding:14px 0 18px}.empty-art h3{color:var(--text);margin:10px 0 4px}
 /* ---------- path / checklist ---------- */
 .path{display:grid;gap:4px}.pstep{display:flex;gap:14px;align-items:center;padding:12px;border-radius:14px;cursor:pointer;border:0;background:none;text-align:left;width:100%;color:inherit}.pstep:hover{background:var(--surface2)}
 .pstep .tick{width:30px;height:30px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;flex:none;color:transparent}
