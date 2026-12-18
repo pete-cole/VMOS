@@ -1,13 +1,14 @@
 {
- "id": "c-20261218-214224",
- "title": "Public Preview for visitors",
- "summary": "A shared Preview sign-in you can turn on and off from the Developers page, so visitors can try Yado and leave you comments. Home welcomes them, and Preview can never reach the console or the Developers page.",
+ "id": "c-20261218-222409",
+ "title": "Public Preview gets a limited admin page",
+ "summary": "The Preview sign-in now opens a limited admin page of its own: it sees and uses only its own machines (up to three it makes itself) and its own phones, can look at every site-wide setting but change none, and never reaches Developers. Administrators who sign in at the portal now land on the admin page.",
  "changes": [
-  "Developers page: new Public Preview card to make the Preview account, set its password, turn it on and off, and Revert all Previewer changes",
-  "Preview is hidden from Directory Services, has no console or Developers page, and cannot change its own password",
-  "Anything admin-like it tries (making people or roles) answers This Action is Not Allowed and is logged",
-  "Home page: Welcome to Yado Public Preview next to the greeting, and a Leave Comments / Recommend Improvements button that opens a window in the page",
-  "Comments from visitors are listed on the Developers page, where you can delete one or all"
+  "Preview's portal page has a link to the admin page, and shows the machine it was given",
+  "Preview can make, start, restore and delete machines of its own and give one to itself, with no admin password",
+  "Preview can pair and remove its own Yado-app phone, never yours",
+  "Site-wide pages open for Preview but any change answers This Action is Not Allowed",
+  "Revert all Previewer changes now also removes the machines and phones Preview made",
+  "An administrator who signs in at the portal is taken to the admin page"
  ],
  "pages": [
   {
