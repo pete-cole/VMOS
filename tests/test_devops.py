@@ -110,13 +110,13 @@ def w(tmp_path, monkeypatch):
 def test_a_request_is_only_ever_data_checked_against_strict_patterns(w):
     dv = w.dv
     good = w.request(expect="a" * 40, kind="rollback", restored_from="2026-01-02-abc")
-    assert dv.read_request() == {"id": good["id"], "action": "deploy", "expect": "a" * 40, "kind": "rollback", "restored_from": "2026-01-02-abc"} and not (w.ops / "request" / "req.json").exists()
+    assert dv.read_request() == {"id": good["id"], "action": "deploy", "expect": "a" * 40, "kind": "rollback", "restored_from": "2026-01-02-abc", "version": ""} and not (w.ops / "request" / "req.json").exists()
     assert dv.read_request() is None
     w.request(action="reject")
-    assert dv.read_request() == {"id": "0123456789ab", "action": "reject", "expect": "", "kind": "publish", "restored_from": ""}
+    assert dv.read_request() == {"id": "0123456789ab", "action": "reject", "expect": "", "kind": "publish", "restored_from": "", "version": ""}
     w.request(action="update-staging")
     assert dv.read_request()["action"] == "update-staging"
-    for bad in ({"id": "short"}, {"id": "0123456789ab; rm -rf /"}, {"action": "shell"}, {"expect": "$(reboot)"}, {"expect": "A" * 40}, {"kind": "other"}, {"restored_from": "../../x"}, {"restored_from": "a b"}):
+    for bad in ({"id": "short"}, {"id": "0123456789ab; rm -rf /"}, {"action": "shell"}, {"expect": "$(reboot)"}, {"expect": "A" * 40}, {"kind": "other"}, {"restored_from": "../../x"}, {"restored_from": "a b"}, {"version": "../../x"}, {"version": "a b"}):
         w.request(**bad)
         assert "bad" in dv.read_request(), bad
         assert not (w.ops / "request" / "req.json").exists()                                                    # a request that is refused is removed, not left to run again
@@ -653,3 +653,23 @@ def test_a_restart_that_fails_is_reported_not_hidden(tlsw):
     finally:
         del os.environ["FAKE_SYSTEMCTL_FAIL"]
     assert w.status()["state"] == "failed" and "restart" in w.status()["message"]
+
+
+def test_a_version_can_be_deleted_from_the_list_but_not_the_live_one_or_where_the_page_began(w):
+    def entry(i, **kw):
+        return {"id": f"v{i}", "at": 1_900_000 + i, "kind": "publish", "commit": f"{i:040x}", "tree": f"{i + 100:040x}", "title": f"Version {i}", "summary": "", "changes": [], "shots": [], "baseline": False, **kw}
+    (w.ops / "history.json").write_text(json.dumps({"entries": [entry(0, baseline=True), entry(1), entry(2), entry(3)]}))
+    for i in (0, 1, 2, 3):
+        (w.ops / "history" / f"v{i}").mkdir(parents=True)
+        (w.ops / "history" / f"v{i}" / "shot-0.png").write_bytes(b"png")
+    w.request(action="forget-version", version="v2")
+    assert w.dv.cmd_run() == 0 and w.status()["state"] == "done" and "deleted" in w.status()["message"]
+    assert [e["id"] for e in w.history()] == ["v0", "v1", "v3"]                                          # gone from the list, the others in order
+    assert not (w.ops / "history" / "v2").exists() and (w.ops / "history" / "v1" / "shot-0.png").exists()   # its pictures went with it, nobody else's did
+    for vid, why in (("v3", "live version cannot"), ("v0", "began"), ("v9", "no longer in the list")):
+        w.request(action="forget-version", version=vid)
+        assert w.dv.cmd_run() == 1 and w.status()["state"] == "failed" and why in w.status()["message"], vid
+        assert [e["id"] for e in w.history()] == ["v0", "v1", "v3"]                                      # nothing else was touched
+    w.request(action="forget-version")                                                                    # no version named
+    assert w.dv.cmd_run() == 1 and "no longer in the list" in w.status()["message"]
+

@@ -214,6 +214,8 @@ def icons() -> list[str]:
             (ROOT / "android/vpn/res/drawable/ic_launcher.png", 192, dict(detail="full", stamp=True, ring=TEAL, word=True)),
             (ROOT / "vmos/static/img/favicon-32.png", 32, dict(detail="small")),
             (ROOT / "vmos/static/img/apple-touch-icon.png", 180, dict(detail="full", stamp=True, rx=0)),
+            (ROOT / "vmos/static/img/app-192.png", 192, dict(detail="full", stamp=True, word=True)),             # "Install as an app" in Edge or Chrome (vmos/api.py: /manifest.webmanifest)
+            (ROOT / "vmos/static/img/app-512.png", 512, dict(detail="full", stamp=True, word=True)),
             (ROOT / "vmos/desktopapp/app/icon.png", 512, dict(detail="full", stamp=True, word=True)),            # the desktop apps (Windows, Ubuntu)
             (ROOT / "vmos/desktopapp/linux/icon-128.png", 128, dict(detail="full", stamp=True, word=True)),
             (ROOT / "vmos/desktopapp/linux/icon-48.png", 48, dict(detail="small"))]
@@ -240,9 +242,9 @@ def icons() -> list[str]:
 
 
 def head_links() -> str:
-    """The lines that give a page its tab icon: the drawn one, a small PNG for browsers that cannot draw it, and the home-screen icon."""
+    """The lines that give a page its tab icon: the drawn one, a small PNG for browsers that cannot draw it, the home-screen icon, and the manifest that lets a browser install the page as an app."""
     return (f'<link rel="icon" href="{favicon_uri()}">\n<link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png">\n'
-            '<link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">')
+            '<link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">\n<link rel="manifest" href="/manifest.webmanifest">')
 
 
 def main(argv: list[str]) -> int:
@@ -283,7 +285,7 @@ def main(argv: list[str]) -> int:
     for name in ("index.html", "portal.html"):
         p = ROOT / "vmos/static" / name
         t = p.read_text()
-        n = re.sub(r'<link rel="icon" href="[^"]*">(\n<link rel="icon" type="image/png"[^\n]*>\n<link rel="apple-touch-icon"[^\n]*>)?', lambda m: head_links(), t, count=1)
+        n = re.sub(r'<link rel="icon" href="[^"]*">(\n<link rel="icon" type="image/png"[^\n]*>\n<link rel="apple-touch-icon"[^\n]*>(\n<link rel="manifest"[^\n]*>)?)?', lambda m: head_links(), t, count=1)
         put(p, n)
     if "--icons" in argv:
         changed += icons()

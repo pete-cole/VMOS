@@ -95,6 +95,12 @@ Under **Versions you can go back to** is the version that is live now, and the f
 
 The program is put back exactly as it was in that version, and the site restarts as above. **Nothing is deleted**: going back adds a new version on top, so the versions you went back from stay in the list, and you can return to them. Your machines, people and settings are **not** changed by going back; only the program is.
 
+### Delete a version you will not need
+
+Each earlier version also has a **Delete** button. It takes that version out of the list, with its picture, so you can no longer go back to it. It asks you to tick a box first.
+
+Only the entry in the list goes. The live site, GitHub and your machines stay exactly as they are, and the live version itself cannot be deleted. Yado keeps one older version in reserve, so after a delete that one takes its place in the list. Deleting is done by the update helper on the server, so the first time you use it, run `cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan` once (the **Push to GitHub** button does the same for you).
+
 !!! note "The starting point is not offered"
     The list begins with the version that was installed before the Developers page existed. It is shown but cannot be chosen, because going back to it would remove the Developers page itself.
 

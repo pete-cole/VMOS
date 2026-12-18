@@ -297,6 +297,24 @@ def add_history(co: Checkout, commit, kind, restored_from="", before=""):
     return entry
 
 
+def do_forget_version(req, st: Status, log: Log, conf):
+    """The Developers page's Delete on an older version: it leaves the list of versions you can go back to, and so do its pictures. Only the record goes. The program on this server, GitHub and the
+    machines are not touched. The live (newest) version and the one the Developers page began with are never deleted."""
+    st.step(0, "Removing that version from the list")
+    vid = req["version"]
+    ent = history()
+    tgt = next((e for e in ent if e.get("id") == vid), None) if vid else None
+    if not tgt:
+        raise Failure("That version is no longer in the list.")
+    if ent[-1].get("id") == vid:
+        raise Failure("The live version cannot be deleted.")
+    if tgt.get("baseline"):
+        raise Failure("This is where the Developers page began, and it stays in the list.")
+    save_history([e for e in ent if e.get("id") != vid])
+    log(f"deleted version {vid} ({str(tgt.get('commit', ''))[:7]}): {clean(tgt.get('title'), 120)}")
+    return "That version was deleted from the list."
+
+
 def seed_baseline(co: Checkout, head):
     """The very first time: put the version before the Developers page at the start of the list (it cannot be rolled back to, but it shows where the list began)."""
     if history() or head == BASELINE or not co.rev(BASELINE):
@@ -395,7 +413,7 @@ def read_request() -> dict | None:
         d = json.loads(raw)
     except ValueError:
         return {"bad": "not JSON"}
-    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging", "config-read", "config-write", "dir-build", "db-build"):
+    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging", "config-read", "config-write", "dir-build", "db-build", "forget-version"):
         return {"bad": "not understood"}
     expect = str(d.get("expect") or "")
     if expect and not SHA_RE.match(expect):
@@ -406,7 +424,10 @@ def read_request() -> dict | None:
     rf = str(d.get("restored_from") or "")
     if rf and not ID_RE.match(rf):
         return {"bad": "bad id"}
-    out = {"id": d["id"], "action": d["action"], "expect": expect, "kind": kind, "restored_from": rf}
+    ver = str(d.get("version") or "")
+    if ver and not ID_RE.match(ver):
+        return {"bad": "bad id"}
+    out = {"id": d["id"], "action": d["action"], "expect": expect, "kind": kind, "restored_from": rf, "version": ver}
     if d["action"] == "db-build" and d.get("fresh") is True:                           # "build from scratch": the saved base system is not trusted (Reset on the Databases page)
         out["fresh"] = True
     return out
@@ -849,7 +870,8 @@ STEPS = {"deploy": ["Getting the latest version from GitHub", "Checking it is th
          "config-read": ["Reading the server's certificate"],
          "config-write": ["Installing the saved certificate", "Restarting VMOS", "Checking the site is back"],
          "dir-build": ["Starting the build of the directory server's system"],
-         "db-build": ["Starting the build of the database server's system"]}
+         "db-build": ["Starting the build of the database server's system"],
+         "forget-version": ["Removing that version from the list"]}
 
 
 def cmd_run() -> int:
@@ -875,7 +897,7 @@ def cmd_run() -> int:
         try:
             conf = read_conf()
             msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging, "reject": do_reject, "update-staging": do_update_staging,
-                   "config-read": do_config_read, "config-write": do_config_write, "dir-build": do_dir_build,
+                   "config-read": do_config_read, "config-write": do_config_write, "dir-build": do_dir_build, "forget-version": do_forget_version,
                    "db-build": lambda *a: do_dir_build(*a, kind="db")}[req["action"]](req, st, log, conf)
             st.finish(True, msg)
         except Failure as e:

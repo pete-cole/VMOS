@@ -464,6 +464,33 @@ def test_going_back_is_refused_for_the_starting_point_the_live_version_and_unkno
         d.rollback("h3", True)
 
 
+def test_deleting_a_version_asks_the_helper_and_never_for_the_live_one_or_the_starting_point(world):
+    d = world.dev
+    history(world)
+    with pytest.raises(DevError, match="Tick the box"):
+        d.forget_version("h2", False)
+    for eid in ("h4", "h0", "nope"):                                                                                 # the live version, where the page began, and one that is not there
+        with pytest.raises(DevError, match="no longer in the list"):
+            d.forget_version(eid, True)
+    assert request(world) is None
+    out = d.forget_version("h2", True)
+    q = request(world)
+    assert out["id"] == "h2" and out["job"] == q["id"] and q["action"] == "forget-version" and q["version"] == "h2"
+    assert any(e.get("event") == "dev.version_deleted" and e.get("version") == "h2" for e in world.core.audit_view(50)["events"])      # written in the activity log
+
+
+def test_deleting_a_version_over_the_api_needs_the_page_gate_and_the_tick(web, world):
+    c, dev = web
+    history(world)
+    assert c.post("/api/dev/history/delete", json={"id": "h2", "approved": True}).status_code in (401, 403)         # not before the admin password has opened the page
+    assert c.post("/api/dev/enter", json={"admin_password": ADM}).status_code == 200
+    bad = c.post("/api/dev/history/delete", json={"id": "h2", "approved": False})
+    assert bad.status_code == 400 and "Tick the box" in bad.json()["error"] and request(world) is None
+    assert c.post("/api/dev/history/delete", json={"id": "h4", "approved": True}).status_code == 400                # the live one
+    ok = c.post("/api/dev/history/delete", json={"id": "h2", "approved": True})
+    assert ok.status_code == 200 and ok.json()["job"] and request(world)["version"] == "h2"
+
+
 def test_going_back_needs_the_live_site_to_be_what_github_has(world):
     d, r = world.dev, world.repo
     history(world)

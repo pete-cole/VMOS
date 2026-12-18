@@ -467,3 +467,11 @@ button.db-engine{cursor:pointer}button.db-engine:hover{border-color:var(--faint)
 @media (max-width:720px){.dbp .dir-flow li .tx small{display:none}}
 /* the menu on the left scrolls when it is taller than the window; the name stays at its top (after the responsive rules so it holds at every width) */
 .rail .brand{position:sticky;top:-10px;z-index:2;margin-top:-10px;padding-top:10px;background:var(--bg2)}
+/* the left menu always reaches its last entry: dvh follows the height the browser really shows (phones and tablets lose some to their own bars), a thin scrollbar and a soft shadow at the bottom show there is more below */
+.rail{height:100vh;height:100dvh;padding-bottom:28px;scrollbar-width:thin;scrollbar-color:var(--muted) transparent;background:linear-gradient(transparent,var(--bg2) 70%) 0 100%/100% 36px no-repeat local,radial-gradient(farthest-side at 50% 100%,rgba(0,0,0,.4),transparent) 0 100%/100% 14px no-repeat scroll,var(--bg2)}
+/* on a phone the top bar has room for one more button (Sign out) when the tour button, which Help also offers, steps aside */
+@media (max-width:480px){.top{padding-left:12px;padding-right:12px}.top button[aria-label="Take a tour"]{display:none}}
+/* on a short window the menu is tighter, so most or all of it fits without scrolling; what still does not fit scrolls */
+@media (max-height:860px){.rail{gap:2px}.rail .nav{padding:7px 12px}.rail .hint{padding:4px 12px!important}}
+@media (max-height:700px){.rail .nav{padding:5px 12px;font-size:14px}.rail .brand{gap:10px;font-size:30px}.rail .brand .mark{width:44px;height:44px}}
+.getapp-steps{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}

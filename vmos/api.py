@@ -511,6 +511,30 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             core.vault.unlock(b.volume_password)        # re-verify when another browser session logs in
         return _login(response)
 
+    @app.post("/api/logout")
+    def console_logout(request: Request, response: Response):
+        """Sign out (the button at the top right of the console): this browser's console sign-in ends. Yado stays unlocked and machines keep running (Lock is the button for that).
+        If the administrator came in through the portal, that sign-in ends too, like the portal's own Sign out. Works even when the sign-in has already run out."""
+        tok = request.cookies.get(CK)
+        lk = linked.pop(tok or "", None)
+        sessions.pop(tok or "", None)
+        if tok:
+            core.windows.forget(tok, "signed-out")
+        response.delete_cookie(CK)
+        if lk:
+            portal.logout(lk)
+            for k in [k for k, v in linked.items() if v == lk]:
+                linked.pop(k, None)
+                sessions.pop(k, None)
+                core.windows.forget(k, "signed-out")
+            response.delete_cookie(CKU)
+        if core.audit and core.vault.unlocked:
+            try:
+                core.audit.log("console.signout", linked=bool(lk))
+            except Exception:
+                pass
+        return {"ok": True}
+
     @app.post("/api/lock", dependencies=S)
     def lock():
         portal.stop()                    # everyone signed in to the portal is signed out and their machines are frozen first
@@ -1146,6 +1170,15 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.get("/portal")
     def portal_page():
         return FileResponse(STATIC / "portal.html")
+
+    @app.get("/manifest.webmanifest")
+    def web_manifest():
+        # What lets Edge or Chrome install the sign-in page as an app of its own. That app is the browser itself, so there is no installer for Windows' Smart App Control to block.
+        # Open like the sign-in page: the browser asks for it before anyone has signed in.
+        return JSONResponse({"name": "Yado", "short_name": "Yado", "description": "Your Yado server: machines, files and the administrator console.", "id": "/portal", "start_url": "/portal", "scope": "/",
+                             "display": "standalone", "background_color": "#12182a", "theme_color": "#12182a",
+                             "icons": [{"src": "/static/img/app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                                       {"src": "/static/img/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}]}, media_type="application/manifest+json")
 
     @app.get("/api/portal/info")
     def portal_info(request: Request):

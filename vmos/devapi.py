@@ -28,6 +28,11 @@ class RejectIn(BaseModel):
     approved: bool = False
 
 
+class ForgetIn(BaseModel):
+    id: str = Field(min_length=1, max_length=60)
+    approved: bool = False
+
+
 class RollbackIn(BaseModel):
     id: str = Field(min_length=1, max_length=60)
     approved: bool = False
@@ -163,6 +168,10 @@ def register(app, core, S, CK, ws=None):
     @app.post("/api/dev/reject", dependencies=G)
     def dev_reject(b: RejectIn):
         return dev.reject(b.sha, b.approved)
+
+    @app.post("/api/dev/history/delete", dependencies=G)
+    def dev_forget_version(b: ForgetIn):
+        return dev.forget_version(b.id, b.approved)
 
     @app.post("/api/dev/rollback", dependencies=G)
     def dev_rollback(b: RollbackIn):

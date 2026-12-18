@@ -384,6 +384,27 @@ def test_going_back_shows_what_will_be_undone_needs_a_tick_and_makes_the_old_fil
     assert pg.errors == []
 
 
+def test_an_earlier_version_can_be_deleted_from_the_list_after_a_tick_but_the_live_one_cannot(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector(".dv-ver")
+    assert pg.locator(".dv-ver.live button:has-text('Delete')").count() == 0                          # the live version has no Delete
+    assert pg.locator(".dv-ver:not(.live) button:has-text('Delete')").count() == 3
+    row = pg.locator(".dv-ver", has_text="Version 2: feature 2")
+    row.locator("button:has-text('Delete')").click()
+    pg.wait_for_selector("dialog[open]")
+    d = pg.inner_text("dialog[open]")
+    assert "Version 2: feature 2" in d and "no longer go back to it" in d and "live site, GitHub and your machines stay as they are" in d
+    assert pg.is_disabled("dialog[open] button:has-text('Delete this version')") and not request_file(world).exists()
+    pg.check("dialog[open] #dv-delver")
+    pg.click("dialog[open] button:has-text('Delete this version')")
+    pg.wait_for_selector("text=Deleting an old version")
+    q = json.loads(request_file(world).read_text())
+    ids = {e["title"]: e["id"] for e in json.loads((world.ops / "history.json").read_text())["entries"]}
+    assert q["action"] == "forget-version" and q["version"] == ids["Version 2: feature 2"]
+    assert pg.errors == []
+
+
 def test_a_failed_update_is_reported_with_the_reason_and_a_way_to_see_the_details(browser, world):
     pg = open_console(browser, world)
     enter(pg)

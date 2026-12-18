@@ -72,6 +72,7 @@ The page also shows the same steps with the mouse, how to undo it, and what to d
 |---|---|
 | **Lock** (padlock) | Locks the console or portal. In the portal your machine is frozen exactly as you left it. Type your password to carry on. |
 | **Sign out** | Ends your session. Your machine is frozen and its key is forgotten. Next time you sign in it picks up where you left off. |
+| **Sign out** (console, top right) | Ends this browser's console session and takes you to the sign-in page. Yado stays unlocked and machines keep running, so it is not the same as the padlock. An administrator who signed in at the portal is signed out of the portal too. To come back, sign in again or press *Open the admin console* and type the password. |
 | **Shut down** (portal) | Switches your machine off like pressing its power button. Anything not saved inside it is lost, and next time it starts from scratch. |
 | **Password** | Change your own password. Your machine's key stays yours: nothing is lost. |
 

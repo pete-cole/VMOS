@@ -77,3 +77,24 @@ def test_in_a_browser_the_main_address_lands_on_the_sign_in_page_and_admin_opens
     pg.wait_for_selector(".rail .nav", timeout=15000)                                 # the whole console runs from /admin
     assert pg.url.split("#")[0].rstrip("/").endswith("/admin")
     assert not errors
+
+
+def test_the_sign_in_page_can_be_installed_as_an_app_without_signing_in(app):
+    """Edge and Chrome install a page as an app from its manifest. That app is the browser, so Windows' Smart App Control, which blocks programs no company has signed, has nothing to block."""
+    assert app.post("/api/init", json={"volume_password": VOL, "admin_password": ADM}, headers=H).status_code == 200
+    app.cookies.clear()                                                                  # nobody is signed in
+    r = app.get("/manifest.webmanifest")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/manifest+json")
+    m = r.json()
+    assert m["name"] == "Yado" and m["start_url"] == "/portal" and m["scope"] == "/" and m["display"] == "standalone" and m["id"] == "/portal"
+    from PIL import Image
+    import io
+    sizes = set()
+    for ic in m["icons"]:
+        got = app.get(ic["src"])
+        assert got.status_code == 200 and got.headers["content-type"] == "image/png"
+        assert "%dx%d" % Image.open(io.BytesIO(got.content)).size == ic["sizes"]            # what the manifest says is what the file is
+        sizes.add(ic["sizes"])
+    assert {"192x192", "512x512"} <= sizes                                                # the two sizes a browser asks for
+    for page in ("/portal", "/admin"):
+        assert 'rel="manifest" href="/manifest.webmanifest"' in app.get(page).text

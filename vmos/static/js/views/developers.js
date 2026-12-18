@@ -208,7 +208,8 @@ export function mount() {
       return h("div", { class: `dv-ver ${live ? "live" : ""}` }, thumb,
         h("div", {}, h("div", { class: "dv-head" }, h("b", {}, e.title), live ? h("span", { class: "chip ok" }, "Live now") : null, h("span", { class: "chip" }, KIND[e.kind] || e.kind)),
           h("div", { class: "hint" }, `${when(e)} · ${e.short}`), e.summary ? h("p", { class: "muted", style: { margin: "6px 0" } }, e.summary) : null, bullets(e.changes, 4)),
-        live ? h("div") : h("div", {}, h("button", { class: "btn", disabled: !e.can_roll_back || ro, title: e.why_not || "", onclick: () => rollbackDialog(e) }, icon("rewind", 17), "Go back to this"), e.why_not ? h("div", { class: "hint", style: { maxWidth: "190px", marginTop: "6px" } }, e.why_not) : null));
+        live ? h("div") : h("div", {}, h("button", { class: "btn", disabled: !e.can_roll_back || ro, title: e.why_not || "", onclick: () => rollbackDialog(e) }, icon("rewind", 17), "Go back to this"), e.why_not ? h("div", { class: "hint", style: { maxWidth: "190px", marginTop: "6px" } }, e.why_not) : null,
+          h("div", { style: { marginTop: "8px" } }, h("button", { class: "btn sm dv-delver", disabled: ro, title: "Take this version out of the list. You can no longer go back to it.", onclick: () => deleteVersionDialog(e) }, icon("trash", 15), "Delete"))));
     }
   }
 
@@ -225,6 +226,20 @@ export function mount() {
     async function go() {
       if (!box.checked) return false;
       try { const r = await api("/api/dev/rollback", { id: e.id, approved: true }); m.close("yes"); follow(r.sha, r.job, "deploy"); } catch (er) { err(er); }
+    }
+  }
+
+  function deleteVersionDialog(e) {
+    const box = h("input", { type: "checkbox", id: "dv-delver", onchange: sync });
+    const m = modal({ title: `Delete the version of ${when(e)}?`, wide: true, body: [
+      h("p", {}, h("b", {}, e.title)), e.shots.length ? h("img", { src: `/api/dev/history/${e.id}/shot/0`, alt: `What ${e.title} looked like`, class: "dv-big", style: { maxHeight: "200px", objectFit: "contain", margin: "6px 0" } }) : null, bullets(e.changes, 4),
+      h("div", { class: "dv-note", style: { marginTop: "12px" } }, icon("alert", 16), h("div", {}, h("b", {}, "What happens. "), "This version is taken out of the list, with its picture, and you can no longer go back to it from here. Nothing else changes: the live site, GitHub and your machines stay as they are. If an older version was being kept in reserve, it takes its place in the list.")),
+      h("label", { class: "dv-approve", for: "dv-delver" }, box, h("span", {}, "I understand this version will be deleted from the list"))],
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Delete this version", kind: "danger", icon: "trash", disabled: true, close: false, onclick: go }] });
+    function sync() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Delete this version", kind: "danger", icon: "trash", disabled: !box.checked, close: false, onclick: go }]); }
+    async function go() {
+      if (!box.checked) return false;
+      try { const r = await api("/api/dev/history/delete", { id: e.id, approved: true }); m.close("yes"); follow("", r.job, "forget-version"); } catch (er) { err(er); }
     }
   }
 
@@ -463,7 +478,7 @@ export function mount() {
     if (!d || d.state === "idle" || !d.job) return null;
     const recent = d.state === "running" || (d.finished && Date.now() / 1000 - d.finished < (d.state === "failed" ? 86400 : 600));
     if (!recent) return null;
-    const label = d.action === "deploy" ? "Updating the live site" : d.action === "clone" ? "Copying the live site into the Hot Staging Zone" : d.action === "reject" ? "Throwing away the rejected changes" : d.action === "update-staging" ? "Updating the Hot Staging Zone" : d.action === "config-write" ? "Restoring the saved configuration" : d.action === "config-read" ? "Reading the certificate" : "Hot Staging Zone";
+    const label = d.action === "deploy" ? "Updating the live site" : d.action === "clone" ? "Copying the live site into the Hot Staging Zone" : d.action === "reject" ? "Throwing away the rejected changes" : d.action === "forget-version" ? "Deleting an old version" : d.action === "update-staging" ? "Updating the Hot Staging Zone" : d.action === "config-write" ? "Restoring the saved configuration" : d.action === "config-read" ? "Reading the certificate" : "Hot Staging Zone";
     return h("div", { class: `card dv-progress ${d.state}` }, h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, label),
       d.state === "running" ? h("span", { class: "chip warn" }, h("span", { class: "spin" }), "Working") : d.state === "done" ? h("span", { class: "chip ok" }, icon("check", 14), "Done") : h("span", { class: "chip bad" }, icon("alert", 14), "Did not finish")),
       h("ol", { class: "dv-steps2" }, d.steps.map((s) => h("li", { class: s.state }, h("span", { class: "dv-mark" }, s.state === "done" ? icon("check", 14) : s.state === "failed" ? icon("x", 14) : s.state === "running" ? h("span", { class: "spin" }) : null), s.title))),

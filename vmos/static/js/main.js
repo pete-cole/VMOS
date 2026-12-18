@@ -15,6 +15,13 @@ const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["di
 const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"], ["developers", "Developers", "terminal"]];
 const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install Yado on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
 const devButton = () => h("a", { class: "btn sm appbtn", id: "dev-btn", href: "#/developers", title: "Developers: try changes in the Hot Staging Zone, publish them, or go back to an earlier version (admin password)", "aria-label": "Developers" }, icon("terminal", 16), h("span", { class: "gl" }, "DEV"));
+/** Sign out, the last button in the top bar. The console's sign-in ends and the browser goes to the sign-in page; Yado stays unlocked (the lock button is for locking it). */
+async function signOut() {
+  const who = S.info && S.info.person;
+  try { await api(who ? "/api/portal/logout" : "/api/logout", {}); } catch { /* already out */ }
+  location.href = "/portal";
+}
+const signOutButton = () => h("button", { class: "btn sm appbtn signout", id: "signout-btn", type: "button", title: "Sign out. You go back to the sign-in page. Yado stays unlocked and machines keep running; the padlock is for locking Yado.", "aria-label": "Sign out", onclick: signOut }, icon("logout", 16), h("span", { class: "gl" }, "Sign out"));
 const root = $("#root");
 let cur = null, curId = null;
 
@@ -51,11 +58,10 @@ function shell() {
     if (!(await confirmDialog({ title: "Lock the whole system?", message: "Everyone who is signed in is signed out and their machines are frozen. Unlocking it again needs the volume password.", confirm: "Lock it", danger: true }))) return;
     try { await api("/api/lock", {}); } catch { /* already locked */ } if (S.info && S.info.person) location.href = "/portal"; else boot(); } }, icon("lock", 19));
   const who = S.info && S.info.person;
-  const person = who ? [h("a", { class: "btn sm", href: "/portal", title: "Start one of your own machines" }, icon("monitor", 15), "My machines"),
-    h("button", { class: "btn sm", onclick: async () => { try { await api("/api/portal/logout", {}); } catch { /* already out */ } location.href = "/portal"; } }, icon("user", 15), `Sign out ${who.name}`)] : [];
+  const person = who ? [h("a", { class: "btn sm", href: "/portal", title: "Start one of your own machines" }, icon("monitor", 15), "My machines")] : [];
   clear(root).append(h("div", { class: "shell" },
     h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, brandMark(64), h("span", {}, "Yado")), ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, windowButton(), lock, guideLinks("", devButton(), appButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, windowButton(), lock, guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   paintChrome();
 }

@@ -862,6 +862,28 @@ class Dev:
             finally:
                 self.busy = False
 
+    def forget_version(self, eid: str, approved: bool) -> dict:
+        """Delete one of the older versions from the list of versions you can go back to (the live one cannot be deleted). The list is kept by the root helper, so this asks it to. Nothing but the
+        record and its pictures goes: the program on this server, GitHub and the machines are untouched."""
+        self.need_live("Deleting a version")
+        if not approved:
+            raise DevError("Tick the box to say you understand this version will be deleted.")
+        with self.mu:
+            if self.busy:
+                raise DevError("Something is already starting.")
+            self.busy = True
+            try:
+                if not self.helper_ready():
+                    raise DevError(NOT_INSTALLED)
+                target = next((t for t in self.history()["rollbacks"] if t["id"] == eid), None)
+                if not target:
+                    raise DevError("That version is no longer in the list. Press Refresh.")
+                jid = self._request("forget-version", version=target["id"])
+                self.c.audit.log("dev.version_deleted", version=target["id"], commit=target["short"], title=target["title"])
+                return {"job": jid, "id": target["id"]}
+            finally:
+                self.busy = False
+
     def test_connection(self) -> dict:
         """Can this server read the repository with its key, and would GitHub let it write? (A push that changes nothing, asked not to change anything.)"""
         self.need_live("Testing the GitHub connection")

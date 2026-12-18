@@ -105,4 +105,4 @@ def test_from_64_pixels_up_the_word_yado_stands_under_the_house_in_black_and_the
     icon = Image.open(ROOT / "android/res/drawable/ic_launcher.png").convert("RGBA")
     dark = [(x, y) for y in range(130, 175) for x in range(40, 152) if sum(icon.getpixel((x, y))[:3]) < 150]   # letters in the lower part of the icon
     assert len(dark) > 300, len(dark)
-    assert 'android:versionCode="7"' in (ROOT / "android/AndroidManifest.xml").read_text() and 'android:versionCode="7"' in (ROOT / "android/vpn/AndroidManifest.xml").read_text()
+    assert 'android:versionCode="8"' in (ROOT / "android/AndroidManifest.xml").read_text() and 'android:versionCode="7"' in (ROOT / "android/vpn/AndroidManifest.xml").read_text()

@@ -34,7 +34,7 @@ def rail(browser, site, width, height):
 
 @pytest.mark.parametrize("width", [1200, 1000])                          # the full menu, and the narrow one with only pictures
 def test_a_short_window_lets_the_menu_scroll_to_its_last_entry(browser, site, width):
-    pg = rail(browser, site, width, 520)
+    pg = rail(browser, site, width, 440)
     m = pg.evaluate(MEASURE)
     assert m["over"] in ("auto", "scroll")
     assert m["scroll"] > m["client"], m                                  # the menu really is taller than the window
@@ -52,4 +52,12 @@ def test_a_tall_window_shows_the_whole_menu_with_nothing_to_scroll(browser, site
     m = pg.evaluate(MEASURE)
     assert m["scroll"] <= m["client"] + 1, m
     assert m["lastBottom"] <= m["win"], m
+    assert not pg.errors
+
+
+@pytest.mark.parametrize("height", [768, 700, 650])                      # the window of a laptop: the menu is tighter, so the whole of it, Help and the version too, is in view without scrolling
+def test_a_laptop_window_shows_the_whole_menu(browser, site, height):
+    pg = rail(browser, site, 1366, height)
+    m = pg.evaluate(MEASURE)
+    assert m["scroll"] <= m["client"] + 1 and m["lastBottom"] <= m["win"], m
     assert not pg.errors
