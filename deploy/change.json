@@ -1,18 +1,22 @@
 {
- "id": "c-20261218-011116",
- "title": "Security check no longer blocks powering on machines",
- "summary": "While the security check was reading a machine's disk, starting or stopping any machine failed with a message to try again in a few minutes. Now the check steps aside: starting, stopping, freezing or switching a machine stops the reading at once, and it can be run again afterwards. Installing updates still holds everything, because it runs the machine.",
+ "id": "c-20261218-094859",
+ "title": "VMOS is now Yado",
+ "summary": "The product is renamed Yado everywhere you read it: the menu logo, sign-in pages, every screen, messages, and the How-To Guide with its PDF. Rest the mouse on the logo to see that Yado is the Japanese word for inn.",
  "changes": [
-  "Starting, stopping, freezing or switching a machine is no longer refused while the security check reads a disk",
-  "The reading stops where it is and can be run again with Read again",
-  "A cancelled check now stops inside a long disk reading, not only between machines",
-  "A check no longer switches you back to the machine that was open before it started"
+  "New name on every page, sign-in screen and message",
+  "Logo hint: Yado means inn in Japanese",
+  "How-To Guide and its PDF renamed (Yado-How-To-Guide.pdf)"
  ],
  "pages": [
   {
-   "title": "Security",
-   "route": "security",
-   "shot": "deploy/previews/security.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
