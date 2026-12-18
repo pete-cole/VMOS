@@ -127,6 +127,33 @@ def test_its_console_is_a_limited_one_and_never_the_developers_page(web):
     assert visitor(app).post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200
 
 
+def test_the_machines_page_gives_and_takes_back_a_machine_and_the_visitors_console_cannot(world, web):
+    core, portal = world
+    c, app = web
+    assert c.post("/api/dev/enter", json={"admin_password": ADM}).status_code == 200
+    assert c.post("/api/dev/preview/on", json={"password": PW}).status_code == 200                      # a password is all it needs: no role, no machine template
+    vid = core.create_vm("Demo box", 0.01, 256, 1)["id"]
+    r = c.get("/api/vms").json()
+    assert r["preview_person"] == {"exists": True, "on": True} and not any(v["given_to_preview"] for v in r["vms"])
+    assert c.post(f"/api/vms/{vid}/preview", json={"admin_password": "nope"}).status_code in (400, 401, 403)
+    assert c.post(f"/api/vms/{vid}/preview", json={"admin_password": ADM}).status_code == 200
+    r = c.get("/api/vms").json()
+    assert next(v for v in r["vms"] if v["id"] == vid)["given_to_preview"] is True and next(v for v in r["vms"] if v["id"] == vid)["private"] is False
+    assert c.get("/api/dev/preview").json()["machines"] == [{"id": vid, "name": "Demo box", "state": "dormant", "alone": False, "given": True}]
+    v = visitor(app)
+    assert v.post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200
+    assert [m["id"] for m in v.get("/api/vms").json()["vms"]] == [vid]                                    # it sees its machine in its console, and nobody else's
+    for path in (f"/api/vms/{vid}/preview", f"/api/vms/{vid}/preview/take"):
+        r = v.post(path, json={"admin_password": ADM})
+        assert r.status_code == 403 and r.json()["error"] == "This Action is Not Allowed", path
+    d = v.post(f"/api/vms/{vid}/delete", json={"admin_password": ""})
+    assert d.status_code in (400, 403) and "This Action is Not Allowed" in str(d.json())
+    assert core.index.vm(vid)["name"] == "Demo box"                                                       # still there
+    assert c.post(f"/api/vms/{vid}/preview/take", json={"admin_password": ADM}).json() == {"signed_out": 1}
+    assert v.get("/api/vms").status_code in (401, 403)                                                    # signed out
+    assert next(x for x in c.get("/api/vms").json()["vms"] if x["id"] == vid)["given_to_preview"] is False
+
+
 def test_turning_it_off_signs_everyone_out_and_blocks_sign_in_and_turning_it_on_brings_it_back(world):
     core, portal = world
     pv = core.previewer
@@ -146,9 +173,10 @@ def test_turning_it_off_signs_everyone_out_and_blocks_sign_in_and_turning_it_on_
 def test_a_new_password_makes_the_person_again_and_the_old_one_is_dead(world):
     core, portal = world
     pv = core.previewer
-    pv.enable(PW, "mint")
+    pv.enable(PW, "user")
     first = pv.uid()
-    wait_done(core, first)
+    given = core.create_vm("Demo box", 0.01, 256, 1)["id"]
+    core.give_to_preview(given, ADM)
     s = portal.login("Preview", PW)
     with pytest.raises(PreviewError):
         pv.set_password("short")
@@ -157,55 +185,152 @@ def test_a_new_password_makes_the_person_again_and_the_old_one_is_dead(world):
     assert portal.sessions.get(s.token) is None
     with pytest.raises(LoginError):
         portal.login("Preview", PW)
-    assert portal.login("Preview", PW2).uid == pv.uid() != first and pv.status()["on"]
+    s2 = portal.login("Preview", PW2)
+    assert s2.uid == pv.uid() != first and pv.status()["on"]
     assert [u["name"] for u in core.users()] == []                               # still hidden
-    done = wait_done(core, pv.uid())
-    assert done["status"] == "done" and [m["name"] for m in pv.status()["machines"]] == ["Preview's Mint"]
+    assert [m["id"] for m in portal.state(s2)["machines"]] == [given]            # the machine it was given is still its machine under the new password
+    assert [(m["id"], m["given"]) for m in pv.status()["machines"]] == [(given, True)] and core.index.vm(given)["name"] == "Demo box"
 
 
 # ---- revert ---------------------------------------------------------------------------------------------------------------------------
 
-def test_revert_deletes_what_only_preview_can_open_and_builds_it_again_but_keeps_other_peoples_machines_and_the_comments(world):
+def test_revert_deletes_what_only_preview_can_open_but_keeps_the_machine_it_was_given_other_peoples_machines_and_the_comments(world):
     core, portal = world
     pv = core.previewer
-    pv.enable(PW, "mint")
+    pv.enable(PW, "user")
     uid = pv.uid()
-    wait_done(core, uid)
-    (mine,) = pv.status()["machines"]
+    own = core.create_vm("Made by Preview", 0.01, 256, 1, owner=uid)["id"]       # sealed for Preview alone, as when a visitor gives a machine to itself
+    given = core.create_vm("Demo box", 0.01, 256, 1)["id"]
+    core.give_to_preview(given, ADM)
     alice = core.accounts.create("alice", ALICE, "user")
     made = core.create_vm("Shared with Alice", 0.01, 256, 1, owner=alice["id"], recovery=True)
     pair = made["id"]
-    with pytest.raises(KeyError):
-        core.recover_vm(pair, made["recovery_code"], uid, ADM)                   # the operator's own call will not hand anything to Preview ...
-    core.accounts.give(pair, uid, core.accounts.open_recovery(pair, made["recovery_code"]))      # ... so give it underneath: a machine Preview can open but Alice can as well
+    core.accounts.give(pair, uid, core.accounts.open_recovery(pair, made["recovery_code"]))      # a machine Preview can open but Alice can as well
     s = portal.login("Preview", PW)
     pv.add_note("Preview", "idea", "Please add dark mode", key=s.sid)
-    assert {m["id"]: m["alone"] for m in pv.status()["machines"]} == {mine["id"]: True, pair: False}
+    assert {m["id"]: m["alone"] for m in pv.status()["machines"]} == {own: True, pair: False, given: False}
     r = pv.revert()
     assert r["deleted"] == 1 and r["note"] == ""
     assert portal.sessions.get(s.token) is None                                  # signed out
     with pytest.raises(KeyError):
-        core.index.vm(mine["id"])                                                # its own machine is gone ...
-    assert core.index.vm(pair)["name"] == "Shared with Alice"                    # ... Alice's is not
-    done = wait_done(core, uid)
-    assert done["status"] == "done" and done["vm"] != mine["id"]                 # and a fresh one was built from the role
+        core.index.vm(own)                                                       # what it made itself is gone ...
+    assert core.index.vm(pair)["name"] == "Shared with Alice"                    # ... Alice's is not ...
+    assert core.index.vm(given)["name"] == "Demo box" and pv.is_given(given)     # ... and neither is the machine you gave it
     st = pv.status()
-    assert {m["id"] for m in st["machines"]} == {done["vm"], pair} and st["reverted"] > 0
+    assert {m["id"] for m in st["machines"]} == {given, pair} and st["reverted"] > 0
     assert st["total"] == 1 and st["comments"][0]["body"] == "Please add dark mode"               # the comments stay
     assert portal.login("Preview", PW).uid == uid                                # same person, same password
     assert any(e.get("event") == "preview.reverted" for e in core.audit_view(50)["events"])
 
 
-def test_revert_while_it_is_off_keeps_it_off_and_the_machine_comes_back_when_it_is_turned_on(world):
+def test_revert_while_it_is_off_keeps_it_off_and_gives_it_no_machine_of_its_own(world):
     core, portal = world
     pv = core.previewer
-    pv.enable(PW, "mint")
-    wait_done(core, pv.uid())
+    pv.enable(PW, "user")
+    assert pv.status()["machines"] == []                                         # a role never builds it a machine now: you give it one
     pv.disable()
     pv.revert()
     assert not pv.enabled() and pv.status()["machines"] == []
     pv.enable()
-    assert wait_done(core, pv.uid())["status"] == "done" and len(pv.status()["machines"]) == 1
+    assert pv.enabled() and pv.status()["machines"] == [] and pv.status()["provision"] is None
+
+
+# ---- a machine given to Preview ---------------------------------------------------------------------------------------------------------
+
+def test_a_machine_given_to_preview_stays_the_administrators_and_preview_opens_it_from_the_portal(world):
+    core, portal = world
+    pv = core.previewer
+    vid = core.create_vm("Demo box", 0.01, 256, 1)["id"]
+    with pytest.raises(PreviewError, match="Make the Preview person first"):
+        core.give_to_preview(vid, ADM)                                           # nobody to give it to yet
+    pv.enable(PW, "user")
+    with pytest.raises(Exception):
+        core.give_to_preview(vid, "not the admin password")                      # it needs the admin password, and nothing changed
+    assert not pv.is_given(vid)
+    core.give_to_preview(vid, ADM)
+    core.give_to_preview(vid, ADM)                                               # again: still given once
+    assert pv.given() == [vid] and not core.accounts.keyed(vid) and pv.owns(vid) and vid in pv.own_ids()
+    assert [(m["id"], m["given"], m["alone"]) for m in pv.status()["machines"]] == [(vid, True, False)]
+    s = portal.login("Preview", PW)
+    assert [m["id"] for m in portal.state(s)["machines"]] == [vid]
+    portal.enter(s, vid)
+    assert core.runtime.active == vid and portal.runs[s.token] == vid            # it woke without a key of Preview's: it was never sealed
+    assert core.snapshot(vid)["id"]                                              # and it is still the administrator's: restore points, no "belongs to a person"
+    with pytest.raises(Exception, match="backed up by the people who run Yado"):
+        portal.backup(s, vid)
+    assert any(e.get("event") == "preview.given" for e in core.audit_view(50)["events"])
+
+
+def test_taking_a_machine_back_signs_preview_out_and_leaves_the_machine_as_it_was(world):
+    core, portal = world
+    pv = core.previewer
+    pv.enable(PW, "user")
+    vid = core.create_vm("Demo box", 0.01, 256, 1)["id"]
+    other = core.create_vm("Other", 0.01, 256, 1)["id"]
+    core.give_to_preview(vid, ADM)
+    s = portal.login("Preview", PW)
+    portal.enter(s, vid)
+    with pytest.raises(Exception):
+        core.take_from_preview(vid, "not the admin password")
+    assert pv.is_given(vid)
+    assert core.take_from_preview(vid, ADM) == {"signed_out": 1}
+    assert not pv.is_given(vid) and not pv.owns(vid) and portal.sessions.get(s.token) is None
+    assert core.index.vm(vid)["name"] == "Demo box"
+    s2 = portal.login("Preview", PW)
+    assert portal.state(s2)["machines"] == []
+    with pytest.raises(PreviewError, match="not one Preview was given"):
+        core.take_from_preview(other, ADM)
+
+
+def test_only_a_plain_machine_of_the_administrators_can_be_given(world):
+    core, portal = world
+    pv = core.previewer
+    pv.enable(PW, "user")
+    alice = core.accounts.create("alice", ALICE, "user")
+    private = core.create_vm("Alice's", 0.01, 256, 1, owner=alice["id"])["id"]
+    with pytest.raises(Exception, match="already belongs to a person"):
+        core.give_to_preview(private, ADM)
+    src = core.create_vm("A machine to copy", 0.01, 256, 1)["id"]
+    tpl = core.make_template(src, "Shared", "", ADM)["vm_id"]                     # the sealed copy that new people are made from
+    with pytest.raises(Exception, match="template"):
+        core.give_to_preview(tpl, ADM)
+    core.give_to_preview(src, ADM)                                               # the machine it was copied from is an ordinary machine again
+    assert pv.given() == [src]
+
+
+def test_a_visitor_can_use_the_machine_it_was_given_but_never_delete_it_hand_it_to_itself_or_rotate_its_restore_points(world):
+    core, portal = world
+    from vmos.previewer import NOT_ALLOWED, PREVIEW_CTX
+    pv = core.previewer
+    pv.enable(PW, "user")
+    vid = core.create_vm("Demo box", 0.01, 256, 1)["id"]
+    core.give_to_preview(vid, ADM)
+    tok = PREVIEW_CTX.set(True)                                                  # as in a request that comes from the Preview sign-in's console
+    try:
+        for call in (lambda: core.delete_vm(vid, ""), lambda: core.assign_vm(vid, pv.uid(), False, ""), lambda: core.snapshot_override_rotate(vid, "")):
+            with pytest.raises(Exception, match=NOT_ALLOWED):
+                call()
+        assert core.snapshot(vid)["id"]                                          # taking and restoring restore points is allowed
+        made = core.create_vm("Its own", 0.01, 256, 1)["id"]
+        pv.mark_made(made)
+        core.delete_vm(made, "")                                                 # a machine it made itself is its to delete
+    finally:
+        PREVIEW_CTX.reset(tok)
+    assert core.index.vm(vid)["name"] == "Demo box"
+
+
+def test_the_machines_it_was_given_do_not_use_up_the_three_it_may_make(world):
+    core, portal = world
+    from vmos.previewer import MAX_MADE
+    pv = core.previewer
+    pv.enable(PW, "user")
+    for i in range(MAX_MADE + 1):
+        core.give_to_preview(core.create_vm(f"Given {i}", 0.01, 256, 1)["id"], ADM)
+    pv.room_for_one_more()                                                       # given machines are not counted
+    for i in range(MAX_MADE):
+        pv.mark_made(core.create_vm(f"Made {i}", 0.01, 256, 1)["id"])
+    with pytest.raises(PreviewError, match="allows"):
+        pv.room_for_one_more()
 
 
 def test_revert_with_nothing_made_says_so(world):

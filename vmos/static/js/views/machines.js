@@ -5,7 +5,7 @@ import { downloadsPanel } from "../osPicker.js";
 import { go } from "../nav.js";
 import { thumb, menuButton, stateInfo, emptyState, recoveryBox } from "./common.js";
 import { api, mode } from "../api.js";
-import { askAdmin } from "../dom.js";
+import { askAdmin, confirmDialog } from "../dom.js";
 import { capacityPanel } from "./capacity.js";
 import { createMachineDialog, libraryDialog, openMachine, suspendActive, shutdownActive, deleteMachine, machineSettingsDialog, improvedDisplayDialog, displayHelperDialog, installDoneDialog, OS_NAME } from "../actions.js";
 
@@ -24,7 +24,8 @@ export function mount() {
     const t = thumb(vm), state = h("span", { class: "chip state" }), title = h("h3"), specs = h("div", { class: "specs" }), actions = h("div", { class: "row", style: { gap: "8px" } });
     const veil = h("div", { class: "veil" }, h("div", { class: "ring" }, icon("lock", 22)));
     const menu = menuButton([{ icon: "sliders", label: "Settings", onclick: () => machineSettingsDialog(cur) }, { icon: "rewind", label: "Restore points", onclick: () => { S.restoreVm = cur.id; go("restore"); } }, { icon: "folder", label: "File transfer", onclick: () => { S.transferVm = cur.id; go("transfer"); } },
-      { icon: "user", label: "Assign to a person…", onclick: () => assignDialog(cur) }, { icon: "key", label: "Recover with a code…", onclick: () => recoverDialog(cur) }, { icon: "trash", label: "Delete…", danger: true, onclick: () => deleteMachine(cur) }], "Machine menu");
+      { icon: "user", label: "Assign to a person…", onclick: () => assignDialog(cur) }, { icon: "share", label: "Assign to Preview…", onclick: () => givePreviewDialog(cur) }, { icon: "rewind", label: "Take back from Preview", onclick: () => takePreviewDialog(cur) },
+      { icon: "key", label: "Recover with a code…", onclick: () => recoverDialog(cur) }, { icon: "trash", label: "Delete…", danger: true, onclick: () => deleteMachine(cur) }], "Machine menu");
     const disc = h("div", { class: "discbar" }), drv = h("div", { class: "discbar" });
     const root = h("div", { class: "mcard" }, h("div", { class: "thumb" }, t.img, veil, h("div", { class: "state" }, state)), h("div", { class: "mbody" }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, title, h("span", { class: "spacer" }), menu), specs, disc, drv, actions));
     let cur = vm;
@@ -33,6 +34,8 @@ export function mount() {
       menu.pop.querySelectorAll("[role=menuitem]").forEach((b) => {
         if (b.textContent === "File transfer") b.style.display = v.private ? "none" : "";
         if (b.textContent === "Assign to a person…") b.style.display = v.private || v.template ? "none" : "";          // already someone's, or shared on purpose
+        if (b.textContent === "Assign to Preview…") b.style.display = v.private || v.template || v.domain || v.given_to_preview || mode.preview || !S.previewPerson.exists ? "none" : "";
+        if (b.textContent === "Take back from Preview") b.style.display = v.given_to_preview && !mode.preview ? "" : "none";
         if (b.textContent === "Recover with a code…") b.style.display = v.private ? "" : "none";
       });   // a person's private machine is not browsed by the operator
       const up = S.awake.includes(v.id);
@@ -40,6 +43,7 @@ export function mount() {
       state.className = `chip ${si.cls}`; clear(state).append(h("span", { class: `dot ${si.dot}` }), si.t);
       title.textContent = v.name; t.img.alt = `Screen of ${v.name}`;
       clear(specs).append(h("span", {}, `${v.cpus} CPU${v.cpus > 1 ? "s" : ""}`), h("span", {}, `${(v.mem / 1024).toFixed(1)} GB memory`), h("span", {}, fmtBytes(v.size)), h("span", {}, OS_NAME[v.profile || "virtio"].split(" &")[0]), v.template ? h("span", { class: "chip ice", title: "New people get a copy of this machine" }, icon("box", 13), `Template: ${v.template_label}`) : null, v.made_from ? h("span", { class: "chip ice", title: "This machine was made from a template on the Templates page" }, icon("box", 13), `Made from ${v.made_from}`) : null);
+      if (v.given_to_preview) specs.append(h("span", { class: "chip ice", title: "Visitors who sign in as Preview can use this machine. It is still yours: you can open, back up and restore it. Take it back from the machine menu." }, "Given to Preview"));
       if (v.offline) specs.append(h("span", { class: "chip warn", title: "This machine has no network at all. Change it in the machine's settings." }, "No network"));
       if (v.db_maint) {                                          // a database that belongs to this machine is being looked after (Databases page): quick leaves the app running, full closes the database to it
         const m = v.db_maint, full = m.level === "full";
@@ -93,6 +97,24 @@ export function mount() {
   }
   draw();
   return { el, update: () => { intro.textContent = introText(); draw(); }, destroy: () => { cap.destroy(); dl.destroy(); cards.forEach((c) => c.destroy()); } };
+}
+
+/** Share one of your machines with the Public Preview person. It stays yours (not sealed): Preview opens it from the portal, and cannot delete it. */
+export async function givePreviewDialog(vm) {
+  if (!S.previewPerson.exists) return toast("Turn the Public Preview on first (Developers page), then give it a machine.", "info", 7000);
+  const ok = await confirmDialog({ title: `Assign “${vm.name}” to Preview?`, confirm: "Assign to Preview",
+    message: "Visitors who sign in as Preview will see this machine, start it and use it, and anything they do inside it stays in it. It is still yours: you can open, back up and restore it, and take it back at any time. They cannot delete it, give it away or remove its restore points. Revert all Previewer changes leaves it alone, so roll it back from Restore points when you want it as it was." });
+  if (!ok) return;
+  const pw = await askAdmin("Giving a machine to Preview needs your admin password."); if (!pw) return;
+  try { await api(`/api/vms/${vm.id}/preview`, { admin_password: pw }); toast(`“${vm.name}” is now Preview's machine. Visitors find it when they sign in at the portal.`, "ok", 7000); await refreshCore(); } catch (e) { toast(e.message, "error", 8000); }
+}
+
+export async function takePreviewDialog(vm) {
+  const ok = await confirmDialog({ title: `Take “${vm.name}” back from Preview?`, confirm: "Take it back", danger: true,
+    message: "Whoever is signed in as Preview is signed out, and the machine goes to sleep if it was awake. Nothing inside the machine changes." });
+  if (!ok) return;
+  const pw = await askAdmin("Taking a machine back from Preview needs your admin password."); if (!pw) return;
+  try { const r = await api(`/api/vms/${vm.id}/preview/take`, { admin_password: pw }); toast(r.signed_out ? `“${vm.name}” is yours again. ${r.signed_out} visitor${r.signed_out === 1 ? " was" : "s were"} signed out.` : `“${vm.name}” is yours again.`, "ok", 7000); await refreshCore(); } catch (e) { toast(e.message, "error", 8000); }
 }
 
 /** Give a machine to a local account: seals it under a key only that person holds. (A machine of the domain goes to a domain user instead, from the Directory page.) */

@@ -303,6 +303,9 @@ class Portal:
         for v in self.core.index.vms():
             if s.uid in self.core.accounts.holders(v["id"]):
                 ids.add(v["id"])
+        pv = self.core.previewer
+        if pv.is_preview(s.uid):
+            ids |= set(pv.given())                                       # the machines the administrator gave to Preview (not sealed: the administrator can open them too)
         return ids
 
     def _prune(self):
@@ -374,10 +377,11 @@ class Portal:
     def _start_for(self, s, vid):
         """Wake a person's machine (their key first). Raises, with the key forgotten again, when it cannot be started."""
         c = self.core
-        if not s.domain:
-            c.unlock_vm(vid, s.uid, bytes(s.priv))            # a domain computer has no key of a person's: the people who run VMOS can open it too
+        own = not s.domain and not (c.previewer.is_preview(s.uid) and c.previewer.is_given(vid))
+        if own:
+            c.unlock_vm(vid, s.uid, bytes(s.priv))            # a domain computer, or a machine given to Preview, has no key of a person's: the people who run VMOS can open it too
         try:
-            if not s.domain:
+            if own:
                 c.kiosk_sync(vid, s.uid)                       # a browser-only machine picks up changes to its person's list of sites
             c.open_vm(vid, actor=s.uid)
         except Exception:
@@ -455,6 +459,8 @@ class Portal:
                 raise VMLocked("That machine isn't assigned to you.")
             if s.domain:
                 raise VMOSError("A computer of the domain is backed up by the people who run Yado, not from here.")
+            if self.core.previewer.is_preview(s.uid) and self.core.previewer.is_given(vid):
+                raise VMOSError("This machine is backed up by the people who run Yado, not from here.")
             self.touch(s)
             c = self.core
             with c.mu:

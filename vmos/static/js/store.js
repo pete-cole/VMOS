@@ -1,11 +1,11 @@
 import { api, bus } from "./api.js";
-export const S = { info: null, vms: [], shared: [], active: null, awake: [], several: false, last: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false, vuln: null };
+export const S = { info: null, previewPerson: { exists: false, on: false }, vms: [], shared: [], active: null, awake: [], several: false, last: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false, vuln: null };
 const emit = () => bus.dispatchEvent(new Event("state"));
 let timer = null, busy = false;
 
 export async function refreshCore() {
   const r = await api("/api/vms");
-  S.vms = r.vms; S.shared = r.vms.filter((v) => !v.private); S.active = r.active; S.awake = r.awake || (r.active ? [r.active] : []); S.several = !!r.several; S.last = r.last;
+  S.vms = r.vms; S.shared = r.vms.filter((v) => !v.private); S.active = r.active; S.awake = r.awake || (r.active ? [r.active] : []); S.several = !!r.several; S.last = r.last; S.previewPerson = r.preview_person || { exists: false, on: false };
   S.pending = (await api("/api/pending").catch(() => ({ items: [] }))).items;
   S.hasLoaded = true; emit();
 }

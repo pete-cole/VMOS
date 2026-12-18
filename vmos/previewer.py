@@ -4,9 +4,13 @@ What it is. A person called **Preview**, made in the user portal when you turn t
 role (never an administrator or auditor, so it has no console and no Developers page at all), with one difference: it is *hidden*. The Directory Services page (Users and groups)
 does not list it, and every operator call that changes a person (change, delete, re-invite, bookmarks, provision, assign) answers "not found" for it. Only the Developers page manages it.
 
-Turning it off signs everyone out and stops the account signing in; the account and its machine are kept, and turning it on again brings them back. Resetting the password, and
-**Revert all Previewer changes**, do the same thing to what visitors could have damaged: they sign everyone out, delete the machines only Preview can open, and build them again from the
-role (a copy of its template, or the browser-only machine). Nothing of yours is touched: a machine that somebody else can also open is kept, and so are the comments.
+Its machine. Preview is given no machine by its role. You give it one yourself, from the Machines page (**Assign to Preview**): an ordinary machine of yours, shared with Preview and *not*
+sealed under a key of its own (Preview is a shared sign-in with a password you can change, so a sealed machine would be lost with the password). You can still open, back up and restore it; Preview signs in at the portal
+and opens it there, and in its limited console it can use it but never delete it, hand it to itself or rotate its restore points. **Take back** (Machines page) ends that. Machines Preview makes itself are its own.
+
+Turning it off signs everyone out and stops the account signing in; the account and the machines are kept, and turning it on again brings them back. Resetting the password, and
+**Revert all Previewer changes**, sign everyone out and delete the machines only Preview can open (the ones it made itself). Nothing of yours is touched: a machine you gave it, a machine somebody
+else can also open, and the comments are kept.
 
 The comments visitors leave (the **Leave Comments / Recommend Improvements** window on the Home page) are kept in the encrypted index, newest first, and read and deleted on the Developers page.
 They are plain text, never markup; length, how often one person may send, and how many are kept are all limited so a public sign-in cannot fill the vault.
@@ -120,6 +124,8 @@ class Previewer:
                for r in self.c.index.q("SELECT vm_id FROM keywraps WHERE subject=?", "u:" + uid) if r["vm_id"] in names]
         have = {m["id"] for m in out}
         out += [{"id": i, "name": names[i]["name"], "state": names[i]["state"], "alone": True} for i in self.made() if i not in have]       # made in the console, not given to itself yet
+        have |= {m["id"] for m in out}
+        out += [{"id": i, "name": names[i]["name"], "state": names[i]["state"], "alone": False, "given": True} for i in self.given() if i not in have and i in names]      # yours, shared with it
         return out
 
     # ---- what the Preview person owns: machines it can open from the portal (made for it), and machines it made in the console and has not given to itself yet ----------------
@@ -139,17 +145,53 @@ class Previewer:
             self._set("made", json.dumps(ids))
             self.c.index.save()
 
+    def given(self) -> list[str]:
+        """The machines the administrator has given to Preview (Machines page, Assign to Preview): the administrator's own, shared with it, not sealed."""
+        try:
+            ids = json.loads(self._kv("given", "[]") or "[]")
+        except ValueError:
+            ids = []
+        have = {v["id"] for v in self.c.index.vms()}
+        return [i for i in ids if i in have]
+
+    def is_given(self, vid: str) -> bool:
+        return vid in self.given()
+
+    def give(self, vid: str):
+        """Share one of the administrator's machines with Preview (the checks on the machine itself are core.give_to_preview's)."""
+        if not self.uid():
+            raise PreviewError("Make the Preview person first: turn the Public Preview on from the Developers page.")
+        with self.mu:
+            ids = self.given()
+            if vid not in ids:
+                ids.append(vid)
+            self._set("given", json.dumps(ids))
+            self.c.index.save()
+        self.c.audit.log("preview.given", vm=vid)
+
+    def take(self, vid: str) -> int:
+        """Take a machine back. Whoever is signed in as Preview is signed out (that freezes the machine if it was awake). Returns how many were signed out."""
+        uid = self.uid()
+        if vid not in self.given():
+            raise PreviewError("That machine is not one Preview was given.")
+        n = self.end_sessions(uid) if uid else 0                      # the portal's lock is never taken while holding the core's
+        with self.mu:
+            self._set("given", json.dumps([i for i in self.given() if i != vid]))
+            self.c.index.save()
+        self.c.audit.log("preview.taken_back", vm=vid, signed_out=n)
+        return n
+
     def own_ids(self) -> set[str]:
-        """Every machine that is the Preview person's: the ones it holds a key to, and the ones it made."""
+        """Every machine that is the Preview person's: the ones it holds a key to, the ones it made, and the ones it was given."""
         uid = self.uid()
         keyed = {r["vm_id"] for r in self.c.index.q("SELECT vm_id FROM keywraps WHERE subject=?", "u:" + uid)} if uid else set()
-        return keyed | set(self.made())
+        return keyed | set(self.made()) | set(self.given())
 
     def owns(self, vid: str) -> bool:
         return vid in self.own_ids()
 
     def room_for_one_more(self):
-        if len(self.own_ids()) >= MAX_MADE:
+        if len(self.own_ids() - set(self.given())) >= MAX_MADE:                  # the machines you gave it do not use up what it may make
             raise PreviewError(f"The Public Preview allows {MAX_MADE} machines at a time. Delete one first.")
 
     def limit_new(self, size_gb, mem_mb, cpus, owner, recovery, iso):
@@ -198,37 +240,23 @@ class Previewer:
         self._set("uid", u["id"])
         return u["id"]
 
-    def _build(self, uid: str) -> str:
-        """Start building the Preview person's machine from its role. Returns a note when there is nothing to build (the role gives no machine) or it could not start."""
-        role = self.c.accounts.role(self.c.accounts.get(uid)["role"])
-        if role["machine"] not in ("template", "kiosk"):
-            return ""
-        try:
-            self.c.provision(uid)
-        except Exception as e:                                       # the role's template or kiosk disc is missing: say so, the account itself is fine
-            return str(e)[:300]
-        return ""
-
     def enable(self, password: str = "", role: str = "") -> dict:
         """Turn the Preview person on: made the first time (a password is needed then), signing in again afterwards."""
         self._need_open()
         with self.mu, self.c.mu:
-            uid, note = self.uid(), ""
+            uid = self.uid()
             if not uid:
                 role = self._role_ok(role or "user")
                 uid = self._make(password, role)
-                note = self._build(uid)
             else:
                 if role and role != self.c.accounts.get(uid)["role"]:
                     self.c.accounts.set_role(uid, self._role_ok(role))
                 self.c.accounts.set_disabled(uid, False)
-                if not self._machines(uid) and uid not in self.c.provisions:
-                    note = self._build(uid)                          # it was reverted or reset while off: its machine is made again now
             self._set("on", "1")
             self._set("role", self.c.accounts.get(uid)["role"])
             self.c.index.save()
             self.c.audit.log("preview.on", user=NAME, role=self._kv("role"))
-        return {"note": note}
+        return {"note": ""}
 
     def disable(self) -> dict:
         """Turn it off: everyone is signed out and the account cannot sign in. The account and its machine stay."""
@@ -283,10 +311,9 @@ class Previewer:
                 ac.set_sites(uid, r["sites"])
             self._set("reverted", self.now())
             self.c.index.save()
-            note = self._build(uid) if on else ""
             self.c.audit.log("preview.reverted", user=NAME, machines_deleted=gone)
         self._drop_phones()
-        return {"deleted": gone, "note": note}
+        return {"deleted": gone, "note": ""}
 
     def set_password(self, password: str) -> dict:
         """A new password for the Preview person. Its key cannot be re-wrapped without the old password, which is not kept, so the person is made again: this is Revert
@@ -310,10 +337,9 @@ class Previewer:
             ac.set_disabled(uid, not on)
             self._set("reverted", self.now())
             self.c.index.save()
-            note = self._build(uid) if on else ""
             self.c.audit.log("preview.password", user=NAME, machines_deleted=gone)
         self._drop_phones()
-        return {"deleted": gone, "note": note}
+        return {"deleted": gone, "note": ""}
 
     # ---- comments ------------------------------------------------------------------------------------------------------------------
     def count(self) -> int:

@@ -247,7 +247,7 @@ def test_it_makes_a_machine_in_the_console_and_gives_it_to_itself_and_it_shows_o
     pg.goto(site.url + "/admin#/machines")
     pg.wait_for_selector(".mcard:has-text('Visitor machine')")
     pg.locator(".mcard:has-text('Visitor machine') button[aria-haspopup]").first.click()
-    pg.click("[role=menuitem]:has-text('Assign to a person')")                                          # the person to give it to: only itself
+    pg.click("body > [role=menu] [role=menuitem]:has-text('Assign to a person')")                       # the person to give it to: only itself
     pg.wait_for_selector("dialog[open]")
     options = pg.locator("dialog select option").all_inner_texts()
     assert [o for o in options if "Preview" in o] and not [o for o in options if "alice" in o.lower() or "bob" in o.lower()]
@@ -282,3 +282,54 @@ def test_the_top_bar_fits_a_1200_pixel_window_so_sign_out_is_not_pushed_off_the_
     pg.wait_for_timeout(400)
     assert pg.evaluate("document.documentElement.scrollWidth") <= 1200
     assert pg.evaluate("document.querySelector('.signout').getBoundingClientRect().right") <= 1200
+
+
+def test_a_machine_is_assigned_to_preview_from_the_machines_page_and_taken_back(browser, site):
+    core = site.core
+    vid = core.create_vm("Demo box", 0.02, 512, 1)["id"]
+    pg = open_console(browser, site, route="machines")
+    pg.wait_for_selector(".mcard:has-text('Demo box')")
+    menu = pg.locator(".mcard:has-text('Demo box') button[aria-haspopup]").first
+    menu.click()
+    items = pg.eval_on_selector_all("body > [role=menu] [role=menuitem]", "es => es.filter(e => e.offsetParent !== null).map(e => e.textContent.trim())")
+    assert "Assign to Preview…" in items and "Take back from Preview" not in items
+    pg.click("body > [role=menu] [role=menuitem]:has-text('Assign to Preview')")
+    pg.wait_for_selector("dialog[open]")
+    t = pg.inner_text("dialog[open]")
+    assert "It is still yours" in t and "cannot delete it" in t and "Revert all Previewer changes leaves it alone" in t
+    pg.click("dialog[open] button:has-text('Assign to Preview')")
+    pg.wait_for_selector("dialog[open] input[type=password]")
+    pg.fill("dialog[open] input[type=password]", ADM)
+    pg.click("dialog[open] button:has-text('Approve')")
+    pg.wait_for_selector(".mcard:has-text('Demo box') .chip:has-text('Given to Preview')")
+    assert core.previewer.is_given(vid) and not core.accounts.keyed(vid)
+    pg.locator(".mcard:has-text('Demo box') button[aria-haspopup]").first.click()
+    items = pg.eval_on_selector_all("body > [role=menu] [role=menuitem]", "es => es.filter(e => e.offsetParent !== null).map(e => e.textContent.trim())")
+    assert "Take back from Preview" in items and "Assign to Preview…" not in items
+    pg.keyboard.press("Escape")
+    pg.mouse.click(5, 5)
+    pg.goto(site.url + "/#/developers")                                                       # the Preview card lists it
+    enter(pg)
+    pg.wait_for_selector("#pv-machines")
+    assert "Demo box" in pg.inner_text("#pv-machines") and "yours, given to it" in pg.inner_text("#pv-machines")
+    pg.goto(site.url + "/#/machines")
+    pg.wait_for_selector(".mcard:has-text('Demo box')")
+    pg.locator(".mcard:has-text('Demo box') button[aria-haspopup]").first.click()
+    pg.click("body > [role=menu] [role=menuitem]:has-text('Take back from Preview')")
+    pg.wait_for_selector("dialog[open]")
+    pg.click("dialog[open] button:has-text('Take it back')")
+    pg.wait_for_selector("dialog[open] input[type=password]")
+    pg.fill("dialog[open] input[type=password]", ADM)
+    pg.click("dialog[open] button:has-text('Approve')")
+    pg.wait_for_selector(".mcard:has-text('Demo box') .chip:has-text('Given to Preview')", state="detached")
+    assert not core.previewer.is_given(vid)
+    assert pg.errors == []
+
+
+def test_with_no_preview_person_the_machine_menu_does_not_offer_it(browser, bare):
+    bare.core.create_vm("Demo box", 0.02, 512, 1)
+    pg = open_console(browser, bare, route="machines")
+    pg.wait_for_selector(".mcard:has-text('Demo box')")
+    pg.locator(".mcard:has-text('Demo box') button[aria-haspopup]").first.click()
+    items = pg.eval_on_selector_all("body > [role=menu] [role=menuitem]", "es => es.filter(e => e.offsetParent !== null).map(e => e.textContent.trim())")
+    assert "Assign to a person…" in items and "Assign to Preview…" not in items and "Take back from Preview" not in items

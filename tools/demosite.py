@@ -93,9 +93,10 @@ class Site:
         c.tpl_jobs.clear()                                                  # made before anyone looked: no "ready" cards on the page
 
     def seed_previewer(self):
-        """The Public Preview switched on, with a Preview person (no machine: nothing to copy here) and two made-up visitor notes, for the Developers page and the Home page to show."""
+        """The Public Preview switched on, with a Preview person, one machine of yours given to it ("Test server") and two made-up visitor notes, for the Developers page and the Home page to show."""
         c = self.core
         c.previewer.enable("Preview-Pass-2026!x", "user")
+        c.give_to_preview(next(v["id"] for v in c.index.vms() if v["name"] == "Test server"), ADM)
         c.previewer.add_note("Preview", "comment", "The portal was quick to open and easy to follow.", "Sam", "demo-1", ip="203.0.113.24", place="Lisbon, Portugal")
         c.previewer.add_note("Preview", "idea", "Could the machine list show how much disk each one uses?", "", "demo-2", ip="198.51.100.7", place="Toronto, Ontario, Canada")
         import time as _t                                                   # made-up visitors (addresses reserved for examples), for the visitor log

@@ -652,6 +652,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             v["made_from"] = core.index.kv_get(f"madefrom:{v['id']}") or ""
             v["template_label"] = tpls[v["id"]]["label"] if v["id"] in tpls else ""
             v["private"] = core.accounts.keyed(v["id"])
+            v["given_to_preview"] = core.previewer.is_given(v["id"])                          # shared with the Public Preview person (Assign to Preview)
             v["drivers"] = bool(core.index.kv_get(f"drivers:{v['id']}"))                    # the Windows drivers disc is attached to it
             v["display"] = "virtio" if core.index.kv_get(f"display:{v['id']}") == "virtio" else "std"
             v["offline"] = bool(core.index.kv_get(f"offline:{v['id']}"))                    # no network at all
@@ -675,7 +676,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             if rj and rj["status"] == "running":
                 v["rolling"] = {"pct": rj["pct"], "eta": rj["eta"]}
             out.append(v)
-        return {"vms": out, "active": core.runtime.active, "awake": core.running_ids(), "several": core.multi_on(), "last": core.index.kv_get("last_workspace")}
+        return {"vms": out, "active": core.runtime.active, "awake": core.running_ids(), "several": core.multi_on(), "last": core.index.kv_get("last_workspace"),
+                "preview_person": {"exists": bool(core.previewer.uid()), "on": core.previewer.enabled()}}
 
     @app.post("/api/vms", dependencies=S)
     def create(b: CreateIn):
@@ -1149,6 +1151,15 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if PREVIEW_CTX.get() and (b.user != core.previewer.uid() or b.recovery):       # the Public Preview can give a machine to itself, and to no one else
             raise HTTPException(403, NOT_ALLOWED)
         return core.assign_vm(vid, b.user, b.recovery, b.admin_password)
+
+    @app.post("/api/vms/{vid}/preview", dependencies=S)
+    def give_preview(vid: str, b: Pw):
+        core.give_to_preview(vid, b.admin_password)
+        return {"ok": True}
+
+    @app.post("/api/vms/{vid}/preview/take", dependencies=S)
+    def take_preview(vid: str, b: Pw):
+        return core.take_from_preview(vid, b.admin_password)
 
     @app.get("/api/vms/{vid}/assign", dependencies=S)
     def assign_progress(vid: str):

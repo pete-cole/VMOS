@@ -249,7 +249,6 @@ export function mount() {
   const pvHost = h("div", {});
   const pvPass = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Password for Preview", placeholder: "A password for Preview", style: { maxWidth: "280px" } });
   const pvNew = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "New password for Preview", placeholder: "A new password", style: { maxWidth: "280px" } });
-  const pvRole = h("select", { class: "input", "aria-label": "What Preview gets", style: { maxWidth: "340px" } });
   const KINDS = { comment: "Comment", idea: "Improvement idea" };
   const makePassword = () => {
     const sets = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "!@#$%*?"], all = sets.join(""), pick = (z) => z[crypto.getRandomValues(new Uint32Array(1))[0] % z.length];
@@ -267,7 +266,6 @@ export function mount() {
     if (dead) return;
     if (!quiet || JSON.stringify(pv) !== before) pvPaint();
     clearTimeout(pvTimer);
-    if (pv.provision && (pv.provision.status === "queued" || pv.provision.status === "copying")) pvTimer = setTimeout(() => pvLoad(true), 2500);      // its machine is being built: look again
   }
 
   function tickDialog({ title, what, label, button, run }) {
@@ -277,23 +275,23 @@ export function mount() {
     function sync() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: button, kind: "danger", disabled: !box.checked, close: false, onclick: go }]); }
     async function go() { if (!box.checked) return false; try { await run(); m.close("yes"); } catch (e) { err(e); } return false; }
   }
-  const pvDone = (r, said) => { toast(r && r.note ? `${said} Its machine could not be made again: ${r.note}` : said, r && r.note ? "error" : "ok", r && r.note ? 9000 : 4000); return pvLoad(); };
+  const pvDone = (r, said) => { toast(said, "ok", 4000); return pvLoad(); };
 
   async function pvOn() {
     pvBusy(true);
-    try { const r = await api("/api/dev/preview/on", { password: pvPass.value, role: pvRole.value }); pvPass.value = ""; pvShow = false; pvDone(r, "The Public Preview is on. Visitors sign in as Preview with the password you chose."); } catch (e) { err(e); } finally { pvBusy(false); }
+    try { const r = await api("/api/dev/preview/on", { password: pvPass.value }); pvPass.value = ""; pvShow = false; pvDone(r, "The Public Preview is on. Visitors sign in as Preview with the password you chose."); } catch (e) { err(e); } finally { pvBusy(false); }
   }
   async function pvOff() {
     try { const r = await api("/api/dev/preview/off", {}); toast(r.signed_out ? `The Public Preview is off. ${r.signed_out} ${r.signed_out === 1 ? "visitor was" : "visitors were"} signed out.` : "The Public Preview is off.", "ok"); await pvLoad(); } catch (e) { err(e); }
   }
   const pvRevert = () => tickDialog({ title: "Revert all Previewer changes?", button: "Revert everything",
-    what: ["Everyone signed in as Preview is signed out. Its machine, and everything done in it, is deleted and made again from the role, as it was the first time. ", h("b", {}, "This cannot be undone. "), "Nothing of yours is touched: a machine somebody else can open stays, and so do the comments."],
+    what: ["Everyone signed in as Preview is signed out, its phones and QR codes are removed, and the machines Preview made itself are deleted. ", h("b", {}, "This cannot be undone. "), "A machine you gave to Preview is not touched (roll it back from its Restore points if you want it as it was), and neither are the comments."],
     label: "I understand the Previewer will be set back to how it started", run: async () => { pvDone(await api("/api/dev/preview/revert", { approved: true }), "The Previewer is back to how it started."); } });
   const pvSetPassword = () => {
     if (!pvNew.value) return toast("Type the new password first.", "error");
     tickDialog({ title: "Set a new password for Preview?", button: "Set the password",
-      what: ["The old password stops working at once. Because it protects the machine's key, the Previewer is made again: everyone is signed out and its machine is deleted and built again, as in Revert."],
-      label: "I understand the Previewer will be signed out and its machine made again", run: async () => { const r = await api("/api/dev/preview/password", { password: pvNew.value, approved: true }); pvNew.value = ""; pvDone(r, "Preview has a new password."); } });
+      what: ["The old password stops working at once. Because it protects Preview's key, the Previewer is made again: everyone is signed out and the machines Preview made itself are deleted, as in Revert. A machine you gave to Preview is kept, and is still its machine."],
+      label: "I understand the Previewer will be signed out and set back", run: async () => { const r = await api("/api/dev/preview/password", { password: pvNew.value, approved: true }); pvNew.value = ""; pvDone(r, "Preview has a new password."); } });
   };
   const pvDelete = async (n) => { try { await api("/api/dev/preview/comments/delete", { id: n.id }); await pvLoad(); } catch (e) { err(e); } };
   const pvDeleteAll = () => tickDialog({ title: "Delete every comment?", button: "Delete them all", what: "Every comment visitors left is deleted from the list. This cannot be undone.",
@@ -320,25 +318,18 @@ export function mount() {
   function pvPaint() {
     if (!pv) return;
     const ro = !!pv.staging, state = pv.on ? "On" : pv.exists ? "Off" : "Not set up";
-    const roleLabel = (pv.roles.find((r) => r.name === pv.role) || { label: pv.role, gets: "" });
-    const m = pv.machines.find((x) => x.alone) || pv.machines[0], building = pv.provision && (pv.provision.status === "queued" || pv.provision.status === "copying");
-    if (!pvRole.options.length || pvRole.dataset.sig !== JSON.stringify(pv.roles)) {
-      const keep = pvRole.value; clear(pvRole); pvRole.dataset.sig = JSON.stringify(pv.roles);
-      for (const r of pv.roles) pvRole.append(h("option", { value: r.name }, `${r.label} (${r.gets})`));
-      pvRole.value = keep && pv.roles.some((r) => r.name === keep) ? keep : (pv.roles.find((r) => r.gets !== "no machine of its own") || pv.roles[0] || { name: "" }).name;
-    }
+    const mine = pv.machines || [];
     const setup = !pv.exists ? [
       h("p", { class: "muted" }, "Visitors sign in at the portal as ", h("b", {}, "Preview"), " with a password you choose here. It is hidden from Directory Services, never gets the console or this page, and you can switch it off or set it back to how it started at any time."),
-      h("div", { class: "pv-row" }, h("span", { class: "hint" }, "What Preview gets:"), pvRole),
-      h("p", { class: "hint" }, "A role that gives a machine lets visitors try Yado for real. Make one on the Roles screen if you have none."),
+      h("p", { class: "hint" }, "Preview starts with no machine. When it is on, give it one of yours from the ", h("a", { href: "#/machines" }, "Machines page"), ": open a machine's menu and choose Assign to Preview. It stays yours."),
       h("div", { class: "pv-row" }, pvPass, h("button", { class: "btn sm", type: "button", disabled: ro, onclick: () => { pvPass.value = makePassword(); pvPass.type = "text"; pvShow = true; } }, icon("key", 15), "Make one"),
         h("button", { class: "btn sm ghost", type: "button", onclick: () => { pvShow = !pvShow; pvPass.type = pvShow ? "text" : "password"; } }, icon(pvShow ? "eyeoff" : "eye", 15), pvShow ? "Hide" : "Show"),
         h("button", { class: "btn primary", type: "button", disabled: ro, onclick: pvOn }, icon("power", 17), "Create the Previewer account and turn it on"))] : [
       h("div", { class: "dv-facts" },
-        h("div", {}, h("span", { class: "hint" }, "Gets"), h("b", {}, roleLabel.label), h("small", { class: "hint" }, roleLabel.gets)),
         h("div", {}, h("span", { class: "hint" }, "Signed in now"), h("b", {}, String(pv.sessions))),
-        h("div", {}, h("span", { class: "hint" }, "Its machine"), h("b", {}, building ? `Being made… ${pv.provision.pct}%` : m ? `${m.name} · ${m.state}` : roleLabel.gets === "no machine of its own" ? "None (the role gives none)" : "None yet"),
-          pv.provision && pv.provision.status === "error" ? h("small", { class: "hint" }, pv.provision.error) : null),
+        h("div", { id: "pv-machines" }, h("span", { class: "hint" }, "Its machines"),
+          mine.length ? mine.map((m) => h("b", { style: { display: "block" } }, `${m.name} · ${m.state}`, h("small", { class: "hint", style: { marginLeft: "6px" } }, m.given ? "yours, given to it" : "made by Preview")))
+            : [h("b", {}, "None yet"), h("small", { class: "hint" }, "Give it one from the Machines page: a machine's menu, Assign to Preview.")]),
         h("div", {}, h("span", { class: "hint" }, "Last set back"), h("b", {}, pv.reverted ? fmtDate(pv.reverted) : "Never"))),
       h("div", { class: "pv-row", style: { marginTop: "12px" } },
         pv.on ? h("button", { class: "btn", type: "button", disabled: ro, onclick: pvOff }, icon("power", 17), "Turn off") : h("button", { class: "btn primary", type: "button", disabled: ro, onclick: async () => { try { const r = await api("/api/dev/preview/on", {}); pvDone(r, "The Public Preview is on."); } catch (e) { err(e); } } }, icon("power", 17), "Turn on"),

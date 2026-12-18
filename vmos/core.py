@@ -831,6 +831,7 @@ class VMOS:
         its disk, restore points and waiting files under a brand-new key that only that person holds, and from then on the operator cannot
         open, watch, search or back it up. It is copied beside the old one and swapped in, so a power cut never leaves it half done.
         Returns at once; progress is read with assign_status()."""
+        self._not_given(vid)
         with self.mu:
             vm = self.index.vm(vid)
             who = self.accounts.get(owner, visible=not (PREVIEW_CTX.get() and self.previewer.is_preview(owner)))       # the operator never sees the Public Preview person; it may give a machine to itself
@@ -1203,7 +1204,34 @@ class VMOS:
         self.index.save()
         return len(entries)
 
+    def _not_given(self, vid):
+        """A machine the administrator gave to the Public Preview is the administrator's: the Preview sign-in may use it but never delete it, seal it to itself or rotate its restore points."""
+        if PREVIEW_CTX.get() and self.previewer.is_given(vid):
+            self.audit.log("preview.denied", vm=vid)
+            raise PolicyError(NOT_ALLOWED)
+
+    def give_to_preview(self, vid, admin_pw):
+        """Share one of the administrator's machines with the Public Preview person: it appears in Preview's portal and console, and stays open to the administrator (it is not sealed under a key of Preview's own)."""
+        with self.mu:
+            vm = self.index.vm(vid)
+            if self.accounts.keyed(vid):
+                raise VMOSError("This machine already belongs to a person. Only they can open it, so it cannot also be given to Preview.")
+            if self.domacc and self.domacc.is_bound(vid):
+                raise VMOSError("This machine is a computer of the domain. Only domain users are given it.")
+            if self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
+                raise VMOSError("This machine is a template for new people. Preview would change a template everyone is built from. Make a machine from the template, and give that one.")
+            if vm["name"] == SELFTEST_NAME or vid in self._cloning or vid in self._assigning:
+                raise VMOSError("This machine is in use by Yado right now. Try again in a moment.")
+            self.admin(admin_pw, "vm.preview_give", vm=vid, to="Preview")
+            self.previewer.give(vid)
+
+    def take_from_preview(self, vid, admin_pw):
+        """Take a machine back from the Public Preview. Whoever is signed in as Preview is signed out, which freezes the machine if it was awake."""
+        self.admin(admin_pw, "vm.preview_take", vm=vid, to="Preview")
+        return {"signed_out": self.previewer.take(vid)}
+
     def delete_vm(self, vid, admin_pw):
+        self._not_given(vid)
         used = [r["name"] for r in self.index.q("SELECT name FROM roles WHERE template=?", vid)]
         if used:
             raise VMOSError(f"This machine is the template for the role {', '.join(used)}. Change the role first.")
@@ -2074,6 +2102,7 @@ class VMOS:
         return self._api_snap(s)
 
     def snapshot_override_rotate(self, vid, admin_pw):
+        self._not_given(vid)
         self._not_private(vid)
         self._not_handing_over(vid)
         self.admin(admin_pw, "snapshot.override", vm=vid)
