@@ -1,10 +1,9 @@
 {
- "id": "c-20261218-105119",
- "title": "Bigger sidebar logo, name stays white",
- "summary": "The logo in the top left corner is bigger and the house fills most of the orange square, so you can see the roof lines flash one by one and the light run along the chip. The name Yado beside it no longer pulses: it stays white.",
+ "id": "c-20261218-110259",
+ "title": "Sidebar logo is a still picture",
+ "summary": "The logo in the top left corner no longer moves, because at that size the animation was too small to see. The big logos on the lock screen, sign-in page and Home page still animate.",
  "changes": [
-  "Sidebar logo is 64 pixels, with the house filling 90 percent of the tile",
-  "The name Yado stays white and sits a little further right"
+  "Top left corner logo is a still picture"
  ],
  "pages": [
   {
