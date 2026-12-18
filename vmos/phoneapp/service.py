@@ -59,6 +59,39 @@ TAILNET4 = ipaddress.ip_network("100.64.0.0/10")
 TAILNET6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 OPEN_PATHS = ("/app/api/enroll", "/app/api/challenge", "/app/api/session", "/app/i/")     # these prove themselves; everything else over Tailscale needs a pass
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
+
+
+PUBLIC_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")        # a name with at least one dot, every part a proper label
+
+
+def _safe_public(host) -> str:
+    try:
+        return public_name(host or "")
+    except ValueError:
+        return ""
+
+
+def public_name(host: str) -> str:
+    """A public address for the phone app (for example yado.one, reached through a Cloudflare tunnel): a plain lower-case name with a dot, no port, not an IP address. Returns it, or "" for none.
+    Raises ValueError with a sentence when what was typed cannot be one."""
+    h = (host or "").strip().lower()
+    if h.startswith("https://"):
+        h = h[8:]
+    h = h.rstrip("/")
+    if not h:
+        return ""
+    if "/" in h or ":" in h or "?" in h or "#" in h or " " in h:
+        raise ValueError("Type only the name, for example yado.one: no port and nothing after it.")
+    try:
+        ipaddress.ip_address(h)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("That is an IP address. The public address has to be a name, such as yado.one.")
+    if not PUBLIC_RE.match(h) or h.rsplit(".", 1)[1].isdigit() or h.endswith((".local", ".lan", ".mshome.net", ".internal", ".home.arpa")):
+        raise ValueError("That is not a public name. Use the one your Cloudflare tunnel serves, for example yado.one.")
+    return h
+
 DEV_RE = re.compile(r"^p_[0-9a-f]{8}\Z")
 MESSAGE = "vmos-app-session\n{device}\n{nonce}"
 
@@ -199,7 +232,7 @@ class PhoneApp:
         self.store = Store(Path(core.cfg.vault_dir) / "phoneapp", core.vault.subkey("phoneapp"))
         self.mu = threading.RLock()
         doc = self.store.load("phone", None) or {}
-        self.st = {"enabled": bool(doc.get("enabled")), "require_auth": bool(doc.get("require_auth", True)), "block_screenshots": bool(doc.get("block_screenshots", False)), "signer": doc.get("signer") or {}, "invites": doc.get("invites") or {}, "devices": doc.get("devices") or {}}
+        self.st = {"enabled": bool(doc.get("enabled")), "require_auth": bool(doc.get("require_auth", True)), "block_screenshots": bool(doc.get("block_screenshots", False)), "public_host": _safe_public(doc.get("public_host")), "signer": doc.get("signer") or {}, "invites": doc.get("invites") or {}, "devices": doc.get("devices") or {}}
         self.sessions: dict[str, dict] = {}
         self.nonces: dict[str, dict] = {}
         self.fails: dict[str, list] = {}
@@ -249,10 +282,13 @@ class PhoneApp:
         ok = host in ("0.0.0.0", "::", "")
         return {"host": host, "ok": ok, "note": "" if ok else f"VMOS only listens on {host}, so a phone cannot reach it over Tailscale. In the VMOS folder on the server run  sudo ./deploy/install.sh --lan  : it sets VMOS_HOST=0.0.0.0 in /etc/vmos/vmos.env for you and restarts VMOS. Then unlock VMOS again and come back."}
 
-    def servers(self, prefer: str = "", first: bool = False) -> list[dict]:
+    def servers(self, prefer: str = "", first: bool = False, public: bool = True) -> list[dict]:
         """Where a phone should look for VMOS, best first: the Tailscale address, then the addresses on the home network. With first, the address asked for comes before the Tailscale one
-        (the VPN app has no Tailscale: it is paired from the home network, and a phone that waits for an address it cannot reach loses seconds)."""
-        port, out = self.c.cfg.port, []
+        (the VPN app has no Tailscale: it is paired from the home network, and a phone that waits for an address it cannot reach loses seconds).
+        The public name (the Cloudflare tunnel) comes last and only for the Yado app: the VPN app reaches the server through its own tunnel and never through the public name."""
+        port, out, pub = self.c.cfg.port, [], (self.st["public_host"] if public else "")
+        if pub and prefer == pub:
+            prefer = ""                                                              # the public name is added at the end, with no port
         if first and prefer and HOST_RE.match(prefer):
             out.append({"url": f"https://{prefer}:{port}", "kind": "tailnet" if prefer in {a["ip"] for a in local_addresses() if a["kind"] == "tailnet"} else "lan"})
         st = self._ts()
@@ -268,6 +304,8 @@ class PhoneApp:
             lan.remove(prefer)
             lan.insert(0, prefer)
         out += [{"url": f"https://{h}:{port}", "kind": "lan"} for h in lan[:4] if not (first and h == prefer)]
+        if pub:
+            out.append({"url": f"https://{pub}", "kind": "public"})                    # last: a phone at home or on Tailscale never goes the long way round
         return out
 
     def _vpn_view(self, d: dict) -> dict:
@@ -317,7 +355,7 @@ class PhoneApp:
             st = self._ts(True)
             self._sweep()
             return {
-                "enabled": self.st["enabled"], "require_auth": self.st["require_auth"], "block_screenshots": self.st["block_screenshots"], "port": self.c.cfg.port, "https": self.https(), "listen": self.listening(), "template": self.template.exists(), "templates": {k: p.exists() for k, p in self.templates.items()},
+                "enabled": self.st["enabled"], "require_auth": self.st["require_auth"], "block_screenshots": self.st["block_screenshots"], "public_host": self.st["public_host"], "port": self.c.cfg.port, "https": self.https(), "listen": self.listening(), "template": self.template.exists(), "templates": {k: p.exists() for k, p in self.templates.items()},
                 "versions": {k: (template_meta(p) or {}).get("name", "") for k, p in self.templates.items()}, "vpn": self.vpn_overview(),
                 "signer": A.cert_sha256(base64.b64decode(self.st["signer"]["cert"])) if self.st["signer"] else "",
                 "tailscale": {k: v for k, v in st.items() if k != "peers"} | {"peer_count": len(st.get("peers", []))},
@@ -394,6 +432,20 @@ class PhoneApp:
         self._audit("phone.screenshots", blocked=bool(on))
         return {"block_screenshots": self.st["block_screenshots"]}
 
+    def set_public_host(self, host: str, admin_pw: str = "") -> dict:
+        """The name phones can reach this server by from anywhere (the Cloudflare tunnel, for example yado.one), or "" for none. QR codes made after this can use it: no port, and the app trusts the
+        normal public certificate for this one name (and still only the server's own certificate everywhere else)."""
+        try:
+            name = public_name(host)
+        except ValueError as e:
+            raise PhoneError(str(e), 400, "bad-host")
+        self._admin(admin_pw, "phone.public.set" if name else "phone.public.clear", host=name)
+        with self.mu:
+            self.st["public_host"] = name
+            self._save()
+        self._audit("phone.public", host=name)
+        return {"public_host": name}
+
     # ------------------------------------------------------------------------------------------------------------------ Tailscale
     def ts_login(self, admin_pw: str = "") -> dict:
         self._admin(admin_pw, "phone.tailscale.login")
@@ -465,6 +517,11 @@ class PhoneApp:
             host = (host or "").strip()
             if host and not HOST_RE.match(host):
                 raise PhoneError("That address is not valid.", 400, "bad-host")
+            pub = self.st["public_host"]
+            host = host.lower() if pub and host.lower() == pub else host           # typed in a different case: still the public name
+            if app == "vpn" and pub and host == pub:
+                raise PhoneError("The VPN app is paired on your home network, so it cannot use the public address. Choose a home address.", 400, "bad-host")
+            host = host or (pub if app != "vpn" else "")                          # a public address is set: that is what the Yado app's QR code uses, unless one was typed
             lan = [a["ip"] for a in local_addresses() if a["kind"] == "lan"]
             ts = self._ts(True)
             ts_ip = (ts.get("me") or {}).get("ip4") if ts.get("state") == "running" else ""
@@ -477,12 +534,12 @@ class PhoneApp:
                    "install": str(uuid.uuid4()), "host": host, "device": "", "app": app}
             self.st["invites"][iid] = inv
             self._save()
-        url = f"https://{host}:{self.c.cfg.port}/app/i/{token}"
+        url = f"https://{host}/app/i/{token}" if host == self.st["public_host"] else f"https://{host}:{self.c.cfg.port}/app/i/{token}"      # the public name has no port: Cloudflare answers on 443
         apk_url = url + "/VMOS.apk"                                               # the QR code is the download itself: scan, and the phone fetches the app
         self._audit("phone.invite", id=iid, label=inv["label"], app=app)
         self.publish()                                                            # opens the install window in the firewall for the administrator's own Android phones
         from ..fw.vpn import qr_data_uri
-        return {"id": iid, "url": url, "apk_url": apk_url, "qr": qr_data_uri(apk_url), "expires": inv["expires"], "label": inv["label"], "host": host, "tailscale": bool(ts_ip and host == ts_ip), "app": app}
+        return {"id": iid, "url": url, "apk_url": apk_url, "qr": qr_data_uri(apk_url), "expires": inv["expires"], "label": inv["label"], "host": host, "tailscale": bool(ts_ip and host == ts_ip), "public": bool(host and app != "vpn" and host == self.st["public_host"]), "app": app}
 
     def revoke_invite(self, iid: str, admin_pw: str = "") -> dict:
         self._admin(admin_pw, "phone.invite.cancel", id=iid)
@@ -524,7 +581,7 @@ class PhoneApp:
             raise PhoneError(https["note"], 409, "no-https")
         key, cert = self._identity()
         kind = i.get("app", "tailscale")
-        cfg = {"v": 1, "invite": token, "install": i["install"], "fp": https["fingerprint"], "servers": self.servers(i["host"], first=True) if kind == "vpn" else self.servers(i["host"]), "name": "VMOS", "auth": self.st["require_auth"], "secure": self.st["block_screenshots"]}
+        cfg = {"v": 1, "invite": token, "install": i["install"], "fp": https["fingerprint"], "servers": self.servers(i["host"], first=True, public=False) if kind == "vpn" else self.servers(i["host"]), "name": "VMOS", "auth": self.st["require_auth"], "secure": self.st["block_screenshots"], "public": "" if kind == "vpn" else self.st["public_host"]}
         with self.mu:
             if i["state"] == "waiting":
                 i["state"] = "downloaded"
@@ -656,7 +713,7 @@ class PhoneApp:
                 self._save()
         self._audit("phone.enrolled", device=did, name=name, app="vpn", address=addr)
         self.publish()
-        return {"ok": True, "device": did, "bound": True, "servers": self.servers(inv["host"], first=True), "state": "ready", "secure": self.st["block_screenshots"],
+        return {"ok": True, "device": did, "bound": True, "servers": self.servers(inv["host"], first=True, public=False), "state": "ready", "secure": self.st["block_screenshots"],
                 "vpn": self._vpn_answer(dev, hub, full=True)}
 
     def _vpn_answer(self, dev: dict, hub, full: bool = False) -> dict:
@@ -697,7 +754,7 @@ class PhoneApp:
         self._audit("phone.enrolled", device=did, name=name)
         bound = self._try_bind(dev)
         self.publish()
-        return {"ok": True, "device": did, "bound": bound, "servers": self.servers(inv["host"]), "state": "ready" if bound else "waiting-tailnet", "secure": self.st["block_screenshots"]}
+        return {"ok": True, "device": did, "bound": bound, "servers": self.servers(inv["host"]), "public": self.st["public_host"], "state": "ready" if bound else "waiting-tailnet", "secure": self.st["block_screenshots"]}
 
     def challenge(self, body: dict, ip: str) -> dict:
         ip = norm_ip(ip)
@@ -760,7 +817,9 @@ class PhoneApp:
             dev["last_seen"] = now
             self._dirty = True
         self.publish() if bound and not self.fw_state["at"] else None
-        out = {"ok": True, "token": token, "state": "ready" if bound else "waiting-tailnet", "servers": self.servers(), "device": dev["id"], "expires_in": SESSION_TTL, "secure": self.st["block_screenshots"]}
+        out = {"ok": True, "token": token, "state": "ready" if bound else "waiting-tailnet", "servers": self.servers(public=False) if vpn else self.servers(), "device": dev["id"], "expires_in": SESSION_TTL, "secure": self.st["block_screenshots"]}
+        if not vpn:
+            out["public"] = self.st["public_host"]                                   # the app learns (or forgets) the public name from an answer that came over its pinned connection
         if vpn:
             out["vpn"] = self._vpn_answer(dev, getattr(self.c, "hub", None))              # the hub's address may have moved: the app follows it, and nothing else about the tunnel can change
         return out
@@ -1054,7 +1113,7 @@ class PhoneApp:
         if not https["ok"]:
             return {"ok": True, "available": False}
         key, cert = self._identity()
-        cfg = {"v": 1, "invite": "", "install": d["install"], "fp": https["fingerprint"], "servers": self.servers(), "name": "VMOS", "auth": bool(d.get("auth")), "secure": self.st["block_screenshots"]}
+        cfg = {"v": 1, "invite": "", "install": d["install"], "fp": https["fingerprint"], "servers": self.servers(public=False) if kind == "vpn" else self.servers(), "name": "VMOS", "auth": bool(d.get("auth")), "secure": self.st["block_screenshots"], "public": "" if kind == "vpn" else self.st["public_host"]}
         data = A.stamp_and_sign(self.templates[kind].read_bytes(), {"assets/vmos-enroll.json": json.dumps(cfg, separators=(",", ":")).encode()}, key, cert)
         sha = hashlib.sha256(data).hexdigest()
         with self.mu:

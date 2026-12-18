@@ -115,6 +115,7 @@ public class MainActivity extends Activity {
         try {
             cfg = new JSONObject(readAsset("vmos-enroll.json"));
             pin = cfg.optString("fp", "");
+            Http.trustPublic(prefs.contains("public") ? prefs.getString("public", "") : cfg.optString("public", ""));   // the server's public name, if it has one: the only address that is not pinned
             authRequired = cfg.optBoolean("auth", false);
             keys = new KeystoreSig(authRequired);
             applySecure(prefs.contains("secure") ? prefs.getBoolean("secure", false) : cfg.optBoolean("secure", false));
@@ -287,7 +288,7 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                return !url.startsWith(base);                                // nothing but VMOS is opened inside the app
+                return !(url.equals(base) || url.startsWith(base + "/") || url.startsWith(base + "?") || url.startsWith(base + "#"));   // nothing but VMOS is opened inside the app (https://yado.one.example.com is not VMOS)
             }
 
             @Override
@@ -435,20 +436,29 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    /** The addresses to try, best first. With Tailscale on: Tailscale, then the public name, then the home network. Without it: the public name, then the home network, then Tailscale. The home addresses come after the public name because they are the ones that time out when the phone is away. */
     private List<String> servers(boolean viaTailnet) {
-        List<String> tail = new ArrayList<String>(), lan = new ArrayList<String>();
+        List<String> tail = new ArrayList<String>(), lan = new ArrayList<String>(), pub = new ArrayList<String>();
         try {
             JSONArray a = new JSONArray(prefs.getString("servers", cfg.optJSONArray("servers") == null ? "[]" : cfg.optJSONArray("servers").toString()));
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
-                (o.optString("kind").equals("tailnet") ? tail : lan).add(o.getString("url"));
+                String url = o.getString("url");
+                String kind = o.optString("kind");
+                if (kind.equals("public")) {
+                    if (Http.isPublic(url)) pub.add(url);                      // only the exact name the app was made for, never another one the server might name later
+                } else {
+                    (kind.equals("tailnet") ? tail : lan).add(url);
+                }
             }
         } catch (Exception e) {
             Diag.log("server list unreadable: " + e.getMessage());
         }
         List<String> out = new ArrayList<String>();
-        out.addAll(viaTailnet ? tail : lan);
-        out.addAll(viaTailnet ? lan : tail);
+        if (viaTailnet) out.addAll(tail);
+        out.addAll(pub);
+        out.addAll(lan);
+        if (!viaTailnet) out.addAll(tail);
         return out;
     }
 
@@ -526,7 +536,7 @@ public class MainActivity extends Activity {
             }
             device = e.data.optString("device");
             prefs.edit().putString("device", device).apply();
-            remember(e.data);
+            remember(e.data, e.base);
             Diag.log("paired as " + device);
         }
         if (authRequired && !recentAuth() && (!quiet || System.currentTimeMillis() - lastSession > PASS_STALE)) {
@@ -574,7 +584,7 @@ public class MainActivity extends Activity {
             fail(s.reached ? s.error : unreachable(installed, tail, s.error), !s.reached);
             return;
         }
-        remember(s.data);
+        remember(s.data, s.base);
         if (s.data.has("secure")) {
             final boolean sec = s.data.optBoolean("secure", false);
             prefs.edit().putBoolean("secure", sec).apply();
@@ -604,7 +614,7 @@ public class MainActivity extends Activity {
                 panel.setVisibility(View.GONE);
                 web.setVisibility(View.VISIBLE);
                 forget.setVisibility(View.GONE);
-                if (!quiet && state.equals("waiting-tailnet")) Toast.makeText(MainActivity.this, "Paired. Turn on Tailscale to use VMOS away from home.", Toast.LENGTH_LONG).show();
+                if (!quiet && state.equals("waiting-tailnet") && !Http.isPublic(where)) Toast.makeText(MainActivity.this, "Paired. Turn on Tailscale to use VMOS away from home.", Toast.LENGTH_LONG).show();
             }
         });
     }
@@ -665,9 +675,14 @@ public class MainActivity extends Activity {
         return "Tailscale is on, but this phone can't reach VMOS. Is the server on, and is VMOS access switched on in its APP page? (" + detail + ")";
     }
 
-    private void remember(JSONObject d) {
+    private void remember(JSONObject d, String base) {
         JSONArray s = d.optJSONArray("servers");
         if (s != null && s.length() > 0) prefs.edit().putString("servers", s.toString()).apply();
+        if (d.has("public") && !Http.isPublic(base)) {                    // the server may add (or take away) its public name, but only in an answer that came over the pinned connection
+            String name = Http.publicName(d.optString("public", ""));
+            prefs.edit().putString("public", name).apply();
+            Http.trustPublic(name);
+        }
     }
 
     // ------------------------------------------------------------------------------------------------------------------------ lifecycle

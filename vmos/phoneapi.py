@@ -4,6 +4,7 @@ only the paired phone can make), and they are the only paths a phone can reach o
 from __future__ import annotations
 
 import html
+import ipaddress
 import json
 import time
 
@@ -30,6 +31,10 @@ class AuthIn(Pw):
 
 class ScreenIn(Pw):
     block: bool
+
+
+class PublicIn(Pw):
+    host: str = Field("", max_length=253)                          # the public name phones can use from anywhere (for example yado.one); empty clears it
 
 
 class KeyIn(Pw):
@@ -73,7 +78,18 @@ def register(app, core, S):
         return core.phone
 
     def ip_of(request: Request) -> str:
-        return request.client.host if request.client else ""
+        """The address a phone door counts a visitor by. Through the Cloudflare tunnel every visitor reaches Yado from the same local address (cloudflared on this server), so one person
+        trying QR codes would use up everyone's allowance: for a request that arrives from this server itself, the public address Cloudflare saw is used instead. Only a public address is
+        taken, never a Tailscale or VPN one, so it can change how often someone may try but never who a phone is."""
+        peer = request.client.host if request.client else ""
+        try:
+            if ipaddress.ip_address(peer.split("%")[0]).is_loopback:
+                seen = ipaddress.ip_address((request.headers.get("cf-connecting-ip") or "").strip())
+                if seen.is_global:
+                    return str(seen)
+        except ValueError:
+            pass
+        return peer
 
     # ---- the administrator's page ------------------------------------------------------------------------------------------------
     @app.get("/api/app", dependencies=S)
@@ -91,6 +107,10 @@ def register(app, core, S):
     @app.post("/api/app/screenshots", dependencies=S)
     def app_screenshots(b: ScreenIn):
         return svc().set_block_screenshots(b.block, b.admin_password)
+
+    @app.post("/api/app/public", dependencies=S)
+    def app_public(b: PublicIn):
+        return svc().set_public_host(b.host, b.admin_password)
 
     @app.post("/api/app/tailscale/login", dependencies=S)
     def app_ts_login(b: Pw):

@@ -542,6 +542,7 @@ def test_the_app_built_for_a_tailscale_qr_code_looks_for_the_server_on_tailscale
     from vmos.phoneapp.service import PhoneApp
     svc = PhoneApp.__new__(PhoneApp)
     svc.c = type("C", (), {"cfg": type("G", (), {"port": 8443})()})()
+    svc.st = {"public_host": ""}
     svc._ts = lambda fresh=False: {"state": "running", "me": {"ip4": SERVER_IP}}
     got = svc.servers(SERVER_IP)
     assert got[0] == {"url": f"https://{SERVER_IP}:8443", "kind": "tailnet"}
@@ -630,6 +631,82 @@ def test_the_shipped_app_can_show_the_page_in_full_screen_and_says_which_version
     assert b"onShowCustomView" in dex and b"onHideCustomView" in dex
     assert b"VMOSPhone" in dex and b"getPrimaryClip" in dex             # the page's Paste key reads the phone's clipboard through the app
     manifest = (Path(__file__).resolve().parents[1] / "android" / "AndroidManifest.xml").read_text()
-    assert 'android:versionCode="7"' in manifest and 'android:versionName="1.6"' in manifest
+    assert 'android:versionCode="8"' in manifest and 'android:versionName="1.7"' in manifest
     src = (Path(__file__).resolve().parents[1] / "android" / "src" / "org" / "vmos" / "admin" / "MainActivity.java").read_text()
     assert src.count("endFull()") >= 5                                  # back, locking, the connection panel and the page's own exit all let go of it
+
+
+# ---- the public address: the phone app through a Cloudflare tunnel ----------------------------------------------------------------------
+def real_servers(core):
+    del core.phone.servers                                      # the fixture stands in for the address list; these tests need the real one
+
+
+def test_public_address_is_set_by_an_administrator_and_must_be_a_plain_name(web):
+    c, core, _ = web
+    assert c.post("/api/app/public", json={"host": "yado.one", "admin_password": "wrong"}, headers=H).status_code in (400, 401, 403)
+    assert ok(c.get("/api/app"))["public_host"] == ""
+    assert ok(call(c, "/api/app/public", host="  Yado.One "))["public_host"] == "yado.one"
+    assert ok(c.get("/api/app"))["public_host"] == "yado.one"
+    assert ok(call(c, "/api/app/public", host="https://yado.one/"))["public_host"] == "yado.one"
+    for bad in ("192.168.1.20", "100.101.102.103", "yado.one:8443", "yado.one/app", "localhost", "my pc.example.com", "box.local", "ubuntu.mshome.net", "a..b.com"):
+        r = call(c, "/api/app/public", host=bad)
+        assert r.status_code == 400 and r.json()["code"] == "bad-host", bad
+    assert ok(c.get("/api/app"))["public_host"] == "yado.one"           # a refused name changes nothing
+    assert ok(call(c, "/api/app/public", host=""))["public_host"] == ""   # empty takes it away
+    assert ok(c.get("/api/app"))["public_host"] == ""
+
+
+def test_with_a_public_address_the_qr_code_has_no_port_and_the_app_is_told_to_trust_that_one_name(web):
+    c, core, _ = web
+    real_servers(core)
+    ok(call(c, "/api/app/enable", on=True))
+    ok(call(c, "/api/app/public", host="yado.one"))
+    inv = ok(call(c, "/api/app/invite", label="Away", host=""))               # nothing chosen: the public address is the default
+    token = inv["url"].rsplit("/", 1)[1]
+    assert inv["url"] == f"https://yado.one/app/i/{token}" and inv["apk_url"] == inv["url"] + "/VMOS.apk" and inv["public"] is True
+    r = c.get(f"/app/i/{token}/VMOS.apk")
+    cfg = json.loads(zipfile.ZipFile(__import__("io").BytesIO(r.content)).read("assets/vmos-enroll.json"))
+    assert cfg["public"] == "yado.one"
+    assert cfg["servers"][-1] == {"url": "https://yado.one", "kind": "public"}   # last: a phone at home or on Tailscale never goes the long way round
+    assert not any("yado.one:" in x["url"] for x in cfg["servers"])               # never the public name with a port
+    p = Phone()
+    e = ok(p.enroll(c, cfg))
+    assert e["public"] == "yado.one" and e["servers"][-1] == {"url": "https://yado.one", "kind": "public"}
+    p.device = e["device"]
+    s = ok(p.login(c))
+    assert s["public"] == "yado.one" and s["servers"][-1]["kind"] == "public"
+    # a different address typed in by the administrator still works the old way: its own port, and not marked public
+    inv2 = ok(call(c, "/api/app/invite", label="Home", host="192.168.1.20"))
+    assert inv2["url"].startswith("https://192.168.1.20:") and inv2["public"] is False
+    # the overview offers the name, and taking it away puts the old way back
+    ok(call(c, "/api/app/public", host=""))
+    inv3 = ok(call(c, "/api/app/invite", label="Again", host="192.168.1.20"))
+    cfg3 = json.loads(zipfile.ZipFile(__import__("io").BytesIO(c.get(f"/app/i/{inv3['url'].rsplit('/', 1)[1]}/VMOS.apk").content)).read("assets/vmos-enroll.json"))
+    assert cfg3["public"] == "" and not any(x["kind"] == "public" for x in cfg3["servers"])
+
+
+def test_the_address_list_ends_with_the_public_name_unless_it_is_left_out(web):
+    c, core, _ = web
+    real_servers(core)
+    ok(call(c, "/api/app/public", host="yado.one"))
+    assert core.phone.servers()[-1] == {"url": "https://yado.one", "kind": "public"}
+    assert core.phone.servers("yado.one")[-1] == {"url": "https://yado.one", "kind": "public"}      # asked for by name: still no port, and only once
+    assert [x["kind"] for x in core.phone.servers("yado.one")].count("public") == 1
+    assert not any(x["kind"] == "public" for x in core.phone.servers(public=False))                # the VPN app never gets it
+
+
+def test_phone_doors_count_a_tunnel_visitor_by_the_public_address_cloudflare_saw(web):
+    c, core, app = web
+    ok(call(c, "/api/app/enable", on=True))
+    t = TestClient(app, client=("127.0.0.1", 50000))                             # as cloudflared on this server reaches Yado
+    def hit(ip=None):
+        return t.get("/app/i/nothing-here", headers={"cf-connecting-ip": ip} if ip else {}).status_code
+    assert [hit("8.8.8.8") for _ in range(30)] == [404] * 30
+    assert hit("8.8.8.8") == 429                                                 # that visitor has used up their tries ...
+    assert hit("1.1.1.1") == 404                                                 # ... and nobody else is affected
+    assert [hit("10.0.0.5") for _ in range(30)] == [404] * 30                    # a private address is not taken: counted with the local address, not as someone new
+    assert hit("10.0.0.6") == 429
+    far = TestClient(app, client=("203.0.113.9", 50000))                         # from anywhere else the header means nothing, so it cannot be used to dodge the limit
+    codes = [far.get("/app/i/nothing-here", headers={"cf-connecting-ip": f"8.8.4.{i}"}).status_code for i in range(31)]
+    assert codes.count(429) >= 1
+

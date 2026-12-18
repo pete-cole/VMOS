@@ -213,6 +213,18 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p class="admonition-title">Set up by the installer</p>
 <p>The app only talks to Yado over HTTPS, and Yado has to listen on the Tailscale address too. Installing Yado with <code>sudo ./deploy/install.sh --lan</code> does all of that for you: the certificate, the listening address, Tailscale itself and its permission for Yado. If the page says one of them is missing, run that same command again in the Yado folder (it keeps your vault and settings), then unlock Yado.</p>
 </div>
+<h3>Using a public address instead (the Yado app, no Tailscale)</h3>
+<p>If this server is also on the internet under a name of its own, for example through a Cloudflare tunnel at <code>yado.one</code>, type that name in the <strong>Public address (optional)</strong> card and press <strong>Save</strong>. The address list in the QR code card then starts with it, and a QR code made with it:</p>
+<ul>
+<li>has no port number in it, so <code>https://yado.one/app/i/...</code> is the whole link;</li>
+<li>needs nothing on the phone but the internet: no Tailscale, no home Wi-Fi, and no certificate warning in the browser, because Cloudflare shows its normal public certificate;</li>
+<li>makes an app that accepts that normal certificate <strong>for that one name only</strong>. For every other address the app still accepts only this server's own certificate, so a look-alike name or a different port is refused.</li>
+</ul>
+<p>Phones that are already paired learn the name the next time they sign in over Tailscale or the home network, and the app update that comes with this feature is offered to them as usual.</p>
+<div class="admonition warning">
+<p class="admonition-title">The trade-off</p>
+<p>On the public name, Cloudflare passes the connection along and can see what is in it. The phone still proves itself with the key in its secure chip and the fingerprint lock still applies, but the one-time code and the sign-in pass travel through Cloudflare. Tailscale and the home network stay the private way in. The VMOS VPN app never uses the public name: it is paired on the home network and then reaches Yado through its own tunnel.</p>
+</div>
 <h2>3. Paired phones</h2>
 <p>Each phone shows its Tailscale address, whether it is on Tailscale now, when it was last seen and the exact firewall rule it has. If Yado could not tell which Tailscale device is the phone, the phone says <strong>Looking for it on Tailscale</strong>: open the Tailscale app on the phone, or pick the right device from the list and press <strong>This is the phone</strong>. Yado only accepts devices that belong to the same Tailscale account as the server.</p>
 <p><strong>Remove</strong> takes the phone's firewall rule away and cancels its app at once. To use that phone again, scan a new QR code. Remove a lost phone straight away.</p>

@@ -12,7 +12,7 @@ const TS_CHIP = { running: ["ok", "Connected"], "needs-login": ["warn", "Not sig
 export function mount() {
   let d = null, dead = false, timer = null, tick = null, shown = null, signing = false, busy = false;
   const sig = {};                                                       // what each section last showed, so that a quiet refresh repaints only what changed
-  const sections = { top: h("div"), warn: h("div"), ts: h("div"), invite: h("div"), vpn: h("div"), phones: h("div"), fw: h("div"), how: h("div") };
+  const sections = { top: h("div"), warn: h("div"), ts: h("div"), pub: h("div"), invite: h("div"), vpn: h("div"), phones: h("div"), fw: h("div"), how: h("div") };
   const el = h("div", { class: "stack apppage", style: { gap: "18px" } },
     h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Phone app"),
       h("p", {}, "Use Yado on your Android phone from anywhere, over 5G, without opening a hole in your home router. There are two apps. The Yado app meets this server inside your Tailscale network. The VMOS VPN app needs no Tailscale: it builds its own encrypted tunnel to this server through your cloud hub. Either way the firewall lets in only the phone you paired."))),
@@ -100,16 +100,34 @@ export function mount() {
       t.state !== "running" && t.message && !["missing", "no-access"].includes(t.state) ? h("p", { class: "hint", style: { marginBottom: "10px" } }, t.message) : null, ...body));
   }
 
+  // ---------------------------------------------------------------- the public address (a Cloudflare tunnel, for example)
+  let pubIn;
+  function paintPub() {
+    const cur = d.public_host || "", keep = pubIn && pubIn.value !== cur ? pubIn.value : cur;
+    pubIn = input({ "aria-label": "Public address of this server", placeholder: "yado.one", maxlength: 253, autocomplete: "off", spellcheck: "false" }, keep);
+    const save = (value) => act(value ? "Use this public address in the Yado app's QR codes." : "Stop using a public address for the Yado app.",
+      (pw) => post("/api/app/public", pw, { host: value }), value ? "Saved." : "Public address removed.");
+    clear(sections.pub).append(h("div", { class: "card" }, h("div", { class: "row", style: { marginBottom: "8px" } }, h("h3", {}, "Public address (optional)"),
+      h("span", { class: `chip ${cur ? "ok" : ""}` }, cur ? `On: ${cur}` : "Not set")),
+      h("p", { class: "muted", style: { marginBottom: "12px" } }, "If this server can also be reached from the internet under a name of its own, for example through a Cloudflare tunnel, type that name here. QR codes made after this use it with no port number, so the Yado app can be installed and used from anywhere, with no Tailscale and no home Wi-Fi. The app then accepts the normal public certificate for that one name, and still accepts only this server's own certificate for every other address."),
+      note("", h("b", {}, "The trade-off. "), "On the public name, Cloudflare passes the connection along and can see what is in it. Tailscale and home addresses stay the private way in. Phones that were paired before need this app update to use the public name."),
+      h("div", { class: "g2", style: { marginTop: "12px" } }, field("Public name", pubIn, "Just the name, like yado.one. No https:// and no port.")),
+      h("div", { class: "row", style: { marginTop: "8px" } }, h("button", { class: "btn primary", type: "button", onclick: () => { const v = pubIn.value.trim(); if (v !== cur) save(v); } }, icon("check", 17), "Save"),
+        cur ? h("button", { class: "btn", type: "button", onclick: () => save("") }, "Remove it") : null)));
+  }
+
   // ---------------------------------------------------------------- the QR code
-  let label, host, qrBox = h("div"), lastMade = null;
+  let label, host, qrBox = h("div"), lastMade = null, seenPub;
   const mine = () => d.invites.filter((i) => (i.app || "tailscale") !== "vpn");
   const vpnCodes = () => d.invites.filter((i) => i.app === "vpn");
   function paintInvite() {
     const can = d.enabled && d.https.ok && d.template, lan = d.addresses.filter((a) => a.kind === "lan"), tsA = d.addresses.filter((a) => a.kind === "tailnet");
     const why = !d.enabled ? "Switch phone access on first." : !d.https.ok ? "Yado needs HTTPS first." : !d.template ? "The app file is missing." : "";
-    const keepL = label ? label.value : "My phone", keepH = host ? host.value : "";
+    const pubChanged = d.public_host !== seenPub;                                    // a public address was just set or removed: the list starts from its best choice again
+    seenPub = d.public_host;
+    const keepL = label ? label.value : "My phone", keepH = host && !pubChanged ? host.value : "";
     label = input({ "aria-label": "A name for this phone", maxlength: 40, placeholder: "My phone" }, keepL || "My phone");
-    const opts = [...tsA.map((a) => [a.ip, `${a.ip}  ·  Tailscale (at home and on 5G)`]), ...lan.map((a) => [a.ip, `${a.ip}  ·  ${a.iface}, home network only`])];
+    const opts = [...(d.public_host ? [[d.public_host, `${d.public_host}  ·  public address, no Tailscale needed`]] : []), ...tsA.map((a) => [a.ip, `${a.ip}  ·  Tailscale (at home and on 5G)`]), ...lan.map((a) => [a.ip, `${a.ip}  ·  ${a.iface}, home network only`])];
     if (!opts.length) opts.push(["", "No address found"]);
     host = sel(opts, keepH && opts.some((o) => o[0] === keepH) ? keepH : opts[0][0], { "aria-label": "Address the phone uses to download the app" });
     const make = h("button", { class: "btn primary", type: "button", disabled: !can, title: why, onclick: async () => {
@@ -145,8 +163,10 @@ export function mount() {
         r.tailscale ? (d.enrolling.length ? h("p", { class: "hint appopen" }, icon("check", 15, "ok"), `Can open this code now: ${d.enrolling.map((x) => `${x.name || x.ip}${x.online ? "" : " (offline)"}`).join(", ")}.`)
           : note("warn", h("b", {}, "No Android phone is on your Tailscale network yet. "), "Open the Tailscale app on the phone and sign in with the same account as this server (Google or Apple). The code starts working a few seconds after the phone is connected.")) : null,
         h("ol", { class: "appsteps" },
-          h("li", {}, "On the phone, open ", h("b", {}, "Tailscale"), " and check it is connected, signed in with the same account as the server. If it is not on the phone yet, install it from the Play Store first."),
-          h("li", {}, "Scan this code with the phone's camera and open the link. The phone downloads the Yado app. The browser warns about the certificate, because Yado makes its own: choose to continue, and keep the file if it asks."),
+          r.public ? h("li", {}, "The phone only needs the internet. Nothing else has to be installed or switched on first.")
+            : h("li", {}, "On the phone, open ", h("b", {}, "Tailscale"), " and check it is connected, signed in with the same account as the server. If it is not on the phone yet, install it from the Play Store first."),
+          h("li", {}, r.public ? "Scan this code with the phone's camera and open the link. The phone downloads the Yado app. Keep the file if it asks."
+            : "Scan this code with the phone's camera and open the link. The phone downloads the Yado app. The browser warns about the certificate, because Yado makes its own: choose to continue, and keep the file if it asks."),
           h("li", {}, "Open the downloaded file and allow the install. If Play Protect asks, choose ", h("b", {}, "More details, Install anyway"), "."),
           h("li", {}, "Open ", h("b", {}, "Yado"), " on the phone. It pairs itself, and the phone appears below within seconds.")),
         h("details", { class: "appkey" }, h("summary", {}, "Link instead of the picture"), code(r.apk_url || r.url), r.apk_url ? h("p", { class: "hint", style: { margin: "8px 0 4px" } }, "The same, with instructions on the page:") : null, r.apk_url ? code(r.url) : null))));
@@ -301,9 +321,9 @@ export function mount() {
   }
 
   // ---------------------------------------------------------------- loading and repainting
-  const part = { top: paintTop, warn: paintWarn, ts: paintTs, invite: paintInvite, vpn: paintVpn, phones: paintPhones, fw: paintFw };
+  const part = { top: paintTop, warn: paintWarn, ts: paintTs, pub: paintPub, invite: paintInvite, vpn: paintVpn, phones: paintPhones, fw: paintFw };
   const key = (n) => JSON.stringify(n === "top" ? [d.enabled, d.devices.length] : n === "warn" ? [d.https, d.listen, d.template, d.templates, d.firewall.applied.ok, d.firewall.applied.error, d.vpn] : n === "ts" ? [d.tailscale, signing]
-    : n === "invite" ? [d.enabled, d.require_auth, d.block_screenshots, d.enrolling, d.https.ok, d.template, d.addresses, mine().map((i) => [i.id, i.state])]
+    : n === "pub" ? [d.public_host] : n === "invite" ? [d.public_host, d.enabled, d.require_auth, d.block_screenshots, d.enrolling, d.https.ok, d.template, d.addresses, mine().map((i) => [i.id, i.state])]
     : n === "vpn" ? [d.enabled, d.https.ok, d.templates, d.vpn && [d.vpn.ready, d.vpn.hub_host], d.addresses, d.versions, vpnCodes().map((i) => [i.id, i.state])]
     : n === "phones" ? d.devices.map((p) => [p.id, p.state, p.ip, p.online, p.auth, p.hw, p.app, p.vpn_ip, p.approvals, p.appver, d.require_auth, p.note, p.choices, Math.floor(p.last_seen / 60)]) : [d.firewall.plan, d.vpn, d.firewall.applied.ok, d.firewall.applied.applying, d.devices.map((p) => p.name)]);
   function paint(force) {

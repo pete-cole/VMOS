@@ -194,6 +194,22 @@ public class DesktopTest {
         out("addr_not_tailnet_a", Addr.isTailnet("100.63.0.1"));
         out("addr_not_tailnet_b", Addr.isTailnet("100.128.0.1"));
         out("addr_not_tailnet_c", Addr.isTailnet("192.168.1.1"));
+        // 7. the public name: one exact name is reached with the normal public certificate, every other address stays pinned
+        out("pub_none_by_default", !Http.isPublic("https://yado.one"));
+        Http.trustPublic("Yado.One ");
+        out("pub_exact", Http.isPublic("https://yado.one"));
+        out("pub_not_with_port", !Http.isPublic("https://yado.one:8443"));
+        out("pub_not_subdomain", !Http.isPublic("https://evil.yado.one") && !Http.isPublic("https://yado.one.evil.com"));
+        out("pub_not_user_info", !Http.isPublic("https://yado.one@evil.com") && !Http.isPublic("https://evil.com@yado.one"));
+        out("pub_not_plain_http", !Http.isPublic("http://yado.one"));
+        out("pub_not_with_path", !Http.isPublic("https://yado.one/") && !Http.isPublic("https://yado.one/x"));
+        out("pub_not_the_server_address", !Http.isPublic(bases.get(bases.size() - 1)));
+        out("pub_ip_refused", Http.publicName("1.2.3.4").equals("") && Http.publicName("100.101.102.103").equals(""));
+        out("pub_odd_names_refused", Http.publicName("localhost").equals("") && Http.publicName("a..b.com").equals("") && Http.publicName("yado.one:8443").equals("")
+                && Http.publicName("yado.one/x").equals("") && Http.publicName("-yado.one").equals("") && Http.publicName("").equals("") && Http.publicName(null).equals(""));
+        Http.trustPublic("1.2.3.4");
+        out("pub_cleared_by_a_bad_name", !Http.isPublic("https://1.2.3.4") && !Http.isPublic("https://yado.one"));
+        Http.trustPublic("");
         out("diag_has_log", Diag.text().contains("/app/api/enroll"));
         out("diag_leaks_key", Diag.text().contains(key.publicKey()) || Diag.text().contains(cfg.getString("invite")));
     }

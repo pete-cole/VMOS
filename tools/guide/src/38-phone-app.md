@@ -113,6 +113,19 @@ From then on the phone reaches Yado over Tailscale, on Wi-Fi or on 5G.
 !!! tip "Set up by the installer"
     The app only talks to Yado over HTTPS, and Yado has to listen on the Tailscale address too. Installing Yado with `sudo ./deploy/install.sh --lan` does all of that for you: the certificate, the listening address, Tailscale itself and its permission for Yado. If the page says one of them is missing, run that same command again in the Yado folder (it keeps your vault and settings), then unlock Yado.
 
+### Using a public address instead (the Yado app, no Tailscale)
+
+If this server is also on the internet under a name of its own, for example through a Cloudflare tunnel at `yado.one`, type that name in the **Public address (optional)** card and press **Save**. The address list in the QR code card then starts with it, and a QR code made with it:
+
+- has no port number in it, so `https://yado.one/app/i/...` is the whole link;
+- needs nothing on the phone but the internet: no Tailscale, no home Wi-Fi, and no certificate warning in the browser, because Cloudflare shows its normal public certificate;
+- makes an app that accepts that normal certificate **for that one name only**. For every other address the app still accepts only this server's own certificate, so a look-alike name or a different port is refused.
+
+Phones that are already paired learn the name the next time they sign in over Tailscale or the home network, and the app update that comes with this feature is offered to them as usual.
+
+!!! warning "The trade-off"
+    On the public name, Cloudflare passes the connection along and can see what is in it. The phone still proves itself with the key in its secure chip and the fingerprint lock still applies, but the one-time code and the sign-in pass travel through Cloudflare. Tailscale and the home network stay the private way in. The VMOS VPN app never uses the public name: it is paired on the home network and then reaches Yado through its own tunnel.
+
 ## 3. Paired phones
 
 Each phone shows its Tailscale address, whether it is on Tailscale now, when it was last seen and the exact firewall rule it has. If Yado could not tell which Tailscale device is the phone, the phone says **Looking for it on Tailscale**: open the Tailscale app on the phone, or pick the right device from the list and press **This is the phone**. Yado only accepts devices that belong to the same Tailscale account as the server.

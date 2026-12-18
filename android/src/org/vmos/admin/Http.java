@@ -31,6 +31,32 @@ import org.json.JSONObject;
 final class Http {
     private Http() {}
 
+    /**
+     * The one public name this server can also be reached by (a Cloudflare tunnel, for example yado.one), or "". For that exact name and no other address, the phone accepts the normal public
+     * certificate and checks the name the usual way, because Cloudflare, not this server, answers on it. Every other address keeps the old rule: only the server's own certificate, by fingerprint.
+     */
+    private static volatile String publicHost = "";
+
+    /** A name that can be a public address: lower-case letters, digits, hyphens and dots, with at least one dot, and not an IP address. Returns it, or "" when it cannot be one. */
+    static String publicName(String host) {
+        if (host == null) return "";
+        String h = host.trim().toLowerCase();
+        if (h.length() < 4 || h.length() > 253 || !h.matches("[a-z0-9]([a-z0-9.-]*[a-z0-9])?") || h.indexOf('.') < 0 || h.contains("..")) return "";
+        if (h.matches("[0-9]+(\\.[0-9]+)*")) return "";                       // an address made of numbers is never a public name
+        return h;
+    }
+
+    /** Called once at start with the name the server wrote into the app. */
+    static void trustPublic(String host) {
+        publicHost = publicName(host);
+    }
+
+    /** True only for exactly https://<the public name>: no port, no path, no user name, nothing after it. */
+    static boolean isPublic(String base) {
+        String p = publicHost;
+        return p.length() > 0 && base != null && base.equals("https://" + p);
+    }
+
     static final class Reply {
         final int code;
         final String body;
@@ -109,13 +135,15 @@ final class Http {
     private static HttpsURLConnection open(String base, String path, String pin, int connectMs, int readMs) throws IOException, GeneralSecurityException {
         if (!base.startsWith("https://")) throw new IOException("only https addresses are used");
         HttpsURLConnection c = (HttpsURLConnection) new URL(base + path).openConnection();
-        c.setSSLSocketFactory(pinned(pin));
-        c.setHostnameVerifier(new HostnameVerifier() {          // the fingerprint is the identity; the server is reached by address
-            @Override
-            public boolean verify(String host, SSLSession session) {
-                return true;
-            }
-        });
+        if (!isPublic(base)) {                                  // the public name keeps Java's normal checks: a public certificate for that name
+            c.setSSLSocketFactory(pinned(pin));
+            c.setHostnameVerifier(new HostnameVerifier() {      // the fingerprint is the identity; the server is reached by address
+                @Override
+                public boolean verify(String host, SSLSession session) {
+                    return true;
+                }
+            });
+        }
         c.setConnectTimeout(connectMs);
         c.setReadTimeout(readMs);
         c.setInstanceFollowRedirects(false);

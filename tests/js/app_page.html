@@ -7,7 +7,7 @@
 const now = () => Math.floor(Date.now() / 1000);
 window.calls = [];
 window.S = {
-  enabled: false, require_auth: true, block_screenshots: false, port: 8443, https: { ok: true, fingerprint: "ab".repeat(32), note: "" }, listen: { host: "0.0.0.0", ok: true, note: "" }, template: true, templates: { tailscale: true, vpn: true }, versions: { tailscale: "1.4", vpn: "1.0" }, signer: "cd".repeat(32),
+  enabled: false, require_auth: true, block_screenshots: false, public_host: "", port: 8443, https: { ok: true, fingerprint: "ab".repeat(32), note: "" }, listen: { host: "0.0.0.0", ok: true, note: "" }, template: true, templates: { tailscale: true, vpn: true }, versions: { tailscale: "1.4", vpn: "1.0" }, signer: "cd".repeat(32),
   vpn: { interface: "vmoshub0", subnet: "10.78.0.0/24", vmos_address: "10.78.0.1", ready: false, hub_host: "", hub_enabled: false, applied: { up: false, error: "", phones: 0 }, phones: [] },
   tailscale: { installed: true, state: "needs-login", message: "Not signed in to Tailscale yet.", auth_url: "", account: "", tailnet: "", me: null, peer_count: 0, operator_cmd: "sudo tailscale set --operator=vmos", install_cmd: "curl -fsSL https://tailscale.com/install.sh | sh", installer_cmd: "sudo ./deploy/install.sh --lan" },
   addresses: [{ ip: "192.168.1.20", iface: "eth0", kind: "lan" }, { ip: "100.64.0.1", iface: "tailscale0", kind: "tailnet" }], servers: [], invites: [], devices: [], enrolling: [],
@@ -22,13 +22,14 @@ window.fetch = async (url, o) => {
   if (url === "/api/app") return json(S);
   if (body && body.admin_password === "wrong") return json({ error: "That is not the admin password." }, 401);
   if (url === "/api/app/enable") { S.enabled = body.on; if (!body.on) S.invites = []; S.firewall.plan.devices = body.on ? S.devices.filter((d) => d.ip).map((d) => ({ id: d.id, ip: d.ip })) : []; return json({ enabled: S.enabled }); }
+  if (url === "/api/app/public") { S.public_host = body.host.trim().toLowerCase(); return json({ public_host: S.public_host }); }
   if (url === "/api/app/screenshots") { S.block_screenshots = body.block; return json({ block_screenshots: S.block_screenshots }); }
   if (url === "/api/app/security") { S.require_auth = body.require_auth; return json({ require_auth: S.require_auth }); }
   if (url === "/api/app/tailscale/login") { setTimeout(() => { S.tailscale.auth_url = "https://login.tailscale.com/a/0123456789ab"; }, 300); return json({ ok: true }); }
   if (url === "/api/app/tailscale/key") return json(body.key.startsWith("tskey-") ? { ok: true } : { ok: false, error: "That is not a Tailscale auth key (it starts with tskey-)." });
   if (url === "/api/app/invite") { const kind = body.app || "tailscale"; const i = { id: "i_" + (S.invites.length + 1), label: body.label, state: "waiting", created: now(), expires: now() + 900, app: kind }; S.invites.push(i);
-    const via = body.host || "100.64.0.1", ts = via.startsWith("100.") && kind === "tailscale";
-    return json({ id: i.id, url: `https://${via}:8443/app/i/TOKEN` + i.id, apk_url: `https://${via}:8443/app/i/TOKEN${i.id}/VMOS.apk`, qr: QR, expires: i.expires, label: i.label, host: via, tailscale: ts, app: kind }); }
+    const via = body.host || "100.64.0.1", ts = via.startsWith("100.") && kind === "tailscale", pub = !!S.public_host && via === S.public_host, at = pub ? `https://${via}` : `https://${via}:8443`;
+    return json({ id: i.id, url: `${at}/app/i/TOKEN` + i.id, apk_url: `${at}/app/i/TOKEN${i.id}/VMOS.apk`, qr: QR, expires: i.expires, label: i.label, host: via, tailscale: ts, public: pub, app: kind }); }
   if (url.startsWith("/api/app/invite/") && url.endsWith("/cancel")) { S.invites = S.invites.filter((i) => i.id !== url.split("/")[4]); return json({ ok: true }); }
   if (url.endsWith("/remove")) { const id = url.split("/")[4]; S.devices = S.devices.filter((d) => d.id !== id); S.firewall.plan.devices = S.firewall.plan.devices.filter((d) => d.id !== id); S.vpn.phones = S.vpn.phones.filter((d) => d.id !== id); return json({ ok: true }); }
   if (url.endsWith("/approvals/arm")) { const d = S.devices.find((x) => x.id === url.split("/")[4]); if (d.approvals.why_not) return json({ error: d.approvals.why_not }, 409); d.approvals.armed = true; return json({ ok: true, expires_in: 300 }); }

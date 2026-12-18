@@ -69,7 +69,7 @@ def hubbed(web):
     c, core, app = web
     core.hub = FakeHub()
 
-    def servers(prefer="", first=False):
+    def servers(prefer="", first=False, public=True):
         lan, ts = {"url": f"https://{prefer or '192.168.1.20'}:8443", "kind": "lan"}, {"url": f"https://{SERVER_IP}:8443", "kind": "tailnet"}
         return [lan, ts] if first else [ts, lan]
     core.phone.servers = servers
@@ -103,7 +103,7 @@ def test_the_vpn_qr_code_needs_the_cloud_hub_and_is_for_the_vpn_app(web):
     c, core, app = web
     ok(call(c, "/api/app/enable", on=True))
     core.hub = FakeHub()
-    core.phone.servers = lambda prefer="", first=False: [{"url": f"https://{prefer or '192.168.1.20'}:8443", "kind": "lan"}]
+    core.phone.servers = lambda prefer="", first=False, public=True: [{"url": f"https://{prefer or '192.168.1.20'}:8443", "kind": "lan"}]
     core.hub.cfg["trusted"] = False
     r = call(c, "/api/app/invite", label="x", host="192.168.1.20", app="vpn")
     assert r.status_code == 409 and r.json()["code"] == "no-hub" and "cloud hub" in r.json()["error"].lower()

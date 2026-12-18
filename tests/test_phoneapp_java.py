@@ -114,6 +114,9 @@ def test_the_apps_network_code_pairs_and_signs_in_against_a_real_server(live):
     assert got["locked_ok"] == "false" and got["locked_need_auth"] == "true" and got["locked_reached"] == "false"   # a locked key: the app asks for the fingerprint, the server hears nothing
     assert got["unlocked_ok"] == "true"
     assert (got["addr_tailnet"], got["addr_not_tailnet_a"], got["addr_not_tailnet_b"], got["addr_not_tailnet_c"]) == ("true", "false", "false", "false")
+    for k in ("pub_none_by_default", "pub_exact", "pub_not_with_port", "pub_not_subdomain", "pub_not_user_info", "pub_not_plain_http", "pub_not_with_path", "pub_not_the_server_address",
+              "pub_ip_refused", "pub_odd_names_refused", "pub_cleared_by_a_bad_name"):
+        assert got[k] == "true", k                                                # the one public name is trusted by its exact spelling and nothing near it
     assert got["diag_has_log"] == "true" and got["diag_leaks_key"] == "false"
     # the daily update check: the app's own code asks, fetches the file the server made for this phone, and checks it is what was announced
     assert got["update_ok"] == "true", got.get("update_error")

@@ -1,3 +1,4 @@
+The app can now also reach your server through its public name, with no Tailscale.
 The Yado logo now shows its name and keeps moving.
 New Yado name and logo.
 Checks once a day for a newer app and offers to update it.

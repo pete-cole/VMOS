@@ -262,6 +262,33 @@ def test_the_qr_code_defaults_to_the_tailscale_address_and_says_who_can_open_it(
     shot(page, "8-qr-phone-seen")
 
 
+def test_a_public_address_can_be_saved_and_then_leads_the_qr_code_with_no_port(page):
+    page.evaluate("window.S.enabled = true")
+    assert "Not set" in page.inner_text("#root") and "public address" not in page.inner_text("select[aria-label='Address the phone uses to download the app']")
+    page.fill("input[aria-label='Public address of this server']", "Yado.One")
+    page.click("button:has-text('Save')")
+    approve(page)
+    page.wait_for_function("document.querySelector('#root').innerText.includes('On: yado.one')")
+    assert calls(page, "/api/app/public")[-1]["body"] == {"host": "Yado.One", "admin_password": "test-admin-pw"}
+    sel = "select[aria-label='Address the phone uses to download the app']"
+    page.wait_for_function("(s) => document.querySelector(s).options[0].value === 'yado.one'", arg=sel)
+    assert "public address" in page.eval_on_selector(sel + " option", "o => o.textContent") and page.input_value(sel) == "yado.one"     # first, and chosen
+    shot(page, "9-public-address")
+    page.click("button:has-text('Make a QR code')")
+    approve(page)
+    page.wait_for_selector(".qrimg img")
+    assert calls(page, "/api/app/invite")[-1]["body"]["host"] == "yado.one"
+    q = page.inner_text(".qrbox")
+    assert "only needs the internet" in q and "warns about the certificate" not in q and "Tailscale" not in q.split("Link instead")[0]
+    page.click(".qrbox summary:has-text('Link instead of the picture')")
+    links = page.eval_on_selector_all(".qrbox .appcode code", "es => es.map(e => e.textContent)")
+    assert links[0].startswith("https://yado.one/app/i/") and ":8443" not in links[0]
+    page.click("button:has-text('Remove it')")
+    approve(page)
+    page.wait_for_function("document.querySelector('#root').innerText.includes('Not set')")
+    assert calls(page, "/api/app/public")[-1]["body"]["host"] == ""
+
+
 def test_a_home_network_address_can_still_be_chosen_and_then_says_nothing_about_tailscale(page):
     page.evaluate("window.S.enabled = true")
     page.wait_for_selector("select[aria-label='Address the phone uses to download the app']")
