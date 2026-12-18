@@ -1,11 +1,12 @@
 {
- "id": "c-20261218-094859",
- "title": "VMOS is now Yado",
- "summary": "The product is renamed Yado everywhere you read it: the menu logo, sign-in pages, every screen, messages, and the How-To Guide with its PDF. Rest the mouse on the logo to see that Yado is the Japanese word for inn.",
+ "id": "c-20261218-100435",
+ "title": "New Yado name and logo",
+ "summary": "VMOS is now called Yado. The nine squares are replaced by a new logo: an orange tile with an old Japanese roof over a computer chip. Each roof line flashes orange in turn and light runs along the chip. Hover over the logo to learn that Yado means inn.",
  "changes": [
-  "New name on every page, sign-in screen and message",
-  "Logo hint: Yado means inn in Japanese",
-  "How-To Guide and its PDF renamed (Yado-How-To-Guide.pdf)"
+  "Everything people read now says Yado instead of VMOS",
+  "New animated logo in the header, sign-in, setup and wake screens, browser tab and START-HERE page",
+  "Both phone apps get the new icon and the Yado name",
+  "The How-To Guide uses the Yado name"
  ],
  "pages": [
   {
