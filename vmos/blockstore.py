@@ -18,6 +18,7 @@ from .vault import verify_sig
 ZERO = bytes(SECTOR)
 REC = 8 + SECTOR + 32
 PREPATCH_KEEP = 3 * 86400                                  # seconds a restore point made before an update is safe from the automatic saves
+DPAGE = 4096                                               # the "changed since the last backup" map is kept on the drive a page at a time: DPAGE bytes cover DPAGE * 8 sectors
 
 
 class RotationBlocked(Exception):
@@ -36,7 +37,9 @@ class DiskStore:
         self.dk, self.mk, self.metak, self.pub, self.max = disk_key, mac_key, meta_key, admin_pub, max_snaps
         self.lock = threading.RLock()
         self.written = 0                                      # bytes the machine has written since this store was opened (read by VMOS to tell a busy machine from an idle one)
-        self.fd = self._logfd = None
+        self.fd = self._logfd = self._dfd = None
+        self._dpages = set()                                  # pages of the "changed" map that differ from what dirty.bin holds on the drive
+        self._unsynced = True                                 # something may have been written since the last flush (the first flush always does the whole job)
         self._seen, self._pending = bytearray(), 0            # _seen: one bit per sector whose old contents are already in the newest undo log (a bitmap: its size depends on the disk, not on how much was written)
 
     # ---- lifecycle -------------------------------------------------------------------------------------------------
@@ -57,8 +60,9 @@ class DiskStore:
     def open(cls, vm_dir, vm_id, *keys, name="disk0", **kw):
         s = cls(vm_dir, vm_id, *keys, name=name, **kw)
         s.meta = json.loads(unwrap(s.metak, (s.dir / "meta.enc").read_bytes(), b"meta"))
-        s.dirty = bytearray((s.dir / "dirty.bin").read_bytes()) if (s.dir / "dirty.bin").exists() \
-            else bytearray((s.meta["size"] // SECTOR + 7) // 8)
+        want = (s.meta["size"] // SECTOR + 7) // 8
+        saved = bytearray((s.dir / "dirty.bin").read_bytes()) if (s.dir / "dirty.bin").exists() else bytearray()
+        s.dirty = saved[:want] + bytearray(max(0, want - len(saved)))   # a file that stops early (only the changed pages are written) means "unchanged" for the rest
         s._open()
         return s
 
@@ -80,19 +84,28 @@ class DiskStore:
         return self.meta["snaps"]
 
     def flush(self):
+        """Everything the machine has written so far is made safe on the drive. A flush with nothing new to save costs nothing, and the "changed" map is saved a page at a time
+        (rewriting all of it, 2 MiB for a 64 GB disk, on every flush a running Windows asks for was most of the time a Windows machine spent waiting for its disk)."""
         with self.lock:
-            if self._logfd is not None:
-                os.fsync(self._logfd)
-            os.fsync(self.fd)
-            (self.dir / "dirty.bin").write_bytes(bytes(self.dirty))
+            if self._unsynced:
+                if self._logfd is not None:
+                    os.fsync(self._logfd)
+                os.fsync(self.fd)
+                self._unsynced = False
+            if self._dpages:
+                if self._dfd is None:
+                    self._dfd = os.open(self.dir / "dirty.bin", os.O_RDWR | os.O_CREAT, 0o666)
+                for pg in sorted(self._dpages):
+                    os.pwrite(self._dfd, bytes(self.dirty[pg * DPAGE:(pg + 1) * DPAGE]), pg * DPAGE)
+                self._dpages.clear()
             self._pending = 0
 
     def close(self):
         self.flush()
-        for fd in (self.fd, self._logfd):
+        for fd in (self.fd, self._logfd, self._dfd):
             if fd is not None:
                 os.close(fd)
-        self.fd = self._logfd = None
+        self.fd = self._logfd = self._dfd = None
 
     # ---- sector I/O ------------------------------------------------------------------------------------------------
     def _get(self, n):
@@ -103,6 +116,8 @@ class DiskStore:
         self._cow(n)
         os.pwrite(self.fd, ct, n * SECTOR)
         self.dirty[n >> 3] |= 1 << (n & 7)
+        self._dpages.add(n >> 15)                              # 15: DPAGE * 8 = 32768 sectors a page
+        self._unsynced = True
 
     def read(self, off, ln):
         with self.lock:
@@ -155,6 +170,7 @@ class DiskStore:
             os.close(self._logfd)
             self._logfd = None
         self._seen = bytearray()
+        self._unsynced = True                                # a new log file is made below: the next flush saves it too
         if self.snaps:
             sid = self.snaps[-1]["id"]
             seen = bytearray((self.size // SECTOR + 7) // 8)
@@ -343,6 +359,7 @@ class DiskStore:
                         f.write(rec + mac(self.mk, b"bk", rec))
                         n_done += 1
             self.dirty = bytearray(len(self.dirty))
+            self._dpages.update(range((len(self.dirty) + DPAGE - 1) // DPAGE))   # the whole map is saved as empty
             self.flush()
             return n_done
 

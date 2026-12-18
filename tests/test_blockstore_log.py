@@ -98,3 +98,57 @@ def test_opening_a_disk_and_rolling_it_back_do_not_need_memory_in_proportion_to_
         tracemalloc.stop()
     assert peak < 16 << 20 < log.stat().st_size, (peak, log.stat().st_size)       # the log is three times bigger than the most that was ever held
     assert s.read(0, 4 * SECTOR) == bytes(4 * SECTOR) and s.read((n - 1) * SECTOR, SECTOR) == bytes(SECTOR)     # and the disk really is back to empty
+
+
+def test_the_changed_map_is_saved_a_page_at_a_time_and_survives_a_reopen(tmp_path, vault):
+    from vmos.blockstore import DPAGE
+    s = make(tmp_path, vault, sectors=DPAGE * 8 * 3)                     # three pages of the map
+    s.write(5 * SECTOR, sec(5, 1))
+    s.write((DPAGE * 8 * 2 + 7) * SECTOR, sec(0, 2))                     # a sector in the last page
+    s.flush()
+    saved = (s.dir / "dirty.bin").read_bytes()
+    assert saved[:DPAGE] == bytes(s.dirty[:DPAGE]) and saved[2 * DPAGE:3 * DPAGE] == bytes(s.dirty[2 * DPAGE:])
+    assert saved[DPAGE:2 * DPAGE] in (b"", bytes(DPAGE))                 # the page nothing touched is never written (the file may have a hole there)
+    t = reopen(s, vault)
+    assert t.dirty == s.dirty and t.dirty_bytes() == 2 * REC
+
+
+def test_a_changed_map_that_stops_early_or_is_missing_reads_as_unchanged_after_that(tmp_path, vault):
+    from vmos.blockstore import DPAGE
+    s = make(tmp_path, vault, sectors=DPAGE * 8 * 2)
+    s.write(3 * SECTOR, sec(3, 1))
+    s.close()
+    (s.dir / "dirty.bin").write_bytes((s.dir / "dirty.bin").read_bytes()[:16])        # cut short
+    t = DiskStore.open(s.dir.parent, "vm1", s.dk, s.mk, s.metak, s.pub)
+    assert len(t.dirty) == DPAGE * 2 and t.dirty_bytes() == REC
+    t.close()
+    (t.dir / "dirty.bin").unlink()
+    u = DiskStore.open(s.dir.parent, "vm1", s.dk, s.mk, s.metak, s.pub)
+    assert len(u.dirty) == DPAGE * 2 and u.dirty_bytes() == 0
+    u.write(SECTOR, sec(1, 1)); u.close()                                              # and it is saved again from there
+    assert DiskStore.open(s.dir.parent, "vm1", s.dk, s.mk, s.metak, s.pub).dirty_bytes() == REC
+
+
+def test_a_flush_with_nothing_new_to_save_does_no_work(tmp_path, vault, monkeypatch):
+    import os
+    s = make(tmp_path, vault)
+    s.write(0, sec(0, 1))
+    s.flush()
+    calls = []
+    monkeypatch.setattr(os, "fsync", lambda fd: calls.append(fd))
+    for _ in range(5):
+        s.flush()
+    assert calls == []                                                                 # a running Windows asks for a flush all the time: an idle one costs nothing
+    s.write(SECTOR, sec(1, 1))
+    s.flush()
+    assert calls                                                                       # and a flush after a write still reaches the drive
+
+
+def test_a_backup_empties_the_changed_map_on_the_drive_too(tmp_path, vault):
+    s = make(tmp_path, vault)
+    s.write(0, sec(0, 1)); s.write(SECTOR, sec(1, 1))
+    assert s.export_diff(tmp_path / "bk") == 2
+    assert not any((s.dir / "dirty.bin").read_bytes())
+    s.write(2 * SECTOR, sec(2, 1))
+    t = reopen(s, vault)
+    assert t.dirty_bytes() == REC                                                      # only what changed since the backup
