@@ -1,12 +1,11 @@
 {
- "id": "c-20261218-232849",
- "title": "Fingerprint approval switches on again",
- "summary": "After an update or restart Yado forgot the cloud hub's version, so Switch on fingerprint approval stayed grey and the app said Yado had not read the hub's version. Yado now reads it by itself a few seconds after it starts, and again when you switch a phone on, so nobody has to press Test the hub now.",
+ "id": "c-20261218-233709",
+ "title": "VPN app pairs from anywhere",
+ "summary": "The VMOS VPN app can now be installed and paired through your public address (yado.one), with no Tailscale and no home Wi-Fi. On the App page, in the VPN card, choose the public address and make the QR code. The VPN app is now version 1.7.",
  "changes": [
-  "Yado reads the cloud hub's version by itself right after it starts",
-  "It reads it again every few minutes, so a hub you have updated is noticed without a test",
-  "Switching a phone on asks the hub at that moment if the version is still unknown",
-  "If the hub cannot be reached the message says so, instead of asking you to press a test button"
+  "VPN QR codes can be made for the public address",
+  "The VPN app pairs through that address from anywhere, and only while pairing",
+  "The VPN card says what Cloudflare can see while pairing"
  ],
  "pages": [
   {
