@@ -49,7 +49,7 @@ def slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:40] or "page"
 
 
-def shoot(pages: list[tuple[str, str]], out_dir: Path) -> list[dict]:
+def shoot(pages: list[tuple[str, str]], out_dir: Path, previewer: bool = False) -> list[dict]:
     """A picture of each page, taken from a real copy of the program on made-up data (a throw-away vault, no machines running)."""
     shots = []
     keep = os.environ.get("VMOS_TLS_CERT")
@@ -59,7 +59,7 @@ def shoot(pages: list[tuple[str, str]], out_dir: Path) -> list[dict]:
                        env={**os.environ, "VMOS_CERT_HOST": "vmos-demo", "VMOS_CERT_IPS": "192.168.1.50"})
         os.environ["VMOS_TLS_CERT"] = f"{tls}/cert.pem"
     try:
-        return _shoot(pages, out_dir, shots)
+        return _shoot(pages, out_dir, shots, previewer)
     finally:
         if keep is None:
             os.environ.pop("VMOS_TLS_CERT", None)
@@ -67,11 +67,11 @@ def shoot(pages: list[tuple[str, str]], out_dir: Path) -> list[dict]:
             os.environ["VMOS_TLS_CERT"] = keep
 
 
-def _shoot(pages, out_dir, shots):
+def _shoot(pages, out_dir, shots, previewer=False):
     from PIL import Image
     from playwright.sync_api import sync_playwright
     from demosite import VOL, Site
-    with Site(templates=True) as site, sync_playwright() as p:
+    with Site(templates=True, previewer=previewer) as site, sync_playwright() as p:
         b = p.chromium.launch()
         ctx = b.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True, device_scale_factor=1)
         r = ctx.request.post(site.url + "/api/unlock", data=json.dumps({"volume_password": VOL}), headers={"X-VMOS": "1", "Content-Type": "application/json"})
@@ -147,6 +147,7 @@ def main() -> int:
     ap.add_argument("--summary", default="", help="one or two sentences: what is different for the person using VMOS")
     ap.add_argument("--change", action="append", default=[], help="one thing added or changed (repeat for each)")
     ap.add_argument("--page", action="append", default=[], help="ROUTE:TITLE of a page to picture (up to four)")
+    ap.add_argument("--previewer", action="store_true", help="take the pictures with the Public Preview switched on (made-up Preview person and notes)")
     ap.add_argument("--no-push", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
@@ -178,7 +179,7 @@ def main() -> int:
         old.unlink()
     prev.mkdir(parents=True, exist_ok=True)
     if pages:
-        manifest["pages"] = shoot(pages, prev)
+        manifest["pages"] = shoot(pages, prev, a.previewer)
     (ROOT / "deploy" / "change.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n")
     paths = ["deploy/change.json", *[p["shot"] for p in manifest["pages"]]]
     git("add", "-A", "--", "deploy/change.json", "deploy/previews")
