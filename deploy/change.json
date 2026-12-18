@@ -1,20 +1,29 @@
 {
- "id": "c-20261218-204128",
- "title": "Android app through your public address",
- "summary": "The Yado Android app can now be installed and used through your public name (for example yado.one) with no Tailscale and no home Wi-Fi. A new Public address box on the Phone app page switches it on: QR codes then use the plain name with no port number, and the app accepts the normal public certificate for that one name only. Also fixes the Android apps being refused at the main address after it started pointing people to the sign-in page.",
+ "id": "c-20261218-205835",
+ "title": "Windows app that is not blocked, Sign out, delete old versions, menu that always fits",
+ "summary": "Windows 11 blocks the downloaded Yado installer (Smart App Control: no company has signed it). The sign-in page now offers Install as an app in Edge or Chrome first, which Windows does not block and needs no download. The left menu always scrolls and now fits on a normal laptop window, there is a Sign out button at the top right, and the Developers page lets you delete versions you can go back to.",
  "changes": [
-  "New Public address box on the Phone app page",
-  "QR codes for the Yado app use the plain public name, with no port",
-  "The Yado app (version 1.7) trusts the public certificate for that one exact name, and still only this server's own certificate for every other address",
-  "The VMOS VPN app does not use the public name",
-  "Phones that carry their own pass are no longer sent to the sign-in page at the main address",
-  "Visitors coming through the tunnel are counted by their own public address, so one person's tries no longer use up everyone's"
+  "Sign-in page: Install as an app (Edge or Chrome), with the steps, shown before the downloads",
+  "Sign-in page: the Windows note now says what Windows really does with an unsigned installer",
+  "Left menu: visible scrollbar, shadow at the bottom edge, tighter on short windows so all of it fits",
+  "Sign out button at the top right of every console page",
+  "Developers page: a Delete button on each earlier version you can go back to (the live version cannot be deleted)"
  ],
  "pages": [
   {
-   "title": "Phone app",
-   "route": "app",
-   "shot": "deploy/previews/app.png"
+   "title": "Sign-in page",
+   "route": "portal",
+   "shot": "deploy/previews/portal.png"
+  },
+  {
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
+  },
+  {
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
   }
  ]
 }
