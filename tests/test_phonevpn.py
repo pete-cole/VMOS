@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -127,6 +128,66 @@ def test_the_vpn_qr_code_hands_out_the_vpn_app_stamped_for_this_one_phone(hubbed
     page = c.get(inv["url"].replace("https://192.168.1.20:8443", ""))
     assert page.status_code == 200 and "VMOS VPN" in page.text and "one VPN at a time" in page.text and "Tailscale" in page.text
     assert core.phone.overview()["invites"][0]["app"] == "vpn"
+
+
+def test_a_vpn_code_made_for_the_public_name_can_be_downloaded_and_paired_from_anywhere(hubbed):
+    c, core, app = hubbed
+    del core.phone.servers                                                                  # the real address list, not the fixture's stand-in
+    ok(call(c, "/api/app/enable", on=True))
+    ok(call(c, "/api/app/public", host="yado.one"))
+    inv = ok(call(c, "/api/app/invite", label="Away", host="yado.one", app="vpn"))
+    token = inv["url"].rsplit("/", 1)[1]
+    assert inv["url"] == f"https://yado.one/app/i/{token}" and inv["apk_url"] == inv["url"] + "/VMOS.apk" and inv["public"] is True and inv["app"] == "vpn"
+    tun = TestClient(app, client=("127.0.0.1", 40000))                                      # as cloudflared on this server reaches Yado
+    h = {"cf-connecting-ip": "8.8.4.4"}
+    page = tun.get(f"/app/i/{token}", headers=h)
+    assert page.status_code == 200 and "any connection, home or away" in page.text and "Stay on your home Wi-Fi" not in page.text
+    r = tun.get(f"/app/i/{token}/VMOS.apk", headers=h)
+    assert r.status_code == 200
+    cfg = json.loads(zipfile.ZipFile(io.BytesIO(r.content)).read("assets/vmos-enroll.json"))
+    assert cfg["public"] == "yado.one" and cfg["servers"][0] == {"url": "https://yado.one", "kind": "public"}      # first: this phone is not at home
+    assert [x["kind"] for x in cfg["servers"]].count("public") == 1 and not any("yado.one:" in x["url"] for x in cfg["servers"])
+    p = VpnPhone()
+    e = ok(p.enroll(tun, cfg))                                                              # pairing itself, through the tunnel
+    assert e["vpn"]["address"] and e["vpn"]["psk"] and e["vpn"]["hub"]["host"] == HUB_HOST
+    assert not any(x.get("kind") == "public" for x in e.get("servers", []))                  # what the phone keeps for later never names the public address
+
+
+def test_a_vpn_code_made_for_a_home_address_never_carries_the_public_name_and_is_the_default(hubbed):
+    c, core, app = hubbed
+    del core.phone.servers
+    ok(call(c, "/api/app/enable", on=True))
+    ok(call(c, "/api/app/public", host="yado.one"))
+    for host in ("192.168.1.20", ""):                                                       # typed, or left to the default (the home address, even with a public name set)
+        inv = ok(call(c, "/api/app/invite", label="Home", host=host, app="vpn"))
+        assert inv["public"] is False and not inv["url"].startswith("https://yado.one")
+        token = inv["url"].rsplit("/", 1)[1]
+        cfg = json.loads(zipfile.ZipFile(io.BytesIO(c.get(f"/app/i/{token}/VMOS.apk").content)).read("assets/vmos-enroll.json"))
+        assert cfg["public"] == "" and not any(x["kind"] == "public" for x in cfg["servers"])
+        assert "Stay on your home Wi-Fi" in c.get(f"/app/i/{token}").text
+        ok(call(c, f"/api/app/invite/{inv['id']}/cancel"))
+
+
+def test_taking_the_public_name_away_leaves_an_old_public_vpn_code_without_it(hubbed):
+    c, core, app = hubbed
+    del core.phone.servers
+    ok(call(c, "/api/app/enable", on=True))
+    ok(call(c, "/api/app/public", host="yado.one"))
+    inv = ok(call(c, "/api/app/invite", label="Away", host="yado.one", app="vpn"))
+    token = inv["url"].rsplit("/", 1)[1]
+    ok(call(c, "/api/app/public", host=""))
+    cfg = json.loads(zipfile.ZipFile(io.BytesIO(c.get(f"/app/i/{token}/VMOS.apk").content)).read("assets/vmos-enroll.json"))
+    assert cfg["public"] == "" and not any(x["kind"] == "public" for x in cfg["servers"])
+
+
+def test_the_vpn_app_trusts_the_public_name_only_while_it_pairs():
+    """The one place the VPN app accepts a normal public certificate is the pairing call; it is switched off again in a finally, so update checks and approvals never use it."""
+    src = (Path(__file__).resolve().parent.parent / "android" / "vpn" / "src" / "org" / "vmos" / "admin" / "VpnActivity.java").read_text()
+    assert src.count("Http.trustPublic(") == 2
+    on, call_at = src.index('Http.trustPublic(cfg.optString("public", ""))'), src.index('client.call(bases, "/app/api/enroll", b)')
+    fin = src.index("} finally {", call_at)
+    off = src.index('Http.trustPublic("")')
+    assert src.index("try {", on - 300) < on < call_at < fin < off < fin + 120      # on just before the call, off in the finally right after it
 
 
 def test_a_vpn_code_does_not_open_the_tailscale_install_window(hubbed):

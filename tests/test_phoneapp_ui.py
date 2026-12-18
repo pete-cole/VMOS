@@ -376,6 +376,25 @@ def test_a_vpn_qr_code_is_made_for_the_vpn_app_and_kept_apart_from_the_tailscale
     page.wait_for_selector(".appvpn .qrbox", state="detached", timeout=8000)
 
 
+def test_with_a_public_address_the_vpn_card_can_make_a_code_that_pairs_from_anywhere(page):
+    page.evaluate("window.S.enabled = true; window.S.vpn.ready = true; window.S.vpn.hub_host = '130.61.140.128'")
+    page.fill("input[aria-label='Public address of this server']", "yado.one")
+    page.click("button:has-text('Save')")
+    approve(page)
+    page.wait_for_function("document.querySelector('#root').innerText.includes('On: yado.one')")
+    page.wait_for_function("[...document.querySelectorAll('.appvpn select option')].some((o) => o.value === 'yado.one')", timeout=8000)
+    sel = page.locator(".appvpn select")
+    assert sel.input_value() == "192.168.1.20"                                                              # still the home address unless the public one is chosen
+    assert "public address, pairs from anywhere" in page.inner_text(".appvpn") and "Cloudflare can see the pairing" in page.inner_text(".appvpn")
+    sel.select_option("yado.one")
+    page.click("button:has-text('Make a VPN QR code')")
+    approve(page)
+    page.wait_for_selector(".appvpn .qrimg img")
+    assert calls(page, "/api/app/invite")[-1]["body"]["host"] == "yado.one" and calls(page, "/api/app/invite")[-1]["body"]["app"] == "vpn"
+    t = page.inner_text(".appvpn .qrbox")
+    assert "any connection, at home or away" in t and "no certificate warning" in t and "Put the phone on your home Wi-Fi" not in t
+
+
 def test_vpn_phones_are_listed_with_their_tunnel_address_and_removed_like_any_other(page):
     page.evaluate("""() => { const S = window.S; S.enabled = true; S.vpn.ready = true; S.vpn.hub_host = '130.61.140.128';
       S.vpn.applied = { up: true, error: '', phones: 1 }; S.vpn.phones = [{ id: 'p_5e6f7a8b', ip: '10.78.0.2' }];

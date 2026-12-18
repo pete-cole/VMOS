@@ -224,7 +224,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p>Phones that are already paired learn the name the next time they sign in over Tailscale or the home network, and the app update that comes with this feature is offered to them as usual.</p>
 <div class="admonition warning">
 <p class="admonition-title">The trade-off</p>
-<p>On the public name, Cloudflare passes the connection along and can see what is in it. The phone still proves itself with the key in its secure chip and the fingerprint lock still applies, but the one-time code and the sign-in pass travel through Cloudflare. Tailscale and the home network stay the private way in. The VMOS VPN app never uses the public name: it is paired on the home network and then reaches Yado through its own tunnel.</p>
+<p>On the public name, Cloudflare passes the connection along and can see what is in it. The phone still proves itself with the key in its secure chip and the fingerprint lock still applies, but the one-time code and the sign-in pass travel through Cloudflare. Tailscale and the home network stay the private way in. The VMOS VPN app uses the public name only if you choose it for a VPN QR code (see below), and only to pair; after that it reaches Yado through its own tunnel.</p>
 </div>
 <h2>3. Paired phones</h2>
 <p>Each phone shows its Tailscale address, whether it is on Tailscale now, when it was last seen and the exact firewall rule it has. If Yado could not tell which Tailscale device is the phone, the phone says <strong>Looking for it on Tailscale</strong>: open the Tailscale app on the phone, or pick the right device from the list and press <strong>This is the phone</strong>. Yado only accepts devices that belong to the same Tailscale account as the server.</p>
@@ -238,6 +238,11 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <li>In the card <strong>2b Add a phone (VMOS VPN app, no Tailscale)</strong>, give the phone a name. The address is the server's <strong>home address</strong> by default: the phone has to be on your home Wi-Fi <strong>only for this first step</strong>, because that is where it downloads the app and pairs. After that it needs no home network.</li>
 <li>Press <strong>Make a VPN QR code</strong> and approve with your admin password. The code is shown once, works for 15 minutes and for one phone.</li>
 </ol>
+<div class="admonition note">
+<p class="admonition-title">Pairing away from home (VMOS VPN app 1.7 and later)</p>
+<p>If you have set a <a href="phone-app.html">public address</a> (for example <code>yado.one</code>), it is offered in the address list of the VPN card as <strong>public address, pairs from anywhere</strong>. A code made for it downloads from <code>https://yado.one/...</code> with no certificate warning, and the app pairs through that name, so the phone can be on any connection, with no Tailscale and no home Wi-Fi. The app trusts Cloudflare's normal certificate for that one name <strong>only while it pairs</strong>; once paired, it never talks to the public name again and reaches Yado through its own tunnel only. A code made for a home address works as before and never carries the public name.</p>
+<p>The trade-off: during pairing Cloudflare can see the one-time code, the phone's public key and the tunnel's pre-shared key. It cannot join the tunnel without the phone's private key, which never leaves the phone, but it could in theory use the one-time code first. After pairing, check that the phone listed in <strong>3 Paired phones</strong> is yours.</p>
+</div>
 <figure><img src="img/81-app-vpn-qr.jpg" alt="The VPN QR code, shown once" loading="lazy"><figcaption>The VPN QR code, shown once</figcaption></figure>
 <ol start="4">
 <li>On the phone, scan the code with the camera and open the link. The browser warns about the certificate, because Yado makes its own: continue, and keep the file if it asks.</li>

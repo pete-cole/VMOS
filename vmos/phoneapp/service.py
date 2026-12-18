@@ -286,7 +286,7 @@ class PhoneApp:
     def servers(self, prefer: str = "", first: bool = False, public: bool = True) -> list[dict]:
         """Where a phone should look for VMOS, best first: the Tailscale address, then the addresses on the home network. With first, the address asked for comes before the Tailscale one
         (the VPN app has no Tailscale: it is paired from the home network, and a phone that waits for an address it cannot reach loses seconds).
-        The public name (the Cloudflare tunnel) comes last and only for the Yado app: the VPN app reaches the server through its own tunnel and never through the public name."""
+        The public name (the Cloudflare tunnel) comes last and only for the Yado app: the VPN app reaches the server through its own tunnel, and uses the public name only to pair, from a QR code made for it (_vpn_servers)."""
         port, out, pub = self.c.cfg.port, [], (self.st["public_host"] if public else "")
         if pub and prefer == pub:
             prefer = ""                                                              # the public name is added at the end, with no port
@@ -526,9 +526,7 @@ class PhoneApp:
                 raise PhoneError("That address is not valid.", 400, "bad-host")
             pub = self.st["public_host"]
             host = host.lower() if pub and host.lower() == pub else host           # typed in a different case: still the public name
-            if app == "vpn" and pub and host == pub:
-                raise PhoneError("The VPN app is paired on your home network, so it cannot use the public address. Choose a home address.", 400, "bad-host")
-            host = host or (pub if app != "vpn" else "")                          # a public address is set: that is what the Yado app's QR code uses, unless one was typed
+            host = host or (pub if app != "vpn" else "")                          # a public address is set: that is what the Yado app's QR code uses, unless one was typed (the VPN app's QR code uses the home address unless the public name is chosen)
             lan = [a["ip"] for a in local_addresses() if a["kind"] == "lan"]
             ts = self._ts(True)
             ts_ip = (ts.get("me") or {}).get("ip4") if ts.get("state") == "running" else ""
@@ -548,7 +546,7 @@ class PhoneApp:
         self._audit("phone.invite", id=iid, label=inv["label"], app=app)
         self.publish()                                                            # opens the install window in the firewall for the administrator's own Android phones
         from ..fw.vpn import qr_data_uri
-        return {"id": iid, "url": url, "apk_url": apk_url, "qr": qr_data_uri(apk_url), "expires": inv["expires"], "label": inv["label"], "host": host, "tailscale": bool(ts_ip and host == ts_ip), "public": bool(host and app != "vpn" and host == self.st["public_host"]), "app": app}
+        return {"id": iid, "url": url, "apk_url": apk_url, "qr": qr_data_uri(apk_url), "expires": inv["expires"], "label": inv["label"], "host": host, "tailscale": bool(ts_ip and host == ts_ip), "public": bool(host and host == self.st["public_host"]), "app": app}
 
     def _own_only(self, rec):
         """The Public Preview may take away its own QR codes and phones, and no one else's."""
@@ -587,7 +585,20 @@ class PhoneApp:
             if i["state"] == "waiting":
                 i["state"] = "downloaded"
                 self._save()
-        return {"label": i["label"], "expires": i["expires"], "app": i.get("app", "tailscale")}
+        return {"label": i["label"], "expires": i["expires"], "app": i.get("app", "tailscale"), "public": bool(i.get("app") == "vpn" and self._vpn_public(i["host"]))}
+
+    def _vpn_public(self, host: str) -> str:
+        """The public name, but only for a VPN QR code that was made for it: that code is for a phone that is not on the home network, so its app may also pair through the
+        public name (once, at pairing: the app trusts the normal public certificate for that one name and for nothing else). A code made for a home address never carries it."""
+        pub = self.st["public_host"]
+        return pub if pub and host == pub else ""
+
+    def _vpn_servers(self, host: str) -> list[dict]:
+        """Where the VPN app pairs. A code made for the public name tries the public name first (the phone is away from home, and each home address that cannot be reached costs
+        seconds), then the home addresses; any other code has only the home and Tailscale addresses, as before."""
+        pub = self._vpn_public(host)
+        home = self.servers("" if pub else host, first=True, public=False)
+        return ([{"url": f"https://{pub}", "kind": "public"}] + home) if pub else home
 
     def build_apk(self, token: str) -> bytes:
         i = self._invite(token)
@@ -596,7 +607,7 @@ class PhoneApp:
             raise PhoneError(https["note"], 409, "no-https")
         key, cert = self._identity()
         kind = i.get("app", "tailscale")
-        cfg = {"v": 1, "invite": token, "install": i["install"], "fp": https["fingerprint"], "servers": self.servers(i["host"], first=True, public=False) if kind == "vpn" else self.servers(i["host"]), "name": "VMOS", "auth": self.st["require_auth"], "secure": self.st["block_screenshots"], "public": "" if kind == "vpn" else self.st["public_host"]}
+        cfg = {"v": 1, "invite": token, "install": i["install"], "fp": https["fingerprint"], "servers": self._vpn_servers(i["host"]) if kind == "vpn" else self.servers(i["host"]), "name": "VMOS", "auth": self.st["require_auth"], "secure": self.st["block_screenshots"], "public": self._vpn_public(i["host"]) if kind == "vpn" else self.st["public_host"]}
         with self.mu:
             if i["state"] == "waiting":
                 i["state"] = "downloaded"

@@ -156,11 +156,14 @@ def register(app, core, S):
             return page(f"<h1>VMOS for Android</h1><div class=box><p>{html.escape(str(e))}</p></div>{hint}", e.status)
         mins = max(1, int((info["expires"] - time.time()) // 60))
         if info.get("app") == "vpn":
+            pair_step = ("<li>Open the <b>VMOS VPN</b> app on any connection, home or away: it pairs this phone with the server through the public address and makes the phone's own tunnel key. If it asks you to set a fingerprint or screen lock first, do that in Android Settings.</li>"
+                         if info.get("public") else
+                         "<li>Stay on your home Wi-Fi for this first step. Open the <b>VMOS VPN</b> app: it pairs this phone with the server and makes the phone's own tunnel key. If it asks you to set a fingerprint or screen lock first, do that in Android Settings.</li>")
             body = (f"<h1>VMOS VPN for Android</h1><p>This app was made for <b>{html.escape(info['label'])}</b>, and only for it. It stops working if you remove the phone in VMOS.</p>"
                     f"<a class=btn href='/app/i/{html.escape(token)}/VMOS.apk' download='VMOS-VPN.apk'>Download the VMOS VPN app</a>"
                     "<ol><li>Open the downloaded file. If Android asks, allow your browser to install apps. This is needed once, because the app does not come from the Play Store.</li>"
                     "<li>If Play Protect asks, choose <b>More details</b>, then <b>Install anyway</b>. VMOS signs this app itself, so Google has not seen it.</li>"
-                    "<li>Stay on your home Wi-Fi for this first step. Open the <b>VMOS VPN</b> app: it pairs this phone with the server and makes the phone's own tunnel key. If it asks you to set a fingerprint or screen lock first, do that in Android Settings.</li>"
+                    f"{pair_step}"
                     "<li>Tap <b>Connect</b>. Android asks once to allow a VPN connection: allow it. After that the app reaches VMOS from anywhere, through your cloud hub, with nothing opened in your router and no Tailscale.</li></ol>"
                     "<div class=box><small>This VPN carries only this app's traffic to VMOS. Android allows one VPN at a time, so while the VMOS VPN app is connected the Tailscale VPN on the same phone is off, and the other way round.</small></div>"
                     f"<div class=box><small>This QR code stops working in about {mins} minutes, or as soon as one phone has used it.</small></div>")

@@ -650,11 +650,17 @@ public class VpnActivity extends Activity {
         b.put("hw", keys.hardware());
         b.put("wg_pub", wgPub);
         b.put("app", "vpn");
-        Client.Result e = client.call(bases, "/app/api/enroll", b);
+        Client.Result e;
+        try {
+            Http.trustPublic(cfg.optString("public", ""));                    // a QR code made for the public name: that one name (no port) may answer with its normal certificate, for this one call
+            e = client.call(bases, "/app/api/enroll", b);
+        } finally {
+            Http.trustPublic("");                                            // nothing after pairing, update checks and approvals included, ever goes to the public name
+        }
         if (!e.ok) {
             step(0, "✗", BAD, "Phone key: not paired");
             fail(e.reached ? "VMOS would not pair this phone: " + e.error
-                    : "VMOS can't be reached to pair. Pairing needs a normal way in just once: join your home Wi-Fi (or switch Tailscale on), then tap Try again. (" + e.error + ")");
+                    : "VMOS can't be reached to pair. Pairing needs a normal way in just once: join your home Wi-Fi (or switch Tailscale on), or scan a QR code made for the public address, then tap Try again. (" + e.error + ")");
             return false;
         }
         VpnPairing p;
