@@ -25,19 +25,26 @@ def test_every_file_that_holds_the_logo_is_what_the_script_draws():
     assert r.returncode == 0, r.stdout + r.stderr                       # logo.js, the CSS, both browser-tab icons and the START-HERE page
 
 
-def test_each_roof_line_flashes_alone_in_turn_from_left_to_right_and_the_light_runs_on_the_wires():
+def test_each_roof_line_flashes_alone_in_turn_then_a_quick_shimmer_runs_along_the_eave_and_the_light_runs_on_the_wires():
     full = logo.tile("t", "full")
     strips = re.findall(r'<polygon class="st" style="animation-delay:([\d.]+)s" points="([\d.]+),', full)
     delays = [float(d) for d, _ in strips]
     xs = [float(x) for _, x in strips]
     assert len(strips) == 21 and delays == sorted(delays) and len(set(delays)) == 21 and xs == sorted(xs)   # one after the next, left to right
     css = (STATIC / "css" / "app.css").read_text()
+    cycle = float(re.search(r"\.mark \.st\{fill:#121212;animation:ywave ([\d.]+)s", css).group(1))
     kf = re.search(r"@keyframes ywave\{(.*?)\}\}", css).group(1)
     on, off = [float(v) for v in re.findall(r"(\d+(?:\.\d+)?)%\{fill:#F07A1A\}", kf)], float(re.search(r"(\d+(?:\.\d+)?)%\{fill:#121212\}100%", kf).group(1))
     assert on == [2.0, 3.5] and off == 6.0                              # orange for a moment, then black again
-    assert (off - on[0]) / 100 * 3.6 < 0.12 * 2                         # a line has gone dark again before the second line after it lights up: one flash at a time
-    assert full.count('class="beam d14"') >= 20 and ".mark .beam" in css
-    assert "@media (prefers-reduced-motion:reduce){.mark .st,.mark .beam,.mark .halo{animation:none}.mark .beam,.mark .halo{display:none}}" in css
+    assert (off - on[0]) / 100 * cycle < 0.12 * 2                       # a line has gone dark again before the second line after it lights up: one flash at a time
+    # the thin band of blocks under the eave is left out of that flow and shimmers by itself, faster, once the last roof line is done
+    blocks = [float(d) for d in re.findall(r'<polygon class="bl" style="animation-delay:([\d.]+)s"', full)]
+    assert len(blocks) == 21 and blocks == sorted(blocks) and (blocks[1] - blocks[0]) < 0.12 / 2             # left to right, at least twice as fast
+    assert blocks[0] >= delays[-1] + (off / 100) * cycle - 0.1 and blocks[-1] + 0.2 < cycle                  # starts as the last line finishes, ends before the next round
+    assert f"yshim {cycle:g}s linear infinite" in css and ".mark .bl{fill:#121212" in css
+    assert ",87 " in full and ",93 " in full                         # the roof lines stop at the eave line (87); the blocks fill the band below it
+    assert 'class="bl"' not in logo.tile("s", "small") and full.count('class="beam d14"') >= 20 and ".mark .beam" in css
+    assert "@media (prefers-reduced-motion:reduce){.mark .st,.mark .bl,.mark .beam,.mark .halo{animation:none}.mark .beam,.mark .halo{display:none}}" in css
 
 
 def test_the_small_tile_is_plainer_and_a_still_one_has_no_moving_parts():

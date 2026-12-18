@@ -8,7 +8,7 @@
 The tile has three levels of detail, because a logo 28 pixels wide cannot carry what one 200 pixels wide can:
   full   the roof with 21 tile lines, a chip die with bond pads and wires (used at 48 pixels and up, and for the phone-app icons)
   small  fewer roof lines and a plainer chip (used at 40 pixels and below, and for the browser tab icon)
-Moving versions (the program's own pages): each roof line in turn flashes orange and goes back to black, one at a time from left to right, and small beams of orange light run along the chip's
+Moving versions (the program's own pages): each roof line in turn flashes orange and goes back to black, one at a time from left to right, then a quick shimmer runs along the blocks under the eave, and small beams of orange light run along the chip's
 wires. A still version (browser tab, phone icons) shows the same picture with the light resting on the wires.
 The animations are plain CSS (vmos/static/css/app.css, `.mark ...`) and stop for people who ask their system for less motion.
 Nothing here is a real photo of anything: every shape is drawn.
@@ -35,8 +35,18 @@ def _f(v):
 
 # ---- the pieces -------------------------------------------------------------------------------------------------------------
 
+CYCLE = 4.0          # seconds for one round: the roof lines in turn, a pause, then the shimmer along the eave
+EAVE = 87            # the roof's bottom edge, a thin band of small blocks, lies below this line (in the roof's own box); the roof lines above it flow on their own
+
+
+def _edge(top: float, bottom: float, y: float) -> float:
+    """Where a tile line, running from (top, 28) to (bottom, 93), is at height y."""
+    return top + (bottom - top) * (y - 28) / 65
+
+
 def roof(uid: str, detail: str, animate: bool) -> str:
-    """The roof, in its own 240 x 110 box. Strips between the tile lines turn orange in turn, left to right."""
+    """The roof, in its own 240 x 110 box. The strips between the tile lines turn orange one at a time, left to right; after the last one a quick shimmer runs
+    along the thin band of blocks under the eave line (the full-size picture only: a small logo has no room for the band)."""
     step = 11 if detail == "full" else 22
     xs = [2] + list(range(16, 232, step)) + [238]
     lines = "".join(f'<line x1="{_f(120 + (x - 120) * .33)}" y1="30" x2="{x}" y2="92"/>' for x in range(16, 232, step))
@@ -45,12 +55,16 @@ def roof(uid: str, detail: str, animate: bool) -> str:
         gap = 0.12 if detail == "full" else 0.22
         for k in range(len(xs) - 1):
             a, b = xs[k], xs[k + 1]
-            strips += f'<polygon class="st" style="animation-delay:{_f(k * gap)}s" points="{_f(120 + (a - 120) * .33)},28 {_f(120 + (b - 120) * .33)},28 {b},93 {a},93"/>'
+            ta, tb = 120 + (a - 120) * .33, 120 + (b - 120) * .33
+            ea, eb = _edge(ta, a, EAVE), _edge(tb, b, EAVE)
+            strips += f'<polygon class="st" style="animation-delay:{_f(k * gap)}s" points="{_f(ta)},28 {_f(tb)},28 {_f(eb)},{EAVE} {_f(ea)},{EAVE}"/>'
+            if detail == "full":
+                strips += f'<polygon class="bl" style="animation-delay:{_f(2.6 + k * .03)}s" points="{_f(ea)},{EAVE} {_f(eb)},{EAVE} {b},93 {a},93"/>'
     w = "1.7" if detail == "full" else "4.6"
     return (f'<clipPath id="{uid}r"><path d="{ROOF}"/></clipPath>'
             f'<path d="{ROOF}" fill="{INK}"/><rect x="78" y="19" width="84" height="9" rx="4" fill="{INK}"/><circle cx="80" cy="22" r="7" fill="{INK}"/><circle cx="160" cy="22" r="7" fill="{INK}"/>'
             f'<g clip-path="url(#{uid}r)">{strips}<g stroke="{O}" stroke-width="{w}" opacity=".85">{lines}'
-            f'{f"""<line x1="14" y1="87" x2="226" y2="87" stroke-width="1.4"/>""" if detail == "full" else ""}</g></g>')
+            f'{f"""<line x1="14" y1="{EAVE}" x2="226" y2="{EAVE}" stroke-width="1.4"/>""" if detail == "full" else ""}</g></g>')
 
 
 N = 13
@@ -157,11 +171,12 @@ def tile(uid: str, detail: str = "full", animate: bool = True, ring: str = "", s
             f'<g{f2} fill="{INK}">{posts}{body_chip}</g><g>{beams}</g></g>{edge}</svg>')
 
 
-RULES = (f".mark .st{{fill:{INK};animation:ywave 3.6s linear infinite}}@keyframes ywave{{0%{{fill:{INK}}}2%{{fill:{O}}}3.5%{{fill:{O}}}6%{{fill:{INK}}}100%{{fill:{INK}}}}}"
+RULES = (f".mark .st{{fill:{INK};animation:ywave {CYCLE:g}s linear infinite}}@keyframes ywave{{0%{{fill:{INK}}}2%{{fill:{O}}}3.5%{{fill:{O}}}6%{{fill:{INK}}}100%{{fill:{INK}}}}}"
+         f".mark .bl{{fill:{INK};animation:yshim {CYCLE:g}s linear infinite}}@keyframes yshim{{0%{{fill:{INK}}}1.2%{{fill:{O}}}2.5%{{fill:{O}}}4%{{fill:{INK}}}100%{{fill:{INK}}}}}"
          f".mark .beam,.mark .halo{{fill:none;stroke:{O};stroke-linecap:round;animation-name:yflow;animation-timing-function:linear;animation-iteration-count:infinite}}"
          ".mark .beam{stroke-width:1.9}.mark .halo{stroke-width:3.6;opacity:.55}.mark .d14{stroke-dasharray:20 80}.mark .d18{stroke-dasharray:24 76}"
          "@keyframes yflow{from{stroke-dashoffset:20}to{stroke-dashoffset:-80}}@keyframes flow18{from{stroke-dashoffset:24}to{stroke-dashoffset:-76}}"
-         "@media (prefers-reduced-motion:reduce){.mark .st,.mark .beam,.mark .halo{animation:none}.mark .beam,.mark .halo{display:none}}")
+         "@media (prefers-reduced-motion:reduce){.mark .st,.mark .bl,.mark .beam,.mark .halo{animation:none}.mark .beam,.mark .halo{display:none}}")
 
 
 def favicon_uri() -> str:
@@ -216,7 +231,7 @@ def main(argv: list[str]) -> int:
         f"export const LOGO_SMALL = {json.dumps(tile('@', 'small').replace(' xmlns=\"http://www.w3.org/2000/svg\"', '').replace('class=\"mark\"', 'class=\"mark small\"'))};\n")
     css = ROOT / "vmos/static/css/app.css"
     t = css.read_text()
-    block = "/*logo*/" + RULES + ".mark.small .beam{stroke-width:9}.mark.small .halo{stroke-width:16}.mark.still .st,.mark.still .beam,.mark.still .halo{animation:none}.mark.still .beam,.mark.still .halo{display:none}/*end logo*/"
+    block = "/*logo*/" + RULES + ".mark.small .beam{stroke-width:9}.mark.small .halo{stroke-width:16}.mark.still .st,.mark.still .bl,.mark.still .beam,.mark.still .halo{animation:none}.mark.still .beam,.mark.still .halo{display:none}/*end logo*/"
     if "/*logo*/" in t:
         t = re.sub(r"/\*logo\*/.*?/\*end logo\*/", lambda m: block, t, count=1, flags=re.S)
     else:
