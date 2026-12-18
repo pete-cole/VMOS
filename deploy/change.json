@@ -1,26 +1,18 @@
 {
- "id": "c-20261218-224041",
- "title": "Public Preview visitor log",
- "summary": "The Public Preview card on the Developers page now has a Visitors log: how many different people (IP addresses) have used the Preview sign-in, and each sign-in with its date and time, IP address and place. Comments show the same details. The log and the comments can be downloaded as spreadsheet files and deleted.",
+ "id": "c-20261218-232849",
+ "title": "Fingerprint approval switches on again",
+ "summary": "After an update or restart Yado forgot the cloud hub's version, so Switch on fingerprint approval stayed grey and the app said Yado had not read the hub's version. Yado now reads it by itself a few seconds after it starts, and again when you switch a phone on, so nobody has to press Test the hub now.",
  "changes": [
-  "Visitors: unique visitor count, number of sign-ins, and a log of each sign-in with time, IP address and location",
-  "Every comment now shows its date and time, IP address and location",
-  "Download the visitor log and the comments as CSV files (open in Excel)",
-  "Delete the log (with a tick) or a single line; deleting comments works as before",
-  "The comments window tells visitors that the time, IP address and place are saved",
-  "A visitor can send comments from the Preview's own admin page (they were refused before)",
-  "The Sign out button no longer sticks out of the top bar in a window about 1200 pixels wide"
+  "Yado reads the cloud hub's version by itself right after it starts",
+  "It reads it again every few minutes, so a hub you have updated is noticed without a test",
+  "Switching a phone on asks the hub at that moment if the version is still unknown",
+  "If the hub cannot be reached the message says so, instead of asking you to press a test button"
  ],
  "pages": [
   {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
-  },
-  {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
+   "title": "Phone app",
+   "route": "app",
+   "shot": "deploy/previews/app.png"
   }
  ]
 }
