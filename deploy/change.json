@@ -1,10 +1,10 @@
 {
- "id": "c-20261218-102635",
- "title": "Bigger Yado logo on the lock screen and Home",
- "summary": "The animated Yado logo is now much bigger on the lock screen, the sign-in page and the Home page, as wide as the words Your vault is sealed, so you can see the roof lines flash and the light run along the chip.",
+ "id": "c-20261218-103342",
+ "title": "Bigger Yado logo and name in the sidebar",
+ "summary": "The logo in the top left corner is almost twice as big, and the name Yado beside it is twice as big. The name slowly glows from white to the same orange as the logo.",
  "changes": [
-  "Logo on the lock screen and sign-in page is as wide as the heading",
-  "Home page empty bay shows the same big logo"
+  "Sidebar logo is 56 pixels instead of 30",
+  "The name Yado is twice as big and pulses from white to the logo's orange"
  ],
  "pages": [
   {
