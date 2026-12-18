@@ -69,7 +69,7 @@ function open(origin, to) {
   state.origin = origin;
   const where = to || prefs.start;
   if (!where) { show('choose'); return win.loadFile(START); }
-  win.loadURL(origin + (where === 'admin' ? '/' : '/portal'));
+  win.loadURL(origin + (where === 'admin' ? '/admin' : '/portal'));
 }
 
 function secureOptions(extra = {}) {

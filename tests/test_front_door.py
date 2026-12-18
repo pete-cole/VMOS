@@ -1,0 +1,77 @@
+"""The main address is for people: it goes straight to the sign-in page. It keeps the console's own screens only where they are needed (first set-up, a sealed Yado that has to be unlocked, an administrator who is
+already signed in), and /admin always opens them. First on the server's own answers, then in a real browser."""
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import VOL, ADM
+from vmos.api import create_app
+from vmos.core import VMOS
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+from demosite import Site                                               # noqa: E402
+from test_dev_ui import VOL as SITE_VOL, browser                         # noqa: E402,F401
+
+H = {"X-VMOS": "1"}
+CONSOLE = "/static/js/main.js"                                           # only the console's own page loads this
+
+
+def is_console(r):
+    return r.status_code == 200 and CONSOLE in r.text
+
+
+def front(cl, path="/"):
+    return cl.get(path, follow_redirects=False)
+
+
+@pytest.fixture
+def app(cfg):
+    return TestClient(create_app(cfg, VMOS(cfg)))
+
+
+def test_before_set_up_the_main_address_shows_the_console_to_set_up(app):
+    assert is_console(front(app)) and is_console(front(app, "/admin"))
+
+
+def test_unlocked_with_no_sign_in_the_main_address_goes_to_the_sign_in_page(app):
+    assert app.post("/api/init", json={"volume_password": VOL, "admin_password": ADM}, headers=H).status_code == 200
+    assert is_console(front(app))                                                    # the administrator who just signed in keeps the console
+    app.cookies.clear()                                                              # anyone else
+    r = front(app)
+    assert r.status_code == 302 and r.headers["location"] == "/portal" and r.headers["cache-control"] == "no-store"
+    assert is_console(front(app, "/admin"))                                          # the door for the administrator
+    assert app.get("/portal").status_code == 200                                     # and the sign-in page itself is untouched
+
+
+def test_a_sealed_yado_keeps_the_unlock_screen_on_the_main_address(app):
+    app.post("/api/init", json={"volume_password": VOL, "admin_password": ADM}, headers=H)
+    assert app.post("/api/lock", json={}, headers=H).status_code == 200
+    app.cookies.clear()
+    assert is_console(front(app)) and is_console(front(app, "/admin"))                # nothing to sign in to until it is unlocked: unlocking is what the visitor is here for
+
+
+@pytest.fixture
+def site(tmp_path):
+    s = Site(tmp_path / "s", staging=True)
+    s.start()
+    yield s
+    s.stop()
+
+
+def test_in_a_browser_the_main_address_lands_on_the_sign_in_page_and_admin_opens_the_unlock_screen(browser, site):
+    ctx = browser.new_context(viewport={"width": 1100, "height": 900}, ignore_https_errors=True)
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.goto(site.url + "/")
+    pg.wait_for_selector("input[aria-label='User name']", timeout=15000)
+    assert pg.url.rstrip("/").endswith("/portal")
+    pg.goto(site.url + "/admin")
+    pg.wait_for_selector("input[aria-label='Volume password']", timeout=15000)
+    pg.fill("input[aria-label='Volume password']", SITE_VOL)
+    pg.click("button:has-text('Unlock')")
+    pg.wait_for_selector(".rail .nav", timeout=15000)                                 # the whole console runs from /admin
+    assert pg.url.split("#")[0].rstrip("/").endswith("/admin")
+    assert not errors

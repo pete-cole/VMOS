@@ -171,7 +171,7 @@ def test_what_is_waiting_is_shown_with_its_description_pictures_and_the_zone(bro
     assert pg.is_enabled("button:has-text('Push to GitHub')")
     assert "Hot Staging Zone" in t and "Copy the live site into it" in t and "PREVIEW" not in pg.title()
     href = pg.get_attribute("a:has-text('Open the Hot Staging Zone')", "href")
-    assert href == f"http://127.0.0.1:{world.cfg.staging_port}/"                                         # the same computer's name, the zone's own port
+    assert href == f"http://127.0.0.1:{world.cfg.staging_port}/admin"                                    # the same computer's name, the zone's own port, through the administrator's door (the main address goes to the sign-in page)
     pg.click("text=Commits and files")
     assert "Preview: better Home page" in pg.inner_text("main") and "vmos/app.txt" in pg.inner_text("main")
     pg.click(".dv-shot")

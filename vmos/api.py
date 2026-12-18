@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlparse
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .blockstore import IntegrityError
@@ -397,7 +397,15 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     app.mount("/guide", StaticFiles(directory=STATIC / "guide", html=True), name="guide")
 
     @app.get("/")
-    def home():
+    def home(request: Request):
+        # The main address is for people: it goes straight to the sign-in page. It keeps the console's own screens only where they are needed: the first set-up, unlocking a sealed Yado,
+        # and an administrator who is already signed in. /admin below always opens them.
+        if core.initialised() and core.vault.unlocked and not alive(request.cookies.get(CK)):
+            return RedirectResponse("/portal", status_code=302, headers={"Cache-Control": "no-store"})
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/admin")
+    def admin_door():
         return FileResponse(STATIC / "index.html")
 
     # The certificate, for a PC that should stop warning about it (vmos/trust.py). Public like the guide: it is the certificate every visitor is shown anyway, never the key.

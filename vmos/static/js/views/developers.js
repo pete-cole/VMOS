@@ -44,7 +44,7 @@ export function mount() {
   let term = null, termForm = null, termResult = null;                       // the open terminal (kept across redraws), the login boxes' text, and the last connection check
   const termHost = h("div", { class: "dv-term", role: "region", "aria-label": "Terminal on this server" });
 
-  const stagingUrl = () => `${location.protocol}//${location.hostname}:${(st && st.staging.port) || 8444}/`;
+  const stagingUrl = () => `${location.protocol}//${location.hostname}:${(st && st.staging.port) || 8444}/admin`;                 // the administrator's door: the main address goes to the sign-in page
   const err = (e) => toast(e.message, "error");
 
   // ---- the password gate ---------------------------------------------------------------------------------------------------------------
