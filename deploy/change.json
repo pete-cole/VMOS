@@ -1,12 +1,13 @@
 {
- "id": "c-20261218-100943",
+ "id": "c-20261218-101712",
  "title": "New Yado name and logo",
  "summary": "VMOS is now called Yado. The nine squares are replaced by a new logo: an orange tile with an old Japanese roof over a computer chip. Each roof line flashes orange in turn, then a quick shimmer runs along the blocks under the eave, and light runs along the chip. Hover over the logo to learn that Yado means inn.",
  "changes": [
-  "New animated logo in the header, sign-in, setup and wake screens, browser tab and START-HERE page",
+  "New animated logo in the header, sign-in, setup and wake screens, and a larger one on the login screens",
+  "New tab icon on every page, including the guide, plus a home-screen icon for phones",
   "Roof lines flash one at a time, then the eave blocks shimmer",
   "Both phone apps get the new icon and the Yado name",
-  "The How-To Guide uses the Yado name"
+  "Everything people read now says Yado instead of VMOS"
  ],
  "pages": [
   {
