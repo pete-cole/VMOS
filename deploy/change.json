@@ -1,24 +1,16 @@
 {
- "id": "c-20261218-101712",
- "title": "New Yado name and logo",
- "summary": "VMOS is now called Yado. The nine squares are replaced by a new logo: an orange tile with an old Japanese roof over a computer chip. Each roof line flashes orange in turn, then a quick shimmer runs along the blocks under the eave, and light runs along the chip. Hover over the logo to learn that Yado means inn.",
+ "id": "c-20261218-102635",
+ "title": "Bigger Yado logo on the lock screen and Home",
+ "summary": "The animated Yado logo is now much bigger on the lock screen, the sign-in page and the Home page, as wide as the words Your vault is sealed, so you can see the roof lines flash and the light run along the chip.",
  "changes": [
-  "New animated logo in the header, sign-in, setup and wake screens, and a larger one on the login screens",
-  "New tab icon on every page, including the guide, plus a home-screen icon for phones",
-  "Roof lines flash one at a time, then the eave blocks shimmer",
-  "Both phone apps get the new icon and the Yado name",
-  "Everything people read now says Yado instead of VMOS"
+  "Logo on the lock screen and sign-in page is as wide as the heading",
+  "Home page empty bay shows the same big logo"
  ],
  "pages": [
   {
    "title": "Home",
    "route": "home",
    "shot": "deploy/previews/home.png"
-  },
-  {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
   }
  ]
 }
