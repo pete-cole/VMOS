@@ -76,3 +76,13 @@ def test_the_login_screens_show_a_larger_animated_logo_and_every_page_has_a_tab_
         assert 'rel="icon" href="data:image/svg+xml,' in html and 'href="/static/img/favicon-32.png"' in html and 'rel="apple-touch-icon" href="/static/img/apple-touch-icon.png"' in html, page.name
     assert Image.open(STATIC / "img" / "favicon-32.png").size == (32, 32) and Image.open(STATIC / "img" / "apple-touch-icon.png").size == (180, 180)
     assert Image.open(STATIC / "img" / "apple-touch-icon.png").convert("RGBA").getpixel((0, 0))[3] == 255                              # the phone rounds this one itself
+
+
+def test_the_name_beside_the_logo_in_the_sidebar_is_big_and_pulses_from_white_to_the_logos_orange():
+    css = (STATIC / "css" / "app.css").read_text()
+    assert ".brand span{--b:#fff;display:inline-block;color:var(--b);animation:vpulse 6s ease-in-out infinite}" in css
+    assert "@keyframes vpulse{0%,100%{color:var(--b)}50%{color:#F07A1A}}" in css                              # white, the tile's orange in the middle, white again
+    assert "text-shadow" not in re.search(r"@keyframes vpulse\{.*?\}\}", css).group(0)
+    assert "[data-theme=light] .brand span{--b:var(--text)}" in css                                           # on the light theme the letters start dark instead of white
+    assert ".rail .brand{gap:12px;padding:0 4px 8px;font-size:42px}" in css and "mark(56)" in (STATIC / "js" / "main.js").read_text()
+    assert ".rail .brand .mark{width:46px;height:46px}" in css                                                # the narrow sidebar (icon only) keeps the logo inside it
