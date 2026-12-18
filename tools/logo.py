@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""The Yado logo: a stamped orange tile with an old Japanese roof over a computer chip. One place draws it for everything that shows it.
+
+    python3 tools/logo.py            write every file that holds the logo (see WRITES below), then print what changed
+    python3 tools/logo.py --icons    also draw the two phone-app icons (needs Playwright and Pillow); rebuild the phone apps after (android/build.sh, android/vpn/build.sh)
+    python3 tools/logo.py --check    only say whether those files are up to date (exit 1 if not)
+
+The tile has three levels of detail, because a logo 28 pixels wide cannot carry what one 200 pixels wide can:
+  full   the roof with 21 tile lines, a chip die with bond pads and wires (used at 48 pixels and up, and for the phone-app icons)
+  small  fewer roof lines and a plainer chip (used at 40 pixels and below, and for the browser tab icon)
+Moving versions (the program's own pages): each roof line in turn flashes orange and goes back to black, one at a time from left to right, and small beams of orange light run along the chip's
+wires. A still version (browser tab, phone icons) shows the same picture with the light resting on the wires.
+The animations are plain CSS (vmos/static/css/app.css, `.mark ...`) and stop for people who ask their system for less motion.
+Nothing here is a real photo of anything: every shape is drawn.
+"""
+from __future__ import annotations
+
+import re
+import sys
+import urllib.parse
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+O, INK, TEAL = "#F07A1A", "#121212", "#46DCB4"
+ROOF = "M6 80 C34 78 60 62 82 34 L88 27 L152 27 L158 34 C180 62 206 78 234 80 L228 92 L12 92 Z"
+
+
+def _lin(a, b, n):
+    return [a + (b - a) * k / (n - 1) for k in range(n)]
+
+
+def _f(v):
+    return f"{v:.1f}".rstrip("0").rstrip(".")
+
+
+# ---- the pieces -------------------------------------------------------------------------------------------------------------
+
+def roof(uid: str, detail: str, animate: bool) -> str:
+    """The roof, in its own 240 x 110 box. Strips between the tile lines turn orange in turn, left to right."""
+    step = 11 if detail == "full" else 22
+    xs = [2] + list(range(16, 232, step)) + [238]
+    lines = "".join(f'<line x1="{_f(120 + (x - 120) * .33)}" y1="30" x2="{x}" y2="92"/>' for x in range(16, 232, step))
+    strips = ""
+    if animate:
+        gap = 0.12 if detail == "full" else 0.22
+        for k in range(len(xs) - 1):
+            a, b = xs[k], xs[k + 1]
+            strips += f'<polygon class="st" style="animation-delay:{_f(k * gap)}s" points="{_f(120 + (a - 120) * .33)},28 {_f(120 + (b - 120) * .33)},28 {b},93 {a},93"/>'
+    w = "1.7" if detail == "full" else "4.6"
+    return (f'<clipPath id="{uid}r"><path d="{ROOF}"/></clipPath>'
+            f'<path d="{ROOF}" fill="{INK}"/><rect x="78" y="19" width="84" height="9" rx="4" fill="{INK}"/><circle cx="80" cy="22" r="7" fill="{INK}"/><circle cx="160" cy="22" r="7" fill="{INK}"/>'
+            f'<g clip-path="url(#{uid}r)">{strips}<g stroke="{O}" stroke-width="{w}" opacity=".85">{lines}'
+            f'{f"""<line x1="14" y1="87" x2="226" y2="87" stroke-width="1.4"/>""" if detail == "full" else ""}</g></g>')
+
+
+N = 13
+TP, TT = _lin(130, 270, N), _lin(153, 247, N)       # pads along the top and bottom, and where their wires meet the die
+LP, LT = _lin(231, 290, 7), _lin(236, 285, 7)       # the same down the sides
+YC = 260.5
+
+
+def chip_full() -> str:
+    st = f'stroke="{INK}" stroke-linecap="round" stroke-linejoin="round" fill="none"'
+    o = f'<g {st}><rect x="114" y="211" width="172" height="98" rx="4" stroke-width="2.8"/>'
+    pads = "".join(f'<rect x="{_f(x - 3)}" y="214" width="6" height="6"/><rect x="{_f(x - 3)}" y="300" width="6" height="6"/>' for x in TP)
+    pads += "".join(f'<rect x="118" y="{_f(y - 3)}" width="6" height="6"/><rect x="276" y="{_f(y - 3)}" width="6" height="6"/>' for y in LP)
+    o += f'<g fill="{INK}" stroke="none">{pads}</g>'
+    w = "".join(f"M{_f(TP[k])} 220L{_f(TT[k])} 229M{_f(TP[k])} 300L{_f(TT[k])} 292" for k in range(N))
+    w += "".join(f"M124 {_f(LP[k])}L147 {_f(LT[k])}M276 {_f(LP[k])}L253 {_f(LT[k])}" for k in range(7))
+    o += f'<path d="{w}" stroke-width="2.4"/>'
+    o += '<rect x="147" y="229" width="106" height="63" rx="3" stroke-width="3.4"/><rect x="152" y="234" width="96" height="53" stroke-width="1.8"/>'
+    o += f'<path d="M200 229V250M200 271V292M147 {YC}H184M216 {YC}H253" stroke-width="2.6"/>'
+    o += f'<rect x="184" y="250" width="32" height="21" stroke-width="2.4"/><rect x="192" y="256" width="16" height="9" fill="{INK}" stroke="none"/>'
+    blk, hatch = "", ""
+    for bx, by in ((156, 238), (220, 238), (156, 267), (220, 267)):
+        blk += f'<rect x="{bx}" y="{by}" width="24" height="16"/>'
+        hatch += "".join(f"M{bx + 2} {_f(by + 3 + r * 3.6)}H{bx + 22}" for r in range(4))
+    o += f'<g fill="{INK}" stroke="none">{blk}</g><path d="{hatch}" stroke="{O}" stroke-width="1.3"/>'
+    cols = ""
+    for x, y2 in ((184, 253), (188, 249), (192, 253), (196, 246)):
+        for xx in (x, 400 - x):
+            cols += f"M{xx} 238V{y2}M{xx} {_f(2 * YC - 238)}V{_f(2 * YC - y2)}"
+    o += f'<path d="{cols}" stroke-width="2.2"/>'
+    o += '<path d="M158 257H176M242 257H224M158 264H176M242 264H224" stroke-width="2.4"/></g>'
+    return o
+
+
+def beams_full(animate: bool) -> str:
+    R = [("M200 220V252", 1.9, -.3), ("M200 270V300", 1.9, -1.1), (f"M125 {YC}H184", 2.1, -.7), (f"M216 {YC}H275", 2.0, -1.5)]
+    for k, dl, rev in ((1, -.2, 0), (3, -.9, 1), (5, -1.4, 0), (8, -.5, 1), (10, -1.1, 0), (11, 0, 1)):
+        a, b = f"{_f(TP[k])} 220", f"{_f(TT[k])} 229"
+        R.append((f"M{b}L{a}" if rev else f"M{a}L{b}", 1.3 + .1 * k % .7, dl))
+    for k, dl, rev in ((0, -.6, 1), (2, -1.3, 0), (4, -.1, 1), (7, -.8, 0), (9, -1.6, 1), (12, -.4, 0)):
+        a, b = f"{_f(TP[k])} 300", f"{_f(TT[k])} 292"
+        R.append((f"M{b}L{a}" if rev else f"M{a}L{b}", 1.4 + .1 * k % .6, dl))
+    for k, dl, rev in ((1, -.3, 0), (5, -1.0, 1)):
+        R.append((f"M147 {_f(LT[k])}L124 {_f(LP[k])}" if rev else f"M124 {_f(LP[k])}L147 {_f(LT[k])}", 1.2, dl))
+    for k, dl, rev in ((2, -.5, 1), (4, -.9, 0)):
+        R.append((f"M253 {_f(LT[k])}L276 {_f(LP[k])}" if rev else f"M276 {_f(LP[k])}L253 {_f(LT[k])}", 1.25, dl))
+    return _beams(R, [("M152 234H248V287H152Z", 3.6, -.5), ("M184 250H216V271H184Z", 2.2, -.9)], animate)
+
+
+def chip_small() -> str:
+    """Plainer: frame, die, core, and a few thick pad ticks and wires that still show at 28 pixels."""
+    o = f'<g stroke="{INK}" stroke-linecap="round" stroke-linejoin="round" fill="none">'
+    o += '<rect x="117" y="214" width="166" height="92" rx="8" stroke-width="9"/>'
+    o += '<rect x="157" y="238" width="86" height="44" rx="5" stroke-width="10"/>'
+    o += f'<rect x="184" y="249" width="32" height="22" rx="2" fill="{INK}" stroke="none"/>'
+    ticks = ""
+    for x in (150, 175, 200, 225, 250):
+        ticks += f"M{x} 214V238M{x} 306V282"
+    for y in (250, 271):
+        ticks += f"M117 {y}H157M283 {y}H243"
+    o += f'<path d="{ticks}" stroke-width="9"/></g>'
+    return o
+
+
+def beams_small(animate: bool) -> str:
+    R = [("M200 214V249", 1.9, -.3), ("M200 271V306", 1.9, -1.1), ("M117 260.5H184", 2.1, -.7), ("M216 260.5H283", 2.0, -1.5),
+         ("M150 214V238", 1.4, -.2), ("M250 306V282", 1.5, -.8), ("M225 214V238", 1.6, -1.2), ("M175 306V282", 1.3, -.5)]
+    return _beams(R, [("M157 238H243V282H157Z", 3.2, -.6)], animate, small=True)
+
+
+def _beams(R, loops, animate: bool, small: bool = False) -> str:
+    out = ""
+    for i, (d, dur, dl) in enumerate(R):
+        st = f' style="animation-duration:{_f(dur)}s;animation-delay:{dl}s"' if animate else f' style="stroke-dashoffset:{-20 - (i * 29) % 70}"'
+        out += f'<path class="halo d14" pathLength="100"{st} d="{d}"/><path class="beam d14" pathLength="100"{st} d="{d}"/>'
+    for i, (d, dur, dl) in enumerate(loops):
+        st = f' style="animation-name:flow18;animation-duration:{_f(dur)}s;animation-delay:{dl}s"' if animate else f' style="stroke-dashoffset:{-10 - i * 40}"'
+        out += f'<path class="halo d18" pathLength="100"{st} d="{d}"/><path class="beam d18" pathLength="100"{st} d="{d}"/>'
+    return out
+
+
+# ---- a whole tile -----------------------------------------------------------------------------------------------------------
+
+def tile(uid: str, detail: str = "full", animate: bool = True, ring: str = "", size: int | None = None, stamp: bool = False, css: bool = False, label: str = "Yado") -> str:
+    """One SVG, 400 x 400 inside. `uid` keeps clip-path names apart when many are on one page. `ring` adds a coloured edge (the VPN app). `css` puts the beam and
+    wave rules inside the picture (for a page that is not the program's own); `stamp` adds the rough printed edge (large pictures only)."""
+    sz = f' width="{size}" height="{size}"' if size else ""
+    defs = ""
+    if stamp:
+        defs = ('<defs><filter id="yado-ink" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="3" result="n"/>'
+                '<feDisplacementMap in="SourceGraphic" in2="n" scale="2.2" xChannelSelector="R" yChannelSelector="G"/></filter>'
+                '<filter id="yado-ink2" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="3" result="n"/>'
+                '<feDisplacementMap in="SourceGraphic" in2="n" scale="1.4" xChannelSelector="R" yChannelSelector="G"/></filter></defs>')
+    f1, f2 = (' filter="url(#yado-ink)"', ' filter="url(#yado-ink2)"') if stamp else ("", "")
+    body_chip = chip_full() if detail == "full" else chip_small()
+    posts = ('<rect x="100" y="205" width="11" height="112"/><rect x="289" y="205" width="11" height="112"/><rect x="76" y="314" width="248" height="9" rx="4"/>' if detail == "full"
+             else '<rect x="96" y="205" width="18" height="112"/><rect x="286" y="205" width="18" height="112"/><rect x="70" y="312" width="260" height="14" rx="6"/>')
+    beams = beams_full(animate) if detail == "full" else beams_small(animate)
+    zoom = ' transform="translate(200 220) scale(1.22) translate(-200 -220)"' if detail == "small" else ""   # a small logo gets a bigger picture in its tile
+    edge = f'<rect x="9" y="9" width="382" height="382" rx="88" fill="none" stroke="{ring}" stroke-width="18"/>' if ring else ""
+    style = f"<style>{RULES}</style>" if css else ""
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" class="mark" viewBox="0 0 400 400"{sz} role="img" aria-label="{label}">{style}{defs}<rect width="400" height="400" rx="96" fill="{O}"/>'
+            f'<g{zoom}><g{f1}><g transform="translate(50 92) scale(1.25)">{roof(uid, detail, animate)}</g></g>'
+            f'<g{f2} fill="{INK}">{posts}{body_chip}</g><g>{beams}</g></g>{edge}</svg>')
+
+
+RULES = (f".mark .st{{fill:{INK};animation:ywave 3.6s linear infinite}}@keyframes ywave{{0%{{fill:{INK}}}2%{{fill:{O}}}3.5%{{fill:{O}}}6%{{fill:{INK}}}100%{{fill:{INK}}}}}"
+         f".mark .beam,.mark .halo{{fill:none;stroke:{O};stroke-linecap:round;animation-name:yflow;animation-timing-function:linear;animation-iteration-count:infinite}}"
+         ".mark .beam{stroke-width:1.9}.mark .halo{stroke-width:3.6;opacity:.55}.mark .d14{stroke-dasharray:20 80}.mark .d18{stroke-dasharray:24 76}"
+         "@keyframes yflow{from{stroke-dashoffset:20}to{stroke-dashoffset:-80}}@keyframes flow18{from{stroke-dashoffset:24}to{stroke-dashoffset:-76}}"
+         "@media (prefers-reduced-motion:reduce){.mark .st,.mark .beam,.mark .halo{animation:none}.mark .beam,.mark .halo{display:none}}")
+
+
+def favicon_uri() -> str:
+    """The browser tab icon: the small tile, still, with the few rules its beams need written inside it (a tab icon has no page stylesheet)."""
+    svg = tile("fav", "small", animate=False).replace(' class="mark"', "").replace(' role="img" aria-label="Yado"', "")
+    rules = ("<style>.beam,.halo{fill:none;stroke:" + O + ";stroke-linecap:round}.beam{stroke-width:9}.halo{stroke-width:16;opacity:.5}"
+             ".d14{stroke-dasharray:20 80}.d18{stroke-dasharray:24 76}</style>")
+    svg = svg.replace('<rect width="400"', rules + '<rect width="400"', 1).replace('"', "'")
+    return "data:image/svg+xml," + urllib.parse.quote(svg, safe="/:=' ,;()")
+
+
+# ---- the files that hold the logo --------------------------------------------------------------------------------------------
+
+def icons() -> list[str]:
+    """The two phone-app icons (192 x 192, rounded corners clear): the administrator app, and the VPN app with a teal edge so the two can be told apart.
+    Needs Playwright with Chromium and Pillow; drawn four times larger and shrunk, so the stamped edge stays clean."""
+    import io
+    from PIL import Image
+    from playwright.sync_api import sync_playwright
+    done = []
+    with sync_playwright() as pw:
+        b = pw.chromium.launch()
+        for path, ring in ((ROOT / "android/res/drawable/ic_launcher.png", ""), (ROOT / "android/vpn/res/drawable/ic_launcher.png", TEAL)):
+            pg = b.new_page(viewport={"width": 768, "height": 768}, device_scale_factor=1)
+            pg.set_content(f"<!doctype html><style>html,body{{margin:0;background:transparent}}{RULES}</style>" + tile("ic", "full", animate=False, ring=ring, size=768, stamp=True))
+            png = pg.screenshot(omit_background=True, clip={"x": 0, "y": 0, "width": 768, "height": 768})
+            pg.close()
+            im = Image.open(io.BytesIO(png)).convert("RGBA").resize((192, 192), Image.LANCZOS)
+            buf = io.BytesIO(); im.save(buf, "PNG")
+            if not path.exists() or path.read_bytes() != buf.getvalue():
+                path.write_bytes(buf.getvalue()); done.append(str(path.relative_to(ROOT)))
+        b.close()
+    return done
+
+
+def main(argv: list[str]) -> int:
+    check = "--check" in argv
+    changed = []
+
+    def put(path: Path, text: str):
+        old = path.read_text() if path.exists() else None
+        if old != text:
+            changed.append(str(path.relative_to(ROOT)))
+            if not check:
+                path.write_text(text)
+
+    import json
+    put(ROOT / "vmos/static/js/logo.js",
+        "// GENERATED by tools/logo.py: the Yado logo as two pictures (full detail from 48 pixels, small below). Do not edit by hand.\n"
+        "// \"@\" in the clip-path names stands for a number that mark() puts in, so many logos can share one page.\n"
+        f"export const LOGO_FULL = {json.dumps(tile('@', 'full').replace(' xmlns=\"http://www.w3.org/2000/svg\"', ''))};\n"
+        f"export const LOGO_SMALL = {json.dumps(tile('@', 'small').replace(' xmlns=\"http://www.w3.org/2000/svg\"', '').replace('class=\"mark\"', 'class=\"mark small\"'))};\n")
+    css = ROOT / "vmos/static/css/app.css"
+    t = css.read_text()
+    block = "/*logo*/" + RULES + ".mark.small .beam{stroke-width:9}.mark.small .halo{stroke-width:16}.mark.still .st,.mark.still .beam,.mark.still .halo{animation:none}.mark.still .beam,.mark.still .halo{display:none}/*end logo*/"
+    if "/*logo*/" in t:
+        t = re.sub(r"/\*logo\*/.*?/\*end logo\*/", lambda m: block, t, count=1, flags=re.S)
+    else:
+        t = re.sub(r"\.mark rect\{transition[^\n]*\n", lambda m: block + "\n", t, count=1)
+    put(css, t)
+    sh = ROOT / "docs/START-HERE.html"
+    t = sh.read_text()
+    hero = "<!--logo-->" + tile("sh", "full", animate=True, css=True, stamp=True, label="Yado: an old Japanese roof over a computer chip").replace(' class="mark"', ' class="mark"') + "<!--end logo-->"
+    if "<!--logo-->" in t:
+        t = re.sub(r"<!--logo-->.*?<!--end logo-->", lambda m: hero, t, count=1, flags=re.S)
+    else:
+        t = re.sub(r'<svg viewBox="0 0 156 156".*?</svg>', lambda m: hero, t, count=1, flags=re.S)
+    put(sh, t)
+    uri = favicon_uri()
+    for name in ("index.html", "portal.html"):
+        p = ROOT / "vmos/static" / name
+        t = p.read_text()
+        n = re.sub(r'<link rel="icon" href="[^"]*">', lambda m: f'<link rel="icon" href="{uri}">', t, count=1)
+        put(p, n)
+    if "--icons" in argv:
+        changed += icons()
+    print(("out of date: " if check and changed else "written: " if changed else "up to date") + ", ".join(changed))
+    return 1 if (check and changed) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

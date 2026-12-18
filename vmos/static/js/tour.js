@@ -6,7 +6,7 @@ const TOURS = {
   welcome: {
     key: "vmos.tour", label: "Welcome to Yado", minutes: 2, after: "home", about: "Machines, the screen, restore points, file search and where everything is.",
     steps: [
-      { route: "home", title: "Welcome to Yado", body: "Think of a dark building with one lit window. Each window is a complete computer, sealed and encrypted. Only the ones you wake are open. Everything else stays locked away. This 2-minute tour shows you around." },
+      { route: "home", title: "Welcome to Yado", body: "Think of Yado as an inn: a safe place to stay. Each machine is a complete computer, sealed and encrypted. Only the ones you wake are open. Everything else stays locked away. This 2-minute tour shows you around." },
       { route: "home", target: [".rail", ".tabbar"], title: "Your map", body: "Everything lives in this menu: your machines, the screen of the awake one, file search, restore points, sharing and network, security and vulnerabilities, and help." },
       { route: "machines", target: ["#new-machine-btn"], title: "Create a machine", body: "A machine is a computer inside the computer. Start from an installer (an .iso file) or import a disk you already have. A guided 3-step wizard does the rest." },
       { route: "machines", target: [".resident"], title: "Windows that are lit", body: "This always shows what's awake. Several machines can be awake at once while the server has room; if it has not, Yado says so and you turn one off first. Memory is only used by the machines that are awake." },

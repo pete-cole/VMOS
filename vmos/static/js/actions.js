@@ -11,7 +11,7 @@ export const OS_NAME = { virtio: "Linux & most systems", compat: "Windows & olde
 
 export function wake(title, sub = "Unsealing its encrypted disk.") {
   const subEl = h("p", { class: "muted" }, sub);
-  const el = h("div", { class: "wake", role: "alert" }, h("div", {}, h("div", { class: "windows" }, [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => h("i", { class: i === 4 ? "on" : "" }))), h("h2", {}, title), subEl));
+  const el = h("div", { class: "wake", role: "alert" }, h("div", {}, h("div", { class: "wakemark" }, mark(72)), h("h2", {}, title), subEl));
   document.body.append(el);
   const t = setTimeout(() => (subEl.textContent = "Still working. Larger machines take a little longer."), 7000);
   return { remove() { clearTimeout(t); el.remove(); } };

@@ -1,6 +1,7 @@
 // DOM helpers, icons, toasts and dialogs. Nothing here ever injects raw HTML: every string is a text node.
 // Native append()/replaceChildren() turn null into the text "null". Conditional children are everywhere in this UI, so skip them globally.
 import { WINDOW_PW } from "./api.js";
+import { LOGO_FULL, LOGO_SMALL } from "./logo.js";
 for (const m of ["append", "prepend", "replaceChildren"]) {
   const native = Element.prototype[m];
   Element.prototype[m] = function (...kids) { return native.apply(this, kids.flat(Infinity).filter((k) => k != null && k !== false)); };
@@ -60,29 +61,18 @@ export function icon(name, size = 20, cls = "") {
 /** The soft hint shown when the mouse rests on the logo: where the name comes from. */
 export const BRAND_NOTE = "Yado (宿) is the Japanese word for “inn”: a safe place to stay.";
 
-/** The Yado mark: a building of dark windows with one lit. */
+/** The Yado mark: an orange tile with an old Japanese roof over a computer chip. The roof's tile lines turn orange one after another, left to right, and small
+ *  beams of orange light run along the chip's wires. Small sizes get a plainer chip so it still reads. Both stand still for people who ask their system for
+ *  less motion (app.css). The pictures are drawn by tools/logo.py. The two older arguments are kept so no caller changes: `lit` is no longer used, and
+ *  `dance = false` gives a mark that does not move. */
+let logoCount = 0;
 export function mark(size = 28, lit = 4, dance = true) {
-  const s = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" class="mark" viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true">${
-    [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => `<rect x="${5 + c * 8}" y="${5 + r * 8}" width="6" height="6" rx="1.5" fill="var(--line)"${r * 3 + c === lit ? ' class="on"' : ""}/>`)).join("")}</svg>`, "image/svg+xml").documentElement;
-  const svg = document.importNode(s, true);
-  if (dance && !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) hop(svg, lit);
+  const src = (size >= 48 ? LOGO_FULL : LOGO_SMALL).replaceAll("@", `y${++logoCount}`).replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" `);
+  const svg = document.importNode(new DOMParser().parseFromString(src, "image/svg+xml").documentElement, true);
+  svg.setAttribute("aria-hidden", "true");
+  svg.removeAttribute("role"); svg.removeAttribute("aria-label");
+  if (!dance) svg.classList.add("still");
   return svg;
-}
-
-/** The lit square moves to another square, one at a time, at random. Stops by itself once the logo has left the page. */
-function hop(svg, at) {
-  const cells = [...svg.querySelectorAll("rect")];
-  let gone = 0;
-  const timer = setInterval(() => {
-    if (!svg.isConnected) { if (++gone > 8) clearInterval(timer); return; }
-    gone = 0;
-    if (document.hidden) return;
-    let n;
-    do { n = Math.floor(Math.random() * cells.length); } while (n === at);
-    cells[at].classList.remove("on");
-    cells[n].classList.add("on");
-    at = n;
-  }, 700);
 }
 
 export const fmtBytes = (b) => (b == null ? "–" : b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(0)} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(b < 1024 ** 2 * 10 ? 1 : 0)} MB` : `${(b / 1024 ** 3).toFixed(b < 1024 ** 3 * 10 ? 1 : 0)} GB`);

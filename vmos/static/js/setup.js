@@ -4,19 +4,11 @@ import { api } from "./api.js";
 import { pwField, RULES } from "./actions.js";
 import { checkCard, loadChecks, selfTestPanel } from "./views/system.js";
 
-function building() {
-  const cols = 5, rows = 6, w = 34, g = 12, W = cols * (w + g) + g, H = rows * (w + g) + g;
-  let rects = "";
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) rects += `<rect x="${g + c * (w + g)}" y="${g + r * (w + g)}" width="${w}" height="${w}" rx="7" ${r === 3 && c === 2 ? 'class="lit-win"' : 'fill="var(--surface2)" stroke="var(--line)"'}/>`;
-  const svg = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="A building of dark windows with one lit"><style>.lit-win{fill:var(--lit);filter:drop-shadow(0 0 16px var(--lit));animation:glow 3s ease-in-out infinite}</style>${rects}</svg>`, "image/svg+xml").documentElement;
-  return document.importNode(svg, true);
-}
-
 export function mountSetup(root, info, { done }) {
   const STEPS = ["Welcome", "Check", "Passwords", "Test", "Ready"];
   let step = 0, checks = null, vault = false;
   const pane = h("div", { class: "pane" });
-  const art = h("div", { class: "art" }, h("div", { style: { textAlign: "center", maxWidth: "380px" } }, building(), h("h2", { style: { marginTop: "26px" } }, "One lit window at a time"), h("p", { class: "muted", style: { marginTop: "8px" } }, "Every machine you run is sealed and encrypted. Only the one you're using is awake.")));
+  const art = h("div", { class: "art" }, h("div", { style: { textAlign: "center", maxWidth: "380px" } }, h("div", { title: BRAND_NOTE, style: { display: "grid", placeItems: "center" } }, mark(220)), h("h2", { style: { marginTop: "26px" } }, "A safe place to stay"), h("p", { class: "muted", style: { marginTop: "8px" } }, "Every machine you run is sealed and encrypted. Only the one you're using is awake.")));
   clear(root).append(h("div", { class: "stage" }, art, pane));
   const bar = () => h("div", { class: "steps", "aria-label": "Setup progress" }, STEPS.map((t, i) => h("div", { class: `s ${i === step ? "on" : ""} ${i < step ? "done" : ""}`, "aria-current": i === step ? "step" : null }, h("i", {}, i < step ? icon("check", 13) : String(i + 1)), t)));
   const show = (...kids) => { clear(pane).append(h("div", { class: "row", title: BRAND_NOTE, style: { marginBottom: "22px", gap: "10px" } }, mark(30, 4), h("b", { style: { font: "650 20px var(--display)" } }, "Yado")), bar(), ...kids); window.scrollTo(0, 0); };

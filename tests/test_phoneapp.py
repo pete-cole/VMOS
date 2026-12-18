@@ -630,6 +630,6 @@ def test_the_shipped_app_can_show_the_page_in_full_screen_and_says_which_version
     assert b"onShowCustomView" in dex and b"onHideCustomView" in dex
     assert b"VMOSPhone" in dex and b"getPrimaryClip" in dex             # the page's Paste key reads the phone's clipboard through the app
     manifest = (Path(__file__).resolve().parents[1] / "android" / "AndroidManifest.xml").read_text()
-    assert 'android:versionCode="5"' in manifest and 'android:versionName="1.4"' in manifest
+    assert 'android:versionCode="6"' in manifest and 'android:versionName="1.5"' in manifest
     src = (Path(__file__).resolve().parents[1] / "android" / "src" / "org" / "vmos" / "admin" / "MainActivity.java").read_text()
     assert src.count("endFull()") >= 5                                  # back, locking, the connection panel and the page's own exit all let go of it

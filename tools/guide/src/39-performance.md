@@ -6,7 +6,7 @@ lead: How hard the server is working right now: which processor cores are busy, 
 
 ## The processor
 
-Open **Performance**. The **Processor** card shows one square for every logical core of the server. A square that is **yellow** is working, a **dark** one is waiting, and the number inside it is how busy that core is, in percent. A square glows more the harder its core works, the same way the lit window in the Yado logo does.
+Open **Performance**. The **Processor** card shows one square for every logical core of the server. A square that is **yellow** is working, a **dark** one is waiting, and the number inside it is how busy that core is, in percent. A square glows more the harder its core works.
 
 Under the squares you see how many cores the server has, how busy they are together, and the *load average* (how many programs were waiting for a core over the last 1, 5 and 15 minutes; a number above the core count means the server is overloaded). When a machine is awake the card also says how many cores it may use.
 

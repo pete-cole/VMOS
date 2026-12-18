@@ -1,22 +1,58 @@
-"""The logo moves: the lit square hops between the nine squares, and the letters slowly pulse from white to yellow. Both stand still for people who ask their system for less motion."""
+"""The Yado logo: an orange tile with an old Japanese roof over a computer chip. Each roof line flashes orange and goes back to black, one after another from left to
+right, and small beams of orange light run along the chip's wires. Everything that shows the logo is drawn by tools/logo.py, and everything stands still for people who
+ask their system for less motion."""
+import re
+import subprocess
+import sys
 from pathlib import Path
 
-STATIC = Path(__file__).resolve().parents[1] / "vmos" / "static"
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = ROOT / "vmos" / "static"
+sys.path.insert(0, str(ROOT / "tools"))
+import logo  # noqa: E402
 
 
-def test_the_lit_square_hops_at_random_and_only_for_people_who_have_not_asked_for_less_motion():
+def test_the_mark_is_the_drawn_tile_with_a_plainer_one_for_small_sizes_and_the_old_squares_are_gone():
     dom = (STATIC / "js" / "dom.js").read_text()
-    assert 'prefers-reduced-motion: reduce' in dom and "function hop(" in dom and "Math.random()" in dom and "} while (n === at)" in dom       # always a different square
-    assert "isConnected" in dom and "clearInterval" in dom and "document.hidden" in dom                                                       # stops when the logo is gone or the tab is hidden
-    assert 'class="mark"' in dom and 'fill="var(--line)"' in dom
+    assert 'import { LOGO_FULL, LOGO_SMALL } from "./logo.js"' in dom and "size >= 48 ? LOGO_FULL : LOGO_SMALL" in dom
+    assert "function hop(" not in dom and "Math.random()" not in dom and 'fill="var(--line)"' not in dom       # the hopping squares are gone
+    assert 'replaceAll("@"' in dom and "++logoCount" in dom                                                   # every logo drawn gets its own clip-path name
+    assert "BRAND_NOTE" in dom and "Japanese word for" in dom                                                  # the hint when the mouse rests on it stays
 
 
-def test_the_letters_slowly_pulse_from_white_to_yellow_and_back_while_the_squares_keep_hopping():
+def test_every_file_that_holds_the_logo_is_what_the_script_draws():
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "logo.py"), "--check"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr                       # logo.js, the CSS, both browser-tab icons and the START-HERE page
+
+
+def test_each_roof_line_flashes_alone_in_turn_from_left_to_right_and_the_light_runs_on_the_wires():
+    full = logo.tile("t", "full")
+    strips = re.findall(r'<polygon class="st" style="animation-delay:([\d.]+)s" points="([\d.]+),', full)
+    delays = [float(d) for d, _ in strips]
+    xs = [float(x) for _, x in strips]
+    assert len(strips) == 21 and delays == sorted(delays) and len(set(delays)) == 21 and xs == sorted(xs)   # one after the next, left to right
     css = (STATIC / "css" / "app.css").read_text()
-    assert ".brand span{--b:#fff;display:inline-block;color:var(--b);animation:vpulse 6s ease-in-out infinite}" in css
-    assert "@keyframes vpulse{0%,100%{color:var(--b)}50%{color:var(--lit)}}" in css                    # white, yellow in the middle, white again, over and over: the colour only, no glow
-    import re
-    assert "text-shadow" not in re.search(r"@keyframes vpulse\{.*?\}\}", css).group(0) and "text-shadow" not in re.search(r"\.brand span\{[^}]*\}", css).group(0)
-    assert "glide" not in css and '.brand span::after' not in css                                       # the glow that passed over the letters is gone
-    assert "[data-theme=light] .brand span{--b:var(--text)}" in css                                      # on the light theme the letters start dark instead of white
-    assert ".mark rect.on{fill:var(--lit)" in css and "prefers-reduced-motion:reduce" in css
+    kf = re.search(r"@keyframes ywave\{(.*?)\}\}", css).group(1)
+    on, off = [float(v) for v in re.findall(r"(\d+(?:\.\d+)?)%\{fill:#F07A1A\}", kf)], float(re.search(r"(\d+(?:\.\d+)?)%\{fill:#121212\}100%", kf).group(1))
+    assert on == [2.0, 3.5] and off == 6.0                              # orange for a moment, then black again
+    assert (off - on[0]) / 100 * 3.6 < 0.12 * 2                         # a line has gone dark again before the second line after it lights up: one flash at a time
+    assert full.count('class="beam d14"') >= 20 and ".mark .beam" in css
+    assert "@media (prefers-reduced-motion:reduce){.mark .st,.mark .beam,.mark .halo{animation:none}.mark .beam,.mark .halo{display:none}}" in css
+
+
+def test_the_small_tile_is_plainer_and_a_still_one_has_no_moving_parts():
+    small, still = logo.tile("s", "small"), logo.tile("f", "small", animate=False)
+    assert len(small) < len(logo.tile("t", "full")) / 2 and small.count('class="st"') == 11
+    assert 'class="st"' not in still and "animation-delay" not in still and "stroke-dashoffset" in still     # light resting on the wires
+    assert "%23F07A1A" in (STATIC / "index.html").read_text() and "%23F07A1A" in (STATIC / "portal.html").read_text()   # the browser tab shows the tile
+    assert "2e3a5c" not in (STATIC / "index.html").read_text()                                                 # not the old squares
+
+
+def test_the_phone_app_icons_are_the_new_tile_and_the_vpn_one_has_a_teal_edge():
+    from PIL import Image
+    a, v = Image.open(ROOT / "android/res/drawable/ic_launcher.png").convert("RGBA"), Image.open(ROOT / "android/vpn/res/drawable/ic_launcher.png").convert("RGBA")
+    assert a.size == v.size == (192, 192) and a.getpixel((0, 0))[3] == 0 and v.getpixel((0, 0))[3] == 0      # rounded corners are clear
+    assert a.getpixel((96, 8))[:3] == (240, 122, 26)                                                          # the tile's orange
+    assert v.getpixel((96, 5))[:3] == (70, 220, 180)                                                          # the VPN app's edge
+    for manifest, label in (("android/AndroidManifest.xml", 'android:label="Yado"'), ("android/vpn/AndroidManifest.xml", 'android:label="Yado VPN"')):
+        assert label in (ROOT / manifest).read_text()
