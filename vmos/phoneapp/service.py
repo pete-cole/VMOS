@@ -1053,6 +1053,7 @@ class PhoneApp:
         d = self._device(did)
         if a is None or d.get("app") != "vpn":
             raise PhoneError("Fingerprint approval is only for phones paired with the VMOS VPN app.", 400, "wrong-app")
+        a.ensure_hub_version()                                           # right after Yado starts nothing has read the hub's version yet: ask it now rather than send the administrator to a test button
         why = a.hub_ready()
         if why:
             raise PhoneError(why, 409, "hub")

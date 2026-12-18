@@ -362,6 +362,27 @@ class Hub:
             raise HubError(f"The hub speaks version {d.get('proto')} and this VMOS needs version {P.PROTO}. Update the hub: on it, run  git pull && sudo ./hub/install.sh")
         return d
 
+    def _learn(self, hello: dict):
+        """Keep what the hub said about itself: its version (what fingerprint approval needs to know), its port range and how many lanes it has room for."""
+        self.st.update(version=str(hello.get("version", ""))[:20], ports=hello.get("ports"), max_lanes=hello.get("max_lanes"))
+
+    def learn_version(self) -> str:
+        """The hub's version. When nothing has read it yet (Yado has just started: it is kept in memory only) the hub is asked now, for a few seconds at most. The periodic beat reads it too, so
+        this is for a person who is quicker than the first beat. Empty when the hub cannot be asked or does not answer."""
+        v = self.st.get("version") or ""
+        conf = self.conf()
+        if v or self.c.cfg.staging or not (conf.get("trusted") and conf.get("enabled")):
+            return v
+        if not self.io.acquire(timeout=8):                                       # the hub is in the middle of another conversation
+            return ""
+        try:
+            self._learn(self._hello())
+        except HubError:
+            return ""
+        finally:
+            self.io.release()
+        return self.st.get("version") or ""
+
     def _note(self, **kw):
         was = self.st["state"]
         self.st.update(kw, at=int(self.now()))
@@ -420,6 +441,11 @@ class Hub:
                 try:
                     d = self._call({"cmd": "heartbeat"})
                     self._note(state="ok", error="", last_ok=int(self.now()), relay_active=bool(d.get("relay_active")), seen_ip=d.get("ip", ""))
+                    if not self.st.get("version") or self.beats % RECONCILE_EVERY == 1:      # the first beat after Yado starts reads the hub's version (nobody has to press "Test the hub now" for it), and now and then again, so a hub that was updated is noticed
+                        try:
+                            self._learn(self._hello())
+                        except HubError:
+                            pass
                     if self.beats % RECONCILE_EVERY == 1:
                         self._reconcile()
                 except HubError as e:

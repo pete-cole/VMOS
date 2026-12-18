@@ -213,6 +213,34 @@ def test_a_hub_whose_version_is_not_known_yet_does_not_pass_as_new_enough(world)
     ok(call(w.c, f"/api/app/device/{w.p.device}/approvals/arm", admin_password=ADM))                 # known and new enough: fine
 
 
+def test_a_version_nobody_has_read_yet_is_read_when_the_administrator_switches_the_phone_on(world):
+    """Yado forgets the hub's version whenever it restarts (each update does), so the switch used to stay grey until somebody pressed Test the hub now."""
+    w = world
+    hub = w.core.hub
+    arm = lambda: call(w.c, f"/api/app/device/{w.p.device}/approvals/arm", admin_password=ADM)          # noqa: E731
+    hub.st = {"version": ""}
+    asked = []
+
+    def learn():
+        asked.append(1)
+        hub.st = {"version": "1.1"}
+        return "1.1"
+    hub.learn_version = learn
+    ok(arm())                                                                           # asked the hub, learnt "1.1", went on
+    assert asked == [1]
+    hub.st = {"version": ""}                                                            # a hub that cannot be asked: nothing is guessed
+    hub.learn_version = lambda: ""
+    r = arm()
+    assert r.status_code == 409 and "not read the cloud hub's version" in r.json()["error"]
+    hub.st = {"version": "", "state": "down", "error": "The hub did not answer in time."}
+    r = arm()
+    assert r.status_code == 409 and "cannot reach the cloud hub" in r.json()["error"] and "did not answer in time" in r.json()["error"]
+    hub.st = {"version": "1.0"}                                                         # read, and too old: still refused, as before
+    hub.learn_version = lambda: "1.0"
+    r = arm()
+    assert r.status_code == 409 and "runs version 1.0" in r.json()["error"]
+
+
 def test_a_hub_that_does_not_answer_is_explained_on_the_app_page_and_on_the_unlock_page(world):
     w = world
     switch_on(w)

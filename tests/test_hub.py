@@ -391,11 +391,11 @@ def beat(hub, w):
 
 def test_the_hub_hears_from_vmos_every_two_minutes_and_not_before(world):
     hub, w = world.hub, world
-    rec = hub.transport = Recorder()
+    rec = hub.transport = Recorder({"hello": HELLO})
     w.clock["t"] += 1000
     beat(hub, w)
     assert [c["cmd"] for c in rec.calls][:1] == ["heartbeat"] and hub.st["state"] == "ok" and hub.st["seen_ip"] == "203.0.113.5" and hub.st["relay_active"] is True
-    n = len(rec.calls)
+    n = len(rec.calls)                                                                  # (the first beat also asked for the hub's version)
     w.clock["t"] += 119
     beat(hub, w)
     assert len(rec.calls) == n                                                          # not yet
@@ -429,10 +429,10 @@ def test_a_hub_that_goes_quiet_is_noticed_once_and_its_return_too(world, core):
 def test_a_reinstalled_hub_is_given_its_lanes_again(world):
     hub, w = world.hub, world
     hub.set_lanes({"p-anna": hubkit.b64(hubkit.pubkey(5))})
-    rec = hub.transport = Recorder({"status": {"ok": True, "relay_active": True, "stats": {"uptime": 3, "lanes": {}}}, "set-lanes": {"ok": True, "lanes": {}}})
+    rec = hub.transport = Recorder({"hello": HELLO, "status": {"ok": True, "relay_active": True, "stats": {"uptime": 3, "lanes": {}}}, "set-lanes": {"ok": True, "lanes": {}}})
     w.clock["t"] += 1000
     beat(hub, w)
-    assert [c["cmd"] for c in rec.calls] == ["heartbeat", "status", "set-lanes"]
+    assert [c["cmd"] for c in rec.calls] == ["heartbeat", "hello", "status", "set-lanes"]
     assert [x["id"] for x in rec.calls[-1]["lanes"]] == ["p-anna"]
     # when the hub already has them nothing is sent
     rec2 = hub.transport = Recorder({"status": {"ok": True, "relay_active": True, "stats": {"uptime": 3, "lanes": {"p-anna": {"phone_in": 1}}}}})
@@ -634,3 +634,55 @@ def test_the_beat_runs_in_a_thread_of_its_own_and_finishes(world):
     before = threading.active_count()
     hub.tick()
     assert wait(lambda: not hub.busy) and wait(lambda: threading.active_count() <= before)
+
+
+HELLO = {"ok": True, "proto": 1, "version": "1.1", "ports": [51800, 51899], "max_lanes": 50}
+
+
+def test_the_first_beat_after_start_reads_the_hubs_version_so_nobody_has_to_press_test(world):
+    hub, w = world.hub, world
+    rec = hub.transport = Recorder({"hello": HELLO})
+    w.clock["t"] += 1000
+    assert hub.st["version"] == ""                                                    # a fresh start knows nothing: the version is kept in memory only
+    beat(hub, w)
+    assert hub.st["version"] == "1.1" and hub.st["ports"] == [51800, 51899] and hub.st["max_lanes"] == 50 and [c["cmd"] for c in rec.calls][:2] == ["heartbeat", "hello"]
+    n = len(rec.calls)
+    w.clock["t"] += 121
+    beat(hub, w)
+    assert [c["cmd"] for c in rec.calls[n:]][:1] == ["heartbeat"] and "hello" not in [c["cmd"] for c in rec.calls[n:]]      # not on every beat
+
+
+def test_a_hub_updated_while_vmos_runs_is_noticed_on_a_later_beat(world):
+    hub, w = world.hub, world
+    hub.transport = Recorder({"hello": dict(HELLO, version="1.0")})
+    w.clock["t"] += 1000
+    beat(hub, w)
+    assert hub.st["version"] == "1.0"
+    hub.transport = Recorder({"hello": HELLO})
+    for _ in range(5):                                                                 # the version is looked at again every fifth beat
+        w.clock["t"] += 121
+        beat(hub, w)
+    assert hub.st["version"] == "1.1"
+
+
+def test_a_hub_that_will_not_say_its_version_leaves_it_unknown_and_the_beat_goes_on(world):
+    hub, w = world.hub, world
+    hub.transport = Recorder({"hello": {"ok": True, "proto": 99, "version": "9"}})      # speaks another language: refused, never believed
+    w.clock["t"] += 1000
+    beat(hub, w)
+    assert hub.st["version"] == "" and hub.st["state"] == "ok"
+
+
+def test_learn_version_asks_the_hub_now_only_when_it_has_to(world):
+    hub = world.hub
+    rec = hub.transport = Recorder({"hello": HELLO})
+    assert hub.learn_version() == "1.1" and [c["cmd"] for c in rec.calls] == ["hello"]
+    assert hub.learn_version() == "1.1" and len(rec.calls) == 1                         # known: no second question
+    hub.st["version"] = ""
+    hub.transport = Recorder(fail=True)
+    assert hub.learn_version() == ""                                                    # not answering: unknown, never a guess
+    hub.transport = Recorder({"hello": HELLO})
+    conf = hub.conf()
+    conf["enabled"] = False
+    hub._save(conf)
+    assert hub.learn_version() == "" and hub.transport.calls == []                      # switched off: nothing is asked

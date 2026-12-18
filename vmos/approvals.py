@@ -161,6 +161,7 @@ class Approvals:
     def notify_update(self, did: str) -> dict:
         """The button: tell this phone now that an update is ready (again, if it was told before)."""
         meta = self.latest()
+        self.ensure_hub_version()
         with self.mu:
             p = self.conf["phones"].get(did)
             if p is None or self.c.cfg.staging:
@@ -238,9 +239,25 @@ class Approvals:
         hc = hub.conf()
         if not (hc.get("trusted") and hc.get("enabled") and hc.get("host")):
             return "The cloud hub is not switched on. Do that first (VPN page, Cloud hub)."
-        v = (getattr(hub, "st", None) or {}).get("version") or ""
+        st = getattr(hub, "st", None) or {}
+        v = st.get("version") or ""
         if not v:                                                            # right after VMOS starts, before the first check of the hub: do not guess (a hub that was never updated would pass)
-            return "Yado has not read the cloud hub's version yet. Open the VPN page, Cloud hub card, press Test the hub now, then try again."
+            if st.get("state") == "down" and st.get("error"):
+                return f"Yado cannot reach the cloud hub right now ({str(st['error']).rstrip('. ')[:160]}), so it cannot tell if the hub is new enough. Fix that first (VPN page, Cloud hub card, Test the hub now)."
+            return "Yado has not read the cloud hub's version yet. It reads it by itself a moment after it starts; if this stays, open the VPN page, Cloud hub card, press Test the hub now, then try again."
+        return self._version_verdict(v)
+
+    def ensure_hub_version(self):
+        """Before something that needs the hub's version (and before any lock is taken): read it now if Yado does not have it yet, which is the case in the first moments after it starts."""
+        hub = getattr(self.c, "hub", None)
+        learn = getattr(hub, "learn_version", None)
+        if callable(learn):
+            try:
+                learn()
+            except Exception:                                                # asking is a courtesy: the check that follows says what is wrong
+                pass
+
+    def _version_verdict(self, v: str) -> str:
         if _vtuple(v) < _vtuple(P.MAILBOX_MIN_VERSION):
             return f"The cloud hub runs version {v}; approvals need {P.MAILBOX_MIN_VERSION} or newer. Update the hub: run its install command again on the cloud machine (VPN page, Cloud hub)."
         return ""
@@ -267,6 +284,7 @@ class Approvals:
     def enable(self, dev: dict, body: dict) -> dict:
         """The app finishes switching approvals on. `body`: chan_pub (the app's public key for this pairing), s_vol and s_adm (its two new secrets), each base64 of 32 bytes."""
         did = dev["id"]
+        self.ensure_hub_version()                                           # (outside the lock: it may have to ask the hub)
         with self.mu:
             a = self.armed.get(did)
             if not a or a["exp"] < self.now():
