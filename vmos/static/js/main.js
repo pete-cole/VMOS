@@ -1,4 +1,4 @@
-import { $, h, icon, mark, clear, toast, modal, confirmDialog, BRAND_NOTE } from "./dom.js";
+import { $, h, icon, mark, brandMark, clear, toast, modal, confirmDialog, BRAND_NOTE } from "./dom.js";
 import { api, bus } from "./api.js";
 import { S, refreshCore, refreshExtra, refreshImages, startPolling, stopPolling, active } from "./store.js";
 import { go, here } from "./nav.js";
@@ -54,7 +54,7 @@ function shell() {
   const person = who ? [h("a", { class: "btn sm", href: "/portal", title: "Start one of your own machines" }, icon("monitor", 15), "My machines"),
     h("button", { class: "btn sm", onclick: async () => { try { await api("/api/portal/logout", {}); } catch { /* already out */ } location.href = "/portal"; } }, icon("user", 15), `Sign out ${who.name}`)] : [];
   clear(root).append(h("div", { class: "shell" },
-    h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, mark(56), h("span", {}, "Yado")), ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
+    h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, brandMark(64), h("span", {}, "Yado")), ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
     h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, windowButton(), lock, guideLinks("", devButton(), appButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   paintChrome();

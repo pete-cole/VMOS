@@ -1,7 +1,7 @@
 // DOM helpers, icons, toasts and dialogs. Nothing here ever injects raw HTML: every string is a text node.
 // Native append()/replaceChildren() turn null into the text "null". Conditional children are everywhere in this UI, so skip them globally.
 import { WINDOW_PW } from "./api.js";
-import { LOGO_FULL, LOGO_SMALL, LOGO_WORD } from "./logo.js";
+import { LOGO_FULL, LOGO_SMALL, LOGO_WORD, LOGO_TIGHT } from "./logo.js";
 for (const m of ["append", "prepend", "replaceChildren"]) {
   const native = Element.prototype[m];
   Element.prototype[m] = function (...kids) { return native.apply(this, kids.flat(Infinity).filter((k) => k != null && k !== false)); };
@@ -66,8 +66,7 @@ export const BRAND_NOTE = "Yado (宿) is the Japanese word for “inn”: a safe
  *  black (`word`, on by default from 64, never in the sidebar where the name sits beside it). The logo keeps moving even when the phone or PC is set to remove
  *  animations (app.css exempts it). The pictures are drawn by tools/logo.py. `lit` is no longer used; `dance = false` gives a mark that does not move. */
 let logoCount = 0;
-export function mark(size = 28, lit = 4, dance = true, word = size >= 64) {
-  const pic = size < 48 ? LOGO_SMALL : word ? LOGO_WORD : LOGO_FULL;
+function drawMark(pic, size, dance) {
   const src = pic.replaceAll("@", `y${++logoCount}`).replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" `);
   const svg = document.importNode(new DOMParser().parseFromString(src, "image/svg+xml").documentElement, true);
   svg.setAttribute("aria-hidden", "true");
@@ -75,6 +74,11 @@ export function mark(size = 28, lit = 4, dance = true, word = size >= 64) {
   if (!dance) svg.classList.add("still");
   return svg;
 }
+export function mark(size = 28, lit = 4, dance = true, word = size >= 64) {
+  return drawMark(size < 48 ? LOGO_SMALL : word ? LOGO_WORD : LOGO_FULL, size, dance);
+}
+/** The logo for the corner of the sidebar: the house fills 90% of the tile and the lines are heavier, so the roof lines flashing and the light on the chip can be seen at 64 pixels. */
+export function brandMark(size = 64) { return drawMark(LOGO_TIGHT, size, true); }
 
 /** The big logo on the lock screen, the sign-in page and the Home page: as wide as the words "Your vault is sealed" in the lock screen's heading (271 pixels at 30 pixel type). */
 export const HERO_MARK = 272;

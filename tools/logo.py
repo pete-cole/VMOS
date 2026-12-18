@@ -8,6 +8,7 @@
 The tile has three levels of detail, because a logo 28 pixels wide cannot carry what one 200 pixels wide can:
   full   the roof with 21 tile lines, a chip die with bond pads and wires (used at 48 pixels and up, and for the phone-app icons)
   small  fewer roof lines and a plainer chip (used at 40 pixels and below, and for the browser tab icon)
+  tight  all 21 roof lines with heavier gaps, the plain chip, and the house blown up so it fills 90% of the tile (the sidebar's corner logo, which must show the movement)
 Moving versions (the program's own pages): each roof line in turn flashes orange and goes back to black, one at a time from left to right, then a quick shimmer runs along the blocks under the eave, and small beams of orange light run along the chip's
 wires. A still version (browser tab, phone icons) shows the same picture with the light resting on the wires.
 The animations are plain CSS (vmos/static/css/app.css, `.mark ...`). They keep moving even when a phone or PC is set to remove animations (the logo is the one thing the
@@ -52,24 +53,25 @@ def _edge(top: float, bottom: float, y: float) -> float:
 def roof(uid: str, detail: str, animate: bool) -> str:
     """The roof, in its own 240 x 110 box. The strips between the tile lines turn orange one at a time, left to right; after the last one a quick shimmer runs
     along the thin band of blocks under the eave line (the full-size picture only: a small logo has no room for the band)."""
-    step = 11 if detail == "full" else 22
+    fine = detail in ("full", "tight")          # 21 roof lines; the small logo has 11
+    step = 11 if fine else 22
     xs = [2] + list(range(16, 232, step)) + [238]
     lines = "".join(f'<line x1="{_f(120 + (x - 120) * .33)}" y1="30" x2="{x}" y2="92"/>' for x in range(16, 232, step))
     strips = ""
     if animate:
-        gap = 0.12 if detail == "full" else 0.22
+        gap = 0.12 if fine else 0.22
         for k in range(len(xs) - 1):
             a, b = xs[k], xs[k + 1]
             ta, tb = 120 + (a - 120) * .33, 120 + (b - 120) * .33
             ea, eb = _edge(ta, a, EAVE), _edge(tb, b, EAVE)
             strips += f'<polygon class="st" style="animation-delay:{_f(k * gap)}s" points="{_f(ta)},28 {_f(tb)},28 {_f(eb)},{EAVE} {_f(ea)},{EAVE}"/>'
-            if detail == "full":
+            if fine:
                 strips += f'<polygon class="bl" style="animation-delay:{_f(2.6 + k * .03)}s" points="{_f(ea)},{EAVE} {_f(eb)},{EAVE} {b},93 {a},93"/>'
-    w = "1.7" if detail == "full" else "4.6"
+    w = {"full": "1.7", "tight": "3.4"}.get(detail, "4.6")
     return (f'<clipPath id="{uid}r"><path d="{ROOF}"/></clipPath>'
             f'<path d="{ROOF}" fill="{INK}"/><rect x="78" y="19" width="84" height="9" rx="4" fill="{INK}"/><circle cx="80" cy="22" r="7" fill="{INK}"/><circle cx="160" cy="22" r="7" fill="{INK}"/>'
             f'<g clip-path="url(#{uid}r)">{strips}<g stroke="{O}" stroke-width="{w}" opacity=".85">{lines}'
-            f'{f"""<line x1="14" y1="{EAVE}" x2="226" y2="{EAVE}" stroke-width="1.4"/>""" if detail == "full" else ""}</g></g>')
+            f'{f"""<line x1="14" y1="{EAVE}" x2="226" y2="{EAVE}" stroke-width="{1.4 if detail == "full" else 2.4}"/>""" if fine else ""}</g></g>')
 
 
 N = 13
@@ -164,11 +166,11 @@ def tile(uid: str, detail: str = "full", animate: bool = True, ring: str = "", s
                 '<filter id="yado-ink2" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="3" result="n"/>'
                 '<feDisplacementMap in="SourceGraphic" in2="n" scale="1.4" xChannelSelector="R" yChannelSelector="G"/></filter></defs>')
     f1, f2 = (' filter="url(#yado-ink)"', ' filter="url(#yado-ink2)"') if stamp else ("", "")
-    body_chip = chip_full() if detail == "full" else chip_small()
+    body_chip = chip_full() if detail == "full" else chip_small()      # "small" and "tight" use the plain, bold chip
     posts = ('<rect x="100" y="205" width="11" height="112"/><rect x="289" y="205" width="11" height="112"/><rect x="76" y="314" width="248" height="9" rx="4"/>' if detail == "full"
              else '<rect x="96" y="205" width="18" height="112"/><rect x="286" y="205" width="18" height="112"/><rect x="70" y="312" width="260" height="14" rx="6"/>')
     beams = beams_full(animate) if detail == "full" else beams_small(animate)
-    zoom = ' transform="translate(200 220) scale(1.22) translate(-200 -220)"' if detail == "small" else ""
+    zoom = ' transform="translate(200 220) scale(1.22) translate(-200 -220)"' if detail == "small" else ' transform="translate(200 220) scale(1.2) translate(-200 -220)"' if detail == "tight" else ""
     text = ""
     if word and detail == "full":     # the house moves up and gets a little smaller; the word goes under it, in black
         zoom = ' transform="translate(200 58) scale(.95) translate(-200 -116)"'
@@ -248,11 +250,12 @@ def main(argv: list[str]) -> int:
 
     import json
     put(ROOT / "vmos/static/js/logo.js",
-        "// GENERATED by tools/logo.py: the Yado logo as three pictures (small below 48 pixels, full detail, and full detail with the word Yado under the house). Do not edit by hand.\n"
+        "// GENERATED by tools/logo.py: the Yado logo as four pictures (small below 48 pixels, full detail, full detail with the word Yado under the house, and a tight one for the sidebar: the house fills 90% of the tile). Do not edit by hand.\n"
         "// \"@\" in the clip-path names stands for a number that mark() puts in, so many logos can share one page.\n"
         f"export const LOGO_FULL = {json.dumps(tile('@', 'full').replace(' xmlns=\"http://www.w3.org/2000/svg\"', ''))};\n"
         f"export const LOGO_SMALL = {json.dumps(tile('@', 'small').replace(' xmlns=\"http://www.w3.org/2000/svg\"', '').replace('class=\"mark\"', 'class=\"mark small\"'))};\n"
-        f"export const LOGO_WORD = {json.dumps(tile('@', 'full', word=True).replace(' xmlns=\"http://www.w3.org/2000/svg\"', ''))};\n")
+        f"export const LOGO_WORD = {json.dumps(tile('@', 'full', word=True).replace(' xmlns=\"http://www.w3.org/2000/svg\"', ''))};\n"
+        f"export const LOGO_TIGHT = {json.dumps(tile('@', 'tight').replace(' xmlns=\"http://www.w3.org/2000/svg\"', '').replace('class=\"mark\"', 'class=\"mark small\"'))};\n")
     css = ROOT / "vmos/static/css/app.css"
     t = css.read_text()
     block = "/*logo*/" + RULES + ".mark.small .beam{stroke-width:9}.mark.small .halo{stroke-width:16}.mark.still .st,.mark.still .bl,.mark.still .beam,.mark.still .halo{animation:none}.mark.still .beam,.mark.still .halo{display:none}/*end logo*/"

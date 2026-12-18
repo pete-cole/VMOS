@@ -14,7 +14,7 @@ import logo  # noqa: E402
 
 def test_the_mark_is_the_drawn_tile_with_a_plainer_one_for_small_sizes_and_the_old_squares_are_gone():
     dom = (STATIC / "js" / "dom.js").read_text()
-    assert 'import { LOGO_FULL, LOGO_SMALL, LOGO_WORD } from "./logo.js"' in dom and "size < 48 ? LOGO_SMALL : word ? LOGO_WORD : LOGO_FULL" in dom
+    assert 'import { LOGO_FULL, LOGO_SMALL, LOGO_WORD, LOGO_TIGHT } from "./logo.js"' in dom and "size < 48 ? LOGO_SMALL : word ? LOGO_WORD : LOGO_FULL" in dom
     assert "function hop(" not in dom and "Math.random()" not in dom and 'fill="var(--line)"' not in dom       # the hopping squares are gone
     assert 'replaceAll("@"' in dom and "++logoCount" in dom                                                   # every logo drawn gets its own clip-path name
     assert "BRAND_NOTE" in dom and "Japanese word for" in dom                                                  # the hint when the mouse rests on it stays
@@ -79,14 +79,17 @@ def test_the_login_screens_show_a_larger_animated_logo_and_every_page_has_a_tab_
     assert Image.open(STATIC / "img" / "apple-touch-icon.png").convert("RGBA").getpixel((0, 0))[3] == 255                              # the phone rounds this one itself
 
 
-def test_the_name_beside_the_logo_in_the_sidebar_is_big_and_pulses_from_white_to_the_logos_orange():
+def test_the_sidebar_corner_has_a_big_tight_logo_and_the_name_beside_it_stays_white():
     css = (STATIC / "css" / "app.css").read_text()
-    assert ".brand span{--b:#fff;display:inline-block;color:var(--b);animation:vpulse 6s ease-in-out infinite}" in css
-    assert "@keyframes vpulse{0%,100%{color:var(--b)}50%{color:#F07A1A}}" in css                              # white, the tile's orange in the middle, white again
-    assert "text-shadow" not in re.search(r"@keyframes vpulse\{.*?\}\}", css).group(0)
-    assert "[data-theme=light] .brand span{--b:var(--text)}" in css                                           # on the light theme the letters start dark instead of white
-    assert ".rail .brand{gap:12px;padding:0 4px 8px;font-size:42px}" in css and "mark(56)" in (STATIC / "js" / "main.js").read_text()
-    assert ".rail .brand .mark{width:46px;height:46px}" in css                                                # the narrow sidebar (icon only) keeps the logo inside it
+    assert ".brand span{--b:#fff;display:inline-block;color:var(--b)}" in css and "vpulse" not in css       # white, no pulsing
+    assert "[data-theme=light] .brand span{--b:var(--text)}" in css                                           # on the light theme the letters are dark instead of white
+    assert ".rail .brand{gap:16px;padding:0 4px 8px;font-size:42px}" in css and ".rail .brand .mark{width:46px;height:46px}" in css   # the narrow, icon-only sidebar keeps the logo inside it
+    main = (STATIC / "js" / "main.js").read_text()
+    assert "brandMark(64)" in main and "export function brandMark(size = 64)" in (STATIC / "js" / "dom.js").read_text()
+    tight = logo.tile("b", "tight")
+    assert 'transform="translate(200 220) scale(1.2) translate(-200 -220)"' in tight                          # the 300 unit wide house becomes 360 of 400: 90% of the tile
+    assert tight.count('class="st"') == 21 and tight.count('class="bl"') == 21                                # all the roof lines still flash one at a time, and the eave still shimmers
+    assert 'stroke-width="3.4"' in tight and "LOGO_TIGHT" in (STATIC / "js" / "logo.js").read_text()          # heavier gaps so the lines show at 64 pixels
 
 
 def test_from_64_pixels_up_the_word_yado_stands_under_the_house_in_black_and_the_phone_icons_have_it_too():
