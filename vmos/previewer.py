@@ -10,6 +10,10 @@ role (a copy of its template, or the browser-only machine). Nothing of yours is 
 
 The comments visitors leave (the **Leave Comments / Recommend Improvements** window on the Home page) are kept in the encrypted index, newest first, and read and deleted on the Developers page.
 They are plain text, never markup; length, how often one person may send, and how many are kept are all limited so a public sign-in cannot fill the vault.
+
+The visitor log (table `preview_visits`) holds one line for each successful sign-in as Preview: when, the visitor's real address and the place Cloudflare gave for it (`vmos/visitor.py`; nothing is sent to
+any other company). Each comment carries the same address and place. The log and the comments are saved as CSV files and deleted from the Developers page; a revert, a new password and turning the
+Preview off leave the log alone, and it keeps the newest MAX_VISITS lines.
 """
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ import time
 import uuid
 
 from .crypto import PolicyError, check_policy
+from .visitor import csv_bytes
 
 
 PREVIEW_CTX: contextvars.ContextVar[bool] = contextvars.ContextVar("yado_preview", default=False)     # set for the length of one request that comes from the Preview sign-in's console
@@ -36,6 +41,8 @@ class PreviewError(PolicyError):                                   # a PolicyErr
 NAME = "Preview"
 KINDS = ("comment", "idea")                                         # what the window offers: a comment, or an improvement to recommend
 MAX_BODY, MAX_NAME, MAX_NOTES = 2000, 80, 500
+MAX_VISITS = 5000                                                   # sign-ins kept in the visitor log; the oldest go first
+SHOWN_VISITS = 100                                                  # how many the Developers page lists (the downloaded file has them all)
 GAP_S, PER_HOUR = 5, 12                                             # one sender: at least this long between two, and no more than this many in an hour
 CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u2028\u2029\u202a-\u202e\u2066-\u2069]")      # control and direction-changing characters; line breaks are kept
 
@@ -172,7 +179,7 @@ class Previewer:
         self._need_open()
         uid = self.uid()
         out = {"on": self.enabled(), "exists": bool(uid), "name": NAME, "roles": self.roles(), "role": "", "sessions": 0, "machines": [], "provision": None,
-               "reverted": float(self._kv("reverted", "0") or 0), "comments": self.notes(), "total": self.count()}
+               "reverted": float(self._kv("reverted", "0") or 0), "comments": self.notes(), "total": self.count(), "visits": self.visit_summary()}
         if uid:
             u = self.c.accounts.get(uid)
             pv = self.c.provisions.get(uid)
@@ -313,10 +320,11 @@ class Previewer:
         return self.c.index.q("SELECT COUNT(*) n FROM preview_notes")[0]["n"]
 
     def notes(self, limit: int = 300) -> list[dict]:
-        return self.c.index.q("SELECT id, created, kind, name, who, body FROM preview_notes ORDER BY created DESC, rowid DESC LIMIT ?", limit)
+        return self.c.index.q("SELECT id, created, kind, name, who, body, ip, place FROM preview_notes ORDER BY created DESC, rowid DESC LIMIT ?", limit)
 
-    def add_note(self, who: str, kind: str, body: str, name: str = "", key: str = "") -> dict:
-        """One comment from a signed-in visitor. who: the sender's sign-in name. key: what the rate limit is counted on (one sign-in session), the name when it is not given."""
+    def add_note(self, who: str, kind: str, body: str, name: str = "", key: str = "", ip: str = "", place: str = "") -> dict:
+        """One comment from a signed-in visitor. who: the sender's sign-in name. key: what the rate limit is counted on (one sign-in session), the name when it is not given.
+        ip, place: where the request came from (visitor.who), kept with the comment."""
         self._need_open()
         if not self.enabled():
             raise PreviewError("The Public Preview is not switched on.")
@@ -335,7 +343,8 @@ class Previewer:
             if self.count() >= MAX_NOTES:
                 raise PreviewError("The comments box is full right now. Please try again later.")
             nid = uuid.uuid4().hex[:12]
-            self.c.index.x("INSERT INTO preview_notes(id,created,kind,name,who,body) VALUES(?,?,?,?,?,?)", nid, now, kind, name, clean(who, 40, lines=False), body)
+            self.c.index.x("INSERT INTO preview_notes(id,created,kind,name,who,body,ip,place) VALUES(?,?,?,?,?,?,?,?)", nid, now, kind, name, clean(who, 40, lines=False), body,
+                           clean(ip, 64, lines=False), clean(place, 120, lines=False))
             self.c.index.save()
             sent.append(now)
         self.c.audit.log("preview.comment", kind=kind, length=len(body))
@@ -357,4 +366,60 @@ class Previewer:
             self.c.index.save()
         if n:
             self.c.audit.log("preview.comment_deleted", count=n)
+        return n
+
+    def notes_csv(self) -> tuple[bytes, str]:
+        """Every comment as a spreadsheet file (newest first) and the name to give it."""
+        self._need_open()
+        rows = self.c.index.q("SELECT created, kind, name, who, ip, place, body FROM preview_notes ORDER BY created DESC, rowid DESC")
+        data = csv_bytes(["Date and time (UTC)", "Type", "Name given", "Signed in as", "IP address", "Location", "Comment"],
+                         [[self._utc(r["created"]), r["kind"], r["name"], r["who"], r["ip"], r["place"], r["body"]] for r in rows])
+        return data, f"Yado-Preview-comments-{self._utc(self.now())[:10]}.csv"
+
+    # ---- the visitor log: one line for each time somebody signed in as Preview -----------------------------------------------------------
+    @staticmethod
+    def _utc(ts: float) -> str:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(float(ts or 0)))
+
+    def record_visit(self, ip: str, place: str, who: str = NAME, at: float | None = None) -> None:
+        """A successful sign-in as Preview: when, from which address, and the place Cloudflare gave for it (visitor.who). The oldest lines go once there are MAX_VISITS."""
+        self._need_open()
+        with self.mu:
+            self.c.index.x("INSERT INTO preview_visits(id,at,ip,place,who) VALUES(?,?,?,?,?)", uuid.uuid4().hex[:12], float(at if at is not None else self.now()),
+                           clean(ip, 64, lines=False), clean(place, 120, lines=False), clean(who, 40, lines=False))
+            n = self.c.index.q("SELECT COUNT(*) n FROM preview_visits")[0]["n"]
+            if n > MAX_VISITS:
+                self.c.index.x("DELETE FROM preview_visits WHERE id IN (SELECT id FROM preview_visits ORDER BY at ASC, rowid ASC LIMIT ?)", n - MAX_VISITS)
+            self.c.index.save()
+
+    def visit_summary(self, limit: int = SHOWN_VISITS) -> dict:
+        """What the Developers page shows: how many different addresses have signed in, how many sign-ins in all, the latest one, and the newest lines."""
+        q = self.c.index.q
+        a = q("SELECT COUNT(*) n, COUNT(DISTINCT CASE WHEN ip != '' THEN ip END) u, MAX(at) last FROM preview_visits")[0]
+        return {"unique": a["u"] or 0, "signins": a["n"] or 0, "last": a["last"] or 0,
+                "items": q("SELECT id, at, ip, place, who FROM preview_visits ORDER BY at DESC, rowid DESC LIMIT ?", limit)}
+
+    def visits_csv(self) -> tuple[bytes, str]:
+        """The whole visitor log as a spreadsheet file (newest first) and the name to give it."""
+        self._need_open()
+        rows = self.c.index.q("SELECT at, ip, place, who FROM preview_visits ORDER BY at DESC, rowid DESC")
+        data = csv_bytes(["Date and time (UTC)", "IP address", "Location", "Signed in as"], [[self._utc(r["at"]), r["ip"], r["place"], r["who"]] for r in rows])
+        return data, f"Yado-Preview-visitors-{self._utc(self.now())[:10]}.csv"
+
+    def delete_visit(self, vid: str) -> int:
+        self._need_open()
+        with self.mu:
+            n = self.c.index.x("DELETE FROM preview_visits WHERE id=?", vid).rowcount
+            self.c.index.save()
+        if n:
+            self.c.audit.log("preview.visits_deleted", count=n)
+        return n
+
+    def delete_all_visits(self) -> int:
+        self._need_open()
+        with self.mu:
+            n = self.c.index.x("DELETE FROM preview_visits").rowcount
+            self.c.index.save()
+        if n:
+            self.c.audit.log("preview.visits_deleted", count=n)
         return n

@@ -96,8 +96,13 @@ class Site:
         """The Public Preview switched on, with a Preview person (no machine: nothing to copy here) and two made-up visitor notes, for the Developers page and the Home page to show."""
         c = self.core
         c.previewer.enable("Preview-Pass-2026!x", "user")
-        c.previewer.add_note("Visitor", "comment", "The portal was quick to open and easy to follow.", "Sam", "demo-1")
-        c.previewer.add_note("Visitor", "idea", "Could the machine list show how much disk each one uses?", "", "demo-2")
+        c.previewer.add_note("Preview", "comment", "The portal was quick to open and easy to follow.", "Sam", "demo-1", ip="203.0.113.24", place="Lisbon, Portugal")
+        c.previewer.add_note("Preview", "idea", "Could the machine list show how much disk each one uses?", "", "demo-2", ip="198.51.100.7", place="Toronto, Ontario, Canada")
+        import time as _t                                                   # made-up visitors (addresses reserved for examples), for the visitor log
+        now = _t.time()
+        for hrs, ip, place in ((30, "203.0.113.24", "Lisbon, Portugal"), (26, "198.51.100.7", "Toronto, Ontario, Canada"), (5, "192.0.2.88", "Kyiv, Kyiv City, Ukraine"),
+                               (2, "203.0.113.24", "Lisbon, Portugal"), (0.4, "198.51.100.90", "Germany")):
+            c.previewer.record_visit(ip, place, at=now - hrs * 3600)
 
     def start(self):
         import uvicorn

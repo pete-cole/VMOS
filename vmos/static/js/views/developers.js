@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { devWithPhone } from "../phoneapprove.js";
 
 const fmtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "unknown time");
+const fmtStamp = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" }) : "unknown time");      // date and time with seconds, for the visitor log
 const KIND = { publish: "Published", rollback: "Went back", update: "Updated by hand", install: "Installed", pull: "Updated from this page" };
 const when = (e) => fmtDate(e.at);
 
@@ -297,6 +298,23 @@ export function mount() {
   const pvDelete = async (n) => { try { await api("/api/dev/preview/comments/delete", { id: n.id }); await pvLoad(); } catch (e) { err(e); } };
   const pvDeleteAll = () => tickDialog({ title: "Delete every comment?", button: "Delete them all", what: "Every comment visitors left is deleted from the list. This cannot be undone.",
     label: "I understand every comment will be deleted", run: async () => { await api("/api/dev/preview/comments/delete", { all: true, approved: true }); toast("The comments were deleted.", "ok"); await pvLoad(); } });
+  const pvDeleteVisit = async (v) => { try { await api("/api/dev/preview/visits/delete", { id: v.id }); await pvLoad(); } catch (e) { err(e); } };
+  const pvDeleteVisits = () => tickDialog({ title: "Delete the whole visitor log?", button: "Delete the log", what: ["Every line of the visitor log (who signed in as Preview, when, and from where) is deleted. ", h("b", {}, "This cannot be undone. "), "Press Download first if you want to keep a copy."],
+    label: "I understand the whole visitor log will be deleted", run: async () => { await api("/api/dev/preview/visits/delete", { all: true, approved: true }); toast("The visitor log was deleted.", "ok"); await pvLoad(); } });
+  /** Saves a spreadsheet file (CSV) the server makes: the visitor log, or the comments. */
+  async function pvDownload(path, btn) {
+    btn.disabled = true;
+    try {
+      const r = await fetch(path, { method: "POST", headers: { "X-VMOS": "1", "Content-Type": "application/json" }, body: "{}", credentials: "same-origin" });
+      if (!r.ok) { let j = {}; try { j = await r.json(); } catch { /* no body */ } const e = new Error(j.error || r.statusText); e.code = j.code; throw e; }
+      const name = (/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "") || [])[1] || "yado-preview.csv";
+      const url = URL.createObjectURL(await r.blob());
+      const a = h("a", { href: url, download: name }); document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+      toast(`Saved ${name}.`, "ok");
+    } catch (e) { if (e.code === "dev-locked") gate("The Developers page locked itself. Type the admin password again."); else err(e); }
+    btn.disabled = false;
+  }
   function pvBusy(on) { for (const b of pvHost.querySelectorAll("button")) b.disabled = on; }
 
   function pvPaint() {
@@ -328,13 +346,30 @@ export function mount() {
       h("div", { class: "pv-row", style: { marginTop: "12px" } }, pvNew, h("button", { class: "btn sm", type: "button", disabled: ro, onclick: () => { pvNew.value = makePassword(); pvNew.type = "text"; } }, icon("key", 15), "Make one"),
         h("button", { class: "btn", type: "button", disabled: ro, onclick: pvSetPassword }, "Set password"))];
     const notes = h("div", { class: "pv-notes" }, pv.comments.length ? pv.comments.map((n) => h("div", { class: "pv-note" },
-      h("div", { class: "meta" }, h("span", { class: `chip ${n.kind === "idea" ? "ice" : ""}` }, KINDS[n.kind] || n.kind), n.name ? h("b", {}, n.name) : null, h("span", {}, `${n.who} · ${fmtDate(n.created)}`)),
+      h("div", { class: "meta" }, h("span", { class: `chip ${n.kind === "idea" ? "ice" : ""}` }, KINDS[n.kind] || n.kind), n.name ? h("b", {}, n.name) : null, h("span", {}, `${n.who} · ${fmtStamp(n.created)}`),
+        n.ip ? h("span", { class: "pv-from" }, `${n.ip} · ${n.place || "Unknown"}`) : null),
       h("button", { class: "btn sm ghost", type: "button", disabled: ro, "aria-label": "Delete this comment", onclick: () => pvDelete(n) }, icon("trash", 15), "Delete"), h("p", {}, n.body)))
       : h("p", { class: "muted", style: { margin: "8px 0 0" } }, "No comments yet. When a visitor uses Leave Comments / Recommend Improvements on the Home page, it appears here."));
+    const vs = pv.visits || { unique: 0, signins: 0, last: 0, items: [] };
+    const visitors = pv.exists ? [
+      h("div", { class: "dv-head", style: { marginTop: "18px" } }, h("h3", { style: { margin: 0, flex: 1 } }, "Visitors"),
+        vs.signins ? h("button", { class: "btn sm ghost", type: "button", id: "pv-visits-dl", onclick: (e) => pvDownload("/api/dev/preview/visits/download", e.currentTarget) }, icon("download", 15), "Download") : null,
+        vs.signins ? h("button", { class: "btn sm ghost", type: "button", id: "pv-visits-del", disabled: ro, onclick: pvDeleteVisits }, icon("trash", 15), "Delete the log") : null),
+      h("div", { class: "dv-facts" },
+        h("div", {}, h("span", { class: "hint" }, "Unique visitors"), h("b", { id: "pv-unique" }, String(vs.unique)), h("small", { class: "hint" }, "different IP addresses")),
+        h("div", {}, h("span", { class: "hint" }, "Sign-ins"), h("b", {}, String(vs.signins))),
+        h("div", {}, h("span", { class: "hint" }, "Latest sign-in"), h("b", {}, vs.last ? fmtStamp(vs.last) : "None yet"))),
+      vs.signins ? h("div", { class: "pv-visits" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Date and time"), h("th", {}, "IP address"), h("th", {}, "Location"), h("th", { "aria-label": "Delete" }))),
+        h("tbody", {}, vs.items.map((v) => h("tr", {}, h("td", {}, fmtStamp(v.at)), h("td", { class: "ip" }, v.ip || "?"), h("td", {}, v.place || "Unknown"),
+          h("td", { class: "x" }, h("button", { class: "btn sm ghost", type: "button", disabled: ro, "aria-label": "Delete this line", title: "Delete this line", onclick: () => pvDeleteVisit(v) }, icon("trash", 15))))))))
+        : h("p", { class: "muted", style: { margin: "8px 0 0" } }, "Nobody has signed in as Preview yet. Each sign-in is listed here with the time, the IP address and the place Cloudflare gives for it."),
+      vs.signins > vs.items.length ? h("p", { class: "hint", style: { margin: "6px 0 0" } }, `The newest ${vs.items.length} of ${vs.signins} are shown. The download has them all.`) : null,
+      h("p", { class: "hint", style: { margin: "6px 0 0" } }, "A unique visitor is one IP address. People on the same network share one, and a phone that changes network counts again. Your own test sign-ins count too. The log is kept when you revert or set a new password.")] : [];
     clear(pvHost).append(h("div", { class: "card", id: "pv-card" },
       h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Public Preview"), h("span", { class: `chip ${pv.on ? "ok" : pv.exists ? "warn" : ""}` }, state)),
-      ro ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, "This only works on the live site. In the Hot Staging Zone you can look, not change.")) : null, ...setup,
+      ro ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, "This only works on the live site. In the Hot Staging Zone you can look, not change.")) : null, ...setup, ...visitors,
       h("div", { class: "dv-head", style: { marginTop: "18px" } }, h("h3", { style: { margin: 0, flex: 1 } }, "Comments from visitors"), pv.total ? h("span", { class: "chip" }, String(pv.total)) : null,
+        pv.total ? h("button", { class: "btn sm ghost", type: "button", id: "pv-comments-dl", onclick: (e) => pvDownload("/api/dev/preview/comments/download", e.currentTarget) }, icon("download", 15), "Download") : null,
         pv.total ? h("button", { class: "btn sm ghost", type: "button", disabled: ro, onclick: pvDeleteAll }, icon("trash", 15), "Delete all") : null), notes));
   }
 

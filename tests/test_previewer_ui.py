@@ -58,6 +58,45 @@ def test_the_card_is_on_the_developers_page_and_shows_the_visitors_notes(browser
     assert pg.errors == []
 
 
+def test_the_card_lists_who_signed_in_with_the_time_the_address_and_the_place_and_counts_the_different_ones(browser, site):
+    pg = dev_page(browser, site)
+    assert pg.inner_text("#pv-unique") == "4"                                                      # five sign-ins from four different addresses
+    rows = pg.locator("#pv-card .pv-visits tbody tr")
+    assert rows.count() == 5
+    top = rows.first.inner_text()
+    assert "198.51.100.90" in top and "Germany" in top                                              # newest first
+    table = pg.inner_text("#pv-card .pv-visits")
+    assert "192.0.2.88" in table and "Kyiv, Kyiv City, Ukraine" in table and "Lisbon, Portugal" in table
+    assert any(ch.isdigit() for ch in top.split("\t")[0]) and ":" in top.split("\t")[0]            # a date and a time with seconds
+    note = pg.locator("#pv-card .pv-note", has_text="The portal was quick").inner_text()
+    assert "203.0.113.24" in note and "Lisbon, Portugal" in note                                      # a comment shows when, from where
+    assert pg.errors == []
+
+
+def test_the_log_and_the_comments_download_as_files_and_the_log_can_be_deleted(browser, site):
+    pg = dev_page(browser, site)
+    with pg.expect_download() as d:
+        pg.click("#pv-visits-dl")
+    name = d.value.suggested_filename
+    assert name.startswith("Yado-Preview-visitors-") and name.endswith(".csv")
+    body = Path(d.value.path()).read_bytes().decode("utf-8-sig")
+    assert body.splitlines()[0] == "Date and time (UTC),IP address,Location,Signed in as" and "192.0.2.88" in body and len(body.splitlines()) == 6
+    with pg.expect_download() as d:
+        pg.click("#pv-comments-dl")
+    assert d.value.suggested_filename.startswith("Yado-Preview-comments-")
+    assert "The portal was quick to open" in Path(d.value.path()).read_bytes().decode("utf-8-sig")
+    pg.locator("#pv-card .pv-visits tbody tr", has_text="192.0.2.88").locator("button[aria-label='Delete this line']").click()          # one line
+    until(lambda: site.core.previewer.visit_summary()["signins"] == 4)
+    until(lambda: "192.0.2.88" not in pg.inner_text("#pv-card .pv-visits"))
+    pg.click("#pv-visits-del")                                                                                                           # all of it, after the tick
+    assert pg.locator("dialog button:has-text('Delete the log')").is_disabled()
+    pg.check("dialog input[type=checkbox]")
+    pg.click("dialog button:has-text('Delete the log')")
+    until(lambda: site.core.previewer.visit_summary()["signins"] == 0)
+    until(lambda: "Nobody has signed in as Preview yet" in pg.inner_text("#pv-card"))
+    assert pg.inner_text("#pv-unique") == "0" and pg.errors == []
+
+
 def test_deleting_one_note_and_then_all_of_them(browser, site):
     pg = dev_page(browser, site)
     pg.locator("#pv-card .pv-note", has_text="The portal was quick").locator("button:has-text('Delete')").click()
@@ -181,6 +220,21 @@ def test_the_preview_landing_has_its_machine_and_a_way_to_the_limited_admin_page
     pg.wait_for_selector("h1:has-text('Machines')")
     pg.wait_for_timeout(500)
     assert "Somebody else's" not in pg.inner_text("#page")                                   # only its own machines are listed
+    assert pg.errors == []
+
+
+def test_a_comment_written_on_the_previews_own_admin_page_is_kept_with_the_time_and_where_it_came_from(browser, site):
+    pg = portal_as_preview(browser, site)
+    pg.wait_for_selector(".pv-welcome")
+    pg.goto(site.url + "/admin#/home")
+    pg.click("button:has-text('Leave Comments / Recommend Improvements')")
+    pg.wait_for_selector("dialog textarea")
+    assert "your IP address" in pg.inner_text("dialog")                                      # visitors are told what is saved with a comment
+    pg.fill("dialog textarea", "Written in the limited admin page")
+    pg.click("dialog button:has-text('Send')")
+    until(lambda: any(n["body"] == "Written in the limited admin page" for n in site.core.previewer.notes()))
+    n = next(n for n in site.core.previewer.notes() if n["body"] == "Written in the limited admin page")
+    assert n["who"] == "Preview" and n["ip"] and n["place"] and n["created"] > 0                # not the administrator's name: it is a visitor
     assert pg.errors == []
 
 

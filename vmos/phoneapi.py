@@ -4,7 +4,6 @@ only the paired phone can make), and they are the only paths a phone can reach o
 from __future__ import annotations
 
 import html
-import ipaddress
 import json
 import time
 
@@ -12,6 +11,7 @@ from fastapi import Body, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from . import visitor
 from .phoneapp.service import PhoneError
 
 PLAY = "https://play.google.com/store/apps/details?id=com.tailscale.ipn"
@@ -81,15 +81,7 @@ def register(app, core, S):
         """The address a phone door counts a visitor by. Through the Cloudflare tunnel every visitor reaches Yado from the same local address (cloudflared on this server), so one person
         trying QR codes would use up everyone's allowance: for a request that arrives from this server itself, the public address Cloudflare saw is used instead. Only a public address is
         taken, never a Tailscale or VPN one, so it can change how often someone may try but never who a phone is."""
-        peer = request.client.host if request.client else ""
-        try:
-            if ipaddress.ip_address(peer.split("%")[0]).is_loopback:
-                seen = ipaddress.ip_address((request.headers.get("cf-connecting-ip") or "").strip())
-                if seen.is_global:
-                    return str(seen)
-        except ValueError:
-            pass
-        return peer
+        return visitor.client_ip(request)
 
     # ---- the administrator's page ------------------------------------------------------------------------------------------------
     @app.get("/api/app", dependencies=S)

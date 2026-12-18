@@ -22,7 +22,7 @@ from .crypto import PolicyError
 from .phoneapp.service import OPEN_PATHS, VPN_OPEN_PATHS, is_phone_net, is_vpn
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
 from .previewer import NOT_ALLOWED, PREVIEW_CTX
-from . import previewgate
+from . import previewgate, visitor
 from . import approveapi, selftest, syscheck, trust
 from . import desktop as desktopmod
 from .adminwin import CHOICES as WINDOW_CHOICES
@@ -1257,11 +1257,16 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return {"open": core.vault.unlocked, "secure": _secure(request), "version": __import__("vmos").__version__}
 
     @app.post("/api/portal/login")
-    def portal_login(b: LoginIn, response: Response):
+    def portal_login(b: LoginIn, request: Request, response: Response):
         s = portal.login(b.name, b.password)
         if core.previewer.is_preview(s.uid) and s.kind != "user":              # never: whatever its role has become, the Preview sign-in does not get to be an administrator or an auditor
             portal.logout(s.token)
             raise HTTPException(403, NOT_ALLOWED)
+        if core.previewer.is_preview(s.uid):
+            try:
+                core.previewer.record_visit(*visitor.who(request), who=s.name)     # the visitor log on the Developers page: when, from which address, and where Cloudflare says that is
+            except Exception:                                                      # a line that cannot be written never stops a visitor signing in
+                pass
         response.set_cookie(CKU, s.token, httponly=True, samesite="strict", max_age=core.cfg.portal_max_s,
                             secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"))
         if (s.kind == "admin" or core.previewer.is_preview(s.uid)) and not s.pending:
@@ -1276,14 +1281,16 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return portal.state(s)
 
     @app.post("/api/portal/comments")
-    def portal_comment(b: NoteIn, s=Depends(psession)):
+    def portal_comment(b: NoteIn, request: Request, s=Depends(psession)):
         """A comment or an improvement idea from whoever is signed in at the portal (the Public Preview person's visitors). Only while the Public Preview is on."""
-        return core.previewer.add_note(s.name, b.kind, b.text, b.name, key=s.sid)
+        return core.previewer.add_note(s.name, b.kind, b.text, b.name, key=s.sid, **dict(zip(("ip", "place"), visitor.who(request))))
 
     @app.post("/api/preview/comments", dependencies=S)
-    def console_comment(b: NoteIn):
+    def console_comment(b: NoteIn, request: Request):
         """The same window on the administrator console's Home page."""
-        return core.previewer.add_note("Administrator", b.kind, b.text, b.name, key="console")
+        ip, place = visitor.who(request)
+        pv = PREVIEW_CTX.get()                           # a visitor using the Preview's own console (limited), not the administrator
+        return core.previewer.add_note("Preview" if pv else "Administrator", b.kind, b.text, b.name, key=f"console-{ip}" if pv else "console", ip=ip, place=place)
 
     @app.get("/api/portal/audit")
     def portal_audit(s=Depends(psession)):

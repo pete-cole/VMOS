@@ -254,6 +254,27 @@ def register(app, core, S, CK, ws=None):
             return {"deleted": pv.delete_all_notes()}
         return {"deleted": pv.delete_note(b.id)}
 
+    @app.post("/api/dev/preview/visits/delete", dependencies=G)
+    def dev_preview_visit_delete(b: NoteDelIn):
+        live("Deleting the visitor log")
+        if b.all:
+            if not b.approved:
+                raise DevError("Tick the box to say you understand the whole visitor log will be deleted.")
+            return {"deleted": pv.delete_all_visits()}
+        return {"deleted": pv.delete_visit(b.id)}
+
+    def _csv(data_name):
+        data, name = data_name
+        return Response(data, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+    @app.post("/api/dev/preview/visits/download", dependencies=G)
+    def dev_preview_visits_download():
+        return _csv(pv.visits_csv())                         # reading, so it works in the Hot Staging Zone too (made-up lines there)
+
+    @app.post("/api/dev/preview/comments/download", dependencies=G)
+    def dev_preview_comments_download():
+        return _csv(pv.notes_csv())
+
     @app.post("/api/dev/staging/clone", dependencies=G)
     def dev_clone():
         return dev.clone_staging()

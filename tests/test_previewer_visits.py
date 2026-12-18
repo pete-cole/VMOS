@@ -1,0 +1,193 @@
+"""The Public Preview's visitor log: every sign-in as Preview is written down with the time, the real IP address and the place Cloudflare gives for it; comments carry the same;
+the Developers page counts the different addresses, lists the lines, saves them as spreadsheet files and deletes them.
+
+What is promised: the address and place come from the Cloudflare headers only when the request really arrives from this server (cloudflared); from anywhere else the headers are ignored;
+private addresses are named for what they are; nothing is sent to any other company; a spreadsheet cell a visitor wrote can never be read as a formula; the log survives a revert and a new
+password; it is limited in size; and only the administrator, with the Developers page open, can read, save or delete it."""
+import csv
+import io
+
+from fastapi.testclient import TestClient
+
+import vmos.previewer as pvm
+from conftest import ADM
+from test_previewer import H, PW, web, world          # noqa: F401  (the fixtures)
+
+GOOD = "8.8.4.4"
+OTHER = "1.1.1.1"
+THIRD = "9.9.9.9"
+
+
+def peer(app, ip="127.0.0.1", **headers):
+    """A visitor's browser as the program sees it: the connection comes from `ip` (this server's own address when it is cloudflared), with these headers."""
+    v = TestClient(app, base_url="https://testserver", client=(ip, 50000))
+    v.headers.update(H)
+    v.headers.update({k.replace("_", "-"): val for k, val in headers.items()})
+    return v
+
+
+def on(c):
+    assert c.post("/api/dev/enter", json={"admin_password": ADM}).status_code == 200
+    assert c.post("/api/dev/preview/on", json={"password": PW, "role": "user"}).status_code == 200
+
+
+def sign_in(app, ip=GOOD, **headers):
+    v = peer(app, cf_connecting_ip=ip, **headers)
+    assert v.post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200
+    return v
+
+
+def rows(r):
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv") and r.content.startswith(b"\xef\xbb\xbf")
+    return list(csv.reader(io.StringIO(r.content[3:].decode("utf-8"))))
+
+
+def test_each_sign_in_is_logged_with_the_address_and_the_place_cloudflare_gave(web, world):
+    c, app = web
+    core, _ = world
+    on(c)
+    t = {"now": 2_000_000.0}
+    core.previewer.now = lambda: t["now"]
+    sign_in(app, GOOD, cf_ipcountry="UA", cf_ipcity="Kyiv", cf_region="Kyiv City")
+    t["now"] += 60
+    sign_in(app, GOOD, cf_ipcountry="UA", cf_ipcity="Kyiv", cf_region="Kyiv City")                  # the same visitor again
+    t["now"] += 60
+    sign_in(app, OTHER, cf_ipcountry="CH", cf_ipcity="Zürich".encode("utf-8"), cf_region="Zurich")      # a city with an accent: the header is UTF-8 bytes
+    t["now"] += 60
+    sign_in(app, THIRD, cf_ipcountry="T1")
+    t["now"] += 60
+    sign_in(app, "2606:4700:4700::1111", cf_ipcountry="XX")
+    bad = peer(app, cf_connecting_ip="5.5.5.5", cf_ipcountry="FR")
+    assert bad.post("/api/portal/login", json={"name": "Preview", "password": "not-the-password-1!"}).status_code in (400, 401, 403)      # a wrong password is not a visit
+    v = c.get("/api/dev/preview").json()["visits"]
+    assert (v["unique"], v["signins"], v["last"]) == (4, 5, 2_000_240.0)
+    got = [(i["ip"], i["place"], i["at"], i["who"]) for i in v["items"]]
+    assert got == [("2606:4700:4700::1111", "Unknown", 2_000_240.0, "Preview"), (THIRD, "Tor network", 2_000_180.0, "Preview"),
+                   (OTHER, "Zürich, Zurich, Switzerland", 2_000_120.0, "Preview"), (GOOD, "Kyiv, Kyiv City, Ukraine", 2_000_060.0, "Preview"), (GOOD, "Kyiv, Kyiv City, Ukraine", 2_000_000.0, "Preview")]
+
+
+def test_the_cloudflare_headers_are_believed_only_when_the_request_comes_from_this_server(web, world):
+    c, app = web
+    on(c)
+    sign_in_direct = lambda ip, **h: (peer(app, ip, **h).post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200)       # noqa: E731
+    assert sign_in_direct("9.9.9.9", cf_connecting_ip="1.1.1.1", cf_ipcountry="UA", cf_ipcity="Kyiv")       # somebody reaching the program directly, writing the headers themselves
+    assert sign_in_direct("192.168.1.20", cf_connecting_ip="1.1.1.1", cf_ipcountry="UA")
+    assert sign_in_direct("127.0.0.1")                                                                      # the administrator at this server itself
+    assert sign_in_direct("127.0.0.1", cf_connecting_ip="10.1.2.3", cf_ipcountry="UA")                       # a private address in the header is not taken
+    got = {(i["ip"], i["place"]) for i in c.get("/api/dev/preview").json()["visits"]["items"]}
+    assert got == {("9.9.9.9", "Unknown"), ("192.168.1.20", "Local network"), ("127.0.0.1", "This server")}
+    assert c.get("/api/dev/preview").json()["visits"]["unique"] == 3
+
+
+def test_comments_carry_the_time_the_address_and_the_place(web):
+    c, app = web
+    on(c)
+    v = sign_in(app, GOOD, cf_ipcountry="PT", cf_ipcity="Lisbon", cf_region="Lisbon")
+    assert v.post("/api/portal/comments", json={"kind": "idea", "text": "Make the menu smaller", "name": "Sam"}).status_code == 200
+    w = peer(app, cf_connecting_ip=OTHER, cf_ipcountry="CA", cf_ipcity="Toronto", cf_region="Ontario")      # a visitor in the Preview's own console writes from the Home page
+    assert w.post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200
+    assert w.post("/api/preview/comments", json={"kind": "comment", "text": "from the console"}).status_code == 200
+    assert c.post("/api/preview/comments", json={"kind": "comment", "text": "from the administrator"}).status_code == 200
+    notes = {n["body"]: (n["who"], n["ip"], n["place"], n["created"] > 0) for n in c.get("/api/dev/preview").json()["comments"]}
+    assert notes == {"Make the menu smaller": ("Preview", GOOD, "Lisbon, Portugal", True), "from the console": ("Preview", OTHER, "Toronto, Ontario, Canada", True),
+                     "from the administrator": ("Administrator", "testclient", "", True)}
+
+
+def test_the_log_and_the_comments_save_as_spreadsheet_files_and_a_visitor_cannot_plant_a_formula(web, world):
+    c, app = web
+    core, _ = world
+    on(c)
+    core.previewer.now = lambda: 3_000_000.0
+    v = sign_in(app, GOOD, cf_ipcountry="UA", cf_ipcity="=HYPERLINK(\"http://x\")", cf_region="Kyiv")
+    sign_in(app, OTHER, cf_ipcountry="CH")
+    assert v.post("/api/portal/comments", json={"kind": "comment", "text": "=cmd|' /C calc'!A1", "name": "+SUM(A1)"}).status_code == 200
+    r = c.post("/api/dev/preview/visits/download")
+    assert r.headers["content-disposition"] == 'attachment; filename="Yado-Preview-visitors-1970-02-04.csv"' and r.headers["cache-control"] == "no-store"
+    table = rows(r)
+    assert table[0] == ["Date and time (UTC)", "IP address", "Location", "Signed in as"]
+    assert sorted(table[1:]) == sorted([["1970-02-04 17:20:00", GOOD, "'=HYPERLINK(\"http://x\"), Kyiv, Ukraine", "Preview"], ["1970-02-04 17:20:00", OTHER, "Switzerland", "Preview"]])
+    r = c.post("/api/dev/preview/comments/download")
+    assert r.headers["content-disposition"] == 'attachment; filename="Yado-Preview-comments-1970-02-04.csv"'
+    table = rows(r)
+    assert table[0] == ["Date and time (UTC)", "Type", "Name given", "Signed in as", "IP address", "Location", "Comment"]
+    assert table[1][1:] == ["comment", "'+SUM(A1)", "Preview", GOOD, "'=HYPERLINK(\"http://x\"), Kyiv, Ukraine", "'=cmd|' /C calc'!A1"]
+
+
+def test_the_log_can_be_deleted_one_line_or_all_with_the_tick_and_comes_back_with_new_sign_ins(web, world):
+    c, app = web
+    on(c)
+    sign_in(app, GOOD)
+    sign_in(app, OTHER)
+    items = c.get("/api/dev/preview").json()["visits"]["items"]
+    assert c.post("/api/dev/preview/visits/delete", json={"id": items[0]["id"]}).json() == {"deleted": 1}
+    assert c.post("/api/dev/preview/visits/delete", json={"id": items[0]["id"]}).json() == {"deleted": 0}
+    no = c.post("/api/dev/preview/visits/delete", json={"all": True})
+    assert no.status_code == 400 and "Tick the box" in no.json()["error"] and c.get("/api/dev/preview").json()["visits"]["signins"] == 1
+    assert c.post("/api/dev/preview/visits/delete", json={"all": True, "approved": True}).json() == {"deleted": 1}
+    assert c.get("/api/dev/preview").json()["visits"] == {"unique": 0, "signins": 0, "last": 0, "items": []}
+    assert len(rows(c.post("/api/dev/preview/visits/download"))) == 1                                       # just the header line
+    sign_in(app, THIRD)
+    assert c.get("/api/dev/preview").json()["visits"]["unique"] == 1
+
+
+def test_the_log_survives_a_revert_and_a_new_password_and_is_kept_to_a_size(web, world, monkeypatch):
+    c, app = web
+    core, _ = world
+    on(c)
+    sign_in(app, GOOD)
+    assert c.post("/api/dev/preview/revert", json={"approved": True}).status_code == 200
+    assert c.post("/api/dev/preview/password", json={"password": "Preview-New-2026!xyz", "approved": True}).status_code == 200
+    assert c.get("/api/dev/preview").json()["visits"]["signins"] == 1
+    monkeypatch.setattr(pvm, "MAX_VISITS", 3)
+    for n in range(5):
+        core.previewer.now = lambda n=n: 4_000_000_000.0 + n
+        core.previewer.record_visit(f"8.8.8.{n}", "x")
+    got = [i["ip"] for i in c.get("/api/dev/preview").json()["visits"]["items"]]
+    assert got == ["8.8.8.4", "8.8.8.3", "8.8.8.2"]                                                         # the oldest lines went first
+
+
+def test_only_the_administrator_with_the_developers_page_open_can_read_save_or_delete_the_log(web):
+    c, app = web
+    on(c)
+    v = sign_in(app, GOOD)
+    for path in ("/api/dev/preview/visits/download", "/api/dev/preview/comments/download", "/api/dev/preview/visits/delete"):
+        r = v.post(path, json={"all": True, "approved": True})
+        assert r.status_code == 403 and r.json()["error"] == "This Action is Not Allowed", path           # Preview's own console is never let in
+        assert peer(app).post(path, json={}).status_code in (401, 403), path                                # nor anybody who has not signed in
+
+
+def test_an_older_vault_gains_the_new_columns(tmp_path):
+    from vmos.index import Index
+    key, path = b"k" * 32, tmp_path / "idx"
+    ix = Index(path, key)
+    ix.x("DROP TABLE preview_notes")
+    ix.x("CREATE TABLE preview_notes(id TEXT PRIMARY KEY, created REAL, kind TEXT, name TEXT DEFAULT '', who TEXT DEFAULT '', body TEXT)")
+    ix.x("INSERT INTO preview_notes(id,created,kind,body) VALUES('a',1,'comment','old note')")
+    ix.save()
+    again = Index(path, key)
+    assert again.q("SELECT body, ip, place FROM preview_notes") == [{"body": "old note", "ip": "", "place": ""}]
+    assert again.q("SELECT COUNT(*) n FROM preview_visits")[0]["n"] == 0
+
+
+class Req:                                                           # just enough of a request for visitor.who: where it came from and what it said
+    def __init__(self, host, **headers):
+        self.client = type("C", (), {"host": host})() if host else None
+        self.headers = {k.replace("_", "-"): v for k, v in headers.items()}
+
+
+def test_what_each_kind_of_address_is_called():
+    from vmos.visitor import client_ip, place_of, who
+    assert who(Req("127.0.0.1")) == ("127.0.0.1", "This server")
+    assert who(Req("::1")) == ("::1", "This server")
+    assert who(Req("192.168.1.20")) == ("192.168.1.20", "Local network")
+    assert who(Req("fd00::5")) == ("fd00::5", "Local network")
+    assert who(Req("fe80::1%eth0")) == ("fe80::1%eth0", "Local network")
+    assert who(Req("100.101.102.103")) == ("100.101.102.103", "Tailscale network")
+    assert who(Req("127.0.0.1", cf_connecting_ip="8.8.4.4", cf_ipcountry="de", cf_ipcity="Berlin", cf_region="Berlin")) == ("8.8.4.4", "Berlin, Germany")
+    assert who(Req("127.0.0.1", cf_connecting_ip="8.8.4.4", cf_ipcountry="GB")) == ("8.8.4.4", "United Kingdom")
+    assert who(Req("127.0.0.1", cf_connecting_ip="8.8.4.4")) == ("8.8.4.4", "Unknown")
+    assert who(Req("127.0.0.1", cf_connecting_ip="8.8.4.4", cf_ipcountry="ZZ", cf_ipcity="<b>Oslo</b>\x07")) == ("8.8.4.4", "bOslo/b")        # no markup, no control characters
+    assert who(Req("127.0.0.1", cf_connecting_ip="not an address", cf_ipcountry="UA")) == ("127.0.0.1", "This server")
+    assert who(Req("8.8.8.8", cf_connecting_ip="1.1.1.1", cf_ipcountry="UA")) == ("8.8.8.8", "Unknown")                                      # written by somebody who reached us directly
+    assert who(Req(None)) == ("", "")
+    assert client_ip(Req("127.0.0.1", cf_connecting_ip="100.64.0.9")) == "127.0.0.1" and place_of(Req(None), "junk") == ""

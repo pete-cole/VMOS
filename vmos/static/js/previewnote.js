@@ -23,7 +23,8 @@ export function commentsDialog(path) {
   const m = modal({ title: "Leave Comments / Recommend Improvements", wide: true, body: [
     h("p", { class: "muted", style: { margin: "0 0 12px" } }, "Tell us what you think of Yado. The person who runs it reads every one."),
     h("div", { class: "pv-kinds", role: "radiogroup", "aria-label": "What kind of note is this?" }, pick("comment", "A comment", "What you noticed or felt"), pick("idea", "An improvement", "Something Yado should do or do better")),
-    text, left, h("div", { style: { marginTop: "8px" } }, name), err],
+    text, left, h("div", { style: { marginTop: "8px" } }, name),
+    h("p", { class: "hint", style: { margin: "8px 0 0" } }, "When you send this, the time, your IP address and the place it is in (as far as it can be told) are saved with it."), err],
   actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Send", kind: "primary", icon: "arrow", disabled: true, close: false, onclick: send }] });
   function sync() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Send", kind: "primary", disabled: !text.value.trim(), close: false, onclick: send }]); }
   async function send() {

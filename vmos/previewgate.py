@@ -23,7 +23,7 @@ OPEN_GET = (
     "/api/vuln/summary", "/api/vuln/job", "/api/fw", "/api/fw/stats", "/api/fw/filter", "/api/fw/hub", "/api/fw/threat", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/app",
 )
 # the few things that are done with no machine in them
-OPEN_POST = ("/api/logout", "/api/portal/active", "/api/portal/logout", "/api/vms", "/api/fw/wizard/plan", "/api/fw/test")
+OPEN_POST = ("/api/logout", "/api/portal/active", "/api/portal/logout", "/api/preview/comments", "/api/vms", "/api/fw/wizard/plan", "/api/fw/test")
 
 V = r"^/api/vms/(?P<v>[^/]+)"
 # (method, pattern): the machine id in the path has to be one of its own
