@@ -79,13 +79,14 @@ def test_the_login_screens_show_a_larger_animated_logo_and_every_page_has_a_tab_
     assert Image.open(STATIC / "img" / "apple-touch-icon.png").convert("RGBA").getpixel((0, 0))[3] == 255                              # the phone rounds this one itself
 
 
-def test_the_sidebar_corner_has_a_big_tight_logo_and_the_name_beside_it_stays_white():
+def test_the_sidebar_corner_has_a_big_tight_still_logo_and_the_name_beside_it_stays_white():
     css = (STATIC / "css" / "app.css").read_text()
     assert ".brand span{--b:#fff;display:inline-block;color:var(--b)}" in css and "vpulse" not in css       # white, no pulsing
     assert "[data-theme=light] .brand span{--b:var(--text)}" in css                                           # on the light theme the letters are dark instead of white
     assert ".rail .brand{gap:16px;padding:0 4px 8px;font-size:42px}" in css and ".rail .brand .mark{width:46px;height:46px}" in css   # the narrow, icon-only sidebar keeps the logo inside it
     main = (STATIC / "js" / "main.js").read_text()
-    assert "brandMark(64)" in main and "export function brandMark(size = 64)" in (STATIC / "js" / "dom.js").read_text()
+    assert "brandMark(64)" in main and "export function brandMark(size = 64) { return drawMark(LOGO_TIGHT, size, false); }" in (STATIC / "js" / "dom.js").read_text()   # a still picture
+    assert ".mark.still .st,.mark.still .bl,.mark.still .beam,.mark.still .halo{animation:none}.mark.still .beam,.mark.still .halo{display:none}" in css   # "still" stops every moving part
     tight = logo.tile("b", "tight")
     assert 'transform="translate(200 220) scale(1.2) translate(-200 -220)"' in tight                          # the 300 unit wide house becomes 360 of 400: 90% of the tile
     assert tight.count('class="st"') == 21 and tight.count('class="bl"') == 21                                # all the roof lines still flash one at a time, and the eave still shimmers

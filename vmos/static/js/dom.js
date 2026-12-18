@@ -77,8 +77,9 @@ function drawMark(pic, size, dance) {
 export function mark(size = 28, lit = 4, dance = true, word = size >= 64) {
   return drawMark(size < 48 ? LOGO_SMALL : word ? LOGO_WORD : LOGO_FULL, size, dance);
 }
-/** The logo for the corner of the sidebar: the house fills 90% of the tile and the lines are heavier, so the roof lines flashing and the light on the chip can be seen at 64 pixels. */
-export function brandMark(size = 64) { return drawMark(LOGO_TIGHT, size, true); }
+/** The logo for the corner of the sidebar: the house fills 90% of the tile and the lines are heavier so it stays clear at 64 pixels. It does not move: at this size the
+ *  animation is too small to see, so the corner logo is a still picture (the big ones on the lock screen, sign-in and Home page are the moving ones). */
+export function brandMark(size = 64) { return drawMark(LOGO_TIGHT, size, false); }
 
 /** The big logo on the lock screen, the sign-in page and the Home page: as wide as the words "Your vault is sealed" in the lock screen's heading (271 pixels at 30 pixel type). */
 export const HERO_MARK = 272;
