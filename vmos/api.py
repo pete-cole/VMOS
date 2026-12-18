@@ -400,7 +400,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def home(request: Request):
         # The main address is for people: it goes straight to the sign-in page. It keeps the console's own screens only where they are needed: the first set-up, unlocking a sealed Yado,
         # and an administrator who is already signed in. /admin below always opens them.
-        if core.initialised() and core.vault.unlocked and not alive(request.cookies.get(CK)):
+        # A paired phone's app opens the console at this address with its own pass (vmos_dev): it is not sent to the portal, whose pages the phone gate does not allow.
+        if core.initialised() and core.vault.unlocked and not alive(request.cookies.get(CK)) and not request.cookies.get("vmos_dev"):
             return RedirectResponse("/portal", status_code=302, headers={"Cache-Control": "no-store"})
         return FileResponse(STATIC / "index.html")
 

@@ -22,8 +22,8 @@ def is_console(r):
     return r.status_code == 200 and CONSOLE in r.text
 
 
-def front(cl, path="/"):
-    return cl.get(path, follow_redirects=False)
+def front(cl, path="/", **kw):
+    return cl.get(path, follow_redirects=False, **kw)
 
 
 @pytest.fixture
@@ -43,6 +43,8 @@ def test_unlocked_with_no_sign_in_the_main_address_goes_to_the_sign_in_page(app)
     assert r.status_code == 302 and r.headers["location"] == "/portal" and r.headers["cache-control"] == "no-store"
     assert is_console(front(app, "/admin"))                                          # the door for the administrator
     assert app.get("/portal").status_code == 200                                     # and the sign-in page itself is untouched
+    r = front(app, "/", cookies={"vmos_dev": "p" * 43})                              # a paired phone's app opens the console here with its own pass: the phone gate does not allow /portal
+    assert is_console(r)
 
 
 def test_a_sealed_yado_keeps_the_unlock_screen_on_the_main_address(app):
