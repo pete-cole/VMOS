@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from . import backups as _backups, catalog as _catalog, drivers as _drivers, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
 from .accounts import Accounts, make_password
-from .previewer import Previewer
+from .previewer import NOT_ALLOWED, PREVIEW_CTX, Previewer
 from .adminwin import Windows
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, IntegrityError, RotationBlocked
@@ -26,6 +26,8 @@ from .runtime import Pool, find_ovmf
 from . import capacity as _cap
 from .vault import AuthError, Vault
 
+
+PREVIEW_ACTIONS = frozenset({"vm.delete", "vm.assign", "snapshot.override", "file.upload", "phone.invite", "phone.invite.cancel", "phone.bind", "phone.remove"})      # all the Preview sign-in may do that asks for the admin password
 
 class VMOSError(Exception):
     pass
@@ -831,7 +833,7 @@ class VMOS:
         Returns at once; progress is read with assign_status()."""
         with self.mu:
             vm = self.index.vm(vid)
-            who = self.accounts.get(owner, visible=True)
+            who = self.accounts.get(owner, visible=not (PREVIEW_CTX.get() and self.previewer.is_preview(owner)))       # the operator never sees the Public Preview person; it may give a machine to itself
             if self.accounts.keyed(vid):
                 raise VMOSError("This machine already belongs to a person. Only they can open it, and a machine cannot be moved from one person to another from here.")
             if self.domacc and self.domacc.is_bound(vid):
@@ -1007,7 +1009,14 @@ class VMOS:
             a.log(event, **detail)
 
     def admin(self, admin_pw, action, strict=False, **detail):
-        """Check the admin password (or, with none given, this console's open admin window) and write the approval to the audit log."""
+        """Check the admin password (or, with none given, this console's open admin window) and write the approval to the audit log.
+        The Public Preview's console has neither: it is let through for the few actions on its own machines and phone that PREVIEW_ACTIONS names, and refused everything else."""
+        if PREVIEW_CTX.get():
+            if action not in PREVIEW_ACTIONS:
+                self.audit.log("preview.denied", action=action)
+                raise PolicyError(NOT_ALLOWED)
+            self.audit.log("admin.ok", action=action, via="preview", **detail)
+            return None
         try:
             key = self.vault.admin_key(admin_pw, strict=strict)
         except AuthError:

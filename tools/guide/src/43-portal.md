@@ -44,11 +44,11 @@ If your role is **Auditor** you land on the activity log instead: every sign-in,
 
 ## Administrators
 
-If you are an administrator the portal also shows a card with **Open the admin console**: people, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.
+When an administrator signs in at the portal, Yado takes them straight to the admin console: people, roles, templates, machines and the audit log. Sensitive actions ask for your admin password. The button **My machines** at the top of the console takes you back to the portal.
 
 ## The Public Preview sign-in
 
-If the person who runs Yado has turned on the **Public Preview**, you may be given the shared sign-in **Preview** and its password. Sign in at the portal as usual. The top of the page says *Welcome to Yado Public Preview*, and the button **Leave Comments / Recommend Improvements** opens a window on the same page where you can write a comment or an idea and send it. The person who runs Yado reads them. This sign-in has no console, and it cannot change its password. Anything you change in its machine can be set back by the person who runs Yado, at any time.
+If the person who runs Yado has turned on the **Public Preview**, you may be given the shared sign-in **Preview** and its password. Sign in at the portal as usual. The top of the page says *Welcome to Yado Public Preview*, and the button **Leave Comments / Recommend Improvements** opens a window on the same page where you can write a comment or an idea and send it. The person who runs Yado reads them. This sign-in cannot change its password. Your landing page lists the machine you were given, and a card, **The admin page, with some parts locked**, opens the admin page: there you can make up to three machines of your own, give one to yourself so it shows here, and try most of the pages. Settings for the whole site can be looked at but not changed, other people's machines are hidden, and the Developers page is not available. Anything you change can be set back by the person who runs Yado, at any time.
 
 ## The Yado app for your computer
 

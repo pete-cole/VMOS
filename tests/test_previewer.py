@@ -103,23 +103,28 @@ def test_a_person_already_called_preview_stops_it_being_made(world):
     assert [u["name"] for u in core.users()] == ["Preview"]
 
 
-def test_it_has_no_console_and_no_developers_page(web):
+def test_its_console_is_a_limited_one_and_never_the_developers_page(web):
     c, app = web
     assert c.post("/api/dev/enter", json={"admin_password": ADM}).status_code == 200
     assert c.post("/api/dev/preview/on", json={"password": PW, "role": "user"}).status_code == 200
     v = visitor(app)
     r = v.post("/api/portal/login", json={"name": "Preview", "password": PW})
     assert r.status_code == 200 and r.json()["user"]["kind"] == "user" and r.json()["preview"] == {"on": True, "you": True}
-    assert "vmos" not in v.cookies                                              # signing in at the portal opened no console (only an administrator's sign-in does)
+    assert "vmos" in v.cookies                                                  # it gets a console of its own: the limited one
+    assert v.get("/api/system/info").json()["preview_self"]["name"] == "Preview"
+    for path in ("/api/roles", "/api/window", "/api/vms", "/api/performance"):
+        assert v.get(path).status_code == 200, path                             # it can look
+    for path in ("/api/dev/gate", "/api/dev/state", "/api/dev/preview", "/api/users", "/api/backups", "/api/fw/connections", "/api/fw/history", "/api/health", "/api/directory/users", "/api/db/status"):
+        r = v.get(path)
+        assert r.status_code == 403 and r.json()["detail"] == "This Action is Not Allowed", path
+    for path in ("/api/dev/enter", "/api/dev/preview/revert", "/api/dev/preview/off", "/api/preview/comments", "/api/lock", "/api/audit", "/api/backup", "/api/credentials/admin",
+                 "/api/credentials/volume", "/api/users", "/api/roles", "/api/people", "/api/multi", "/api/workspace/shutdown", "/api/workspace/restore", "/api/vms/import", "/api/downloads",
+                 "/api/templates", "/api/storage/clean", "/api/selftest", "/api/window/start", "/api/fw/wizard/apply"):
+        r = v.post(path, json={"admin_password": ADM, "approved": True, "text": "x"})
+        assert r.status_code == 403 and r.json()["error"] == "This Action is Not Allowed", path
     r = v.post("/api/portal/password", json={"old_password": PW, "new_password": "Another-Pass-2026!y"})
     assert r.status_code == 400 and "shared" in r.json()["detail"]                # a shared sign-in: only the administrator sets its password
     assert visitor(app).post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200
-    for path in ("/api/dev/gate", "/api/dev/state", "/api/dev/preview", "/api/users", "/api/window", "/api/roles"):
-        r = v.get(path)
-        assert r.status_code == 403 and r.json()["detail"] == "This Action is Not Allowed", path
-    for path in ("/api/dev/enter", "/api/dev/preview/revert", "/api/dev/preview/off", "/api/preview/comments"):
-        r = v.post(path, json={"admin_password": ADM, "approved": True, "text": "x"})
-        assert r.status_code == 403 and r.json()["error"] == "This Action is Not Allowed", path
 
 
 def test_turning_it_off_signs_everyone_out_and_blocks_sign_in_and_turning_it_on_brings_it_back(world):
@@ -356,12 +361,12 @@ def test_it_cannot_make_people_roles_or_an_administrator_and_is_told_so_in_the_s
     assert any("preview.denied" in str(e) for e in core.audit.read(500))                  # and the administrator can see that it was tried
 
 
-def test_the_administrators_own_browser_is_not_locked_out_by_having_tried_the_preview(web):
+def test_signing_in_as_preview_in_the_administrators_browser_makes_it_the_previews_console(web):
     c, app = web
     assert c.post("/api/dev/enter", json={"admin_password": ADM}).status_code == 200
     assert c.post("/api/dev/preview/on", json={"password": PW, "role": "user"}).status_code == 200
-    assert c.post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200     # the same browser now holds the Preview's portal cookie too
-    assert c.get("/api/users").status_code == 200                                                         # and its console sign-in still works
+    assert c.post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200      # like signing in as anyone else: this browser is now the Preview's
+    assert c.get("/api/users").status_code == 403 and c.get("/api/system/info").json()["preview_self"]
 
 
 def test_even_if_its_role_became_an_administrator_role_the_preview_still_gets_no_console(world, web):

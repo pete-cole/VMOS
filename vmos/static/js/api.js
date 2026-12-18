@@ -2,6 +2,8 @@ export class ApiError extends Error { constructor(msg, status) { super(msg); thi
 export const bus = new EventTarget();
 /** Stands for "no password typed: use this console's open admin window". It is sent to the server as an empty password. */
 export const WINDOW_PW = "\u0001admin-window";
+/** Set by main.js: this console is the Public Preview's (limited: it never asks for the admin password, and shows only itself as a person to give a machine to). */
+export const mode = { preview: false, self: null };
 
 const early = new Map();                                       // address -> { at, p }: answers fetched ahead of the click, each used once
 const EARLY_MS = 10000;

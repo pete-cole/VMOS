@@ -1,5 +1,5 @@
 // Flows shared by several screens.
-import { api, uploadFile } from "./api.js";
+import { api, mode, uploadFile } from "./api.js";
 import { go } from "./nav.js";
 import { S, refreshCore, refreshExtra, refreshImages, active } from "./store.js";
 import { h, icon, toast, modal, confirmDialog, askAdmin, fmtBytes, clear, mark } from "./dom.js";
@@ -119,7 +119,7 @@ export function createMachineDialog() {
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16, maxCpu = Math.max(2, Math.min(16, S.overview?.cpus || 8));
   const first = ram < 8 ? "light" : "standard";                      // never default to a size the server can't give
   const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, os: null, osOk: false, owner: "", recovery: false, people: [], internet: true };
-  api("/api/users").then((r) => { st.people = r.users.filter((u) => !u.disabled); if (alive()) draw(true); }).catch(() => {});
+  (mode.preview ? Promise.resolve({ users: [mode.self] }) : api("/api/users")).then((r) => { st.people = r.users.filter((u) => !u.disabled); if (alive()) draw(true); }).catch(() => {});
   const m = modal({ title: "New machine", wide: true, body: h("div"), closable: true });
   const stepsBar = () => h("div", { class: "steps" }, ["What to run", "System type", "Power & name"].map((t, i) => h("div", { class: `s ${i === st.step ? "on" : ""} ${i < st.step ? "done" : ""}` }, h("i", {}, i < st.step ? icon("check", 13) : String(i + 1)), t)));
   const tile = (ico, title, desc, on, click) => h("button", { class: "opt", role: "radio", "aria-checked": on ? "true" : "false", onclick: click }, h("span", { class: "ico" }, icon(ico, 22)), h("span", {}, h("b", {}, title), h("span", { class: "d" }, desc)));

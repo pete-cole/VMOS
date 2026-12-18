@@ -488,3 +488,4 @@ button.db-engine{cursor:pointer}button.db-engine:hover{border-color:var(--faint)
 
 .dv-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:12px}.dv-facts>div{display:grid;gap:2px;align-content:start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface2)}.dv-facts small{overflow-wrap:anywhere}
 .pv-row .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:40px}.pv-row .input{min-width:0;flex:1 1 200px}
+.top .resident{white-space:nowrap;flex:none}.pv-topchip{white-space:nowrap;gap:6px}

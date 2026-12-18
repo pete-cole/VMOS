@@ -1,5 +1,5 @@
 import { $, h, icon, mark, brandMark, clear, toast, modal, confirmDialog, BRAND_NOTE } from "./dom.js";
-import { api, bus } from "./api.js";
+import { api, bus, mode } from "./api.js";
 import { S, refreshCore, refreshExtra, refreshImages, startPolling, stopPolling, active } from "./store.js";
 import { go, here } from "./nav.js";
 import { mountUnlock } from "./unlock.js";
@@ -11,10 +11,11 @@ import { maybeAlert } from "./valert.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
 const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["directory", "Directory Services", "key"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["databases", "Databases", "db"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
+let shown = ROUTES;                                                                         // the menu: the Public Preview gets it without the Databases page (it asks for the admin password)
 /** Screens that are not in the menu: reached from a button in the top bar. */
 const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"], ["developers", "Developers", "terminal"]];
 const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install Yado on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
-const devButton = () => h("a", { class: "btn sm appbtn", id: "dev-btn", href: "#/developers", title: "Developers: try changes in the Hot Staging Zone, publish them, or go back to an earlier version (admin password)", "aria-label": "Developers" }, icon("terminal", 16), h("span", { class: "gl" }, "DEV"));
+const devButton = () => mode.preview ? null : h("a", { class: "btn sm appbtn", id: "dev-btn", href: "#/developers", title: "Developers: try changes in the Hot Staging Zone, publish them, or go back to an earlier version (admin password)", "aria-label": "Developers" }, icon("terminal", 16), h("span", { class: "gl" }, "DEV"));
 /** Sign out, the last button in the top bar. The console's sign-in ends and the browser goes to the sign-in page; Yado stays unlocked (the lock button is for locking it). */
 async function signOut() {
   const who = S.info && S.info.person;
@@ -30,6 +31,8 @@ async function boot() {
   let info;
   try { info = await api("/api/system/info"); } catch (e) { return fatal(e.message); }
   S.info = info;
+  mode.preview = !!info.preview_self; mode.self = info.preview_self || null;
+  shown = mode.preview ? ROUTES.filter((r) => r[0] !== "databases") : ROUTES;          // the Public Preview's limited console
   if (!info.initialised) {                                  // pages without a top bar get the guide links in the corner
     floatingGuide(PAGE_GUIDE.setup, "setting up Yado");
     return mountSetup(root, info, { done: async (tour) => { await boot(); if (tour) setTimeout(startTour, 400); } });
@@ -58,11 +61,13 @@ function shell() {
     if (!(await confirmDialog({ title: "Lock the whole system?", message: "Everyone who is signed in is signed out and their machines are frozen. Unlocking it again needs the volume password.", confirm: "Lock it", danger: true }))) return;
     try { await api("/api/lock", {}); } catch { /* already locked */ } if (S.info && S.info.person) location.href = "/portal"; else boot(); } }, icon("lock", 19));
   const who = S.info && S.info.person;
+  const pvm = mode.preview;
+  const pvChip = pvm ? [h("span", { class: "chip pv-topchip", title: "You are in the Public Preview. Look around and try things on your own machines. Settings can be looked at, and anything that could harm the site is locked." }, icon("spark", 14), "Public Preview")] : [];
   const person = who ? [h("a", { class: "btn sm", href: "/portal", title: "Start one of your own machines" }, icon("monitor", 15), "My machines")] : [];
   clear(root).append(h("div", { class: "shell" },
-    h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, brandMark(64), h("span", {}, "Yado")), ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, windowButton(), lock, guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
-    h("nav", { class: "tabbar", "aria-label": "Main" }, ...ROUTES.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
+    h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, brandMark(64), h("span", {}, "Yado")), ...shown.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
+    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...pvChip, ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, ...(pvm ? [] : [windowButton(), lock]), guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("nav", { class: "tabbar", "aria-label": "Main" }, ...shown.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   paintChrome();
 }
 function paintChrome() {
@@ -101,7 +106,8 @@ function intent(e) {
 for (const ev of ["pointerover", "focusin", "touchstart"]) addEventListener(ev, intent, { passive: true });
 async function route() {
   if (here() === "people") { try { sessionStorage.setItem("vmos.dir.section", "people"); } catch { /* private window */ } location.replace("#/directory"); return; }      // the People page is now Users and groups on the Directory page
-  const all = ROUTES.concat(EXTRA), id = all.find((r) => r[0] === here()) ? here() : "home";
+  if (mode.preview && here() === "developers") { location.replace("#/home"); return; }              // the Public Preview never gets the Developers page
+  const all = shown.concat(EXTRA), id = all.find((r) => r[0] === here()) ? here() : "home";
   setHowto(ROUTE_GUIDE[id], all.find((r) => r[0] === id)[1]);
   for (const [bid, rid] of [["app-btn", "app"], ["dev-btn", "developers"]]) { const b = document.getElementById(bid); if (b) { b.classList.toggle("on", id === rid); id === rid ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); } }          // the "How to use this page" link follows the screen (tabs refine it)
   document.querySelectorAll(".nav").forEach((a) => { const on = a.getAttribute("href") === `#/${id === "transfer" ? "machines" : id}`; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });

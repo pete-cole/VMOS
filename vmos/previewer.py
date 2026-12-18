@@ -14,6 +14,8 @@ They are plain text, never markup; length, how often one person may send, and ho
 from __future__ import annotations
 
 import re
+import contextvars
+import json
 import threading
 import time
 import uuid
@@ -21,6 +23,9 @@ import uuid
 from .crypto import PolicyError, check_policy
 
 
+PREVIEW_CTX: contextvars.ContextVar[bool] = contextvars.ContextVar("yado_preview", default=False)     # set for the length of one request that comes from the Preview sign-in's console
+MAX_GB, MAX_MEM, MAX_CPUS = 16.0, 2048, 2                           # the size of a machine it makes
+MAX_MADE = 3                                                       # machines the Preview person may have at once (made in the console, or given to itself)
 NOT_ALLOWED = "This Action is Not Allowed"                        # what the Preview sign-in is told when it tries anything that belongs to an administrator
 
 
@@ -104,8 +109,53 @@ class Previewer:
 
     def _machines(self, uid: str) -> list[dict]:
         ac, names = self.c.accounts, {v["id"]: v for v in self.c.index.vms()}
-        return [{"id": r["vm_id"], "name": names[r["vm_id"]]["name"], "state": names[r["vm_id"]]["state"], "alone": ac.holders(r["vm_id"]) == [uid]}
-                for r in self.c.index.q("SELECT vm_id FROM keywraps WHERE subject=?", "u:" + uid) if r["vm_id"] in names]
+        out = [{"id": r["vm_id"], "name": names[r["vm_id"]]["name"], "state": names[r["vm_id"]]["state"], "alone": ac.holders(r["vm_id"]) == [uid]}
+               for r in self.c.index.q("SELECT vm_id FROM keywraps WHERE subject=?", "u:" + uid) if r["vm_id"] in names]
+        have = {m["id"] for m in out}
+        out += [{"id": i, "name": names[i]["name"], "state": names[i]["state"], "alone": True} for i in self.made() if i not in have]       # made in the console, not given to itself yet
+        return out
+
+    # ---- what the Preview person owns: machines it can open from the portal (made for it), and machines it made in the console and has not given to itself yet ----------------
+    def made(self) -> list[str]:
+        try:
+            ids = json.loads(self._kv("made", "[]") or "[]")
+        except ValueError:
+            ids = []
+        have = {v["id"] for v in self.c.index.vms()}
+        return [i for i in ids if i in have]
+
+    def mark_made(self, vid: str):
+        with self.mu:
+            ids = self.made()
+            if vid not in ids:
+                ids.append(vid)
+            self._set("made", json.dumps(ids))
+            self.c.index.save()
+
+    def own_ids(self) -> set[str]:
+        """Every machine that is the Preview person's: the ones it holds a key to, and the ones it made."""
+        uid = self.uid()
+        keyed = {r["vm_id"] for r in self.c.index.q("SELECT vm_id FROM keywraps WHERE subject=?", "u:" + uid)} if uid else set()
+        return keyed | set(self.made())
+
+    def owns(self, vid: str) -> bool:
+        return vid in self.own_ids()
+
+    def room_for_one_more(self):
+        if len(self.own_ids()) >= MAX_MADE:
+            raise PreviewError(f"The Public Preview allows {MAX_MADE} machines at a time. Delete one first.")
+
+    def limit_new(self, size_gb, mem_mb, cpus, owner, recovery, iso):
+        """A machine the Preview person makes: kept small, for itself only, and only a few at a time. Returns (size_gb, mem_mb, cpus, owner)."""
+        uid = self.uid()
+        if owner and owner != uid or recovery:
+            raise PreviewError(NOT_ALLOWED)
+        if iso:
+            from . import fetcher
+            if fetcher.is_windows_disc(iso):
+                raise PreviewError("A Windows machine needs 64 GB and 4 GB of memory, which is more than the Public Preview allows. Try a Linux one.")
+        self.room_for_one_more()
+        return min(float(size_gb), MAX_GB), min(int(mem_mb), MAX_MEM), min(int(cpus), MAX_CPUS), (owner or None)
 
     def _sessions(self, uid: str) -> list:
         p = self.c.portal
@@ -196,7 +246,16 @@ class Previewer:
             self.c._purge_vm(m["id"])
             gone += 1
         self.c.provisions.pop(uid, None)
+        self._set("made", "[]")
         return gone
+
+    def _drop_phones(self):
+        """The QR codes and phones it paired go too (outside the core's lock: the firewall is told)."""
+        if self.c.phone:
+            try:
+                self.c.phone.drop_owned("preview")
+            except Exception:
+                pass
 
     def revert(self) -> dict:
         """Undo everything visitors did: the Preview person is put back as it was made. Comments are not touched."""
@@ -219,6 +278,7 @@ class Previewer:
             self.c.index.save()
             note = self._build(uid) if on else ""
             self.c.audit.log("preview.reverted", user=NAME, machines_deleted=gone)
+        self._drop_phones()
         return {"deleted": gone, "note": note}
 
     def set_password(self, password: str) -> dict:
@@ -245,6 +305,7 @@ class Previewer:
             self.c.index.save()
             note = self._build(uid) if on else ""
             self.c.audit.log("preview.password", user=NAME, machines_deleted=gone)
+        self._drop_phones()
         return {"deleted": gone, "note": note}
 
     # ---- comments ------------------------------------------------------------------------------------------------------------------

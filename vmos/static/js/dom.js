@@ -1,6 +1,6 @@
 // DOM helpers, icons, toasts and dialogs. Nothing here ever injects raw HTML: every string is a text node.
 // Native append()/replaceChildren() turn null into the text "null". Conditional children are everywhere in this UI, so skip them globally.
-import { WINDOW_PW } from "./api.js";
+import { WINDOW_PW, mode } from "./api.js";
 import { LOGO_FULL, LOGO_SMALL, LOGO_WORD, LOGO_TIGHT } from "./logo.js";
 for (const m of ["append", "prepend", "replaceChildren"]) {
   const native = Element.prototype[m];
@@ -129,7 +129,7 @@ export const adminHook = { open: () => false, start: async () => false, phoneOk:
 /** Admin re-authentication. Resolves to the password, or null if cancelled. While the admin window is open it does not ask and resolves to
  *  WINDOW_PW, which api() sends as an empty password. force: always ask (opening a window needs the real password). choose: offer to open a window from here. */
 export function askAdmin(why, { force = false, choose = true } = {}) {
-  if (!force && adminHook.open()) return Promise.resolve(WINDOW_PW);
+  if (!force && (adminHook.open() || mode.preview)) return Promise.resolve(WINDOW_PW);               // the Public Preview is never asked: what it may do needs no password, and the rest is refused
   return new Promise((res) => {
     const inp = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } } });   // preventDefault: otherwise the Enter also "presses" the button that gets focus back when this closes, and the question is asked twice
     const keep = choose ? h("select", { class: "input", "aria-label": "After this, stop asking for the admin password", style: { marginTop: "6px" } }, h("option", { value: "0" }, "Just this change"), adminHook.choices.map(([m, t]) => h("option", { value: String(m) }, t))) : null;

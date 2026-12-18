@@ -4,7 +4,7 @@ import { toast } from "../dom.js";
 import { downloadsPanel } from "../osPicker.js";
 import { go } from "../nav.js";
 import { thumb, menuButton, stateInfo, emptyState, recoveryBox } from "./common.js";
-import { api } from "../api.js";
+import { api, mode } from "../api.js";
 import { askAdmin } from "../dom.js";
 import { capacityPanel } from "./capacity.js";
 import { createMachineDialog, libraryDialog, openMachine, suspendActive, shutdownActive, deleteMachine, machineSettingsDialog, improvedDisplayDialog, displayHelperDialog, installDoneDialog, OS_NAME } from "../actions.js";
@@ -74,7 +74,7 @@ export function mount() {
   async function recoverDialog(vm) {
     if (!vm.private) return toast("This machine isn't private, so there is nothing to recover.", "info");
     if (!vm.recovery) return toast("This machine was made without a recovery code, so only its owner can open it.", "error", 7000);
-    let people = []; try { people = (await api("/api/users")).users.filter((u) => !u.disabled); } catch (e) { return toast(e.message, "error"); }
+    let people = []; try { people = (mode.preview ? { users: [mode.self] } : await api("/api/users")).users.filter((u) => !u.disabled); } catch (e) { return toast(e.message, "error"); }
     if (!people.length) return toast("Add a person first, then give the machine to them.", "info");
     const code = h("input", { class: "input", placeholder: "XXXXXXXX-XXXXXXXX-…", autocomplete: "off", style: { fontFamily: "var(--mono)" } });
     const who = h("select", { class: "input" }, people.map((u) => h("option", { value: u.id }, u.name)));
@@ -102,18 +102,18 @@ export async function assignDialog(vm, preselect) {
   if (vm.template) return toast("This machine is a template, shared on purpose. Take it off the template list first.", "info", 6000);
   if (S.awake.includes(vm.id)) return toast("Switch the machine off first: shut it down from inside, or use Power off. Then assign it.", "error", 8000);
   if (vm.state === "suspended") return toast("The machine is frozen, and a frozen machine keeps its memory. Start it, shut it down completely, then assign it.", "error", 9000);
-  let people = []; try { people = (await api("/api/users")).users.filter((u) => !u.disabled); } catch (e) { return toast(e.message, "error"); }
+  let people = []; try { people = (mode.preview ? { users: [mode.self] } : await api("/api/users")).users.filter((u) => !u.disabled); } catch (e) { return toast(e.message, "error"); }
   if (!people.length) return toast("Add a local account first (Directory, then Users and groups), then come back and assign the machine to them.", "info", 7000);
   const who = h("select", { class: "input", id: "assign-who" }, people.map((u) => h("option", { value: u.id }, u.display && u.display !== u.name ? `${u.display} (${u.name})` : u.name)));
   if (preselect) who.value = preselect;
-  const rec = h("input", { type: "checkbox", id: "assign-rec", checked: true });
+  const rec = h("input", { type: "checkbox", id: "assign-rec", checked: !mode.preview });          // the Public Preview is given no recovery code
   const bar = h("div", { class: "meter", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, style: { display: "none", margin: "12px 0" } }, h("i", { style: { width: "0%" } }));
   const status = h("p", { class: "muted", style: { display: "none" } });
   const out = h("div");
   const m = modal({ title: `Assign “${vm.name}” to a person`, kind: "admin", body: [
     h("p", { class: "muted", style: { marginBottom: "10px" } }, "Set the machine up first, as you like. When you assign it, Yado seals its disk and restore points under a new key that only this person holds."),
     h("div", { class: "field" }, h("label", { for: "assign-who" }, "Assign to"), who),
-    h("label", { class: "check", style: { display: "flex", gap: "8px", alignItems: "center", margin: "6px 0 12px" } }, rec, "Also make a one-time recovery code"),
+    mode.preview ? null : h("label", { class: "check", style: { display: "flex", gap: "8px", alignItems: "center", margin: "6px 0 12px" } }, rec, "Also make a one-time recovery code"),
     h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px", display: "block" } }, icon("alert", 15),
       " After this you cannot open, watch, search, copy files to or from, or back up the machine, and Yado cannot take it back. Only the person can open it, by signing in at the portal. Without a recovery code, it is lost for good if they forget their password. Take any backup you want first."),
     status, bar, out], closable: false, actions: [{ label: "Cancel", kind: "ghost" }, { label: "Assign", kind: "admin", icon: "lock", close: false, onclick: async (e, mm) => {

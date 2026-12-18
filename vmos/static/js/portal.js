@@ -58,7 +58,7 @@ function login() {
   const pw = h("input", { class: "input", type: "password", autocomplete: "current-password", "aria-label": "Password", style: { height: "48px" } });
   const form = h("form", { onsubmit: async (e) => {
     e.preventDefault(); if (!name.value || !pw.value) return; btn.disabled = true; err.textContent = "";
-    try { render(await api("/api/portal/login", { name: name.value, password: pw.value })); pw.value = ""; }
+    try { const st = await api("/api/portal/login", { name: name.value, password: pw.value }); pw.value = ""; if (toAdmin(st)) return; render(st); }
     catch (er) { err.textContent = er.message; form.classList.remove("shake"); void form.offsetWidth; form.classList.add("shake"); btn.disabled = false; pw.select(); }
   } }, h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "User name"), name), h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "Password"), pw), btn, err);
   card(h("h1", {}, "Sign in"), h("p", { class: "muted", style: { margin: "6px 0 22px" } }, "You will land on your own machine."), form,
@@ -79,7 +79,7 @@ function first(st) {
     e.preventDefault(); err.textContent = "";
     if (n1.value !== n2.value) { err.textContent = "The two new passwords are not the same."; return n2.select(); }
     btn.disabled = true;
-    try { const r = await api("/api/portal/first-password", { old_password: old.value, new_password: n1.value }); old.value = n1.value = n2.value = ""; view = ""; render(r); }
+    try { const r = await api("/api/portal/first-password", { old_password: old.value, new_password: n1.value }); old.value = n1.value = n2.value = ""; view = ""; if (toAdmin(r)) return; render(r); }
     catch (er) { err.textContent = er.message; form.classList.remove("shake"); void form.offsetWidth; form.classList.add("shake"); btn.disabled = false; }
   } }, h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "The password you were given"), old), h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "Choose your own password"), n1),
     h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "Type it again"), n2), btn, err);
@@ -184,6 +184,12 @@ function heading(st, title) {
   if (!(st.preview && st.preview.on && st.preview.you)) return [h("h1", {}, title)];
   return [h("div", { class: "pv-head" }, h("h1", {}, title), welcomeLine()), h("div", { class: "pv-under" }, commentsButton("/api/portal/comments"))];
 }
+/** Signing in as an administrator opens the admin page (its own sign-in came with this one). The portal is still one click away, from "My machines" in the console's top bar. */
+function toAdmin(st) {
+  if (!st || !st.user || st.user.kind !== "admin" || st.must_change || st.domain) return false;
+  location.href = "/admin";
+  return true;
+}
 function list(st) {
   if (st.domain) return domainList(st);
   const isAdmin = st.user.kind === "admin", pv = st.provision, building = pv && (pv.status === "queued" || pv.status === "copying");
@@ -191,6 +197,9 @@ function list(st) {
     : building ? "Your machine is being prepared." : isAdmin ? "You have no machine of your own. The admin console is open to you." : "Nothing is assigned to you yet. Ask the person who runs this system to set up a machine for you.")))];
   if (isAdmin) body.push(h("div", { class: "card", style: { marginBottom: "16px", borderColor: "color-mix(in srgb,var(--admin) 45%,var(--line))" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("key", 22), h("div", { style: { flex: 1 } }, h("b", {}, "Administrator"), h("p", { class: "muted" }, "People, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.")),
     h("a", { class: "btn primary", href: "/admin" }, icon("arrow", 16), "Open the admin console"))));
+  if (st.preview && st.preview.on && st.preview.you) body.push(h("div", { class: "card", style: { marginBottom: "16px", borderColor: "color-mix(in srgb,var(--admin) 45%,var(--line))" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("key", 22), h("div", { style: { flex: 1 } },
+    h("b", {}, "The admin page, with some parts locked"), h("p", { class: "muted" }, "Look at how Yado is run, and try it on machines of your own: make another one on the Machines screen and give it to yourself, then open it from this page. Settings can be looked at but not changed, and nothing that could harm the site is allowed.")),
+    h("a", { class: "btn primary", href: "/admin" }, icon("arrow", 16), "Open the admin page"))));
   if (building) body.push(h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, h("div", { class: "spin" }), h("div", { style: { flex: 1 } }, h("b", {}, pv.status === "queued" ? "Waiting for its turn…" : `Preparing your machine… ${pv.pct}%`),
     h("p", { class: "muted" }, "It is being copied from your role's template and sealed with a key only you hold. You can leave this page open: it appears here when it is ready.")), ), h("div", { class: "meter", style: { marginTop: "10px" } }, h("i", { style: { width: `${pv.pct || 3}%` } }))));
   if (pv && pv.status === "error" && !st.machines.length) body.push(h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px", marginBottom: "16px" } }, icon("alert", 15), pv.error, " Tell your administrator."));

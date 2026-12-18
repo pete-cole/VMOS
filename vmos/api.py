@@ -21,7 +21,8 @@ from .core import VMOS, VMOSError
 from .crypto import PolicyError
 from .phoneapp.service import OPEN_PATHS, VPN_OPEN_PATHS, is_phone_net, is_vpn
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
-from .previewer import NOT_ALLOWED
+from .previewer import NOT_ALLOWED, PREVIEW_CTX
+from . import previewgate
 from . import approveapi, selftest, syscheck, trust
 from . import desktop as desktopmod
 from .adminwin import CHOICES as WINDOW_CHOICES
@@ -359,6 +360,20 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 pass
         return True
 
+    def pv_console(tok) -> bool:
+        """Is this console sign-in the Public Preview's? (It is linked to a portal sign-in of the Preview person.)"""
+        s = portal.sessions.get(linked.get(tok or "") or "")
+        return bool(s) and core.previewer.is_preview(s.uid)
+
+    def note_preview_denied(request: Request):
+        p, now = request.url.path, time.time()
+        if now - denied_seen.get(p, 0) > 300:                            # one line per path every five minutes: a visitor cannot fill the audit log
+            denied_seen[p] = now
+            try:
+                core.audit.log("preview.denied", method=request.method, path=p)
+            except Exception:
+                pass
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.method not in ("GET", "HEAD") and request.headers.get("x-vmos") != "1":
@@ -367,15 +382,24 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if why:
             return JSONResponse({"error": why, "code": "no-pass"}, 403)
         tok = request.cookies.get(CK)
-        if preview_barred(request, tok):
+        pvc = bool(tok) and alive(tok) and pv_console(tok)                     # this console belongs to the Public Preview sign-in: only what previewgate.py lets through
+        if pvc and request.url.path.startswith("/api/") and not previewgate.decide(request.method, request.url.path, request.query_params, core.previewer):
+            note_preview_denied(request)
+            return JSONResponse({"error": NOT_ALLOWED, "detail": NOT_ALLOWED, "code": "not-allowed"}, 403)
+        if not pvc and preview_barred(request, tok):
             return JSONResponse({"error": NOT_ALLOWED, "detail": NOT_ALLOWED, "code": "not-allowed"}, 403)
         key = core.windows.admin_key(tok) if tok and alive(tok) else None   # this console's open admin window, for this one request only
         ctx = WINDOW_KEY.set(key)
+        pctx = PREVIEW_CTX.set(pvc)
         t0 = time.monotonic()
         try:
             r = await call_next(request)
+            if pvc and request.method == "GET" and r.status_code == 200 and request.url.path.rstrip("/") in previewgate.REDACTED:
+                body = b"".join([c async for c in r.body_iterator])            # what it is shown has the other people's and the other machines' parts cut out
+                r = Response(previewgate.redact_body(request.url.path, body, core.previewer), 200, media_type="application/json")
         finally:
             WINDOW_KEY.reset(ctx)
+            PREVIEW_CTX.reset(pctx)
         took = time.monotonic() - t0
         if took >= core.cfg.slow_request_s:
             note_slow(request.url.path, took)
@@ -408,7 +432,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 if not s:
                     raise PortalAuth("signed out")
                 portal.session(lk, live=False)
-                if s.kind != "admin" or s.pending:
+                if (s.kind != "admin" and not core.previewer.is_preview(s.uid)) or s.pending:
                     raise PortalAuth("not an administrator")
             except PortalAuth:
                 sessions.pop(tok, None)
@@ -496,13 +520,15 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.get("/api/system/info")
     def sys_info(request: Request):
         tok = request.cookies.get(CK)
-        person = None
+        person, pv = None, None
         try:
             ps = portal.session(request.cookies.get(CKU), live=False)
             person = {"name": ps.name, "kind": ps.kind}
+            if core.previewer.is_preview(ps.uid):
+                pv = {"id": ps.uid, "name": ps.name}              # the Public Preview's own console: the page hides what it may not use, and offers only itself as the person to give a machine to
         except (PortalAuth, PortalLocked, PortalMustChange):
             pass
-        return {"version": __import__("vmos").__version__, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
+        return {"preview_self": pv, "version": __import__("vmos").__version__, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
                 "unlocked": valid_token(tok), "secure": _secure(request), "person": person, "preview": core.previewer.enabled(), "phone_approval": bool(getattr(core, "approvals", None) and core.approvals.available()), "staging": bool(core.cfg.staging), "build": build_info()}
 
     @app.get("/api/system/check")
@@ -654,6 +680,14 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/vms", dependencies=S)
     def create(b: CreateIn):
         iso = str(core.image_path(b.iso_image)) if b.iso_image else None
+        if PREVIEW_CTX.get():                                          # the Public Preview: a small machine, for itself only, and only three at a time
+            size, mem, cpus, owner = core.previewer.limit_new(b.size_gb, b.mem_mb, b.cpus, b.owner, b.recovery, iso)
+            r = core.create_vm(b.name, size, mem, cpus, iso, b.profile, owner=owner, recovery=False, internet=b.internet)
+            if not owner:
+                core.previewer.mark_made(r["id"])
+            if (size, mem, cpus) != (b.size_gb, b.mem_mb, b.cpus):
+                r = {**r, "adjusted": [*r.get("adjusted", []), f"the Public Preview's size limits ({size:g} GB disk, {mem} MB memory, {cpus} processors)"]}
+            return r
         return core.create_vm(b.name, b.size_gb, b.mem_mb, b.cpus, iso, b.profile, owner=b.owner, recovery=b.recovery, internet=b.internet)
 
     @app.post("/api/vms/import", dependencies=S)
@@ -794,6 +828,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             return await ws.close(code=4401)
         origin = ws.headers.get("origin")
         if origin and urlparse(origin).netloc != ws.headers.get("host"):          # cross-site pages may not drive the console
+            return await ws.close(code=4403)
+        if pv_console(ws.cookies.get(CK)) and not core.previewer.owns(ws.query_params.get("vm") or ""):       # the Public Preview sees its own machine's screen and no one else's
             return await ws.close(code=4403)
         info = core.console_info(vid=ws.query_params.get("vm") or None)
         if not info:
@@ -1110,6 +1146,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/vms/{vid}/assign", dependencies=S)
     def assign(vid: str, b: AssignIn):
+        if PREVIEW_CTX.get() and (b.user != core.previewer.uid() or b.recovery):       # the Public Preview can give a machine to itself, and to no one else
+            raise HTTPException(403, NOT_ALLOWED)
         return core.assign_vm(vid, b.user, b.recovery, b.admin_password)
 
     @app.get("/api/vms/{vid}/assign", dependencies=S)
@@ -1226,8 +1264,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             raise HTTPException(403, NOT_ALLOWED)
         response.set_cookie(CKU, s.token, httponly=True, samesite="strict", max_age=core.cfg.portal_max_s,
                             secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"))
-        if s.kind == "admin" and not s.pending:
-            _login(response, link=s.token)                    # one sign-in: an administrator's own password also opens the console
+        if (s.kind == "admin" or core.previewer.is_preview(s.uid)) and not s.pending:
+            _login(response, link=s.token)                    # one sign-in: an administrator's own password also opens the console (the Public Preview's opens its limited one: see previewgate.py)
         return portal.state(s)
 
     @app.post("/api/portal/first-password")

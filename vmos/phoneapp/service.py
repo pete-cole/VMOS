@@ -46,6 +46,7 @@ from ..fw import phonevpn as PV
 from ..vuln.store import Store
 from . import apk as A
 from ..approvals import ApprovalError
+from ..previewer import NOT_ALLOWED, PREVIEW_CTX
 from .tailscale import Tailscale, tailnet_v4
 
 TEMPLATE = Path(__file__).with_name("vmos-admin-template.apk")
@@ -343,7 +344,7 @@ class PhoneApp:
         peer = next((p for p in st.get("peers", []) if d["ip"] and p["ip4"] == d["ip"]), None)
         state = "removed" if d.get("revoked") else "ready" if d["ip"] else "waiting"
         v = {"id": d["id"], "name": d["name"], "created": d["created"], "last_seen": d.get("last_seen", 0), "ip": d["ip"], "node": d.get("node", ""), "state": state, "note": d.get("note", ""),
-             "online": bool(peer and peer["online"]), "account": d.get("account", ""), "install": d["install"][:8], "auth": bool(d.get("auth")), "hw": bool(d.get("hw")), "app": "tailscale",
+             "online": bool(peer and peer["online"]), "account": d.get("account", ""), "install": d["install"][:8], "auth": bool(d.get("auth")), "hw": bool(d.get("hw")), "app": "tailscale", "owner": d.get("owner", ""),
              "rule": f"Allow {d['ip']} to reach VMOS on port {self.c.cfg.port}, in and out, on {self.ts_if}" if d["ip"] and not d.get("revoked") else ""}
         if state == "waiting":
             taken = {x["ip"] for x in self.st["devices"].values() if x["ip"]}
@@ -360,7 +361,7 @@ class PhoneApp:
                 "signer": A.cert_sha256(base64.b64decode(self.st["signer"]["cert"])) if self.st["signer"] else "",
                 "tailscale": {k: v for k, v in st.items() if k != "peers"} | {"peer_count": len(st.get("peers", []))},
                 "addresses": local_addresses(), "servers": self.servers(), "enrolling": self.enrolling(),
-                "invites": [{"id": i["id"], "label": i["label"], "state": i["state"], "created": i["created"], "expires": i["expires"], "app": i.get("app", "tailscale")} for i in sorted(self.st["invites"].values(), key=lambda x: -x["created"])
+                "invites": [{"id": i["id"], "label": i["label"], "state": i["state"], "created": i["created"], "expires": i["expires"], "app": i.get("app", "tailscale"), "owner": i.get("owner", "")} for i in sorted(self.st["invites"].values(), key=lambda x: -x["created"])
                             if i["state"] in ("waiting", "downloaded")],
                 "devices": [self._dev_view(d, st) for d in sorted(self.st["devices"].values(), key=lambda x: x["created"]) if not d.get("revoked")],
                 "firewall": {"interface": self.ts_if, "port": self.c.cfg.port, "applied": self.fw_state, "plan": self.firewall_plan()},
@@ -498,8 +499,14 @@ class PhoneApp:
         app = (app or "tailscale").strip().lower()
         if app not in APPS:
             raise PhoneError("That app is not one VMOS knows.", 400, "bad-app")
+        pv = PREVIEW_CTX.get()
+        if pv and app != "tailscale":
+            raise PhoneError(NOT_ALLOWED, 403, "not-allowed")                          # the Public Preview pairs the Yado app only: the VPN app changes the firewall
         self._admin(admin_pw, "phone.invite", app=app)
         with self.mu:
+            if pv and (sum(1 for i in self.st["invites"].values() if i.get("owner") == "preview" and i["state"] in ("waiting", "downloaded"))
+                       + sum(1 for d in self.st["devices"].values() if d.get("owner") == "preview" and not d.get("revoked"))) >= 2:
+                raise PhoneError("The Public Preview can have two phones (or QR codes) at a time. Remove one first.", 409, "too-many")
             if not self.st["enabled"]:
                 raise PhoneError("Switch phone access on first (the switch at the top of this page).", 409, "disabled")
             https = self.https()
@@ -532,6 +539,8 @@ class PhoneApp:
             iid = "i_" + secrets.token_hex(3)
             inv = {"id": iid, "hash": _h(token), "label": (label or "My phone").strip()[:40] or "My phone", "created": self.now(), "expires": self.now() + INVITE_TTL, "state": "waiting",
                    "install": str(uuid.uuid4()), "host": host, "device": "", "app": app}
+            if pv:
+                inv["owner"] = "preview"                                              # the Public Preview's own: it sees, and removes, only these
             self.st["invites"][iid] = inv
             self._save()
         url = f"https://{host}/app/i/{token}" if host == self.st["public_host"] else f"https://{host}:{self.c.cfg.port}/app/i/{token}"      # the public name has no port: Cloudflare answers on 443
@@ -541,7 +550,13 @@ class PhoneApp:
         from ..fw.vpn import qr_data_uri
         return {"id": iid, "url": url, "apk_url": apk_url, "qr": qr_data_uri(apk_url), "expires": inv["expires"], "label": inv["label"], "host": host, "tailscale": bool(ts_ip and host == ts_ip), "public": bool(host and app != "vpn" and host == self.st["public_host"]), "app": app}
 
+    def _own_only(self, rec):
+        """The Public Preview may take away its own QR codes and phones, and no one else's."""
+        if PREVIEW_CTX.get() and (not rec or rec.get("owner") != "preview"):
+            raise PhoneError(NOT_ALLOWED, 403, "not-allowed")
+
     def revoke_invite(self, iid: str, admin_pw: str = "") -> dict:
+        self._own_only(self.st["invites"].get(iid))
         self._admin(admin_pw, "phone.invite.cancel", id=iid)
         with self.mu:
             i = self.st["invites"].get(iid)
@@ -747,7 +762,7 @@ class PhoneApp:
                 claimed.insert(0, ip)                                              # it arrived over Tailscale: the address it came from is the one Tailscale vouches for
             name = re.sub(r"[\x00-\x1f\x7f<>]", "", str(body.get("name") or "Phone")).strip()[:40] or "Phone"
             dev = {"id": did, "name": name, "label": inv["label"], "pub": base64.b64encode(pub).decode(), "install": inv["install"], "created": self.now(), "last_seen": self.now(),
-                   "claimed": claimed, "ip": "", "node": "", "account": "", "note": "", "revoked": False, "auth": locked, "hw": body.get("hw") is True}
+                   "claimed": claimed, "ip": "", "node": "", "account": "", "note": "", "revoked": False, "auth": locked, "hw": body.get("hw") is True, "owner": inv.get("owner", "")}
             self.st["devices"][did] = dev
             inv["state"], inv["device"] = "used", did
             self._save()
@@ -855,6 +870,7 @@ class PhoneApp:
         return True
 
     def bind(self, did: str, ip: str, admin_pw: str = "") -> dict:
+        self._own_only(self.st["devices"].get(did))
         self._admin(admin_pw, "phone.bind", device=did)
         dev = self._device(did)
         if not self._try_bind(dev, choose=ip):
@@ -863,7 +879,25 @@ class PhoneApp:
         return {"ok": True}
 
     def remove(self, did: str, admin_pw: str = "") -> dict:
+        self._own_only(self.st["devices"].get(did))
         self._admin(admin_pw, "phone.remove", device=did)
+        return self._remove(did)
+
+    def drop_owned(self, owner: str) -> int:
+        """Take away every QR code and phone that belongs to `owner` (the Public Preview's: Revert all Previewer changes). No password: the administrator asked from the Developers page."""
+        n = 0
+        with self.mu:
+            for i in self.st["invites"].values():
+                if i.get("owner") == owner and i["state"] in ("waiting", "downloaded"):
+                    i["state"] = "revoked"
+                    n += 1
+            self._save()
+        for did in [d["id"] for d in self.st["devices"].values() if d.get("owner") == owner and not d.get("revoked")]:
+            self._remove(did)
+            n += 1
+        return n
+
+    def _remove(self, did: str) -> dict:
         with self.mu:
             d = self.st["devices"].get(did)
             if not d:

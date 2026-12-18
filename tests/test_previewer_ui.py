@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-from demosite import Site                                          # noqa: E402
+from demosite import ADM, Site                                          # noqa: E402
 from test_dev_ui import browser, enter, open_console                     # noqa: E402,F401,F811
 from test_dir_people_ui import until                                     # noqa: E402
 
@@ -159,3 +159,64 @@ def test_the_preview_person_sees_the_welcome_and_can_send_a_comment_but_has_no_c
     until(lambda: any(n["body"] == "From the portal." and n["who"] == "Preview" for n in site.core.previewer.notes()))
     assert pg.context.request.get(site.url + "/api/dev/preview").status in (401, 403)             # the Developers page is closed to it
     assert pg.errors == []
+
+
+def test_the_preview_landing_has_its_machine_and_a_way_to_the_limited_admin_page(browser, site):
+    core = site.core
+    core.create_vm("Somebody else's", 0.02, 512, 1)
+    pg = portal_as_preview(browser, site)
+    pg.wait_for_selector(".pv-welcome")
+    body = pg.inner_text("body")
+    assert "The admin page, with some parts locked" in body and "Somebody else's" not in body
+    pg.click("a:has-text('Open the admin page')")
+    pg.wait_for_url("**/admin")
+    pg.wait_for_selector(".pv-topchip")
+    assert "Public Preview" in pg.inner_text(".pv-topchip")
+    for gone in ("#dev-btn", "#lock-btn"):
+        assert pg.locator(gone).count() == 0                                                 # no Developers button, no lock for everyone
+    assert pg.locator("#nav-databases").count() == 0                                         # a page that asks for the admin password is not in its menu
+    pg.goto(site.url + "/admin#/developers")
+    pg.wait_for_selector("text=Welcome to")                                                  # the Developers page sends it back Home
+    pg.goto(site.url + "/admin#/machines")
+    pg.wait_for_selector("h1:has-text('Machines')")
+    pg.wait_for_timeout(500)
+    assert "Somebody else's" not in pg.inner_text("#page")                                   # only its own machines are listed
+    assert pg.errors == []
+
+
+def test_it_makes_a_machine_in_the_console_and_gives_it_to_itself_and_it_shows_on_the_landing(browser, site):
+    pg = portal_as_preview(browser, site)
+    pg.wait_for_selector(".pv-welcome")
+    r = pg.context.request.post(site.url + "/api/vms", data='{"name":"Visitor machine","size_gb":0.02,"mem_mb":512,"cpus":1}', headers={"X-VMOS": "1", "Content-Type": "application/json"})
+    assert r.status == 200, r.text()
+    vid = r.json()["id"]
+    pg.goto(site.url + "/admin#/machines")
+    pg.wait_for_selector(".mcard:has-text('Visitor machine')")
+    pg.locator(".mcard:has-text('Visitor machine') button[aria-haspopup]").first.click()
+    pg.click("[role=menuitem]:has-text('Assign to a person')")                                          # the person to give it to: only itself
+    pg.wait_for_selector("dialog[open]")
+    options = pg.locator("dialog select option").all_inner_texts()
+    assert [o for o in options if "Preview" in o] and not [o for o in options if "alice" in o.lower() or "bob" in o.lower()]
+    pg.click("dialog button:has-text('Assign')")                                                        # no admin password is asked for: it does not have one
+    until(lambda: site.core.accounts.keyed(vid), 30)
+    assert site.core.accounts.holders(vid) == [site.core.previewer.uid()]
+    pg.goto(site.url + "/portal")
+    pg.wait_for_selector(".card:has-text('Visitor machine')")                                           # and the machine is on its landing page
+    assert pg.errors == []
+    assert vid in site.core.previewer.own_ids()
+
+
+def test_an_administrator_who_signs_in_at_the_portal_is_taken_to_the_admin_page(browser, site):
+    site.core.create_user("pete", "Pete-Admin-Pass-2026!x", "admin", ADM)
+    ctx = browser.new_context(viewport={"width": 1200, "height": 900}, ignore_https_errors=True)
+    ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'done'); } catch (e) {}")
+    pg = ctx.new_page()
+    pg.goto(site.url + "/portal")
+    pg.wait_for_selector("input[aria-label='User name']")
+    pg.fill("input[aria-label='User name']", "pete")
+    pg.fill("input[aria-label='Password']", "Pete-Admin-Pass-2026!x")
+    pg.click("button:has-text('Sign in')")
+    pg.wait_for_url("**/admin")
+    pg.wait_for_selector("#dev-btn")                                                          # and it is the full console: the Developers button is there
+    pg.goto(site.url + "/portal")                                                             # the portal itself is still there when asked for
+    pg.wait_for_selector("text=Open the admin console")
