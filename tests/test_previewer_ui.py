@@ -274,3 +274,11 @@ def test_an_administrator_who_signs_in_at_the_portal_is_taken_to_the_admin_page(
     pg.wait_for_selector("#dev-btn")                                                          # and it is the full console: the Developers button is there
     pg.goto(site.url + "/portal")                                                             # the portal itself is still there when asked for
     pg.wait_for_selector("text=Open the admin console")
+
+
+def test_the_top_bar_fits_a_1200_pixel_window_so_sign_out_is_not_pushed_off_the_edge(browser, site):
+    pg = open_console(browser, site, width=1200, route="home")
+    pg.wait_for_selector("button.signout, .signout")
+    pg.wait_for_timeout(400)
+    assert pg.evaluate("document.documentElement.scrollWidth") <= 1200
+    assert pg.evaluate("document.querySelector('.signout').getBoundingClientRect().right") <= 1200
