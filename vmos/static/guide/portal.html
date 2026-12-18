@@ -147,6 +147,14 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <h2>Auditors</h2>
 <p>If your role is <strong>Auditor</strong> you land on the activity log instead: every sign-in, lock, machine start, grant and change, in order. You cannot open any machine. See <a href="sec-log.html">Activity log</a>.</p>
 <h2>Administrators</h2>
-<p>If you are an administrator the portal also shows a card with <strong>Open the admin console</strong>: people, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.</p><div class="pn"><a class="prev" href="signin.html"><small>← Previous</small>Sign in and unlock</a><a class="next" href="windows.html"><small>Next →</small>Admin and lock windows</a></div></main></div>
+<p>If you are an administrator the portal also shows a card with <strong>Open the admin console</strong>: people, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.</p>
+<h2>The Yado app for your computer</h2>
+<p>Under the sign-in form there may be a card, <strong>Yado for your computer</strong>: a <strong>Windows</strong> download and an <strong>Ubuntu</strong> install command. The app opens straight to the sign-in page (or to the administrator console, from its <strong>Yado</strong> menu), with the same sign-in, your machine, and phone approval, in a window of its own instead of a browser tab.</p>
+<p>It is made by your own server, for your server. It only ever talks to that one server, trusts only that server's certificate authority (not your computer's whole list), opens no other website in its window, and keeps nothing between runs: closing it signs you out. When your administrator updates the server, the app offers to update itself; the update is signed by the server and checked before it is installed.</p>
+<ul>
+<li><strong>Windows</strong>: download and run the installer. It installs for you only, needs no administrator rights, and appears in <strong>Settings, Apps</strong> to remove. Windows may warn that the publisher is unknown, because your own server made the app and no company signed it.</li>
+<li><strong>Ubuntu</strong>: paste the command into a terminal. It downloads the package from your server, checks it, and installs it with apt. Remove it with <code>sudo apt remove yado</code>.</li>
+</ul>
+<p>If the card is not there, the server has not made the apps yet (this takes a few minutes after an update, once, and needs the server to use HTTPS), or you are already inside the app.</p><div class="pn"><a class="prev" href="signin.html"><small>← Previous</small>Sign in and unlock</a><a class="next" href="windows.html"><small>Next →</small>Admin and lock windows</a></div></main></div>
 <footer class="gfoot">Yado 0.5.0 · This guide is served by your Yado server, so it is always the version that matches what you installed.</footer>
 </body></html>

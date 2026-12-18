@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Yado
+Comment=Your Yado server, in a window of its own
+Exec=/usr/bin/yado %U
+Icon=yado
+Terminal=false
+Type=Application
+Categories=Network;System;
+StartupWMClass=Yado

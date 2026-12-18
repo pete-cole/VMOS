@@ -110,6 +110,10 @@ dialog.modal.admin .mh h2{color:var(--admin)}
 .stage .art{background:var(--bg2);border-right:1px solid var(--line);display:grid;place-items:center;padding:40px;position:sticky;top:0;height:100vh;overflow:hidden}
 .stage .pane{padding:40px 48px;display:flex;flex-direction:column;justify-content:center;max-width:640px;width:100%;margin:0 auto}
 .lockcard{max-width:420px;margin:12vh auto;padding:0 20px;text-align:center}
+.getapp{margin-top:30px;padding-top:22px;border-top:1px solid var(--line);display:grid;gap:10px;text-align:left}.getapp h2{font:600 17px/1.3 var(--display);text-align:center}.getapp .hint{margin:0}
+.getapp-btn{display:flex;align-items:center;justify-content:flex-start;gap:14px;text-align:left;height:auto;padding:12px 14px;text-decoration:none}.getapp-btn .t{display:grid;gap:2px}.getapp-btn small{font-weight:400;color:var(--muted);font-size:12.5px;white-space:normal}
+.osico{width:34px;height:34px;flex:none;display:grid;place-items:center;border-radius:9px;background:var(--surface2)}.osico img{width:22px;height:22px}
+.getapp-panel{display:grid;gap:8px;padding:2px 2px 6px}.getapp-panel[hidden],.getapp-cmd[hidden]{display:none}.getapp-cmd{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font:12.5px/1.5 var(--mono);white-space:pre-wrap;word-break:break-all;margin:0}.getapp-actions{display:flex;gap:8px;flex-wrap:wrap}
 .shake{animation:shake .4s}@keyframes shake{20%,60%{transform:translateX(-7px)}40%,80%{transform:translateX(7px)}}
 .steps{display:flex;gap:4px;margin-bottom:26px;flex-wrap:nowrap;overflow-x:auto}.steps .s{display:flex;align-items:center;gap:7px;color:var(--faint);font-size:13px;font-weight:550;white-space:nowrap}
 .steps .s i{width:24px;height:24px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font-style:normal;font-size:12px}

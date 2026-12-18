@@ -1,0 +1,156 @@
+#!/usr/bin/python3
+"""Updates Yado on this computer from the Yado server it was made for. It runs as root (the app starts it with pkexec, after the person has typed their password) and takes nothing from the caller:
+the server, the certificate it must present and the key its notices are signed with are all read from the root-owned file that came with the package.
+Everything is checked before anything is installed: the server's certificate, the signature on the notice, the size and the SHA-256 of the file, the package's name."""
+import base64
+import hashlib
+import http.client
+import json
+import os
+import re
+import ssl
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+CONF = "/opt/Yado/resources/app/yado-server.json"
+WORK = "/var/lib/yado/update"
+HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def die(msg, code=1):
+    print("yado-update: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+try:
+    from cryptography import x509
+    from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+except ImportError:
+    die("python3-cryptography is not installed: sudo apt install python3-cryptography")
+
+
+def load_conf():
+    st = os.stat(CONF)
+    if st.st_uid != 0 or st.st_mode & 0o022:
+        die("the settings file is not owned by root; remove Yado and install it again")
+    c = json.load(open(CONF))
+    if c.get("v") != 1:
+        die("unknown settings version")
+    return c
+
+
+def check_cert(der: bytes, host: str, trust: dict) -> None:
+    leaf = x509.load_der_x509_certificate(der)
+    now = datetime.now(timezone.utc)
+    if not (leaf.not_valid_before_utc <= now <= leaf.not_valid_after_utc):
+        raise ValueError("the server's certificate has expired")
+    if trust["kind"] == "ca":
+        ca = x509.load_pem_x509_certificate(trust["ca"].encode())
+        pub = ca.public_key()
+        if leaf.issuer != ca.subject:
+            raise ValueError("the server's certificate was not made by its own authority")
+        if isinstance(pub, ec.EllipticCurvePublicKey):
+            pub.verify(leaf.signature, leaf.tbs_certificate_bytes, ec.ECDSA(leaf.signature_hash_algorithm))
+        elif isinstance(pub, rsa.RSAPublicKey):
+            pub.verify(leaf.signature, leaf.tbs_certificate_bytes, padding.PKCS1v15(), leaf.signature_hash_algorithm)
+        else:
+            raise ValueError("unsupported authority key")
+    elif hashlib.sha256(der).hexdigest() != trust["fp"].lower():
+        raise ValueError("the server's certificate is not the one this app was made for")
+    san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(host)
+        ok = ip in san.get_values_for_type(x509.IPAddress)
+    except ValueError:
+        ok = any(n.lower() == host.lower() or (n.startswith("*.") and "." in host and host.split(".", 1)[1].lower() == n[2:].lower()) for n in san.get_values_for_type(x509.DNSName))
+    if not ok:
+        raise ValueError("the server's certificate is not for " + host)
+
+
+def connect(origin: str, trust: dict) -> http.client.HTTPSConnection:
+    host, _, port = origin[len("https://"):].rpartition(":")
+    host = host.strip("[]")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE        # checked below, on this very connection, before anything is sent
+    conn = http.client.HTTPSConnection(host, int(port or 443), context=ctx, timeout=30)
+    conn.connect()
+    try:
+        check_cert(conn.sock.getpeercert(True), host, trust)
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def open_notice(env: dict, sign_b64: str) -> dict:
+    body = base64.b64decode(env["p"], validate=True)
+    ed25519.Ed25519PublicKey.from_public_bytes(base64.b64decode(sign_b64)).verify(base64.b64decode(env["s"], validate=True), body)
+    n = json.loads(body)
+    if n.get("v") != 1 or n.get("platform") != "linux" or not HEX.match(str(n.get("sha256", ""))) or not isinstance(n.get("size"), int) or n["size"] < 1 or not isinstance(n.get("serial"), int):
+        raise ValueError("the update notice is incomplete")
+    return n
+
+
+def main():
+    if os.geteuid() != 0:
+        die("run this with: pkexec /usr/lib/yado/yado-update")
+    conf = load_conf()
+    conn, last = None, "no server"
+    for origin in conf["servers"]:
+        try:
+            conn = connect(origin, conf["trust"])
+            break
+        except Exception as e:
+            last = "%s: %s" % (origin, e)
+    if conn is None:
+        die("could not reach your Yado server (" + last + ")")
+    conn.request("GET", "/desktop/api/latest?platform=linux", headers={"Accept": "application/json"})
+    r = conn.getresponse()
+    raw = r.read(30000)
+    if r.status != 200:
+        die("the server answered %d" % r.status)
+    n = open_notice(json.loads(raw), conf["sign"])
+    if n["serial"] <= conf["serial"]:
+        print("Yado is up to date.")
+        return
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    os.chmod(WORK, 0o700)
+    deb = os.path.join(WORK, "yado.deb")
+    if os.path.exists(deb):
+        os.unlink(deb)
+    conn.request("GET", "/desktop/download/deb")
+    r = conn.getresponse()
+    if r.status != 200:
+        die("the server could not send the update (%d)" % r.status)
+    h, got = hashlib.sha256(), 0
+    fd = os.open(deb, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        while True:
+            b = r.read(1 << 20)
+            if not b:
+                break
+            got += len(b)
+            if got > n["size"]:
+                os.unlink(deb)
+                die("the update is bigger than the notice said")
+            h.update(b)
+            f.write(b)
+    if got != n["size"] or h.hexdigest() != n["sha256"]:
+        os.unlink(deb)
+        die("the downloaded update does not match what the server signed; nothing was installed")
+    name = subprocess.run(["dpkg-deb", "--field", deb, "Package"], capture_output=True, text=True).stdout.strip()
+    if name != "yado":
+        os.unlink(deb)
+        die("that file is not the Yado package")
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    p = subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", deb], env=env)
+    os.unlink(deb)
+    if p.returncode:
+        die("the installer stopped with an error", p.returncode)
+    print("Yado is updated.")
+
+
+if __name__ == "__main__":
+    main()

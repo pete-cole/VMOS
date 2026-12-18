@@ -1,0 +1,8 @@
+# Ubuntu 24.04 and later stop ordinary programs from using the sandbox that Chromium (which Yado is built on) needs. This allows it for Yado only.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile yado /opt/Yado/yado flags=(unconfined) {
+  userns,
+  include if exists <local/yado>
+}

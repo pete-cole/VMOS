@@ -45,7 +45,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Pool(self.cfg)           # a Pool: several machines may be awake at once (a single Runtime, as some tests give, keeps the older one-at-a-time way)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = None
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
         self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
@@ -132,6 +132,8 @@ class VMOS:
         from .phoneapp.service import PhoneApp
         self.phone = None if c.staging else PhoneApp(self)    # before the firewall, so that its very first plan already includes the paired phones (the Hot Staging Zone never talks to Tailscale)
         lap("phone")
+        from .desktop import Desktop
+        self.desktop = None if c.staging else Desktop(self)   # makes the Windows and Ubuntu apps for this server (vmos/desktop.py); the Hot Staging Zone only shows how the page will look
         from .hub import Hub
         self.hub = None if c.staging else Hub(self)           # the cloud hub (the Hot Staging Zone never connects to it)
         lap("hub")
@@ -212,6 +214,7 @@ class VMOS:
         self.health = None
         self.domacc = None
         self.phone = None                                  # no phone gets in while the vault is locked
+        self.desktop = None
         self.hub = None
         if v:
             v.stop()                                       # before taking the lock: the check may be waiting for it
@@ -2395,6 +2398,9 @@ class VMOS:
                 ph = self.phone
                 if ph:                                                    # finds paired phones on Tailscale, forgets old passes
                     ph.tick()
+                dk = self.desktop
+                if dk:                                                    # makes the apps for computers when there are none or something they are made of changed
+                    dk.tick()
                 hb = self.hub
                 if hb:                                                    # tells the cloud hub "I am here" every two minutes
                     hb.tick()

@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+case "$1" in
+  remove|purge)
+    if [ -f /etc/apparmor.d/yado ]; then
+      command -v apparmor_parser >/dev/null 2>&1 && apparmor_parser --remove /etc/apparmor.d/yado 2>/dev/null || true
+      rm -f /etc/apparmor.d/yado
+    fi
+    rm -rf /var/lib/yado /opt/Yado
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+    ;;
+esac
+exit 0

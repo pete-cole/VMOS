@@ -57,6 +57,13 @@ else
   warn "Could not install libguestfs. VMOS still works, but updating and editing switched-off machines needs it. Later:  sudo apt-get install libguestfs-tools python3-guestfs ntfs-3g   then run this installer again."
 fi
 
+# The Yado apps for Windows and Ubuntu are made by this server (vmos/desktop.py): the Windows installer with NSIS, the Ubuntu package with dpkg-deb (already here). Optional too.
+if apt-get install -y -qq nsis >/dev/null 2>&1; then
+  ok "NSIS, to make the Windows app"
+else
+  warn "Could not install NSIS. Everything works, but the Windows app cannot be made until you run:  sudo apt-get install nsis"
+fi
+
 step "2/7  Creating the VMOS user and folders"
 id vmos >/dev/null 2>&1 || useradd --system --home /var/lib/vmos --shell /usr/sbin/nologin vmos
 getent group kvm >/dev/null && usermod -aG kvm vmos || true
@@ -73,6 +80,7 @@ fi
 install -d -o vmos -g vmos -m 0700 /var/lib/vmos /var/lib/vmos/vault /var/lib/vmos/backups
 install -d -o vmos -g vmos -m 0750 /var/lib/vmos/images
 install -d -m 0755 /var/lib/vmos/directory /var/lib/vmos/directory/images     # the directory service's system discs: made by root (the update helper), read-only for the web program, so a flaw in the web program can never change what the directory server boots from
+install -d -o vmos -g vmos -m 0750 /var/lib/vmos/desktop      # the Windows and Ubuntu apps this server makes (see vmos/desktop.py)
 install -d -m 0755 /var/lib/vmos/database /var/lib/vmos/database/images      # the database service's system discs: made by root (the update helper), read-only for the web program, like the directory's
 install -d -m 0755 /etc/vmos /opt/vmos
 install -d -m 0755 "$DEVOPS"; install -d -o vmos -g vmos -m 0750 "$DEVOPS/request"      # where the Developers page leaves its requests: it must exist before VMOS starts, because the service's sandbox is built from it

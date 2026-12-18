@@ -62,6 +62,7 @@ class Config:
     db_disk_gb: int = int(os.environ.get("VMOS_DB_DISK_GB", 20))                     # size of its data disk (a sparse file: it only uses what the databases hold)
     db_runner: str = os.environ.get("VMOS_DB_RUNNER", "service")                    # "service": runs in its own always-on service (vmos-database) and keeps going when VMOS locks or restarts
     db_run_env: str = os.environ.get("VMOS_DB_RUN", "")                             # where the service keeps its sockets (default /run/vmos-db)
+    desktop_dir: Path = _p("VMOS_DESKTOP", "/var/lib/vmos/desktop")                  # the Yado apps for Windows and Ubuntu this server made (installers, signed update notices) and Electron's zips they are made from
     max_snapshots: int = 4
     port_window_s: int = 10
     backup_interval_days: int = int(os.environ.get("VMOS_BACKUP_DAYS", 7))

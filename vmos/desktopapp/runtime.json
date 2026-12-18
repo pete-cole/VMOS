@@ -1,0 +1,19 @@
+{
+ "note": "The Electron runtime Yado's server builds the desktop apps from. The server downloads each file from `url`, refuses it unless its SHA-256 matches, and only then builds. The hashes are Electron's own published checksums (checksums.json in the electron package). To move to a newer Electron: change version, url, size and sha256 here, test, then stage it.",
+ "electron": "45.8.2",
+ "app_version": "1.0.0",
+ "platforms": {
+  "win": {
+   "file": "electron-v45.8.2-win32-x64.zip",
+   "url": "https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-win32-x64.zip",
+   "size": 158598101,
+   "sha256": "995589212d0daceb6e37e828dcc565765c343aba9bf2b7acbc4f912c8b1be3b3"
+  },
+  "linux": {
+   "file": "electron-v45.8.2-linux-x64.zip",
+   "url": "https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-linux-x64.zip",
+   "size": 124257934,
+   "sha256": "fac4e412c83c71d4fe78c098aba46486db84e76e7511bce28dfe914ee2c737a3"
+  }
+ }
+}

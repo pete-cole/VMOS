@@ -45,3 +45,14 @@ If your role is **Auditor** you land on the activity log instead: every sign-in,
 ## Administrators
 
 If you are an administrator the portal also shows a card with **Open the admin console**: people, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.
+
+## The Yado app for your computer
+
+Under the sign-in form there may be a card, **Yado for your computer**: a **Windows** download and an **Ubuntu** install command. The app opens straight to the sign-in page (or to the administrator console, from its **Yado** menu), with the same sign-in, your machine, and phone approval, in a window of its own instead of a browser tab.
+
+It is made by your own server, for your server. It only ever talks to that one server, trusts only that server's certificate authority (not your computer's whole list), opens no other website in its window, and keeps nothing between runs: closing it signs you out. When your administrator updates the server, the app offers to update itself; the update is signed by the server and checked before it is installed.
+
+- **Windows**: download and run the installer. It installs for you only, needs no administrator rights, and appears in **Settings, Apps** to remove. Windows may warn that the publisher is unknown, because your own server made the app and no company signed it.
+- **Ubuntu**: paste the command into a terminal. It downloads the package from your server, checks it, and installs it with apt. Remove it with `sudo apt remove yado`.
+
+If the card is not there, the server has not made the apps yet (this takes a few minutes after an update, once, and needs the server to use HTTPS), or you are already inside the app.

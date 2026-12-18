@@ -213,7 +213,10 @@ def icons() -> list[str]:
     jobs = [(ROOT / "android/res/drawable/ic_launcher.png", 192, dict(detail="full", stamp=True, word=True)),
             (ROOT / "android/vpn/res/drawable/ic_launcher.png", 192, dict(detail="full", stamp=True, ring=TEAL, word=True)),
             (ROOT / "vmos/static/img/favicon-32.png", 32, dict(detail="small")),
-            (ROOT / "vmos/static/img/apple-touch-icon.png", 180, dict(detail="full", stamp=True, rx=0))]
+            (ROOT / "vmos/static/img/apple-touch-icon.png", 180, dict(detail="full", stamp=True, rx=0)),
+            (ROOT / "vmos/desktopapp/app/icon.png", 512, dict(detail="full", stamp=True, word=True)),            # the desktop apps (Windows, Ubuntu)
+            (ROOT / "vmos/desktopapp/linux/icon-128.png", 128, dict(detail="full", stamp=True, word=True)),
+            (ROOT / "vmos/desktopapp/linux/icon-48.png", 48, dict(detail="small"))]
     with sync_playwright() as pw:
         b = pw.chromium.launch()
         for path, px, kw in jobs:
@@ -228,6 +231,11 @@ def icons() -> list[str]:
             if not path.exists() or path.read_bytes() != buf.getvalue():
                 path.write_bytes(buf.getvalue()); done.append(str(path.relative_to(ROOT)))
         b.close()
+    ico = ROOT / "vmos/desktopapp/app/icon.ico"                  # Windows wants one file holding several sizes
+    big = Image.open(ROOT / "vmos/desktopapp/app/icon.png").convert("RGBA")
+    buf = io.BytesIO(); big.save(buf, "ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    if not ico.exists() or ico.read_bytes() != buf.getvalue():
+        ico.write_bytes(buf.getvalue()); done.append(str(ico.relative_to(ROOT)))
     return done
 
 

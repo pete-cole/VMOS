@@ -1,0 +1,9 @@
+{
+  "name": "yado",
+  "productName": "Yado",
+  "version": "1.0.0",
+  "description": "Yado for your computer: the Yado web console and user portal in a window that only talks to your own Yado server.",
+  "main": "main.js",
+  "private": true,
+  "license": "UNLICENSED"
+}

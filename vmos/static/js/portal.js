@@ -6,6 +6,7 @@ import { fullScreen } from "./fullscreen.js";
 import { attachDrop } from "./drop.js";
 import { attachSoftKeys, wantsSoftKeys } from "./softkeys.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guide.js";
+import { getAppCard } from "./getapp.js";
 
 const root = $("#root");
 let view = "", timer = null, tick = null, secure = true;
@@ -64,6 +65,7 @@ function login() {
     location.protocol === "https:" ? h("p", { class: "hint", style: { marginTop: "16px" } }, "Does your browser warn about the certificate? ", h("a", { href: "/trust" }, "Trust this server on your PC"), ".") : null,
     !secure ? h("div", { class: "chip warn", style: { marginTop: "18px", whiteSpace: "normal", textAlign: "left", borderRadius: "14px", padding: "10px 12px" } }, icon("alert", 15), "This connection isn't encrypted. Don't type your password until your administrator gives you an https:// address.") : null);
   setTimeout(() => name.focus(), 30);
+  getAppCard().then((c) => { if (c && view === "login" && !$(".getapp", root)) $(".lockcard", root).append(c); });          // the apps for Windows and Ubuntu, if this server has made them
 }
 /* A new person's first sign-in: choose their own password. Nothing else is open until they do. */
 function first(st) {

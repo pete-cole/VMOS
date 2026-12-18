@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Yado</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:#121212;color:#f2efe9;font:15px/1.5 system-ui,"Segoe UI",Ubuntu,sans-serif;display:grid;place-items:center}
+main{width:min(460px,92vw);text-align:center}
+h1{font:600 28px/1.2 system-ui,"Segoe UI",Ubuntu,sans-serif;margin:0 0 6px}
+p{color:#b9b3a8;margin:6px 0 18px}
+.mark{width:84px;height:84px;border-radius:20px;background:#F07A1A;margin:0 auto 18px;display:grid;place-items:center;font:700 44px/1 system-ui;color:#121212}
+.row{display:grid;gap:12px;margin-top:6px}
+button{font:inherit;font-weight:600;border:0;border-radius:14px;padding:14px 16px;cursor:pointer;background:#F07A1A;color:#121212}
+button.ghost{background:#2a2a2a;color:#f2efe9}
+button small{display:block;font-weight:400;opacity:.8}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.spin{width:28px;height:28px;border:3px solid #333;border-top-color:#F07A1A;border-radius:50%;margin:10px auto;animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+ul{list-style:none;padding:0;margin:14px 0 0;color:#8f897e;font-size:13px;text-align:left}
+.bad{color:#ff9d8a}
+</style></head>
+<body><main id="m"></main>
+<script>
+const m = document.getElementById('m');
+const el = (t, props, ...kids) => { const e = document.createElement(t); Object.assign(e, props || {}); for (const k of kids) e.append(k); return e; };
+function draw(s) {
+  m.replaceChildren(el('div', { className: 'mark', textContent: '宿' }));
+  if (s.phase === 'choose') {
+    m.append(el('h1', { textContent: 'Yado' }), el('p', { textContent: 'Where to?' }),
+      el('div', { className: 'row' },
+        Object.assign(el('button', { onclick: () => yado.choose('portal') }, 'Sign in to my machine', el('small', { textContent: 'For users: your own machine, after you sign in' })), {}),
+        el('button', { className: 'ghost', onclick: () => yado.choose('admin') }, 'Administrator console', el('small', { textContent: 'Machines, security, network and settings' }))));
+  } else if (s.phase === 'connecting') {
+    m.append(el('h1', { textContent: 'Connecting…' }), el('div', { className: 'spin' }), el('p', { textContent: 'Looking for your Yado server.' }));
+  } else {
+    m.append(el('h1', { textContent: s.title || 'Can\u2019t open Yado' }), el('p', { className: s.danger ? 'bad' : '', textContent: s.message || '' }),
+      el('div', { className: 'row' }, el('button', { onclick: () => yado.retry() }, 'Try again'), el('button', { className: 'ghost', onclick: () => yado.quit() }, 'Close')));
+    if (s.details && s.details.length) m.append(el('ul', {}, ...s.details.map((d) => el('li', { textContent: d }))));
+  }
+}
+yado.onState(draw); yado.state().then(draw);
+</script></body></html>

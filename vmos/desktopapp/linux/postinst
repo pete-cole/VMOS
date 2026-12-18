@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+# Chromium's sandbox helper must belong to root and be set-uid to work where unprivileged sandboxes are switched off.
+chown root:root /opt/Yado/chrome-sandbox
+chmod 4755 /opt/Yado/chrome-sandbox
+# Ubuntu 24.04+: allow the sandbox for Yado (the profile is only installed where this AppArmor can read it).
+if apparmor_status --enabled >/dev/null 2>&1; then
+  if apparmor_parser --skip-kernel-load /usr/share/yado/apparmor-profile >/dev/null 2>&1; then
+    cp -f /usr/share/yado/apparmor-profile /etc/apparmor.d/yado
+    if ! { [ -x /usr/bin/ischroot ] && /usr/bin/ischroot; } && command -v apparmor_parser >/dev/null 2>&1; then
+      apparmor_parser --replace --write-cache --skip-read-cache /etc/apparmor.d/yado || true
+    fi
+  fi
+fi
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+exit 0

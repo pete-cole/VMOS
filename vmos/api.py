@@ -22,6 +22,7 @@ from .crypto import PolicyError
 from .phoneapp.service import OPEN_PATHS, VPN_OPEN_PATHS, is_phone_net, is_vpn
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
 from . import approveapi, selftest, syscheck, trust
+from . import desktop as desktopmod
 from .adminwin import CHOICES as WINDOW_CHOICES
 from .vault import AuthError, LockedOut, WINDOW_KEY
 from .stagemode import build_info
@@ -411,6 +412,39 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if raw is None:
             raise HTTPException(404, "Yado is not using HTTPS here, so there is no certificate to download.")
         return Response(raw, media_type="application/x-x509-ca-cert", headers={"Content-Disposition": f'attachment; filename="{trust.FILE_NAME}"'})
+
+    # The apps for computers (vmos/desktop.py): open like /trust, for the same reason. They hold nothing but what every visitor is shown anyway: the installers (no secret in them), this
+    # server's public certificate and a signed notice. They work while the vault is locked, from files made earlier.
+    def _dk_host(request: Request) -> str:
+        return request.headers.get("host", "")
+
+    @app.get("/desktop/info")
+    def desktop_info(request: Request):
+        return desktopmod.public_info(core.cfg.desktop_dir, os.environ.get("VMOS_TLS_CERT", ""), _dk_host(request), core.cfg.staging)
+
+    @app.get("/desktop/download/{kind}")
+    def desktop_download(kind: str):
+        plat = {"win": "win", "deb": "linux"}.get(kind)
+        r = desktopmod.ready_file(core.cfg.desktop_dir, plat) if plat else None
+        if not r:
+            raise HTTPException(404, "That app is not ready yet." if plat else "There is no such download.")
+        path, _ = r
+        name = "Yado-Setup.exe" if plat == "win" else "yado.deb"
+        return FileResponse(path, media_type="application/vnd.microsoft.portable-executable" if plat == "win" else "application/vnd.debian.binary-package", filename=name)
+
+    @app.get("/desktop/install.sh")
+    def desktop_script(request: Request):
+        text = desktopmod.install_script(core.cfg.desktop_dir, os.environ.get("VMOS_TLS_CERT", ""), _dk_host(request))
+        if text is None:
+            raise HTTPException(404, "The Ubuntu app is not ready yet, or this address is not one of the server's.")
+        return Response(text, media_type="text/x-shellscript")
+
+    @app.get("/desktop/api/latest")
+    def desktop_latest(platform: str = ""):
+        r = desktopmod.ready_file(core.cfg.desktop_dir, platform) if platform in desktopmod.PLATFORMS else None
+        if not r:
+            raise HTTPException(404, "No update notice for that system.")
+        return JSONResponse(r[1]["notice"])
 
     def _secure(request: Request):
         host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
