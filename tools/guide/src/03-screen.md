@@ -17,7 +17,6 @@ The Screen shows the display of the machine that is awake. Click inside it and u
 | Button | What it does |
 |---|---|
 | **Ctrl+Alt+Del** | Sends that key combination to the machine (your own computer would otherwise catch it). |
-| **Fit to window** | Scales the picture to the space available. |
 | **Keyboard** | On a phone or tablet: opens the phone's own keyboard so you can type into the machine, and a thin strip of keys above the picture that phone keyboards lack (Esc, Tab, Ctrl, Alt, Win, Shift, the arrows, Home, End, Page Up and Down, Delete, Enter and F1 to F12). Tap Ctrl, Alt, Shift or Win once for the next key only (Ctrl and C for copy), twice to keep it held, a third time to let go. Tap Win twice for the Windows key on its own. The **Paste** key types what is on the phone's clipboard into the machine (hold it for a box to paste into), and Ctrl then V does the same. The **×** at the left of the strip hides it. Not shown on a computer. |
 | **Full screen** | Fills your whole screen. Press Esc to leave. Where the browser cannot do that (the phone app, for example), the machine fills the whole window instead, with an **Exit full screen** button at the top right; the phone's back button leaves it too. |
 | **Suspend** | Freezes the machine exactly as it is. |

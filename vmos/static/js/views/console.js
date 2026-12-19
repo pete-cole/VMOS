@@ -12,7 +12,7 @@ import { openMachine, suspendActive, shutdownActive, forceOff } from "../actions
 
 export function mount() {
   const el = h("div", { class: "cwrap" });
-  let rfb = null, current = null, fit = true, token = 0, paste = null, full = null, soft = null, drop = null;
+  let rfb = null, current = null, token = 0, paste = null, full = null, soft = null, drop = null;
 
   let up = false, stopWatch = null, which = null;
   /** With several machines awake, a list to choose which one's screen is shown (the one in front is always listed). */
@@ -42,7 +42,6 @@ export function mount() {
     soft = attachSoftKeys({ host: box, getRfb: () => (rfb && up ? rfb : null), paste });
     const tool = h("div", { class: "ctool" },
       h("button", { class: "btn sm", title: "Send Ctrl+Alt+Del to the machine", onclick: () => rfb && up && rfb.sendCtrlAltDel() }, icon("keyboard", 16), "Ctrl+Alt+Del"),
-      h("button", { class: "btn sm", onclick: (e) => { fit = !fit; if (rfb && up) { rfb.scaleViewport = fit; rfb.clipViewport = !fit; rfb.dragViewport = !fit; } e.currentTarget.lastChild.textContent = fit ? "Fit to window" : "Actual size"; } }, icon("max", 16), "Fit to window"),
       h("button", { class: "btn sm", onclick: () => full && full.toggle() }, icon("max", 16), "Full screen"),
       soft.el,
       (which = h("select", { class: "input sm", "aria-label": "Awake machines", title: "Several machines are awake: choose which screen to show", style: { maxWidth: "220px" }, onchange: (e) => { const v = S.vms.find((x) => x.id === e.target.value); if (v) openMachine(v); } })),

@@ -11,7 +11,7 @@ import { welcomeLine, commentsButton } from "./previewnote.js";
 
 const root = $("#root");
 let view = "", timer = null, tick = null, secure = true;
-let rfb = null, up = false, shown = null, gen = 0, fit = true, paste = null;
+let rfb = null, up = false, shown = null, gen = 0, paste = null;
 let last = null, idleLeft = 0, lastPing = 0, ui = null, autoStarted = false;
 
 const fmtMem = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`;
@@ -261,7 +261,6 @@ async function console_(st) {
   soft = attachSoftKeys({ host: box, getRfb: () => (rfb && up ? rfb : null), paste });
   const tool = h("div", { class: "ctool" }, h("b", {}, m ? m.name : "Your machine"), h("span", { class: "spacer" }),
     h("button", { class: "btn sm", onclick: () => rfb && up && rfb.sendCtrlAltDel() }, icon("keyboard", 16), "Ctrl+Alt+Del"),
-    h("button", { class: "btn sm", onclick: (e) => { fit = !fit; if (rfb && up) { rfb.scaleViewport = fit; rfb.clipViewport = !fit; rfb.dragViewport = !fit; } e.currentTarget.lastChild.textContent = fit ? "Fit to window" : "Actual size"; } }, icon("max", 16), "Fit to window"),
     h("button", { class: "btn sm", onclick: () => full && full.toggle() }, icon("max", 16), "Full screen"),
     soft.el);
   clear(ui.main).append(h("div", { class: "cwrap pcon" }, st.domain ? h("div", { class: "chip", style: { margin: "0 0 8px", whiteSpace: "normal", borderRadius: "14px", padding: "8px 12px" } }, icon("user", 14), `Sign in to the domain on this screen as ${st.domain.sign_in}, with the password you typed here.`) : null, tool, box));
