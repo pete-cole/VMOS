@@ -15,7 +15,7 @@ COMP = 'processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language
 
 
 # Run by Windows during setup. Plain ASCII on purpose: Windows PowerShell reads a file without a byte-order mark as the local code page.
-DRIVERS_SCRIPT = r"""# VMOS: adds the Windows drivers from the virtio-win disc to this Windows, the display driver among them (with its hardware cursor turned on), and the small service that lets the screen follow the size of the VMOS window. Runs once during setup. Safe to run again.
+DRIVERS_SCRIPT = r"""# VMOS: adds the Windows drivers from the virtio-win disc to this Windows, the display driver among them (with its hardware cursor turned on), the small service that lets the screen follow the size of the VMOS window, and turns off the window animations and see-through effects that are slow without a graphics card. Runs once during setup. Safe to run again.
 param([switch]$Show)
 $ErrorActionPreference = 'Continue'
 $log = Join-Path $env:SystemRoot 'Temp\vmos-drivers.log'
@@ -72,6 +72,44 @@ try {
   if ($cursorOn) { Say ('Hardware cursor turned on ({0}). It is used once Windows has restarted.' -f $cursorOn) }
   elseif ($cursorSeen) { Say 'Hardware cursor was already on.' }
   else { Say 'The display driver has no hardware cursor setting yet. Run this again after Windows has restarted.' }
+  # Windows draws every window with the processor when there is no graphics card. Its animations (a window shrinking into the taskbar, fading away when it is closed, menus sliding open) and the
+  # see-through effects then make opening, closing, minimising and moving windows look slow, and the closing animation alone adds about a second. They are turned off here, for everyone who is added to
+  # this Windows later (the Default user is the template their settings are copied from), and, when this is run by hand, for the person running it. These are the values Windows itself writes when
+  # Performance Options is set to "Adjust for best performance", except that window contents are still shown while a window is dragged and text keeps its smooth edges.
+  $fx = @(
+    @('Control Panel\Desktop', 'UserPreferencesMask', 'REG_BINARY', '9012038010000000'),
+    @('Control Panel\Desktop\WindowMetrics', 'MinAnimate', 'REG_SZ', '0'),
+    @('Software\Microsoft\Windows\CurrentVersion\Themes\Personalize', 'EnableTransparency', 'REG_DWORD', '0'),
+    @('Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced', 'TaskbarAnimations', 'REG_DWORD', '0'),
+    @('Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects', 'VisualFXSetting', 'REG_DWORD', '3'),
+    @('Software\Microsoft\Windows\DWM', 'EnableAeroPeek', 'REG_DWORD', '0')
+  )
+  $fxDone = 0
+  $hive = Join-Path $env:SystemDrive 'Users\Default\NTUSER.DAT'
+  if (Test-Path $hive) {
+    $loaded = $false
+    if (-not (Test-Path 'Registry::HKEY_USERS\VmosDefault')) {
+      & reg.exe load 'HKU\VmosDefault' $hive 2>&1 | Out-Null
+      $loaded = ($LASTEXITCODE -eq 0)
+    }
+    if (Test-Path 'Registry::HKEY_USERS\VmosDefault') {
+      foreach ($e in $fx) {
+        & reg.exe add ('HKU\VmosDefault\' + $e[0]) /v $e[1] /t $e[2] /d $e[3] /f 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { $fxDone++ }
+      }
+      if ($loaded) {
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        & reg.exe unload 'HKU\VmosDefault' 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Say 'The settings were written but the template could not be closed again; it is closed when Windows restarts.' }
+      }
+    } else { Say 'Could not open the template settings for new users, so window animations were left as they are.' }
+  } else { Say 'No template settings for new users were found, so window animations were left as they are.' }
+  if ($Show) {
+    foreach ($e in $fx) { & reg.exe add ('HKCU\' + $e[0]) /v $e[1] /t $e[2] /d $e[3] /f 2>&1 | Out-Null }
+    & rundll32.exe user32.dll,UpdatePerUserSystemParameters
+    Say 'Window animations and see-through effects turned off for you as well. Sign out and in once for all of it to apply.'
+  }
+  Say ('Window animations and see-through effects turned off for new people ({0} of {1} settings written).' -f $fxDone, $fx.Count)
   # The display driver alone gives Windows a list of screen sizes. A small service that comes with it (vgpusrv.exe) makes Windows follow the size of the VMOS window by itself.
   $svc = $null
   foreach ($o in $os) {
