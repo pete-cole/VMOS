@@ -4,8 +4,11 @@ import asyncio
 import os
 import struct
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 REQ, REP, OPT_REP = 0x25609513, 0x67446698, 0x3E889045565A9
+INFLIGHT = 16                                       # requests of one machine being worked on at once (a Windows disk is given many at a time; the next one is read only when there is room)
+WORKERS = 48                                        # threads that wait for the drive on behalf of all machines (made as they are needed; the standard pool is the processor count plus four, too few when several machines wait at once)
 
 
 class Export:
@@ -20,7 +23,7 @@ class Export:
 class NbdServer:
     def __init__(self, sock_path):
         self.path, self.exports = str(sock_path), {}
-        self.loop = self.server = None
+        self.loop = self.server = self.pool = None
 
     def start(self):
         ready = threading.Event()
@@ -28,6 +31,8 @@ class NbdServer:
         def run():
             self.loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self.loop)
+            self.pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="nbd")
+            self.loop.set_default_executor(self.pool)
             if os.path.exists(self.path):
                 os.unlink(self.path)
             self.server = self.loop.run_until_complete(asyncio.start_unix_server(self._client, path=self.path))
@@ -51,6 +56,8 @@ class NbdServer:
             asyncio.run_coroutine_threadsafe(shutdown(), self.loop).result(5)
             self.loop.call_soon_threadsafe(self.loop.stop)
             self.thread.join(3)
+            if self.pool:
+                self.pool.shutdown(wait=False)
         if os.path.exists(self.path):
             os.unlink(self.path)
 
@@ -89,16 +96,26 @@ class NbdServer:
                 await w.drain()
             await w.drain()
             st = ex.store
-            while True:
-                magic, _, typ, handle, off, ln = struct.unpack(">IHHQQI", await r.readexactly(28))
-                if magic != REQ or typ == 2:
-                    break
+            room, reply_mu = asyncio.Semaphore(INFLIGHT), asyncio.Lock()
+            busy = {}                                   # task -> (is a write, first byte, last byte + 1): the requests being worked on
+            done = set()
+
+            def waits_for(typ, off, ln):
+                """The earlier requests this one must wait for: the ones that touch the same bytes where one of the two writes, and for a flush, every write before it. Everything else
+                goes ahead at the same time, and in the end the disk holds what it would have held had the requests been served one after another."""
+                if typ == 3:
+                    return [t for t, (wr, _, _) in busy.items() if wr]
+                end = off + ln
+                return [t for t, (wr, a, b) in busy.items() if (wr or typ == 1) and a < end and off < b]
+
+            async def serve(typ, handle, off, ln, payload, before):
                 err, out = 0, b""
                 try:
+                    if before:
+                        await asyncio.wait(before)
                     if typ == 0:
                         out = await asyncio.to_thread(st.read, off, ln)
                     elif typ == 1:
-                        payload = await r.readexactly(ln)
                         if ex.ro:
                             err = 1
                         else:
@@ -111,8 +128,31 @@ class NbdServer:
                     err = 22
                 except Exception:
                     err = 5
-                w.write(struct.pack(">IIQ", REP, err, handle) + (out if not err else b""))
-                await w.drain()
+                finally:
+                    busy.pop(asyncio.current_task(), None)
+                    room.release()
+                try:
+                    async with reply_mu:                # a reply is written whole, one at a time; they may leave in any order, the handle says which request each answers
+                        w.write(struct.pack(">IIQ", REP, err, handle) + (out if not err else b""))
+                        await w.drain()
+                except (ConnectionError, OSError):      # the other end has gone: nobody is waiting for the answer
+                    pass
+
+            try:
+                while True:
+                    magic, _, typ, handle, off, ln = struct.unpack(">IHHQQI", await r.readexactly(28))
+                    if magic != REQ or typ == 2:
+                        break
+                    payload = await r.readexactly(ln) if typ == 1 else None
+                    await room.acquire()
+                    before = waits_for(typ, off, ln if typ in (0, 1) else 0)
+                    t = asyncio.create_task(serve(typ, handle, off, ln, payload, before))
+                    busy[t] = (typ == 1, off, off + (ln if typ in (0, 1) else 0))
+                    done.add(t)
+                    t.add_done_callback(done.discard)
+            finally:
+                if done:                                # what was asked of the disk is finished (or cancelled) before the connection goes: nothing is still using it afterwards
+                    await asyncio.gather(*done, return_exceptions=True)
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         except asyncio.CancelledError:

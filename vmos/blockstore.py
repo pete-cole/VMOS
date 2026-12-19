@@ -16,6 +16,7 @@ from .crypto import SECTOR, mac, unwrap, wrap, xts
 from .vault import verify_sig
 
 ZERO = bytes(SECTOR)
+SYNC = getattr(os, "fdatasync", os.fsync)                    # the data and what is needed to find it again, not the file's modified time (which every write changes and every fsync would then have to save too)
 REC = 8 + SECTOR + 32
 PREPATCH_KEEP = 3 * 86400                                  # seconds a restore point made before an update is safe from the automatic saves
 DPAGE = 4096                                               # the "changed since the last backup" map is kept on the drive a page at a time: DPAGE bytes cover DPAGE * 8 sectors
@@ -39,7 +40,7 @@ class DiskStore:
         self.written = 0                                      # bytes the machine has written since this store was opened (read by VMOS to tell a busy machine from an idle one)
         self.fd = self._logfd = self._dfd = None
         self._dpages = set()                                  # pages of the "changed" map that differ from what dirty.bin holds on the drive
-        self._unsynced = True                                 # something may have been written since the last flush (the first flush always does the whole job)
+        self._wgen, self._synced = 1, 0                       # _wgen counts changes (writes, a new log file); _synced is the count the drive is known to hold: they differ when a flush has work to do (the first flush always does the whole job)
         self._seen, self._pending = bytearray(), 0            # _seen: one bit per sector whose old contents are already in the newest undo log (a bitmap: its size depends on the disk, not on how much was written)
 
     # ---- lifecycle -------------------------------------------------------------------------------------------------
@@ -85,20 +86,37 @@ class DiskStore:
 
     def flush(self):
         """Everything the machine has written so far is made safe on the drive. A flush with nothing new to save costs nothing, and the "changed" map is saved a page at a time
-        (rewriting all of it, 2 MiB for a 64 GB disk, on every flush a running Windows asks for was most of the time a Windows machine spent waiting for its disk)."""
+        (rewriting all of it, 2 MiB for a 64 GB disk, on every flush a running Windows asks for was most of the time a Windows machine spent waiting for its disk).
+        The wait for the drive happens OUTSIDE the lock, on copies of the file handles (so a log that is swapped for a new one meanwhile cannot pull a handle away): the machine's reads
+        and writes carry on while a flush is on its way. Called from a place that already holds the lock (a restore point being made) it simply waits there, as it always did."""
         with self.lock:
-            if self._unsynced:
-                if self._logfd is not None:
-                    os.fsync(self._logfd)
-                os.fsync(self.fd)
-                self._unsynced = False
+            gen, pend = self._wgen, self._pending
+            need, fds = gen != self._synced, []
+            if need:
+                try:
+                    for f in (self._logfd, self.fd):                  # the undo log first, then the data it protects
+                        if f is not None:
+                            fds.append(os.dup(f))
+                except BaseException:
+                    for f in fds:
+                        os.close(f)
+                    raise
+        try:
+            for f in fds:
+                SYNC(f)
+        finally:
+            for f in fds:
+                os.close(f)
+        with self.lock:
+            if need and self._synced < gen:
+                self._synced = gen                                 # a write made while we waited keeps its newer number: the next flush saves it
             if self._dpages:
                 if self._dfd is None:
                     self._dfd = os.open(self.dir / "dirty.bin", os.O_RDWR | os.O_CREAT, 0o666)
                 for pg in sorted(self._dpages):
                     os.pwrite(self._dfd, bytes(self.dirty[pg * DPAGE:(pg + 1) * DPAGE]), pg * DPAGE)
                 self._dpages.clear()
-            self._pending = 0
+            self._pending = max(0, self._pending - pend)
 
     def close(self):
         self.flush()
@@ -117,19 +135,31 @@ class DiskStore:
         os.pwrite(self.fd, ct, n * SECTOR)
         self.dirty[n >> 3] |= 1 << (n & 7)
         self._dpages.add(n >> 15)                              # 15: DPAGE * 8 = 32768 sectors a page
-        self._unsynced = True
+        self._wgen += 1
 
     def read(self, off, ln):
-        with self.lock:
-            if off < 0 or off + ln > self.size:
-                raise ValueError("read out of range")
-            out, pos = bytearray(), off
-            while pos < off + ln:
-                n, o = divmod(pos, SECTOR)
-                take = min(SECTOR - o, off + ln - pos)
-                out += self._get(n)[o:o + take]
-                pos += take
-            return bytes(out)
+        """Reading takes no lock: the drive is read in one go and decrypted here, so a read never waits for another request, for a flush, or for a write to a different place,
+        and several reads wait for the drive at the same time. (A sector that is being written at this very moment may be read half-changed: a machine that reads what it is
+        writing gets no promise from a real disk either.)"""
+        if off < 0 or ln < 0 or off + ln > self.size:
+            raise ValueError("read out of range")
+        if not ln:
+            return b""
+        first, last = off // SECTOR, (off + ln - 1) // SECTOR
+        want = (last - first + 1) * SECTOR
+        raw = os.pread(self.fd, want, first * SECTOR)
+        while len(raw) < want:                                    # a short answer is rare (the end of the file, an interrupted call): ask for the rest, and what is not there reads as empty
+            more = os.pread(self.fd, want - len(raw), first * SECTOR + len(raw))
+            if not more:
+                raw += bytes(want - len(raw))
+                break
+            raw += more
+        out = bytearray()
+        for i in range(last - first + 1):
+            ct = raw[i * SECTOR:(i + 1) * SECTOR]
+            out += ZERO if ct == ZERO else xts(self.dk, first + i, ct, False)
+        skip = off - first * SECTOR
+        return bytes(out[skip:skip + ln])
 
     def write(self, off, data):
         with self.lock:
@@ -170,7 +200,7 @@ class DiskStore:
             os.close(self._logfd)
             self._logfd = None
         self._seen = bytearray()
-        self._unsynced = True                                # a new log file is made below: the next flush saves it too
+        self._wgen += 1                                      # a new log file is made below: the next flush saves it too
         if self.snaps:
             sid = self.snaps[-1]["id"]
             seen = bytearray((self.size // SECTOR + 7) // 8)

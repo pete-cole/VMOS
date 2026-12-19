@@ -130,12 +130,12 @@ def test_a_changed_map_that_stops_early_or_is_missing_reads_as_unchanged_after_t
 
 
 def test_a_flush_with_nothing_new_to_save_does_no_work(tmp_path, vault, monkeypatch):
-    import os
+    import vmos.blockstore as bs
     s = make(tmp_path, vault)
     s.write(0, sec(0, 1))
     s.flush()
     calls = []
-    monkeypatch.setattr(os, "fsync", lambda fd: calls.append(fd))
+    monkeypatch.setattr(bs, "SYNC", lambda fd: calls.append(fd))
     for _ in range(5):
         s.flush()
     assert calls == []                                                                 # a running Windows asks for a flush all the time: an idle one costs nothing
