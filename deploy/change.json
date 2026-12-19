@@ -1,17 +1,17 @@
 {
- "id": "c-20261219-125849",
- "title": "Public Preview shows a made-up network",
- "summary": "The shared Preview login no longer sees your real network. The firewall and Directory pages show example addresses, made-up domain names, its own machines and the built-in rules only. Nothing changes for you as the administrator.",
+ "id": "c-20261219-172908",
+ "title": "Faster disk for machines",
+ "summary": "Machines read and write their disk at the same time instead of one request at a time, and a disk flush no longer stops reads. Windows machines should feel quicker when opening things and moving the mouse. It applies to every machine, new and existing, after the update and a restart of the machine.",
  "changes": [
-  "Firewall pages: real addresses replaced by example ones, only the Preview's own machines listed, only built-in rules shown",
-  "Directory page and its join steps: made-up domain and server names and addresses",
-  "Share and network wizard: no machines of yours, no people, example addresses"
+  "The disk server answers up to 16 requests at once instead of one at a time",
+  "Reading the disk no longer waits for a flush to finish",
+  "Saving to the drive skips the file's modified time, so each save is shorter"
  ],
  "pages": [
   {
-   "title": "Share & network",
-   "route": "share",
-   "shot": "deploy/previews/share.png"
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
