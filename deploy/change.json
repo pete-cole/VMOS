@@ -1,16 +1,10 @@
 {
- "id": "c-20261219-183449",
- "title": "One simple screen: no more Fit to window button",
- "summary": "The screen of a machine now always fits the window, so you can no longer end up in a mode where windows inside the machine cannot be moved or resized. Full screen is still there, and Esc leaves it.",
+ "id": "c-20261219-185451",
+ "title": "Smoother window moving on machine screens",
+ "summary": "Dragging, minimizing and maximizing windows inside a machine should feel lighter. The server now sends the moving parts of the screen in a smaller form and goes back to full sharpness as soon as things stop moving, and it no longer spends time compressing the screen a second time. Machines pick this up the next time they are started.",
  "changes": [
-  "Removed the Fit to window / Actual size button from the machine screen and from the portal",
-  "The how-to guide no longer lists it"
+  "Moving parts of the screen are sent smaller while they change, then sharp again",
+  "The screen link no longer compresses the picture twice"
  ],
- "pages": [
-  {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
-  }
- ]
+ "pages": []
 }
