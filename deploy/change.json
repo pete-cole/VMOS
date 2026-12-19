@@ -1,33 +1,17 @@
 {
- "id": "c-20261219-113906",
- "title": "Yado One: new name and new logo",
- "summary": "The product is now Yado One: one safe place for all your IT. The logo keeps its roof, chip and moving lights. Under the house the name is Yado with ONE beneath it, the same width and the same lettering. The menu, the sign-in page, the guide, the Windows and Ubuntu apps and both phone apps all say Yado One. The preview also carries the disk fix for Windows machines.",
+ "id": "c-20261219-125849",
+ "title": "Public Preview shows a made-up network",
+ "summary": "The shared Preview login no longer sees your real network. The firewall and Directory pages show example addresses, made-up domain names, its own machines and the built-in rules only. Nothing changes for you as the administrator.",
  "changes": [
-  "New logo: Yado with ONE under it, same width and lettering, and the same moving roof and chip",
-  "The menu and sign-in header show Yado with ONE under it",
-  "Every page, message, guide and app says Yado One (the address yado.one stays)",
-  "Both phone apps and the Windows and Ubuntu apps get the new name and icon; the phone apps offer an update"
+  "Firewall pages: real addresses replaced by example ones, only the Preview's own machines listed, only built-in rules shown",
+  "Directory page and its join steps: made-up domain and server names and addresses",
+  "Share and network wizard: no machines of yours, no people, example addresses"
  ],
  "pages": [
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
-  },
-  {
-   "title": "Sign in",
-   "route": "portal",
-   "shot": "deploy/previews/portal.png"
-  },
-  {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
-  },
-  {
-   "title": "Phone app",
-   "route": "app",
-   "shot": "deploy/previews/app.png"
+   "title": "Share & network",
+   "route": "share",
+   "shot": "deploy/previews/share.png"
   }
  ]
 }
