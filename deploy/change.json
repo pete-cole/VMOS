@@ -1,11 +1,10 @@
 {
- "id": "c-20261219-180036",
- "title": "Smoother mouse in new Windows machines",
- "summary": "New Windows machines now get a mouse pointer that follows your mouse straight away instead of lagging a fraction of a second behind. The setting is switched on while Windows is being set up, and the display helper does the same for Windows machines that are already installed.",
+ "id": "c-20261219-183449",
+ "title": "One simple screen: no more Fit to window button",
+ "summary": "The screen of a machine now always fits the window, so you can no longer end up in a mode where windows inside the machine cannot be moved or resized. Full screen is still there, and Esc leaves it.",
  "changes": [
-  "Windows setup turns on the display driver's hardware cursor",
-  "The display helper for installed Windows machines turns it on too",
-  "The setup log says whether the pointer setting was changed"
+  "Removed the Fit to window / Actual size button from the machine screen and from the portal",
+  "The how-to guide no longer lists it"
  ],
  "pages": [
   {
