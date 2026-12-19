@@ -24,7 +24,7 @@ vault to prove it works. Needs Ubuntu 22.04/24.04 or Debian 12 (x86-64), about 8
 
 | Path | What it is |
 |---|---|
-| `vmos/static/guide/` | The in-app **How-To Guide**: a page for every screen and tab, plus `Yado-How-To-Guide.pdf`. Built from `tools/guide/src/*.md` by `python tools/build_guide.py` (needs `pip install markdown pillow playwright`); a test fails if the pages are out of date |
+| `vmos/static/guide/` | The in-app **How-To Guide**: a page for every screen and tab, plus `Yado-One-How-To-Guide.pdf`. Built from `tools/guide/src/*.md` by `python tools/build_guide.py` (needs `pip install markdown pillow playwright`); a test fails if the pages are out of date |
 | `docs/START-HERE.html` | Visual guide: install, first run, daily use, troubleshooting (works offline) |
 | `docs/DEPLOY.md` | Deploying for several people: install, addresses, sign-in, roles, templates, kiosk |
 | `docs/VULNERABILITIES.md` | Daily vulnerability checks, one-click patching with proof, alerts, sources and limits |

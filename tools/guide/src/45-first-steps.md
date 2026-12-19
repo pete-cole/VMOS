@@ -1,10 +1,10 @@
 title: New server: first steps
 group: Start
-lead: From an empty Ubuntu server to a working Yado: the first page, your administrator account, the Oracle cloud hub, your phone with fingerprint approval, and the Developers page.
+lead: From an empty Ubuntu server to a working Yado One: the first page, your administrator account, the Oracle cloud hub, your phone with fingerprint approval, and the Developers page.
 
-Do the steps in order. This is for a **new, empty Yado**. To bring your people, machines and phone pairings from an old server instead, read [Moving from an old server](#moving) at the end first: it changes step 3.
+Do the steps in order. This is for a **new, empty Yado One**. To bring your people, machines and phone pairings from an old server instead, read [Moving from an old server](#moving) at the end first: it changes step 3.
 
-The same text is in the Yado folder as `docs/FIRST-STEPS.md`, for reading before Yado exists.
+The same text is in the Yado One folder as `docs/FIRST-STEPS.md`, for reading before Yado One exists.
 
 ## Step 0. The server (Hyper-V)
 
@@ -20,7 +20,7 @@ Set-VMMemory   -VMName "YourVMName" -DynamicMemoryEnabled $false
 4. Tick **Install OpenSSH server** while installing Ubuntu, so you can log in from PowerShell too.
 5. Make the address easy to find again: a static IP or an *External* virtual switch. Hyper-V's *Default Switch* can change the address after a restart, and a phone on Wi-Fi cannot reach it (see step 6).
 
-## Step 1. Install Yado
+## Step 1. Install Yado One
 
 On the server:
 
@@ -31,7 +31,7 @@ cd ~/VMOS
 sudo ./deploy/install.sh --lan --no-tailscale
 ```
 
-`--lan` lets other computers open Yado over HTTPS with a certificate made on the server. `--no-tailscale` leaves Tailscale out, because the **VMOS VPN** app does not use it. At the end the installer prints **the address**, a **setup code** (such as `K7QM-4XNP`) and the certificate's **fingerprint**. Keep all three.
+`--lan` lets other computers open Yado One over HTTPS with a certificate made on the server. `--no-tailscale` leaves Tailscale out, because the **Yado One VPN** app does not use it. At the end the installer prints **the address**, a **setup code** (such as `K7QM-4XNP`) and the certificate's **fingerprint**. Keep all three.
 
 ## Step 2. Open the first page and stop the warning
 
@@ -47,18 +47,18 @@ More on this in [Sign in and unlock](topic:signin). You can skip it and choose *
 
 ![The first page after an unlock or restart looks like this](shot:21-unlock)
 
-A new Yado opens on the setup page instead, with the same look. It takes about three minutes.
+A new Yado One opens on the setup page instead, with the same look. It takes about three minutes.
 
 1. Press **Get started**.
 2. **Checking this server:** fix anything red (each item shows the command), press **Check again**, then **Continue**.
 3. Type the **setup code** from the installer.
 4. Choose the **volume password** (opens the vault after every restart) and the **admin password** (approves things with consequences). They must differ, and neither may contain the other.
 5. Tick that **neither can be recovered**, and create the vault. **Write both down now.**
-6. Yado boots a tiny test machine from the new vault, freezes and resumes it. Then press **Show me around** or go to the dashboard.
+6. Yado One boots a tiny test machine from the new vault, freezes and resumes it. Then press **Show me around** or go to the dashboard.
 
 ## Step 4. Your administrator account
 
-1. **People**, then **Add a person**: your user name, role **Administrator**. Yado shows a **first password** once.
+1. **People**, then **Add a person**: your user name, role **Administrator**. Yado One shows a **first password** once.
 2. Open a private window at `https://<address>:8443/portal`, sign in with it and **choose your own password** (12 or more characters, upper and lower case, a digit and a symbol).
 
 From now on you sign in at **/portal**. After a restart, open the address without `/portal` once to unlock with the volume password, or with your phone (step 6). See [People](topic:people) for roles and more people.
@@ -71,7 +71,7 @@ The relay on your Oracle machine carries your phone's tunnel. It holds no key fo
 
 ![Step 1 of the Cloud hub card](shot:52-hub-start)
 
-2. Log in to the Oracle machine (the card's *Log in to the cloud machine (SSH)* panel builds the command). Because the program is already there, update it and give it the new key from the command Yado showed, instead of cloning again:
+2. Log in to the Oracle machine (the card's *Log in to the cloud machine (SSH)* panel builds the command). Because the program is already there, update it and give it the new key from the command Yado One showed, instead of cloning again:
 
 ```
 cd ~/VMOS && git pull && sudo ./hub/install.sh --vmos-key "ssh-ed25519 AAAA… vmos-hub"
@@ -79,12 +79,12 @@ cd ~/VMOS && git pull && sudo ./hub/install.sh --vmos-key "ssh-ed25519 AAAA… v
 
 This replaces the key the hub accepts, so the old server can no longer manage it. It prints **This hub's SSH fingerprint**.
 
-3. Back in Yado, type the hub's **public IPv4 address** and **SSH port**, press **Find the hub** and approve with the admin password.
+3. Back in Yado One, type the hub's **public IPv4 address** and **SSH port**, press **Find the hub** and approve with the admin password.
 
 ![Compare the fingerprint, character for character](shot:53-hub-fingerprint)
 
 4. When the identity shown matches the one the hub printed, tick the box and press **Trust this hub**. Approve again.
-5. Yado tests the hub both ways. You want the green **The last test passed**.
+5. Yado One tests the hub both ways. You want the green **The last test passed**.
 
 ![A working hub](shot:54-hub-ok)
 
@@ -93,14 +93,14 @@ If the old server is still running, switch **Use the hub** off on it (or shut it
 ## Step 6. Pair your phone
 
 1. Press **APP** (top right). Switch **Phone access** on and approve with the admin password.
-2. **Uninstall the old VMOS VPN app from the phone first.** A new server signs its own copy, and Android refuses to install over an app signed by a different key. The old pairing belongs to the old server anyway.
-3. In **2b Add a phone (VMOS VPN app, no Tailscale)**, name the phone and press **Make a VPN QR code**. It is shown once, works for 15 minutes and for one phone.
+2. **Uninstall the old Yado One VPN app from the phone first.** A new server signs its own copy, and Android refuses to install over an app signed by a different key. The old pairing belongs to the old server anyway.
+3. In **2b Add a phone (Yado One VPN app, no Tailscale)**, name the phone and press **Make a VPN QR code**. It is shown once, works for 15 minutes and for one phone.
 
 ![The VPN card](shot:80-app-vpn-card)
 
 4. **The phone must be able to open the server's address for this first step.** On Hyper-V's Default Switch (addresses starting `172.28.`) a phone on Wi-Fi cannot. Use an External switch or a forwarded port, and make the QR code with that address. If the link does not open, check this first.
 5. Scan the code, open the link, continue past the certificate warning, keep the file and install it. If Play Protect asks, choose **More details**, then **Install anyway**.
-6. Open **VMOS VPN**, tap **Connect** and allow Android's one-time VPN question. The phone appears under **3 Paired phones**.
+6. Open **Yado One VPN**, tap **Connect** and allow Android's one-time VPN question. The phone appears under **3 Paired phones**.
 
 ![A paired VPN phone](shot:82-app-vpn-paired)
 
@@ -110,11 +110,11 @@ If the old server is still running, switch **Use the hub** off on it (or shut it
 
 Try it: lock the console and press **Unlock with my phone**. The passwords always keep working. Details: [Phone app](topic:phone-app).
 
-## Step 7. Let Yado update itself
+## Step 7. Let Yado One update itself
 
 1. Press **DEV** (top right) and approve with the admin password or **Approve on my phone**.
 2. Press **Make the GitHub key**. On GitHub open the repository's *Settings*, then *Deploy keys*, add it and tick **Allow write access**.
-3. **Update Yado now** then updates the server from the page, and the page can open a terminal on the server.
+3. **Update Yado One now** then updates the server from the page, and the page can open a terminal on the server.
 
 See [Developers](topic:developers).
 
@@ -126,20 +126,20 @@ See [Developers](topic:developers).
 
 ## Step 9. Look after the disk
 
-All Yado data sits on one disk. A full disk stops the activity log and can break machines mid-write.
+All Yado One data sits on one disk. A full disk stops the activity log and can break machines mid-write.
 
 * Check `df -h /` now and then, and the [System](topic:system) page.
 * What grows: machine disks and restore points, the weekly backups, uploaded ISOs, the vulnerability database.
-* Free space **through Yado** (old restore points, old backups, unused ISOs and machines). Do not delete files in `/var/lib/vmos` by hand.
+* Free space **through Yado One** (old restore points, old backups, unused ISOs and machines). Do not delete files in `/var/lib/vmos` by hand.
 * Copy the backups to another disk or computer. See [Passwords & backups](topic:sec-account).
 
 ## Is it all working?
 
 * The unlock page shows **Unlock with my phone** and the phone approves it.
 * The Cloud hub card says **The last test passed**.
-* **APP** shows the phone as **VMOS VPN app** with **Fingerprint approval: On**.
+* **APP** shows the phone as **Yado One VPN app** with **Fingerprint approval: On**.
 * **System** shows **Fast virtualization (KVM)** in green.
-* Restart the server once on purpose, unlock Yado, and sign in at **/portal**.
+* Restart the server once on purpose, unlock Yado One, and sign in at **/portal**.
 
 ## Moving from an old server {#moving}
 

@@ -214,7 +214,7 @@ def test_a_hub_whose_version_is_not_known_yet_does_not_pass_as_new_enough(world)
 
 
 def test_a_version_nobody_has_read_yet_is_read_when_the_administrator_switches_the_phone_on(world):
-    """Yado forgets the hub's version whenever it restarts (each update does), so the switch used to stay grey until somebody pressed Test the hub now."""
+    """Yado One forgets the hub's version whenever it restarts (each update does), so the switch used to stay grey until somebody pressed Test the hub now."""
     w = world
     hub = w.core.hub
     arm = lambda: call(w.c, f"/api/app/device/{w.p.device}/approvals/arm", admin_password=ADM)          # noqa: E731

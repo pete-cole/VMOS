@@ -1,4 +1,4 @@
-"""The Yado apps for Windows and Ubuntu: what the server makes, how it signs, what it will give to whom, and the program's own trust rules (run with Node)."""
+"""The Yado One apps for Windows and Ubuntu: what the server makes, how it signs, what it will give to whom, and the program's own trust rules (run with Node)."""
 import base64
 import datetime as dt
 import hashlib
@@ -34,7 +34,7 @@ def make_tls(folder: Path, sans=("ubuntu.mshome.net",), ips=("192.168.1.20", "10
     folder.mkdir(parents=True, exist_ok=True)
     now = dt.datetime.now(dt.timezone.utc)
     ca_key = ec.generate_private_key(ec.SECP256R1())
-    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Yado test authority")])
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Yado One test authority")])
     ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name).public_key(ca_key.public_key()).serial_number(1).not_valid_before(now - dt.timedelta(days=1))
           .not_valid_after(now + dt.timedelta(days=3650)).add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True).sign(ca_key, hashes.SHA256()))
     key = ec.generate_private_key(ec.SECP256R1())
@@ -145,7 +145,7 @@ def test_the_ubuntu_package_has_the_right_shape(tmp_path):
 def test_the_windows_installer_compiles_for_the_person_who_runs_it(tmp_path):
     fake_electron(tmp_path / "w.zip", win=True)
     st = B.stage("win", tmp_path / "w.zip", {"v": 1, "version": "1.0.0"}, tmp_path / "s")
-    exe = B.build_windows(st, tmp_path / "Yado-Setup.exe", "1.0.0")
+    exe = B.build_windows(st, tmp_path / "Yado-One-Setup.exe", "1.0.0")
     assert exe.read_bytes()[:2] == b"MZ" and exe.stat().st_size > 30000
     nsi = (Path(B.__file__).with_name("desktopapp") / "win" / "installer.nsi").read_text()
     assert "RequestExecutionLevel user" in nsi and "Uninstall Yado.exe" in nsi and "HKCU" in nsi and "HKLM" not in nsi       # no administrator, nothing machine-wide, removable
@@ -188,7 +188,7 @@ def test_the_pages_are_open_work_while_locked_and_hold_no_secret(made):
     assert i["https"] and i["platforms"]["win"]["ready"] and i["platforms"]["linux"]["ready"]
     assert i["platforms"]["linux"]["command"].startswith("curl -fsSk --pinnedpubkey 'sha256//") and "https://ubuntu.mshome.net:8443/desktop/install.sh | sudo sh" in i["platforms"]["linux"]["command"]
     w = cl.get("/desktop/download/win")
-    assert w.status_code == 200 and "Yado-Setup.exe" in w.headers["content-disposition"] and w.content.startswith(b"installer for win")
+    assert w.status_code == 200 and "Yado-One-Setup.exe" in w.headers["content-disposition"] and w.content.startswith(b"installer for win")
     assert cl.get("/desktop/download/deb").content.startswith(b"installer for linux") and cl.get("/desktop/download/mac").status_code == 404
     everything = i.__repr__() + w.text + cl.get("/desktop/api/latest?platform=linux").text
     assert "PRIVATE KEY" not in everything and "signer" not in everything
@@ -210,7 +210,7 @@ def test_the_ubuntu_command_pins_the_servers_key_and_never_echoes_a_foreign_host
 
 def test_a_changed_or_missing_file_is_never_offered(made):
     cl, core, dk, *_ = made
-    p = dk.dir / "build" / "Yado-Setup.exe"
+    p = dk.dir / "build" / "Yado-One-Setup.exe"
     p.write_bytes(p.read_bytes() + b"tampered")                                                       # the size no longer matches what was signed
     assert cl.get("/desktop/download/win").status_code == 404 and cl.get("/desktop/api/latest?platform=win").status_code == 404
     assert cl.get("/desktop/info").json()["platforms"].get("win") is None and cl.get("/desktop/info").json()["platforms"]["linux"]["ready"]

@@ -1,4 +1,4 @@
-"""The sign-in page's "Yado for your computer" card, in a real browser: the Windows download, the Ubuntu command, nothing at all when the server has no apps, and nothing inside the app itself.
+"""The sign-in page's "Yado One for your computer" card, in a real browser: the Windows download, the Ubuntu command, nothing at all when the server has no apps, and nothing inside the app itself.
 (What the server really makes and gives out is in test_desktop.py; here the Hot Staging Zone's pretend answer stands in, which has the same shape.)"""
 import sys
 from pathlib import Path
@@ -42,9 +42,9 @@ def test_the_card_offers_windows_and_ubuntu_with_a_short_explanation(browser, st
     pg = page(browser, staged)
     pg.wait_for_selector(".getapp", timeout=10000)
     text = pg.inner_text(".getapp")
-    assert "Yado for your computer" in text and "this server's certificate" in text and "phone approval" in text
+    assert "Yado One for your computer" in text and "this server's certificate" in text and "phone approval" in text
     win = pg.locator(".getapp a:has-text('Download for Windows')")
-    assert win.get_attribute("href") == "/desktop/download/win" and win.get_attribute("download") == "Yado-Setup.exe"
+    assert win.get_attribute("href") == "/desktop/download/win" and win.get_attribute("download") == "Yado-One-Setup.exe"
     assert "no administrator" in pg.inner_text(".getapp")
     ubuntu = pg.locator(".getapp-panel:has(.getapp-cmd)")                                     # the other panel holds the steps for installing as an app
     assert ubuntu.is_hidden()

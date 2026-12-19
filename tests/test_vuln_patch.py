@@ -86,7 +86,7 @@ def test_a_machine_that_cannot_install_is_reported_honestly_and_the_others_still
     assert res["Alpha"]["ok"] and not res["Bravo"]["ok"] and "package manager" in res["Bravo"]["error"].lower(), res
     assert pkg(lab.rt.machines[b], "openssl") == "3.0.2-0ubuntu1.12" and lab.state(b) == "dormant"
     g = next(g for g in lab.svc.groups() if g["cve"] == "CVE-2024-0001")
-    assert [m["name"] for m in g["machines"] if m["state"] == "open"] == ["Bravo", "This server (Yado)"]
+    assert [m["name"] for m in g["machines"] if m["state"] == "open"] == ["Bravo", "This server (Yado One)"]
     n = lab.svc._get("notes", [])[0]
     assert n["kind"] == "patched" and n["sev"] == "high" and "1 had problems" in n["title"]
     assert any(isinstance(x, dict) and x.get("kind") == "patched" for x in lab.out.sent)                          # trouble is sent out

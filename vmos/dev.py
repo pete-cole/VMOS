@@ -212,8 +212,8 @@ class Dev:
         home = Path(self.cfg.dev_dir)
         home.mkdir(parents=True, exist_ok=True)
         return {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": str(home), "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "Yado Developers page", "GIT_AUTHOR_EMAIL": "developers@vmos.invalid",
-                "GIT_COMMITTER_NAME": "Yado Developers page", "GIT_COMMITTER_EMAIL": "developers@vmos.invalid", **(extra or {})}
+                "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "Yado One Developers page", "GIT_AUTHOR_EMAIL": "developers@vmos.invalid",
+                "GIT_COMMITTER_NAME": "Yado One Developers page", "GIT_COMMITTER_EMAIL": "developers@vmos.invalid", **(extra or {})}
 
     def _git(self, *args, env=None, timeout=60, check=True, binary=False, cwd=None):
         cmd = ["git"] + ([] if cwd else ["--git-dir", str(self.mirror)]) + ["-c", "core.hooksPath=/dev/null", *args]
@@ -456,7 +456,7 @@ class Dev:
 
     def _restore_ready(self):
         if not self.helper_ready():
-            raise DevError("The update helper is not installed on this server yet, and restoring needs it (to install the certificate and restart Yado). Run this once, and then come back:  " + UPDATE_COMMAND)
+            raise DevError("The update helper is not installed on this server yet, and restoring needs it (to install the certificate and restart Yado One). Run this once, and then come back:  " + UPDATE_COMMAND)
         if self.deploy_status()["state"] == "running":
             raise DevError("An update is already running. Wait for it to finish.")
         n = len(self.c.index.vms())
@@ -846,7 +846,7 @@ class Dev:
                 if not self._rev(target["commit"]):
                     raise DevError("This server does not have that version's files any more. Press Refresh and try again.")
                 when = time.strftime("%d %b %Y %H:%M", time.localtime(float(target["at"] or 0)))
-                msg = (f"Roll back to {when}: {target['title']}\n\nMade by the Yado Developers page. The files are exactly those of {target['short']} "
+                msg = (f"Roll back to {when}: {target['title']}\n\nMade by the Yado One Developers page. The files are exactly those of {target['short']} "
                        f"(deployed {when}). Nothing was erased: the later versions stay in the history.")
                 tree = target["tree"] if self._git("cat-file", "-e", target["tree"] + "^{tree}", check=False).returncode == 0 else ""
                 if not tree:

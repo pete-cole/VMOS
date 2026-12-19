@@ -29,7 +29,7 @@ ORPHAN_AGE_S = 86400                       # a folder with no machine is left al
 OLD_MACHINE_DAYS = 45                      # a machine that has not changed for this long is offered for review
 TOP_IMAGES = 8
 MIN_IMAGE = 64 << 20                        # smaller files in the image library are not worth a line
-OUTSIDE_HINT = "Everything on this disk that Yado does not own: Ubuntu itself, programs, logs, the Hot Staging Zone's copy. Yado cannot clean it. In a terminal: sudo apt-get clean · sudo journalctl --vacuum-size=200M"
+OUTSIDE_HINT = "Everything on this disk that Yado One does not own: Ubuntu itself, programs, logs, the Hot Staging Zone's copy. Yado One cannot clean it. In a terminal: sudo apt-get clean · sudo journalctl --vacuum-size=200M"
 
 
 def _one(st, seen):
@@ -152,7 +152,7 @@ class Storage:
             elif c.is_running(vid):
                 why = "It is awake now."
             elif vid in c._assigning or vid in c._cloning or vid in getattr(c, "_rolling", {}):
-                why = "Yado is working on it right now."
+                why = "Yado One is working on it right now."
             age = max(0.0, (now - last) / 86400) if last else 0.0
             rows.append({"id": vid, "name": v["name"], "state": v["state"], "bytes": p["total"], "disk": p["disk"], "restore": p["restore"], "disc": p["disc"], "frozen": p["frozen"],
                          "other": p["other"], "last_change": last, "idle_days": round(age), "private": private, "template": vid in tpls, "can_erase": not why, "why_not": why})
@@ -205,7 +205,7 @@ class Storage:
             row("discs", "Install discs kept inside machines", part("disc"), "Each machine keeps a sealed copy of the disc it was installed from. Eject it from the machine once the system is installed.", "machines", "machines", R["vms"]),
             row("frozen", "Frozen memory", part("frozen"), "Memory saved when a machine was frozen. Used up when it resumes.", "machines", "machines", R["vms"]),
             row("other", "Other machine data", part("other"), "Thumbnails, edited-file copies and the like.", "machines", "", R["vms"]),
-            row("backups", "Weekly backups", alloc(R["backups"]), f"{sets} set{'s' if sets != 1 else ''}. One a week; they build on each other, so Yado keeps the last two weeks and merges older ones into the oldest it keeps. Copy them to another disk.", "backups", "security", R["backups"]),
+            row("backups", "Weekly backups", alloc(R["backups"]), f"{sets} set{'s' if sets != 1 else ''}. One a week; they build on each other, so Yado One keeps the last two weeks and merges older ones into the oldest it keeps. Copy them to another disk.", "backups", "security", R["backups"]),
             row("library", "Image library", lib_b, "Installer discs and disk images you downloaded or uploaded.", "library", "machines", R["images"]),
             row("parts", "Unfinished downloads", part_b, "Pieces of downloads that did not finish.", "temp", "", R["images"]),
             row("cache", "Vulnerability database and system list", alloc(R["cache"]), "Public advisories, downloaded again when needed.", "cache", "security", R["cache"]),
@@ -272,7 +272,7 @@ class Storage:
             raise VMOSError("Nothing was chosen to clear.")
         if c.maint.busy or any(j.get("status") == "copying" for j in c._assigning.values()) or c._cloning:
             from .core import VMOSError
-            raise VMOSError("Yado is copying or changing machines right now. Try again when it has finished.")
+            raise VMOSError("Yado One is copying or changing machines right now. Try again when it has finished.")
         c.admin(admin_pw, "storage.clean", items=len(ids))
         plan = self.report(force=True, now=now)["cleanup"]["items"]
         offered = {i["id"]: i for i in plan}

@@ -631,7 +631,7 @@ def test_the_shipped_app_can_show_the_page_in_full_screen_and_says_which_version
     assert b"onShowCustomView" in dex and b"onHideCustomView" in dex
     assert b"VMOSPhone" in dex and b"getPrimaryClip" in dex             # the page's Paste key reads the phone's clipboard through the app
     manifest = (Path(__file__).resolve().parents[1] / "android" / "AndroidManifest.xml").read_text()
-    assert 'android:versionCode="8"' in manifest and 'android:versionName="1.7"' in manifest
+    assert 'android:versionCode="9"' in manifest and 'android:versionName="1.8"' in manifest
     src = (Path(__file__).resolve().parents[1] / "android" / "src" / "org" / "vmos" / "admin" / "MainActivity.java").read_text()
     assert src.count("endFull()") >= 5                                  # back, locking, the connection panel and the page's own exit all let go of it
 
@@ -698,7 +698,7 @@ def test_the_address_list_ends_with_the_public_name_unless_it_is_left_out(web):
 def test_phone_doors_count_a_tunnel_visitor_by_the_public_address_cloudflare_saw(web):
     c, core, app = web
     ok(call(c, "/api/app/enable", on=True))
-    t = TestClient(app, client=("127.0.0.1", 50000))                             # as cloudflared on this server reaches Yado
+    t = TestClient(app, client=("127.0.0.1", 50000))                             # as cloudflared on this server reaches Yado One
     def hit(ip=None):
         return t.get("/app/i/nothing-here", headers={"cf-connecting-ip": ip} if ip else {}).status_code
     assert [hit("8.8.8.8") for _ in range(30)] == [404] * 30

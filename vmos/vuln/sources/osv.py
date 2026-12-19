@@ -137,7 +137,7 @@ def update(db, http, queries=(), force=False, say=None, stop=None, budget=BUDGET
                 resp = http.post_json(QUERY, {"queries": pending})
                 results = resp.get("results") if isinstance(resp, dict) else None
                 if not isinstance(results, list) or len(results) != len(pending):
-                    raise FeedError("OSV answered in a shape Yado does not understand.")
+                    raise FeedError("OSV answered in a shape Yado One does not understand.")
                 nxt = []
                 for q, r in zip(pending, results):
                     for v in (r or {}).get("vulns") or []:

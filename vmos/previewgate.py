@@ -2,7 +2,7 @@
 
 The Preview person is a shared sign-in for visitors. It is let into the administrator's pages, but only to look and to work on its own things:
 
-* **Deny by default.** Only the requests listed here get through. Everything else (creating people or roles, the firewall, the activity log, the Developers page, locking Yado, other
+* **Deny by default.** Only the requests listed here get through. Everything else (creating people or roles, the firewall, the activity log, the Developers page, locking Yado One, other
   people's machines, changing a setting) answers "This Action is Not Allowed".
 * **Look, but not change.** Settings pages are read-only. What names other people or other machines is cut out of what it is shown (see `redact`).
 * **Its own machines.** A machine it made, or was given, can be started, watched, searched, restored and deleted. Any other machine id is refused.

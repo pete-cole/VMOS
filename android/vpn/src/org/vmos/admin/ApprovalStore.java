@@ -46,7 +46,7 @@ final class ApprovalStore {
     }
 
     String vmosName() {
-        return prefs.getString("name", "VMOS");
+        return prefs.getString("name", "Yado One");
     }
 
     byte[] chanPublic() {
@@ -89,7 +89,7 @@ final class ApprovalStore {
 
     /** VMOS accepted the new values: switch on. */
     void commit(byte[] VP, String name) {
-        prefs.edit().putString("VP", B64.encode(VP)).putString("name", name == null || name.length() == 0 ? "VMOS" : name).putBoolean("on", true).apply();
+        prefs.edit().putString("VP", B64.encode(VP)).putString("name", name == null || name.length() == 0 ? "Yado One" : name).putBoolean("on", true).apply();
         Diag.log("fingerprint approval is on");
     }
 

@@ -162,7 +162,7 @@ class DomainAccess:
         with self.c.mu:
             vm = self.c.index.vm(vid)
             if self.c.accounts.keyed(vid):
-                raise VMOSError("This machine is private to one person, so it cannot be a computer of the domain. Only the people who run Yado and domain users reach domain computers.")
+                raise VMOSError("This machine is private to one person, so it cannot be a computer of the domain. Only the people who run Yado One and domain users reach domain computers.")
             if self.c.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
                 raise VMOSError("This machine is a template for new people. Take it off the template list first.")
             real = next((x["name"] for x in self.joined() if norm(x["name"]) == norm(computer)), None)

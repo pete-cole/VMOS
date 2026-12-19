@@ -27,7 +27,7 @@ The Screen shows the display of the machine that is awake. Click inside it and u
 
 ## Pasting from your computer
 
-Copy something on your own computer, click the machine's screen and press **Ctrl+V** (⌘V on a Mac). Yado **types** the text into the machine, key by key. That works in any machine, in any program, and even at a login screen, and nothing has to be installed in the machine. There is no button for it on a computer.
+Copy something on your own computer, click the machine's screen and press **Ctrl+V** (⌘V on a Mac). Yado One **types** the text into the machine, key by key. That works in any machine, in any program, and even at a login screen, and nothing has to be installed in the machine. There is no button for it on a computer.
 
 * **Copying inside the machine still works.** If you press Ctrl+C (or Ctrl+X) inside the machine, the next Ctrl+V goes to the machine, so pasting there works as on a real computer. Coming back to this page from another window puts Ctrl+V back to pasting from your computer.
 * **Nothing to type?** If your computer's clipboard holds no text or file (a picture, say), Ctrl+V goes to the machine. If it holds files, they are sent into the machine instead (see below).
@@ -35,7 +35,7 @@ Copy something on your own computer, click the machine's screen and press **Ctrl
 * **It is typing.** The machine sees keystrokes, so it needs to be ready for text (a text box has the cursor in it). A small box over the screen shows the progress, with **Stop** (or press **Esc**).
 * **Long text.** More than 3,000 characters asks you to confirm first; more than 100,000 is refused.
 * **Speed.** Normal is fast. If a program drops letters, press **Ctrl+Alt+Shift+V**: it opens a box to paste or type into, where you can choose **Slow**.
-* **Keyboard layout.** Yado assumes the machine uses a US keyboard layout. Curly quotes and long dashes are typed as plain ones. Letters that are not on a US keyboard are sent as Unicode where the machine understands it, and Yado tells you how many there were.
+* **Keyboard layout.** Yado One assumes the machine uses a US keyboard layout. Curly quotes and long dashes are typed as plain ones. Letters that are not on a US keyboard are sent as Unicode where the machine understands it, and Yado One tells you how many there were.
 * **On a phone** there is no Ctrl+V key: open **Keyboard** and use the **Paste** key in the strip, or tap Ctrl and then V. The box opens by itself if the phone will not hand over its clipboard.
 * **Caps Lock** is handled for you.
 
@@ -43,7 +43,7 @@ Copy something on your own computer, click the machine's screen and press **Ctrl
 
 **Drag files from your computer onto the machine's screen**, or **copy files** in File Explorer or Finder and press **Ctrl+V** (⌘V on a Mac) over the screen. A message tells you where they went.
 
-* Yado plugs a small disc into the running machine as a **CD drive called VMOS_DROP**. Nothing has to be installed. In Windows, open File Explorer and look for the new DVD drive (it can take a few seconds to appear). In Linux it usually shows up in the Files program by itself; if not, mount it (`sudo mount /dev/sr0 /mnt`). Copy the files out of it. The drive is read-only, a new drop replaces the previous one, and it disappears when the machine is frozen, locked or shut down, so copy out what you need first. A file is never replaced on the disc: if the name is taken, the new one becomes `name (2).ext`.
+* Yado One plugs a small disc into the running machine as a **CD drive called VMOS_DROP**. Nothing has to be installed. In Windows, open File Explorer and look for the new DVD drive (it can take a few seconds to appear). In Linux it usually shows up in the Files program by itself; if not, mount it (`sudo mount /dev/sr0 /mnt`). Copy the files out of it. The drive is read-only, a new drop replaces the previous one, and it disappears when the machine is frozen, locked or shut down, so copy out what you need first. A file is never replaced on the disc: if the name is taken, the new one becomes `name (2).ext`.
 * **Limits.** Up to 200 files and 512 MB in all for each drop. Folders are left out (send a folder as a zip file). The files are held in the server's memory while they are on their way, which is why the total is limited.
 * **Who can do it.** The machine has to be awake and its screen showing. An administrator cannot send files into a private machine; its owner can.
 * **Audit log.** Every drop is recorded: who sent it, to which machine, where it went, and each file's name, size and a fingerprint.

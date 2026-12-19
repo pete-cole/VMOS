@@ -1,4 +1,4 @@
-import { $, h, icon, mark, brandMark, clear, toast, modal, confirmDialog, BRAND_NOTE } from "./dom.js";
+import { $, h, icon, mark, brandMark, clear, toast, modal, confirmDialog, BRAND_NOTE, wordmark } from "./dom.js";
 import { api, bus, mode } from "./api.js";
 import { S, refreshCore, refreshExtra, refreshImages, startPolling, stopPolling, active } from "./store.js";
 import { go, here } from "./nav.js";
@@ -14,15 +14,15 @@ const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["di
 let shown = ROUTES;                                                                         // the menu: the Public Preview gets it without the Databases page (it asks for the admin password)
 /** Screens that are not in the menu: reached from a button in the top bar. */
 const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"], ["developers", "Developers", "terminal"]];
-const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install Yado on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
+const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install Yado One on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
 const devButton = () => mode.preview ? null : h("a", { class: "btn sm appbtn", id: "dev-btn", href: "#/developers", title: "Developers: try changes in the Hot Staging Zone, publish them, or go back to an earlier version (admin password)", "aria-label": "Developers" }, icon("terminal", 16), h("span", { class: "gl" }, "DEV"));
-/** Sign out, the last button in the top bar. The console's sign-in ends and the browser goes to the sign-in page; Yado stays unlocked (the lock button is for locking it). */
+/** Sign out, the last button in the top bar. The console's sign-in ends and the browser goes to the sign-in page; Yado One stays unlocked (the lock button is for locking it). */
 async function signOut() {
   const who = S.info && S.info.person;
   try { await api(who ? "/api/portal/logout" : "/api/logout", {}); } catch { /* already out */ }
   location.href = "/portal";
 }
-const signOutButton = () => h("button", { class: "btn sm appbtn signout", id: "signout-btn", type: "button", title: "Sign out. You go back to the sign-in page. Yado stays unlocked and machines keep running; the padlock is for locking Yado.", "aria-label": "Sign out", onclick: signOut }, icon("logout", 16), h("span", { class: "gl" }, "Sign out"));
+const signOutButton = () => h("button", { class: "btn sm appbtn signout", id: "signout-btn", type: "button", title: "Sign out. You go back to the sign-in page. Yado One stays unlocked and machines keep running; the padlock is for locking Yado One.", "aria-label": "Sign out", onclick: signOut }, icon("logout", 16), h("span", { class: "gl" }, "Sign out"));
 const root = $("#root");
 let cur = null, curId = null;
 
@@ -34,22 +34,22 @@ async function boot() {
   mode.preview = !!info.preview_self; mode.self = info.preview_self || null;
   shown = mode.preview ? ROUTES.filter((r) => r[0] !== "databases") : ROUTES;          // the Public Preview's limited console
   if (!info.initialised) {                                  // pages without a top bar get the guide links in the corner
-    floatingGuide(PAGE_GUIDE.setup, "setting up Yado");
+    floatingGuide(PAGE_GUIDE.setup, "setting up Yado One");
     return mountSetup(root, info, { done: async (tour) => { await boot(); if (tour) setTimeout(startTour, 400); } });
   }
-  if (!info.unlocked) { floatingGuide(PAGE_GUIDE.unlock, "unlocking Yado"); return mountUnlock(root, info, { done: boot }); }
+  if (!info.unlocked) { floatingGuide(PAGE_GUIDE.unlock, "unlocking Yado One"); return mountUnlock(root, info, { done: boot }); }
   removeFloatingGuide();
   try { await Promise.all([refreshCore(), refreshExtra(), refreshImages()]); } catch (e) { return fatal(e.message); }
   shell(); startPolling(); route();
   if (!localStorage.getItem("vmos.tour")) setTimeout(offerTour, 700);
 }
 function fatal(msg) {
-  floatingGuide("index", "Yado");
-  clear(root).append(h("div", { class: "lockcard" }, h("div", { style: { display: "grid", placeItems: "center", marginBottom: "16px" } }, mark(56, 0)), h("h1", {}, "Can't reach Yado"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg),
+  floatingGuide("index", "Yado One");
+  clear(root).append(h("div", { class: "lockcard" }, h("div", { style: { display: "grid", placeItems: "center", marginBottom: "16px" } }, mark(56, 0)), h("h1", {}, "Can't reach Yado One"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg),
     h("p", { class: "hint", style: { marginBottom: "18px" } }, "If you just started it, wait a few seconds. Otherwise check the service is running: ", h("code", {}, "systemctl status vmos")), h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Try again")));
 }
 function offerTour() {
-  const m = modal({ title: "Welcome to Yado", body: [h("div", { style: { display: "grid", placeItems: "center", margin: "6px 0 14px" } }, mark(64, 4)), h("p", { class: "muted" }, "Want a quick 2-minute tour? It walks you through the screens and shows where everything is. You can always replay it from Help.")],
+  const m = modal({ title: "Welcome to Yado One", body: [h("div", { style: { display: "grid", placeItems: "center", margin: "6px 0 14px" } }, mark(64, 4)), h("p", { class: "muted" }, "Want a quick 2-minute tour? It walks you through the screens and shows where everything is. You can always replay it from Help.")],
     actions: [{ label: "Maybe later", kind: "ghost", onclick: () => localStorage.setItem("vmos.tour", "later") }, { label: "Show me around", kind: "primary", icon: "spark", onclick: () => setTimeout(startTour, 200) }] });
 }
 
@@ -65,7 +65,7 @@ function shell() {
   const pvChip = pvm ? [h("span", { class: "chip pv-topchip", title: "You are in the Public Preview. Look around and try things on your own machines. Settings can be looked at, and anything that could harm the site is locked." }, icon("spark", 14), "Public Preview")] : [];
   const person = who ? [h("a", { class: "btn sm", href: "/portal", title: "Start one of your own machines" }, icon("monitor", 15), "My machines")] : [];
   clear(root).append(h("div", { class: "shell" },
-    h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, brandMark(64), h("span", {}, "Yado")), ...shown.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
+    h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, brandMark(64), wordmark()), ...shown.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
     h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...pvChip, ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, ...(pvm ? [] : [windowButton(), lock]), guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...shown.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   paintChrome();
@@ -126,7 +126,7 @@ let lastPing = 0;
 for (const ev of ["keydown", "pointerdown", "wheel", "touchstart"]) addEventListener(ev, () => { const t = Date.now(); if (S.info && S.info.person && t - lastPing > 15000) { lastPing = t; api("/api/portal/active", {}).catch(() => {}); } }, { capture: true, passive: true });
 bus.addEventListener("state", () => { paintChrome(); cur && cur.update && cur.update(); });
 bus.addEventListener("locked", () => boot());
-// Capture phase: when the machine's screen has focus, noVNC forwards every key into the guest. Yado's own switch shortcut must win.
+// Capture phase: when the machine's screen has focus, noVNC forwards every key into the guest. Yado One's own switch shortcut must win.
 addEventListener("keydown", async (e) => {
   if (e.altKey && e.shiftKey && e.key === "Tab" && S.vms.length > 1 && $(".shell")) {
     e.preventDefault(); e.stopImmediatePropagation(); const prev = active(), w = wake("Switching machines…", "Freezing the current one, waking the next.");

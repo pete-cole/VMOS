@@ -55,8 +55,8 @@ export function mount() {
       disc.style.display = v.has_cdrom ? "" : "none";
       clear(drv);                                                 // Windows: the drivers disc is an extra CD drive; once Windows is installed the display can be switched to one that resizes
       if (v.drivers) {
-        drv.append(icon("disc", 15), h("span", { style: { flex: 1 } }, v.display === "virtio" ? "Windows drivers disc attached · improved display on" : v.has_cdrom ? "Windows drivers disc attached: Yado adds the drivers while Windows sets up" : "Windows drivers disc attached"));
-        if (v.display !== "virtio" && !v.has_cdrom) drv.append(h("button", { class: "btn sm", title: "Lets Windows change the screen size. Needs the Windows drivers Yado added during setup.", onclick: () => improvedDisplayDialog(cur) }, "Improved display…"));
+        drv.append(icon("disc", 15), h("span", { style: { flex: 1 } }, v.display === "virtio" ? "Windows drivers disc attached · improved display on" : v.has_cdrom ? "Windows drivers disc attached: Yado One adds the drivers while Windows sets up" : "Windows drivers disc attached"));
+        if (v.display !== "virtio" && !v.has_cdrom) drv.append(h("button", { class: "btn sm", title: "Lets Windows change the screen size. Needs the Windows drivers Yado One added during setup.", onclick: () => improvedDisplayDialog(cur) }, "Improved display…"));
         if (!v.has_cdrom) drv.append(h("button", { class: "btn sm", title: "For a Windows that is already installed: puts a small drive into the running machine that installs the display driver, so the screen size can be changed.", onclick: () => displayHelperDialog(cur) }, "Install display driver…"));
       }
       drv.style.display = v.drivers ? "" : "none";
@@ -133,11 +133,11 @@ export async function assignDialog(vm, preselect) {
   const status = h("p", { class: "muted", style: { display: "none" } });
   const out = h("div");
   const m = modal({ title: `Assign “${vm.name}” to a person`, kind: "admin", body: [
-    h("p", { class: "muted", style: { marginBottom: "10px" } }, "Set the machine up first, as you like. When you assign it, Yado seals its disk and restore points under a new key that only this person holds."),
+    h("p", { class: "muted", style: { marginBottom: "10px" } }, "Set the machine up first, as you like. When you assign it, Yado One seals its disk and restore points under a new key that only this person holds."),
     h("div", { class: "field" }, h("label", { for: "assign-who" }, "Assign to"), who),
     mode.preview ? null : h("label", { class: "check", style: { display: "flex", gap: "8px", alignItems: "center", margin: "6px 0 12px" } }, rec, "Also make a one-time recovery code"),
     h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px", display: "block" } }, icon("alert", 15),
-      " After this you cannot open, watch, search, copy files to or from, or back up the machine, and Yado cannot take it back. Only the person can open it, by signing in at the portal. Without a recovery code, it is lost for good if they forget their password. Take any backup you want first."),
+      " After this you cannot open, watch, search, copy files to or from, or back up the machine, and Yado One cannot take it back. Only the person can open it, by signing in at the portal. Without a recovery code, it is lost for good if they forget their password. Take any backup you want first."),
     status, bar, out], closable: false, actions: [{ label: "Cancel", kind: "ghost" }, { label: "Assign", kind: "admin", icon: "lock", close: false, onclick: async (e, mm) => {
       const pw = await askAdmin("Handing a machine to a person needs your admin password."); if (!pw) return false;
       let j; try { j = await api(`/api/vms/${vm.id}/assign`, { user: who.value, recovery: rec.checked, admin_password: pw }); } catch (er) { toast(er.message, "error", 8000); return false; }

@@ -18,7 +18,7 @@ final class ApprovalApi {
             if (!r.ok) r.error = rep.error();
             Diag.log("approvals " + op + " at " + base + " -> " + rep.code + (r.ok ? "" : " " + r.error));
         } catch (Exception e) {
-            r.error = "Could not reach VMOS (" + e.getMessage() + ")";
+            r.error = "Could not reach Yado One (" + e.getMessage() + ")";
             Diag.log("approvals " + op + " failed: " + e.getMessage());
         }
         return r;

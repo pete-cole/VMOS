@@ -101,7 +101,7 @@ def test_the_list_names_the_machine_vmos_its_helpers_and_the_biggest_programs_an
     rows = perf.breakdown(perf.read_procs(str(proc)), 6000 * MB, me, {600: {"name": "Windows Server", "given": 4096 * MB}})
     by = {r["key"]: r for r in rows}
     assert rows[0]["label"] == "Windows Server" and rows[0]["kind"] == "machine" and rows[0]["bytes"] == 3900 * MB and rows[0]["given"] == 4096 * MB
-    assert by["vmos"]["label"] == "Yado" and by["vmos"]["bytes"] == 400 * MB
+    assert by["vmos"]["label"] == "Yado One" and by["vmos"]["bytes"] == 400 * MB
     assert by["helpers"]["bytes"] == 250 * MB and by["helpers"]["count"] == 2           # the helper and what it started
     assert by["p:firefox"]["bytes"] == 550 * MB and by["p:firefox"]["count"] == 2        # one line for all of a program's processes
     assert by["p:gnome-shell"]["bytes"] == 500 * MB
@@ -303,7 +303,7 @@ def test_the_memory_graph_is_black_with_yellow_grid_lines_a_total_a_used_and_an_
 def test_the_list_names_who_holds_the_memory_and_the_machine_is_marked_awake(page):
     rows = page.evaluate("""() => [...document.querySelectorAll('#mem-uses .urow')].map((r) => [r.className, r.querySelector('.who b').textContent, r.querySelector('.amt').textContent])""")
     assert rows[0][1] == "Windows Server" and rows[0][0].startswith("urow machine") and rows[0][2] == "3.5 GB"
-    assert [r[1] for r in rows] == ["Windows Server", "Yado", "firefox", "System and drivers", "Available"]
+    assert [r[1] for r in rows] == ["Windows Server", "Yado One", "firefox", "System and drivers", "Available"]
     assert page.evaluate("getComputedStyle(document.querySelector('.urow.machine .who b'), '::after').content") == '"awake"'
     assert "given 4.0 GB" in page.inner_text("#mem-uses .urow.machine")
 

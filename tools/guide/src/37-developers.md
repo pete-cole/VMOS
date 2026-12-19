@@ -4,12 +4,12 @@ lead: Try out changes in a safe preview before they go live, publish them with o
 
 The **DEV** button at the top right, next to **APP**, opens this page. It is for administrators only, and it asks for the **admin password** every time you open it (it stays open for 20 minutes after you last used it, and **Lock this page** closes it at once).
 
-If you have set up [fingerprint approval](topic:phone-app) on your phone (VMOS VPN app 1.3 or later), the password box has an **Approve on my phone** button under it. Press it, match the two-digit number on your phone and give your fingerprint, and the page opens without the password. The password always still works. Things on this page that are risky in themselves, such as switching the terminal on, still ask for the admin password.
+If you have set up [fingerprint approval](topic:phone-app) on your phone (Yado One VPN app 1.3 or later), the password box has an **Approve on my phone** button under it. Press it, match the two-digit number on your phone and give your fingerprint, and the page opens without the password. The password always still works. Things on this page that are risky in themselves, such as switching the terminal on, still ask for the admin password.
 
 ## How a change reaches your site
 
-1. Changes to Yado are **never made live by themselves**. When there is something new, it is put on GitHub as a **preview**, not as the live version.
-2. You press **Update the Hot Staging Zone** on this page. It brings the preview onto the **Hot Staging Zone**: a second copy of Yado with the word **PREVIEW** written across every page, so nobody can mistake it for the real thing.
+1. Changes to Yado One are **never made live by themselves**. When there is something new, it is put on GitHub as a **preview**, not as the live version.
+2. You press **Update the Hot Staging Zone** on this page. It brings the preview onto the **Hot Staging Zone**: a second copy of Yado One with the word **PREVIEW** written across every page, so nobody can mistake it for the real thing.
 3. You try the changes there. If you find a problem, you report it, and a corrected preview replaces the old one.
 4. When you are happy, you press **Push to GitHub** on this page. The preview becomes the live version, and the server updates itself.
 5. If you are **not** happy and do not want the changes at all, you press **Reject these changes**. The preview is thrown away, and the Hot Staging Zone goes back to being a copy of the live site. Nothing live changes.
@@ -99,43 +99,43 @@ The program is put back exactly as it was in that version, and the site restarts
 
 Each earlier version also has a **Delete** button. It takes that version out of the list, with its picture, so you can no longer go back to it. It asks you to tick a box first.
 
-Only the entry in the list goes. The live site, GitHub and your machines stay exactly as they are, and the live version itself cannot be deleted. Yado keeps one older version in reserve, so after a delete that one takes its place in the list. Deleting is done by the update helper on the server, so the first time you use it, run `cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan` once (the **Push to GitHub** button does the same for you).
+Only the entry in the list goes. The live site, GitHub and your machines stay exactly as they are, and the live version itself cannot be deleted. Yado One keeps one older version in reserve, so after a delete that one takes its place in the list. Deleting is done by the update helper on the server, so the first time you use it, run `cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan` once (the **Push to GitHub** button does the same for you).
 
 !!! note "The starting point is not offered"
     The list begins with the version that was installed before the Developers page existed. It is shown but cannot be chosen, because going back to it would remove the Developers page itself.
 
 ## Connect GitHub
 
-To publish, the server needs permission to write to your Yado repository on GitHub. You never type a GitHub password or token into Yado.
+To publish, the server needs permission to write to your Yado One repository on GitHub. You never type a GitHub password or token into Yado One.
 
-1. Under **GitHub connection**, press **Make the GitHub key**. Yado makes a key that works for this one repository only, and keeps it sealed in your vault. Only the public half is ever shown.
+1. Under **GitHub connection**, press **Make the GitHub key**. Yado One makes a key that works for this one repository only, and keeps it sealed in your vault. Only the public half is ever shown.
 2. Open the GitHub link shown under the key. It is GitHub's *Add deploy key* page for your repository.
-3. Give it a title such as *Yado Hot Staging*, paste the key, tick **Allow write access** and press **Add key**.
-4. Back here, press **Check the connection**. A green message means Yado can read your repository, and GitHub accepts a write from this key.
+3. Give it a title such as *Yado One Hot Staging*, paste the key, tick **Allow write access** and press **Add key**.
+4. Back here, press **Check the connection**. A green message means Yado One can read your repository, and GitHub accepts a write from this key.
 
 **Remove the key** forgets it. Delete it on GitHub too if you no longer want it to work.
 
 ## Update the server from this page
 
-The **Update Yado on this server** card does what the update command does, without logging in to the server. It gets the latest version from GitHub and installs it. Use it when a change is on GitHub and the server has not caught up (for example after a preview was published from another place, or after a fix you were told about).
+The **Update Yado One on this server** card does what the update command does, without logging in to the server. It gets the latest version from GitHub and installs it. Use it when a change is on GitHub and the server has not caught up (for example after a preview was published from another place, or after a fix you were told about).
 
 ![The Update card](shot:37-update)
 
-1. Press **Update Yado now**.
+1. Press **Update Yado One now**.
 2. Read the window, tick **I want to update this server now** and press **Update now**.
 3. A list of steps shows the progress. At the end **the site restarts**: everyone is signed out and the vault locks, so you unlock it again with the volume password.
 
-The card shows the exact command it runs: `cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan`. It is run by the same helper that publishes and goes back, and **not** by typing it into the terminal below, because the update restarts Yado and would cut the terminal off halfway.
+The card shows the exact command it runs: `cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan`. It is run by the same helper that publishes and goes back, and **not** by typing it into the terminal below, because the update restarts Yado One and would cut the terminal off halfway.
 
 The same cautions as for publishing apply: **shut down any machine that is awake first** (frozen ones are fine), and the page waits while a machine is being handed to a person, files are being written or patches are being installed. If the button is grey, the line next to it says why. It only works on the live site, not in the Hot Staging Zone.
 
 ## Public Preview: a shared sign-in for visitors
 
-The card **Public Preview** lets you show Yado to other people without giving them their own account. Turn it on and a person called **Preview** exists at the portal, with a password that **you** choose. Anyone you give that password to can sign in at the portal and try Yado, and they can leave you notes.
+The card **Public Preview** lets you show Yado One to other people without giving them their own account. Turn it on and a person called **Preview** exists at the portal, with a password that **you** choose. Anyone you give that password to can sign in at the portal and try Yado One, and they can leave you notes.
 
 - **Make it.** Type a password or press **Make one**, and press **Create the Previewer account and turn it on**. That is all: Preview is an ordinary person with no machine yet. To change the password later, type a new one and press **Set password**.
 - **Give it a machine.** On the [Machines](topic:machines) page, open the menu of any machine of yours and choose **Assign to Preview**, then type your admin password. Visitors who sign in as Preview find that machine at the portal, start it and use it. Unlike assigning a machine to a person, this does **not** lock the machine away: it stays yours, so you can still open it, back it up and roll it back, and visitors can use it but cannot delete it, give it away or remove its restore points. The card shows it under **Its machines**, and the machine shows a **Given to Preview** label. To end it, choose **Take back from Preview** in the same menu: whoever is signed in as Preview is signed out, and nothing inside the machine changes. A machine that already belongs to a person, a template and a domain computer cannot be given.
-- **Switch it on and off.** **Turn off** signs every visitor out at once and stops anyone signing in. The account and its machines are kept, so **Turn on** brings it back. While it is on, the Home page shows *Welcome to Yado Public Preview* next to the greeting, with a **Leave Comments / Recommend Improvements** button beneath it.
+- **Switch it on and off.** **Turn off** signs every visitor out at once and stops anyone signing in. The account and its machines are kept, so **Turn on** brings it back. While it is on, the Home page shows *Welcome to Yado One Public Preview* next to the greeting, with a **Leave Comments / Recommend Improvements** button beneath it.
 - **It is hidden, and its console is a limited one.** Preview does not appear in [Directory Services](topic:directory) or in the lists of people, and you cannot edit or delete it from there. After it signs in at the portal, its landing page has a link to the admin page, and that page works for it with parts locked. Everything it is not meant to touch answers **This Action is Not Allowed**, and the attempt is written to the [activity log](topic:sec-log) (once for each page every few minutes, so one curious visitor does not fill the log). Preview never gets this Developers page, the Databases page, or the lock and admin-window buttons, and it cannot change its own password: it is a shared sign-in.
 - **What it can see and use.** It sees and uses **only its own machines**: the ones you gave it, and up to **three** more it makes itself on the Machines page (no larger than 16 GB of disk, 2 GB of memory and 2 processors, and no Windows). It can start them, use the screen, take and roll back restore points, find files in them and put files in. For the machines it made itself it can also delete them and give one to itself so it shows on its portal page; for a machine you gave it, it cannot. It needs no admin password for those, and every one is written to the activity log. Other people, their machines, the activity log and the phones you have paired are hidden from it. Pages about the whole site (Roles, Templates, Share and network, Security, Directory Services, System and so on) open and show the real settings, but any attempt to change one is refused. It cannot make people, roles or administrator accounts, and it is not offered a recovery code.
 - **Its own phone.** If you have switched on phone access, Preview can pair its own Yado-app phone from the Phone app page (two at most) and remove it again. It never sees, changes or removes your phones, and it cannot use the VPN app or change the phone settings.
@@ -144,7 +144,7 @@ The card **Public Preview** lets you show Yado to other people without giving th
 
 **Visitors** is the log of who signed in as Preview. It counts the **unique visitors** (the different IP addresses), the sign-ins in all and the latest one, and lists each sign-in, newest first, with the **date and time**, the **IP address** and the **place** (city, region and country). A wrong password is not a visit. Press **Download** to save the whole log as a spreadsheet file (CSV, opens in Excel, Numbers or LibreOffice; times are in UTC). Press **Delete the log** (with a tick) to clear it, or the bin on one line to remove just that one. A unique visitor is one IP address: people on the same network share one, a phone that changes network counts again, and your own test sign-ins count too. The log is kept when you revert or set a new password, it holds the newest 5,000 sign-ins, and it is yours alone: Preview never sees it.
 
-**Where the place comes from.** Through the Cloudflare tunnel, Cloudflare tells Yado the visitor's real address and country. For the **city and region** as well, switch on **Add visitor location headers** in Cloudflare (Rules, Settings, Managed Transforms); until then you see the country only (as long as Cloudflare's **IP Geolocation** setting is on, which it normally is). Nothing is sent to any other company. An address Cloudflare gives no place for shows as *Unknown*, one on your own network as *Local network*, one from Tailscale as *Tailscale network*, and one from the server itself as *This server*. Yado only believes these headers on a request that arrives from the server itself (which is how the tunnel arrives), so nobody can write their own.
+**Where the place comes from.** Through the Cloudflare tunnel, Cloudflare tells Yado One the visitor's real address and country. For the **city and region** as well, switch on **Add visitor location headers** in Cloudflare (Rules, Settings, Managed Transforms); until then you see the country only (as long as Cloudflare's **IP Geolocation** setting is on, which it normally is). Nothing is sent to any other company. An address Cloudflare gives no place for shows as *Unknown*, one on your own network as *Local network*, one from Tailscale as *Tailscale network*, and one from the server itself as *This server*. Yado One only believes these headers on a request that arrives from the server itself (which is how the tunnel arrives), so nobody can write their own.
 
 **Comments from visitors** are listed under the visitor log, newest first, with who sent them, the **date and time**, the **IP address** and **place** they were sent from, and whether it was a *comment* or an *improvement idea*. Press **Download** to save them all as a spreadsheet file, **Delete** to remove one, or **Delete all** (with a tick) to clear the list. Visitors write them in a window that opens on the page itself, from the Home page or from their portal page. A visitor can send a few notes an hour, up to 2,000 characters each.
 
@@ -168,8 +168,8 @@ The card **Move this setup to another server** saves everything that makes this 
 
 1. Install the new server as usual ([First steps](topic:first-steps)) and make its vault with any two passwords. They are only there to get in, and they are replaced.
 2. Sign in, open **Developers**, type the admin password.
-3. Press **Restore Config from Backup**, choose the file and type the volume password **of the old server**. Yado opens the file and tells you what is in it. Nothing has changed yet.
-4. Tick the box and press **Replace the configuration**. The new server's own files are kept in the vault folder (`config-before-restore-…`), the certificate is installed, and Yado restarts.
+3. Press **Restore Config from Backup**, choose the file and type the volume password **of the old server**. Yado One opens the file and tells you what is in it. Nothing has changed yet.
+4. Tick the box and press **Replace the configuration**. The new server's own files are kept in the vault folder (`config-before-restore-…`), the certificate is installed, and Yado One restarts.
 5. Unlock it with the **old** volume password (or approve on your phone). The old admin password is now the admin password here too.
 
 !!! warning "Only one of the two at a time"
@@ -182,23 +182,23 @@ The card **Move this setup to another server** saves everything that makes this 
 
 ## A terminal on the server, inside the page
 
-The **Terminal on this server** card opens a black box with light blue text **inside this page** (not in a new window or tab), connected to the Ubuntu server Yado runs on. Use it to run commands, look at logs or fix something without a separate SSH program.
+The **Terminal on this server** card opens a black box with light blue text **inside this page** (not in a new window or tab), connected to the Ubuntu server Yado One runs on. Use it to run commands, look at logs or fix something without a separate SSH program.
 
 ![The terminal inside the Developers page](shot:37-terminal)
 
 It is **off until you switch it on**, and it takes four steps, once:
 
-1. **Add the key to your Ubuntu login.** Press **Make the terminal key**. Yado makes a key and keeps it sealed in the encrypted vault. The private half is never shown, not even to you. Copy the command that appears and run it on the server, signed in as the login you want to use. It adds one line to that login's `~/.ssh/authorized_keys`.
-2. **Say which login, and the SSH port.** The login is your own Ubuntu login (the one that owns Yado). The port is usually 22. Press **Save**. *root* is not allowed.
-3. **Check the connection.** Yado signs in once to see that everything is right, and shows *Connected as … on …* in green. If not, it says what is wrong in plain words.
+1. **Add the key to your Ubuntu login.** Press **Make the terminal key**. Yado One makes a key and keeps it sealed in the encrypted vault. The private half is never shown, not even to you. Copy the command that appears and run it on the server, signed in as the login you want to use. It adds one line to that login's `~/.ssh/authorized_keys`.
+2. **Say which login, and the SSH port.** The login is your own Ubuntu login (the one that owns Yado One). The port is usually 22. Press **Save**. *root* is not allowed.
+3. **Check the connection.** Yado One signs in once to see that everything is right, and shows *Connected as … on …* in green. If not, it says what is wrong in plain words.
 4. **Switch the terminal on.** It asks for the admin password once. After that, **Open the terminal** opens the box.
 
-Inside the terminal you are signed in already; nothing asks for a password. Commands that need `sudo` ask for **your Ubuntu password**, which you type yourself. Yado never sees it.
+Inside the terminal you are signed in already; nothing asks for a password. Commands that need `sudo` ask for **your Ubuntu password**, which you type yourself. Yado One never sees it.
 
 !!! note "How it is kept safe"
     * **Off until you switch it on**, and switching it on needs the admin password and a connection check that works.
-    * The key line begins with `restrict,pty,from="127.0.0.1,::1"`: the server only accepts it **from the server itself** (Yado opens the connection), it can **only open a terminal**, and it **cannot forward ports**. Nobody can use the key from another computer, even if it leaked.
-    * Yado checks that it is talking to **your own server's** SSH key before it sends anything.
+    * The key line begins with `restrict,pty,from="127.0.0.1,::1"`: the server only accepts it **from the server itself** (Yado One opens the connection), it can **only open a terminal**, and it **cannot forward ports**. Nobody can use the key from another computer, even if it leaked.
+    * Yado One checks that it is talking to **your own server's** SSH key before it sends anything.
     * **One terminal at a time.** Opening a new one closes the old one.
     * It **closes by itself after 15 minutes** without typing, when you press **Lock this page**, when you sign out of the console, or when you switch it off.
     * The **Activity log** gets a line each time a terminal is opened or closed, with who, from where and for how long. What you type and what appears on screen is **not recorded**, so do not type secrets into it that you would not want on your screen.
@@ -224,12 +224,12 @@ Inside the terminal you are signed in already; nothing asks for a password. Comm
 | *The update helper did not start* | On the server: `systemctl status vmos-devops.path`. |
 | An update **did not finish** | Press **Show the details** for the log. The site keeps running its old version until the installer succeeds. |
 | The Hot Staging Zone does not open | It only runs once the live site has been copied into it. Press **Copy the live site into it**. |
-| The **Update Yado now** button is grey | The line next to it says why: a machine is awake, the helper is not installed, or an update is already running. |
+| The **Update Yado One now** button is grey | The line next to it says why: a machine is awake, the helper is not installed, or an update is already running. |
 | *Make the terminal key first.* | Start at step 1 under **A terminal on the server**. |
 | *This server did not accept the terminal key for …* | The line from step 1 is not in that login's `~/.ssh/authorized_keys` on the server, or the login is spelled differently. Run the command from step 1 again, signed in as that login, then check again. |
-| *What answered is not this server* | The SSH identity Yado found does not match the one in `/etc/ssh` on this server. Nothing was sent. Do not go on unless you know why. |
+| *What answered is not this server* | The SSH identity Yado One found does not match the one in `/etc/ssh` on this server. Nothing was sent. Do not go on unless you know why. |
 | *Nothing is listening for SSH on port …* | The SSH server is not installed or not running: `sudo apt install openssh-server`. Or the port number is not the one it uses. |
-| *The SSH library Yado needs for this is not installed yet* | Press **Update Yado now** (or run the update command) once. It installs it. |
+| *The SSH library Yado One needs for this is not installed yet* | Press **Update Yado One now** (or run the update command) once. It installs it. |
 | The terminal does not open in the Hot Staging Zone | By design. Open the Developers page on the live site. |
 | The terminal closed by itself | Read the grey line under it: usually 15 minutes without typing, or the page was locked. Press **Open a new terminal**. |
 

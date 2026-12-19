@@ -184,7 +184,7 @@ def linux_report(files: Files) -> dict:
     status = files.read("/var/lib/dpkg/status")
     osr_raw = files.read("/usr/lib/os-release") or files.read("/etc/os-release")
     if status is None or osr_raw is None:
-        raise Unreadable("This is a Linux disk, but its package list is not one Yado can read from outside (only apt-based systems such as Ubuntu and Debian are).")
+        raise Unreadable("This is a Linux disk, but its package list is not one Yado One can read from outside (only apt-based systems such as Ubuntu and Debian are).")
     A = collect
     osr = A.parse_os_release(osr_raw.decode("utf-8", "replace"))
     items = parse_dpkg_status(status.decode("utf-8", "replace"))
@@ -241,5 +241,5 @@ def read_machine(store) -> dict:
             return linux_report(f)
     for f in fss:
         if f.exists("/etc/os-release") or f.exists("/usr/lib/os-release"):
-            raise Unreadable("This is a Linux disk, but not one that keeps its package list in an apt database, so Yado cannot list it from outside.")
+            raise Unreadable("This is a Linux disk, but not one that keeps its package list in an apt database, so Yado One cannot list it from outside.")
     raise Unreadable("This disk does not look like an installed system yet (no Windows and no Linux was found on it).")

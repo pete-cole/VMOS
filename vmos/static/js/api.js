@@ -29,7 +29,7 @@ async function call(url, body, method) {
   const o = { method: method || (body === undefined ? "GET" : "POST"), headers: { "X-VMOS": "1" }, credentials: "same-origin" };
   if (body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(body, (k, v) => (k === "admin_password" && v === WINDOW_PW ? "" : v)); }
   let r;
-  try { r = await fetch(url, o); } catch { throw new ApiError("Cannot reach Yado. Is the service running?", 0); }
+  try { r = await fetch(url, o); } catch { throw new ApiError("Cannot reach Yado One. Is the service running?", 0); }
   let j = {}; try { j = await r.json(); } catch { /* empty body */ }
   if (!r.ok) {
     const msg = typeof j.error === "string" ? j.error : typeof j.detail === "string" ? j.detail : Array.isArray(j.detail) ? "Please check the values you entered." : r.statusText;

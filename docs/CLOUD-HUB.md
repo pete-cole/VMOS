@@ -1,6 +1,6 @@
 # VMOS cloud hub
 
-A small relay that runs on a cloud machine (for example the free Ubuntu ARM instance in Oracle Cloud). It is the cloud half of the **VMOS VPN** phone app ([VPN-APP.md](VPN-APP.md)): the phone connects to the hub, VMOS connects to the hub, and the hub passes encrypted WireGuard packets between them. It is meant to replace Tailscale in time. The hub and its card on the VPN tab (step 1), the phone app (step 2) and the second QR code on the Phone app page with its per-phone firewall entry (step 3) now all exist. Tailscale and the VMOS app over Tailscale are untouched and stay available.
+A small relay that runs on a cloud machine (for example the free Ubuntu ARM instance in Oracle Cloud). It is the cloud half of the **Yado One VPN** phone app ([VPN-APP.md](VPN-APP.md)): the phone connects to the hub, VMOS connects to the hub, and the hub passes encrypted WireGuard packets between them. It is meant to replace Tailscale in time. The hub and its card on the VPN tab (step 1), the phone app (step 2) and the second QR code on the Phone app page with its per-phone firewall entry (step 3) now all exist. Tailscale and the VMOS app over Tailscale are untouched and stay available.
 
 ## Design in one paragraph
 

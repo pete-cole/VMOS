@@ -46,7 +46,7 @@ def run(cfg, secure=None):
         out.append(item("kvm", "Fast virtualization (KVM)", "ok", "Hardware virtualization is on. Machines will run at near-native speed."))
     elif os.path.exists("/dev/kvm"):
         from .runtime import kvm_problem
-        pr = kvm_problem() or {"detail": "KVM exists but Yado is not allowed to use it, so machines will be slow.", "fix": "Give the vmos service access to KVM, then restart it.",
+        pr = kvm_problem() or {"detail": "KVM exists but Yado One is not allowed to use it, so machines will be slow.", "fix": "Give the vmos service access to KVM, then restart it.",
                                "cmd": "sudo usermod -aG kvm vmos && sudo systemctl restart vmos"}
         out.append(item("kvm", "Fast virtualization (KVM)", "warn", pr["detail"], pr["fix"], pr["cmd"]))
     elif cpu_ok:
@@ -88,14 +88,14 @@ def run(cfg, secure=None):
         out.append(item("ram", "Memory-only workspace", "ok", f"{cfg.ram_dir} lives in RAM, so decrypted working files never touch a disk."))
     else:
         out.append(item("ram", "Memory-only workspace", "fail", f"{cfg.ram_dir} is on a normal disk, so decrypted working files could be written to it.",
-                        "Point Yado at a RAM-backed folder (the default is /dev/shm/vmos) in /etc/vmos/vmos.env:", "VMOS_RAM=/dev/shm/vmos", blocking=True))
+                        "Point Yado One at a RAM-backed folder (the default is /dev/shm/vmos) in /etc/vmos/vmos.env:", "VMOS_RAM=/dev/shm/vmos", blocking=True))
 
     # 4 RAM and disk
     try:
         mem = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in open("/proc/meminfo")}
         av, tot = mem.get("MemAvailable", 0), mem.get("MemTotal", 0)
         st = "ok" if av >= 4 * gib else "warn"
-        out.append(item("mem", "Memory available", st, f"{av / gib:.1f} GB free of {tot / gib:.1f} GB. Plan for the memory of ONE machine at a time plus about 1 GB for Yado.",
+        out.append(item("mem", "Memory available", st, f"{av / gib:.1f} GB free of {tot / gib:.1f} GB. Plan for the memory of ONE machine at a time plus about 1 GB for Yado One.",
                         None if st == "ok" else "Give machines less memory, or add RAM."))
     except OSError:
         pass
@@ -108,7 +108,7 @@ def run(cfg, secure=None):
         out.append(item("disk", "Storage space", st, f"{free / gib:.0f} GB free where your vault lives. A typical machine needs 20 to 60 GB, plus room for restore points and backups.",
                         None if st == "ok" else "Free some space or point VMOS_VAULT at a bigger drive.", blocking=False))
         if not os.access(probe, os.W_OK):
-            out.append(item("vaultdir", "Vault folder is writable", "fail", f"Yado cannot write to {probe}.", "Give the service user ownership:", f"sudo chown -R vmos:vmos {probe}", blocking=True))
+            out.append(item("vaultdir", "Vault folder is writable", "fail", f"Yado One cannot write to {probe}.", "Give the service user ownership:", f"sudo chown -R vmos:vmos {probe}", blocking=True))
         else:
             out.append(item("vaultdir", "Vault folder is writable", "ok", str(cfg.vault_dir)))
     except OSError:
@@ -129,7 +129,7 @@ def run(cfg, secure=None):
             out.append(item("ws", "Browser screen support", "ok", "The web server can carry a machine's screen to your browser."))
         except ImportError:
             out.append(item("ws", "Browser screen support", "fail", "The web server has no WebSocket library, so a machine's screen cannot appear in the browser.",
-                            "Install it, then restart Yado:", "/opt/vmos/venv/bin/pip install websockets && sudo systemctl restart vmos", blocking=True))
+                            "Install it, then restart Yado One:", "/opt/vmos/venv/bin/pip install websockets && sudo systemctl restart vmos", blocking=True))
 
     # 5 file search inside closed machines
     try:
@@ -158,13 +158,13 @@ def run(cfg, secure=None):
         if not zones:
             out.append(item("net", "Machine network and firewall", "warn", "The machine network is not running, so machines start without network access.", "Start it:", "sudo systemctl start vmos-fw"))
         elif not tun:
-            out.append(item("net", "Machine network and firewall", "warn", "The network exists but Yado is not allowed to attach machines to it (/dev/net/tun).", "Allow it, then restart Yado:", "sudo chmod 0666 /dev/net/tun && sudo systemctl restart vmos"))
+            out.append(item("net", "Machine network and firewall", "warn", "The network exists but Yado One is not allowed to attach machines to it (/dev/net/tun).", "Allow it, then restart Yado One:", "sudo chmod 0666 /dev/net/tun && sudo systemctl restart vmos"))
         elif res and not res.get("ok", True):
             out.append(item("net", "Machine network and firewall", "warn", "The latest firewall settings could not be applied: " + str(res.get("error", ""))[:160], "See what it says:", "journalctl -u vmos-fw -n 20"))
         elif not dhcp:
             out.append(item("net", "Machine network and firewall", "warn", "The network is up but its address service (DHCP) is not running, so machines won't get an address automatically.", "Restart it:", "sudo systemctl restart vmos-fw"))
         else:
-            out.append(item("net", "Machine network and firewall", "ok", f"{len(zones)} zone{'s' if len(zones) != 1 else ''} running. Machines are kept apart by the rules under Share & network; by default they reach the internet, not Yado or your LAN."))
+            out.append(item("net", "Machine network and firewall", "ok", f"{len(zones)} zone{'s' if len(zones) != 1 else ''} running. Machines are kept apart by the rules under Share & network; by default they reach the internet, not Yado One or your LAN."))
     else:
         out.append(item("net", "Machine network and firewall", "ok", "Machines are started with no network (VMOS_NET=none)."))
 
@@ -176,5 +176,5 @@ def run(cfg, secure=None):
             out.append(item("tls", "Secure connection to this page", "warn", "You are using plain HTTP across a network, so anyone on it could read your passwords.",
                             "Re-run the installer and choose HTTPS for the local network:", "sudo ./deploy/install.sh --lan"))
 
-    out.append(item("py", "Yado engine", "ok", f"Python {sys.version.split()[0]}"))
+    out.append(item("py", "Yado One engine", "ok", f"Python {sys.version.split()[0]}"))
     return out

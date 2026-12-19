@@ -1,4 +1,4 @@
-"""The Yado apps for computers: a Windows installer and an Ubuntu package, made on this server, for this server.
+"""The Yado One apps for computers: a Windows installer and an Ubuntu package, made on this server, for this server.
 
 Why this way: an app that shows the console and the user portal must only ever talk to this one server, and trust only this server's own certificate authority (the same small
 authority the "Trust this server on your PC" page offers; vmos/trust.py). So the server builds the apps itself, writing into each one its own addresses, that authority and a key
@@ -33,7 +33,7 @@ from . import desktopbuild as B
 from . import trust
 from .vuln.store import Store
 
-PLATFORMS = {"win": {"file": "Yado-Setup.exe", "label": "Windows"}, "linux": {"file": "yado.deb", "label": "Ubuntu"}}
+PLATFORMS = {"win": {"file": "Yado-One-Setup.exe", "label": "Windows"}, "linux": {"file": "yado.deb", "label": "Ubuntu"}}
 RETRY_S, CHECK_S = 3600, 600
 MIN_FREE = int(2.5 * 1024 ** 3)
 SAFE_HOST = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:]+\](:\d{1,5})?$")
@@ -123,21 +123,21 @@ def install_script(folder, tls_path: str, host: str) -> str | None:
         return None
     _, e = r
     return f"""#!/bin/sh
-# Yado for Ubuntu, made by your Yado server ({h}) for that server only. It downloads one package from the server, checks it, and installs it with apt.
+# Yado One for Ubuntu, made by your Yado One server ({h}) for that server only. It downloads one package from the server, checks it, and installs it with apt.
 # To remove it again:  sudo apt remove yado
 set -eu
 SERVER='https://{h}'
 PIN='sha256//{_spki_pin(res[0])}'
 SHA='{e["sha256"]}'
-if [ "$(id -u)" -ne 0 ]; then echo "Run this with sudo (see the command on your Yado sign-in page)." >&2; exit 1; fi
+if [ "$(id -u)" -ne 0 ]; then echo "Run this with sudo (see the command on your Yado One sign-in page)." >&2; exit 1; fi
 command -v curl >/dev/null 2>&1 || {{ echo "curl is needed first:  sudo apt install curl" >&2; exit 1; }}
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; chmod 755 "$d"
-echo "Downloading Yado from $SERVER ..."
+echo "Downloading Yado One from $SERVER ..."
 curl -fsSk --pinnedpubkey "$PIN" -o "$d/yado.deb" "$SERVER/desktop/download/deb"
 echo "$SHA  $d/yado.deb" | sha256sum -c - >/dev/null || {{ echo "The download is not what your server announced. Nothing was installed." >&2; exit 1; }}
 chmod 644 "$d/yado.deb"
 apt-get install -y "$d/yado.deb"
-echo "Yado is installed. Open it from your applications, or run:  yado"
+echo "Yado One is installed. Open it from your applications, or run:  yado"
 """
 
 
@@ -192,7 +192,7 @@ class Desktop:
     def config(self) -> dict:
         res = trust.resolve(self.tls_path) if self.tls_path else None
         if res is None:
-            raise DesktopError("Yado is not using HTTPS here, so there is no certificate for an app to trust.")
+            raise DesktopError("Yado One is not using HTTPS here, so there is no certificate for an app to trust.")
         leaf, t, kind = res
         servers = server_origins(leaf, int(getattr(self.c.cfg, "port", 8443)))
         if not servers:
@@ -202,7 +202,7 @@ class Desktop:
             tr = {"kind": "ca", "ca": t.public_bytes(serialization.Encoding.PEM).decode(), "fp": hashlib.sha256(der(t)).hexdigest()}
         else:
             tr = {"kind": "leaf", "fp": hashlib.sha256(der(leaf)).hexdigest()}
-        return {"v": 1, "name": "Yado", "servers": servers, "trust": tr, "sign": self.sign_key()}
+        return {"v": 1, "name": "Yado One", "servers": servers, "trust": tr, "sign": self.sign_key()}
 
     def wanted(self) -> tuple[dict, str]:
         cfg = self.config()
@@ -313,7 +313,7 @@ class Desktop:
             entries = {}
             for plat, e in made.items():
                 body = json.dumps({"v": 1, "serial": serial, "version": version, "platform": plat, "file": PLATFORMS[plat]["file"], "size": e["size"], "sha256": e["sha256"],
-                                   "built": datetime.fromtimestamp(serial, timezone.utc).isoformat(timespec="seconds"), "notes": "A newer Yado for your computer."}).encode()
+                                   "built": datetime.fromtimestamp(serial, timezone.utc).isoformat(timespec="seconds"), "notes": "A newer Yado One for your computer."}).encode()
                 entries[plat] = {"file": PLATFORMS[plat]["file"], "size": e["size"], "sha256": e["sha256"],
                                  "notice": {"p": base64.b64encode(body).decode(), "s": base64.b64encode(key.sign(body)).decode()}}
                 os.replace(e["tmp"], self.dir / "build" / PLATFORMS[plat]["file"])

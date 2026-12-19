@@ -166,7 +166,7 @@ def test_a_lesser_problem_warns_for_the_days_given_then_cuts_off_even_if_the_com
     h.now = lambda: t[0]
     cid, token = enrol(h)
     r = checkin(h, token, win_report([upd(sev="Important")]))
-    assert r["status"] == "warning" and "cut off from Yado in 7 days" in r["message"] and h.firewall_plan()["secluded"] == []
+    assert r["status"] == "warning" and "cut off from Yado One in 7 days" in r["message"] and h.firewall_plan()["secluded"] == []
     t[0] += 6 * 86400
     h.tick()
     assert h.firewall_plan()["secluded"] == []

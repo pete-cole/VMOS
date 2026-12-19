@@ -4,7 +4,7 @@
 // The pages and the PDF are built by tools/build_guide.py into static/guide/ and served at /guide/ without a sign-in.
 import { h, icon } from "./dom.js";
 
-export const GUIDE_PDF = "/guide/Yado-How-To-Guide.pdf";
+export const GUIDE_PDF = "/guide/Yado-One-How-To-Guide.pdf";
 export const guideUrl = (slug) => (slug && slug !== "index" ? `/guide/${slug}.html` : "/guide/");
 
 /** The guide page for each screen of the console. Share & network and Security and Vulnerabilities are further split by tab (see tabGuide). */
@@ -52,7 +52,7 @@ export function howtoLink(cls = "") {
 
 /** The "Guide" button: downloads the whole guide as a PDF. */
 export function guideDownload(cls = "") {
-  return h("a", { class: `btn sm guidedl ${cls}`.trim(), href: GUIDE_PDF, download: "Yado-How-To-Guide.pdf", title: "Download the Yado How-To Guide (PDF)", "aria-label": "Download the Yado How-To Guide (PDF)", "data-guide-download": "" },
+  return h("a", { class: `btn sm guidedl ${cls}`.trim(), href: GUIDE_PDF, download: "Yado-One-How-To-Guide.pdf", title: "Download the Yado One How-To Guide (PDF)", "aria-label": "Download the Yado One How-To Guide (PDF)", "data-guide-download": "" },
     icon("download", 16), h("span", { class: "gl" }, "Guide"));
 }
 

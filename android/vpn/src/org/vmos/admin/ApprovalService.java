@@ -82,8 +82,8 @@ public class ApprovalService extends Service implements Mailbox.Listener {
     private Notification ongoing() {
         Intent open = new Intent(this, VpnActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = Notes.builder(this, Notes.LISTEN).setContentTitle("VMOS fingerprint approval is on")
-                .setContentText("Waiting for VMOS to ask. Tap to open the app.").setOngoing(true).setContentIntent(pi);
+        Notification.Builder b = Notes.builder(this, Notes.LISTEN).setContentTitle("Yado One fingerprint approval is on")
+                .setContentText("Waiting for Yado One to ask. Tap to open the app.").setOngoing(true).setContentIntent(pi);
         return b.build();
     }
 
@@ -153,12 +153,12 @@ public class ApprovalService extends Service implements Mailbox.Listener {
         if (have > 0 && have < a.newCode) {
             Intent i = new Intent(this, VpnActivity.class).putExtra("update_now", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent pi = PendingIntent.getActivity(this, 7002, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            Notification.Builder b = Notes.builder(this, Notes.UPDATES).setContentTitle("VMOS app update ready")
-                    .setContentText("Version " + (a.newName.length() > 0 ? a.newName : "" + a.newCode) + " is ready on your VMOS server. Tap to update.").setAutoCancel(true).setContentIntent(pi);
+            Notification.Builder b = Notes.builder(this, Notes.UPDATES).setContentTitle("Yado One app update ready")
+                    .setContentText("Version " + (a.newName.length() > 0 ? a.newName : "" + a.newCode) + " is ready on your Yado One server. Tap to update.").setAutoCancel(true).setContentIntent(pi);
             ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(7002, b.build());
-            Diag.log("VMOS says an update is ready: " + a.newName + " (" + a.newCode + "), this app is " + have);
+            Diag.log("Yado One says an update is ready: " + a.newName + " (" + a.newCode + "), this app is " + have);
         } else {
-            Diag.log("VMOS says an update is ready, but this app is already " + have);
+            Diag.log("Yado One says an update is ready, but this app is already " + have);
         }
         try {
             byte[] pp = store.chanPrivate(), PP = store.chanPublic(), VP = store.vmosPublic();
@@ -190,7 +190,7 @@ public class ApprovalService extends Service implements Mailbox.Listener {
         Intent i = new Intent(this, ApprovalActivity.class).putExtra("msg", B64.encode(sealed)).putExtra("got", got).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         final int id = Notes.idFor(a.rid);
         PendingIntent pi = PendingIntent.getActivity(this, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = Notes.builder(this, Notes.ASK).setContentTitle("VMOS: " + a.what()).setContentText("Tap to answer. Pick the number VMOS is showing.")
+        Notification.Builder b = Notes.builder(this, Notes.ASK).setContentTitle("Yado One: " + a.what()).setContentText("Tap to answer. Pick the number Yado One is showing.")
                 .setAutoCancel(true).setContentIntent(pi).setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL).setCategory(Notification.CATEGORY_MESSAGE)
                 .setFullScreenIntent(pi, true);                          // on a locked phone with the screen off, the prompt comes up by itself where Android allows it
         final NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);

@@ -33,7 +33,7 @@ cd ~/VMOS
 sudo ./deploy/install.sh --lan --no-tailscale
 ```
 
-`--lan` lets other computers open VMOS, over HTTPS with a certificate the installer makes. `--no-tailscale` leaves Tailscale out: the **VMOS VPN** phone app does not use it. (Leave `--no-tailscale` off if you still want the older Tailscale app.)
+`--lan` lets other computers open VMOS, over HTTPS with a certificate the installer makes. `--no-tailscale` leaves Tailscale out: the **Yado One VPN** phone app does not use it. (Leave `--no-tailscale` off if you still want the older Tailscale app.)
 
 It takes a few minutes. At the end it prints three things to keep:
 
@@ -101,14 +101,14 @@ The hub is the relay on your Oracle machine. The phone and VMOS both reach out t
 
 **If you are making a new Oracle machine,** follow the Cloud hub page of the guide (Ubuntu 22.04 or newer, Always Free ARM is fine; open TCP 22 and UDP 51800 to 51899 in its Security List), then do points 1 to 6 above with the `git clone …` command exactly as VMOS shows it.
 
-## Step 6. Pair your phone (VMOS VPN app)
+## Step 6. Pair your phone (Yado One VPN app)
 
 1. In the console press **APP** (top right, next to **Guide**). Switch **Phone access** on and approve with the admin password.
-2. **Uninstall the old VMOS VPN app from the phone first.** A new server signs its own copy of the app, and Android refuses to install over an app signed by a different key (it says the app conflicts with an existing package). The old pairing belongs to the old server and is of no use here. Remove the older Tailscale-app copy of VMOS too, if it is still there.
-3. In the card **2b Add a phone (VMOS VPN app, no Tailscale)**, name the phone and press **Make a VPN QR code**. Approve with the admin password. The code is shown once, works for 15 minutes and for one phone.
+2. **Uninstall the old Yado One VPN app from the phone first.** A new server signs its own copy of the app, and Android refuses to install over an app signed by a different key (it says the app conflicts with an existing package). The old pairing belongs to the old server and is of no use here. Remove the older Tailscale-app copy of VMOS too, if it is still there.
+3. In the card **2b Add a phone (Yado One VPN app, no Tailscale)**, name the phone and press **Make a VPN QR code**. Approve with the admin password. The code is shown once, works for 15 minutes and for one phone.
 4. **The phone must be able to open the server's address for this first step.** If you are on Hyper-V's Default Switch, that address (it starts `172.28.`) is only visible from the Windows PC, not from your phone on Wi-Fi. Use an External switch, or a forwarded port on the Windows PC, and make the QR code with that address. If the phone cannot open the link, this is the first thing to check.
 5. Scan the code with the phone's camera and open the link. The browser warns about the certificate: continue, keep the file. Open it and allow the install. If Play Protect asks, choose **More details**, then **Install anyway**. If the phone has no fingerprint or PIN yet, set one first in Android Settings, under Security.
-6. Open **VMOS VPN**. It pairs itself. Tap **Connect** and allow Android's one-time VPN question. The phone appears under **3 Paired phones**, marked **VMOS VPN app**, within seconds.
+6. Open **Yado One VPN**. It pairs itself. Tap **Connect** and allow Android's one-time VPN question. The phone appears under **3 Paired phones**, marked **Yado One VPN app**, within seconds.
 
 **Fingerprint approval** (so the phone opens the vault, admin windows and the Developers page instead of typing passwords):
 
@@ -146,7 +146,7 @@ All VMOS data is on the server's one disk. A full disk stops VMOS from writing i
 
 * The unlock page shows **Unlock with my phone**, and the phone approves it.
 * **Share & network → VPN → Cloud hub** says **The last test passed**.
-* The phone's row under **APP** says **VMOS VPN app** and **Fingerprint approval: On**.
+* The phone's row under **APP** says **Yado One VPN app** and **Fingerprint approval: On**.
 * **System** shows **Fast virtualization (KVM)** in green.
 * Restart the server once on purpose, unlock VMOS, and sign in at `/portal`.
 

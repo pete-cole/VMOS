@@ -1,4 +1,4 @@
-// Cloud hub: the relay on a cloud machine (Firewall, VPN tab). Phones will reach Yado through it with the "Connect to VMOS VPN" app; this card sets it up and tests it.
+// Cloud hub: the relay on a cloud machine (Firewall, VPN tab). Phones will reach Yado One through it with the "Connect to Yado One VPN" app; this card sets it up and tests it.
 import { h, icon, toast, clear, modal, confirmDialog, copyText, askAdmin, ago } from "../dom.js";
 import { api } from "../api.js";
 import { change, send, field, input, check, note, toggle } from "./netkit.js";
@@ -30,8 +30,8 @@ export function mountHub() {
   const apply = (r) => { d = r; paint(); clearTimeout(timer); if (d.available && d.trusted && d.enabled) timer = setTimeout(softLoad, 15000); };
 
   const head = (...more) => [h("h3", {}, "Cloud hub"),
-    h("p", { class: "hint", style: { margin: "6px 0 14px" } }, "A small relay on a cloud machine (for example an Ubuntu ARM instance in Oracle Cloud) that lets the VMOS VPN phone app reach Yado without opening anything on your home network. ",
-      "The tunnel stays between the phone and Yado: the hub only passes along encrypted packets it cannot read, so even a hub that is taken over gives nobody a way in. It is meant to replace Tailscale in time; both can run side by side while you test."), ...more];
+    h("p", { class: "hint", style: { margin: "6px 0 14px" } }, "A small relay on a cloud machine (for example an Ubuntu ARM instance in Oracle Cloud) that lets the Yado One VPN phone app reach Yado One without opening anything on your home network. ",
+      "The tunnel stays between the phone and Yado One: the hub only passes along encrypted packets it cannot read, so even a hub that is taken over gives nobody a way in. It is meant to replace Tailscale in time; both can run side by side while you test."), ...more];
 
   /* ---------------------------------------------------------------------------------------------------------------- not set up yet */
   function codeBox(text) {
@@ -44,11 +44,11 @@ export function mountHub() {
     kids.push(h("div", { class: "stack", style: { gap: "6px" } }, h("b", {}, "1. Put the hub program on the cloud machine"),
       h("p", { class: "hint" }, "In the Oracle Cloud console make an Ubuntu instance (the Always Free ARM one is fine). Open TCP 22 (SSH) and, in the network's Security List, UDP 51800–51899. Then log in to it and run this. It installs a relay that can read no keys, a login that can run only one command, and a firewall rule."),
       d.install_command ? codeBox(d.install_command) : h("div", {}, h("button", { class: "btn primary", "data-hub-prepare": "1", onclick: prepare }, icon("key", 16), "Show the install command"),
-        h("span", { class: "hint", style: { marginLeft: "10px" } }, "Makes Yado's own key for the hub (only its public half is ever shown)."))));
+        h("span", { class: "hint", style: { marginLeft: "10px" } }, "Makes Yado One's own key for the hub (only its public half is ever shown)."))));
     if (d.install_command) {
       const host = input({ "aria-label": "The hub's public IPv4 address", placeholder: "203.0.113.9", autocomplete: "off", spellcheck: "false", "data-hub-host": "1" }, d.host || "");
       const port = input({ type: "number", "aria-label": "The hub's SSH port", min: 1, max: 65535, inputmode: "numeric" }, d.ssh_port || 22);
-      kids.push(h("div", { class: "stack", style: { gap: "8px" } }, h("b", {}, "2. Tell Yado where the hub is"),
+      kids.push(h("div", { class: "stack", style: { gap: "8px" } }, h("b", {}, "2. Tell Yado One where the hub is"),
         h("div", { class: "grid g2", style: { gap: "12px", alignItems: "start" } }, field("The hub's public IPv4 address (or name)", host, "Shown in the Oracle console as the instance's public IP."), field("SSH port", port, "Usually 22.")),
         h("div", {}, h("button", { class: "btn primary", "data-hub-find": "1", onclick: () => find(host.value.trim(), port.value) }, icon("globe", 16), "Find the hub"))));
     }
@@ -67,7 +67,7 @@ export function mountHub() {
         h("button", { class: "btn ghost", onclick: () => { d.pending = null; paint(); } }, "Start again")));
   }
   async function prepare() {
-    const r = await change("Make Yado's key for the cloud hub.", (pw) => send("/api/fw/hub/prepare", pw));
+    const r = await change("Make Yado One's key for the cloud hub.", (pw) => send("/api/fw/hub/prepare", pw));
     if (r) apply(r);
   }
   async function find(host, port) {
@@ -91,15 +91,15 @@ export function mountHub() {
       st.ports ? h("span", { class: "hint" }, `UDP ${st.ports[0]}–${st.ports[1]} · room for ${st.max_lanes} phones`) : null,
       st.last_ok ? h("span", { class: "hint" }, `last heard from ${ago(st.last_ok)}`) : null));
     if (st.state === "down" && st.error) kids.push(note("bad", st.error));
-    if (st.seen_ip) kids.push(h("p", { class: "hint" }, `The hub sees Yado at ${st.seen_ip}. Only that address can speak for Yado on the hub's UDP ports.`));
+    if (st.seen_ip) kids.push(h("p", { class: "hint" }, `The hub sees Yado One at ${st.seen_ip}. Only that address can speak for Yado One on the hub's UDP ports.`));
     kids.push(h("p", { class: "hint" }, `Trusted identity of the hub: `, h("code", { style: { wordBreak: "break-all" } }, d.hostkey_fpr)));
-    kids.push(h("p", { class: "hint" }, `Phones paired through the hub: ${d.lanes}. `, d.lanes ? "" : "Make a VMOS VPN QR code on the Phone app page to pair the first one."));
+    kids.push(h("p", { class: "hint" }, `Phones paired through the hub: ${d.lanes}. `, d.lanes ? "" : "Make a Yado One VPN QR code on the Phone app page to pair the first one."));
     kids.push(testView());
     const test = h("button", { class: "btn primary", "data-hub-check": "1", disabled: testing, onclick: runTest }, icon("pulse", 16), testing ? "Testing…" : "Test the hub now");
     kids.push(h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap", alignItems: "center", marginTop: "6px" } }, test,
       h("label", { class: "row", style: { gap: "8px", alignItems: "center" } }, toggle(d.enabled, setEnabled, "Use the cloud hub"), h("span", {}, "Use the hub")),
       h("button", { class: "btn sm ghost", onclick: newKey }, icon("refresh", 14), "Make a new key for the hub"), h("button", { class: "btn sm danger", onclick: forget }, icon("trash", 14), "Remove the hub")));
-    if (!d.enabled) kids.push(note("info", "The hub is switched off: Yado does not contact it and no phone can use it."));
+    if (!d.enabled) kids.push(note("info", "The hub is switched off: Yado One does not contact it and no phone can use it."));
     kids.push(loginView());
     return kids;
   }
@@ -108,7 +108,7 @@ export function mountHub() {
   const LOGIN = /^[a-z_][a-z0-9_-]{0,31}$/, KEYFILE = /^[^\x00-\x1f"'`$]*$/;                                  // a key path may hold spaces and Windows backslashes, but nothing a shell would act on
   const mem = () => { try { return JSON.parse(localStorage.getItem("vmos.hubssh")) || {}; } catch { return {}; } };
   const remember = (o) => { try { localStorage.setItem("vmos.hubssh", JSON.stringify(o)); } catch { /* it just forgets */ } };
-  /** The ssh command for this hub. Nothing secret is in it: the host and port are the ones Yado already shows, the key is only a path on the administrator's own computer. */
+  /** The ssh command for this hub. Nothing secret is in it: the host and port are the ones Yado One already shows, the key is only a path on the administrator's own computer. */
   function sshText(user, key) {
     const port = d.ssh_port && d.ssh_port !== 22 ? ` -p ${d.ssh_port}` : "";
     return `ssh${port}${key ? ` -i "${key}"` : ""} ${user}@${d.host}`;
@@ -131,12 +131,12 @@ export function mountHub() {
     user.addEventListener("input", paintCmd); key.addEventListener("input", paintCmd); paintCmd();
     box.append(
       h("p", { class: "hint" }, "To update the hub program, read its log or restart it, log in to the cloud machine yourself. Use the login Oracle made for the machine (", h("code", {}, "ubuntu"), " on an Ubuntu image) and the key file you were given when you created it. Not ", h("code", {}, "vmoshub"), ": that login can only run the hub's control command."),
-      h("div", { class: "grid g2", style: { alignItems: "start" } }, field("Login name", user), field("Key file on your computer", key, "Only a path. It stays in this browser; the key itself never comes to Yado.")), err,
+      h("div", { class: "grid g2", style: { alignItems: "start" } }, field("Login name", user), field("Key file on your computer", key, "Only a path. It stays in this browser; the key itself never comes to Yado One.")), err,
       h("div", { class: "stack", style: { gap: "8px" } }, out, h("div", { class: "row", style: { gap: "8px" } }, h("button", { class: "btn sm", "data-hub-ssh-copy": "1", onclick: () => copyText(out.textContent) }, icon("copy", 14), "Copy the command"), link)),
       h("p", { class: "hint" }, "Paste it into PowerShell or Windows Terminal on Windows, or Terminal on a Mac or Linux. The button opens your SSH program where the computer has one (a Mac's Terminal does; Windows does not unless you installed one), so the copied command is the sure way."),
       note("info", h("b", {}, "The first time, check the fingerprint. "), "SSH asks “Are you sure you want to continue connecting?”. The fingerprint it shows must be ", h("code", { style: { wordBreak: "break-all" } }, d.hostkey_fpr), ", the identity you trusted for this hub. If it is different, answer no."),
       h("div", { class: "stack", style: { gap: "6px" } }, h("b", {}, "Useful once you are in"),
-        h("div", { class: "hint" }, "Update the hub program (keeps Yado's key):"), h("code", { class: "mono" }, "cd VMOS && git pull && sudo ./hub/install.sh"),
+        h("div", { class: "hint" }, "Update the hub program (keeps Yado One's key):"), h("code", { class: "mono" }, "cd VMOS && git pull && sudo ./hub/install.sh"),
         h("div", { class: "hint" }, "Is the relay running?"), h("code", { class: "mono" }, "systemctl status vmos-hub-relay"),
         h("div", { class: "hint" }, "Does the machine need a restart? (After a kernel update.)"), h("code", { class: "mono" }, "[ -f /var/run/reboot-required ] && echo restart needed || echo fine")));
     return h("details", { class: "card flat", "data-hub-login": "1", style: { marginTop: "14px", padding: "12px 14px" } }, h("summary", { style: { cursor: "pointer", fontWeight: 600 } }, "Log in to the cloud machine (SSH)"), box);
@@ -158,7 +158,7 @@ export function mountHub() {
     apply(r); return true;
   }
   async function newKey() {
-    if (!(await confirmDialog({ title: "Make a new key for the hub?", message: "Use this if you think Yado's SSH key for the hub leaked. The hub stops accepting Yado until you run the install command again on it (it carries the new key), and the hub is switched off here until you switch it back on.", confirm: "Make a new key" }))) return;
+    if (!(await confirmDialog({ title: "Make a new key for the hub?", message: "Use this if you think Yado One's SSH key for the hub leaked. The hub stops accepting Yado One until you run the install command again on it (it carries the new key), and the hub is switched off here until you switch it back on.", confirm: "Make a new key" }))) return;
     const r = await strict("Make a new SSH key for the cloud hub.", (pw) => send("/api/fw/hub/rotate-key", pw));
     if (r) { apply(r); toast("A new key is ready. Run the install command on the hub again.", "ok"); showCommand(); }
   }
@@ -166,8 +166,8 @@ export function mountHub() {
     modal({ title: "Run this on the hub", body: [h("p", { class: "hint" }, "Then switch the hub on again here and press “Test the hub now”."), codeBox(d.install_command)], actions: [{ label: "Done", kind: "primary", value: "ok" }] });
   }
   async function forget() {
-    if (!(await confirmDialog({ title: "Remove the hub from Yado?", message: "Yado forgets the hub's address, its pinned identity and its own key for it. The hub itself is not changed: on it, run  sudo ./hub/install.sh --uninstall  to take the program off, and remove the UDP rule in Oracle Cloud.", confirm: "Remove", danger: true }))) return;
-    const r = await strict("Remove the cloud hub from Yado.", (pw) => send("/api/fw/hub/forget", pw));
+    if (!(await confirmDialog({ title: "Remove the hub from Yado One?", message: "Yado One forgets the hub's address, its pinned identity and its own key for it. The hub itself is not changed: on it, run  sudo ./hub/install.sh --uninstall  to take the program off, and remove the UDP rule in Oracle Cloud.", confirm: "Remove", danger: true }))) return;
+    const r = await strict("Remove the cloud hub from Yado One.", (pw) => send("/api/fw/hub/forget", pw));
     if (r) { apply(r); toast("Removed.", "ok"); }
   }
 

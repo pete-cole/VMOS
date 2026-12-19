@@ -1,5 +1,5 @@
 'use strict';
-/* Yado for your computer. This is the Yado website in a window of its own, with three differences from a browser tab:
+/* Yado One for your computer. This is the Yado One website in a window of its own, with three differences from a browser tab:
    - it only ever talks to the one server it was made for, and it trusts only that server's own certificate authority (not the computer's list);
    - nothing else can be opened in it: other addresses are refused, and the page is given none of the powers a page can ask for except copy/paste and full screen;
    - it keeps nothing on disk between runs (no cookies, no cache), so closing it signs you out.
@@ -57,10 +57,10 @@ async function connect(to) {
   if (good) { prefs.last = good.origin; writePrefs(prefs); return open(good.origin, to); }
   const wrong = found.find((r) => !r.down);
   if (wrong) {
-    show('error', { danger: true, title: 'Not the right server', message: wrong.why + ' Yado will not connect. If your administrator replaced the server\u2019s certificate, remove this app and install the new one from the server\u2019s sign-in page.',
+    show('error', { danger: true, title: 'Not the right server', message: wrong.why + ' Yado One will not connect. If your administrator replaced the server\u2019s certificate, remove this app and install the new one from the server\u2019s sign-in page.',
       details: found.map((r) => r.origin.replace('https://', '') + ': ' + (r.ok ? 'ok' : r.why)) });
   } else {
-    show('error', { title: 'Can\u2019t reach your Yado server', message: 'Check that you are on the same network as the server, or that your VPN is on.', details: found.map((r) => r.origin.replace('https://', '') + ': ' + r.why) });
+    show('error', { title: 'Can\u2019t reach your Yado One server', message: 'Check that you are on the same network as the server, or that your VPN is on.', details: found.map((r) => r.origin.replace('https://', '') + ': ' + r.why) });
   }
   push(); if (win && !win.isDestroyed() && !win.webContents.getURL().startsWith('file:')) win.loadFile(START);
 }
@@ -73,7 +73,7 @@ function open(origin, to) {
 }
 
 function secureOptions(extra = {}) {
-  return { width: 1280, height: 820, minWidth: 420, minHeight: 360, show: false, backgroundColor: '#121212', icon: ICON, autoHideMenuBar: true, title: 'Yado', ...extra,
+  return { width: 1280, height: 820, minWidth: 420, minHeight: 360, show: false, backgroundColor: '#121212', icon: ICON, autoHideMenuBar: true, title: 'Yado One', ...extra,
     webPreferences: { partition: 'yado', preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true,
       allowRunningInsecureContent: false, webviewTag: false, spellcheck: false, devTools: false, safeDialogs: true, navigateOnDragDrop: false, enableWebSQL: false } };
 }
@@ -93,7 +93,7 @@ function guardContents(wc) {
 /* A link to somewhere else opens in the person's own browser, only after they say yes, and only if it is https. */
 async function askExternal(url) {
   let host = ''; try { host = new URL(url).host; } catch { return; }
-  const r = await dialog.showMessageBox(win, { type: 'question', title: 'Open a link?', message: 'Open this link in your web browser?', detail: host + '\n\nYado does not open other websites in its own window.', buttons: ['Open in browser', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true });
+  const r = await dialog.showMessageBox(win, { type: 'question', title: 'Open a link?', message: 'Open this link in your web browser?', detail: host + '\n\nYado One does not open other websites in its own window.', buttons: ['Open in browser', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true });
   if (r.response === 0) shell.openExternal(url);
 }
 function child(url) {
@@ -123,14 +123,14 @@ function guardWindowEvents(w) { w.webContents.on('did-fail-load', (_e, code, des
 
 function menu() {
   const go = (kind) => () => { prefs.start = kind; writePrefs(prefs); if (state.origin) open(state.origin, kind); else connect(kind); };
-  const about = () => dialog.showMessageBox(win, { type: 'info', title: 'About Yado', message: cfg.name + ' ' + (cfg.version || ''), buttons: ['OK'],
+  const about = () => dialog.showMessageBox(win, { type: 'info', title: 'About Yado One', message: cfg.name + ' ' + (cfg.version || ''), buttons: ['OK'],
     detail: 'Made for: ' + cfg.origins.join(', ').replace(/https:\/\//g, '') + '\nTrusts only: ' + (cfg.trust.kind === 'ca' ? 'your server\u2019s own authority' : 'your server\u2019s own certificate') + '\nFingerprint: ' + cfg.trust.fp.toUpperCase().match(/../g).join(':') + '\nBuild ' + cfg.build });
   const ctx = () => ({ ses, origin: state.origin, cfg, dialog, win, app });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: 'Yado', submenu: [
+    { label: 'Yado One', submenu: [
       { label: 'Sign in to my machine', accelerator: 'CmdOrCtrl+Shift+P', click: go('portal') },
       { label: 'Administrator console', accelerator: 'CmdOrCtrl+Shift+A', click: go('admin') },
-      { type: 'separator' }, { label: 'Check for updates\u2026', click: () => updater.check(ctx(), true) }, { label: 'About Yado', click: about }, { type: 'separator' }, { role: 'quit' }] },
+      { type: 'separator' }, { label: 'Check for updates\u2026', click: () => updater.check(ctx(), true) }, { label: 'About Yado One', click: about }, { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
     { label: 'View', submenu: [{ role: 'reload' }, { role: 'togglefullscreen' }, { type: 'separator' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }] },
     { role: 'windowMenu' },
@@ -154,7 +154,7 @@ process.on('uncaughtException', (e) => console.error('yado:', e && e.stack || e)
 app.whenReady().then(async () => {
   app.setAppUserModelId('one.yado.app');
   try { cfg = guard.parseConfig(fs.readFileSync(path.join(__dirname, 'yado-server.json'), 'utf8')); verify = guard.makeVerifier(cfg); }
-  catch (e) { dialog.showErrorBox('Yado', 'This copy of Yado is damaged (' + e.message + ').\n\nRemove it and install it again from your Yado server\u2019s sign-in page.'); return app.exit(1); }
+  catch (e) { dialog.showErrorBox('Yado One', 'This copy of Yado One is damaged (' + e.message + ').\n\nRemove it and install it again from your Yado One server\u2019s sign-in page.'); return app.exit(1); }
   ses = session.fromPartition('yado');                 // no "persist:": kept in memory only
   lock(ses); lock(session.defaultSession);
   const ua = ses.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ yado\/\S+/i, '') + ' YadoDesktop/' + (cfg.version || '1');

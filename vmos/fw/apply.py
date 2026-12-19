@@ -71,7 +71,7 @@ def _names_lines(built: dict) -> list[str]:
 def dnsmasq_conf(built: dict, hosts_path: str, pid_path: str, lease_path: str, upstream: list[str]) -> str:
     """The name and address service for every zone. Machines get the address reserved for them; anything else is ignored (a static range hands out no others).
     It listens on each zone's own server address only: the extra addresses of the web-filter name servers belong to separate instances."""
-    lines = ["# written by Yado - do not edit", "no-resolv", "no-hosts", "bind-interfaces", "except-interface=lo", "dhcp-authoritative", f"pid-file={pid_path}", f"dhcp-hostsfile={hosts_path}",
+    lines = ["# written by Yado One - do not edit", "no-resolv", "no-hosts", "bind-interfaces", "except-interface=lo", "dhcp-authoritative", f"pid-file={pid_path}", f"dhcp-hostsfile={hosts_path}",
              f"dhcp-leasefile={lease_path}", "cache-size=1000", "domain-needed", "bogus-priv"]
     lines += _names_lines(built)                                         # a company's own domain is asked at its own name server; names for equipment on the network
     lines += [f"server={s}" for s in upstream]
@@ -90,7 +90,7 @@ def dnsmasq_hosts(built: dict) -> str:
 
 def filter_conf(prof: dict, built: dict, hosts_path: str, pid_path: str, upstream: list[str]) -> str:
     """The name service of one web-filter profile: answers like the main one, but blocked names get 0.0.0.0 and safe-search names go to the safe address."""
-    lines = ["# written by Yado - do not edit", "no-resolv", "no-hosts", "bind-interfaces", f"pid-file={pid_path}", "cache-size=5000", "domain-needed", "bogus-priv"]
+    lines = ["# written by Yado One - do not edit", "no-resolv", "no-hosts", "bind-interfaces", f"pid-file={pid_path}", "cache-size=5000", "domain-needed", "bogus-priv"]
     lines += [f"listen-address={ip}" for ip in sorted(prof["resolvers"].values())]
     if prof["active"]:
         lines.append(f"addn-hosts={hosts_path}")
@@ -266,7 +266,7 @@ class Applier:
         if plan["geo"] and plan["geo"]["mode"] == "only" and any(f in info["waiting"] for f in plan["geo"]["files"]):
             geo = []                                                          # "only these countries" needs every one of those lists: with one missing it would shut out the world
         if len(known) + len(geo) > M.MAX_THREAT_ENTRIES:
-            raise RuntimeError(f"The chosen lists hold {len(known) + len(geo):,} address blocks; Yado loads at most {M.MAX_THREAT_ENTRIES:,}. Choose fewer countries or lists.")
+            raise RuntimeError(f"The chosen lists hold {len(known) + len(geo):,} address blocks; Yado One loads at most {M.MAX_THREAT_ENTRIES:,}. Choose fewer countries or lists.")
         bare = C.threat_script(plan, known, geo)
         stamp = hashlib.sha256(bare.encode()).hexdigest()
         have = self.run(["nft", "list", "table", "inet", "vmosthreat"], check=False).returncode == 0

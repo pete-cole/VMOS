@@ -1,5 +1,5 @@
-// Databases: one always-on database server (PostgreSQL, MariaDB, Redis), made and looked after by Yado. The page opens with the admin password (or a fingerprint on the paired phone), then it is a
-// wizard: pick a machine, let Yado look inside it for the program that needs a database, pick the kind of database, and get the exact settings to type on the machine. A database can also be made
+// Databases: one always-on database server (PostgreSQL, MariaDB, Redis), made and looked after by Yado One. The page opens with the admin password (or a fingerprint on the paired phone), then it is a
+// wizard: pick a machine, let Yado One look inside it for the program that needs a database, pick the kind of database, and get the exact settings to type on the machine. A database can also be made
 // in advance and given to a machine later. Afterwards every database is listed with the machine and program it belongs to, a Perform maintenance button, a schedule, and the security alerts with
 // "Apply patch". Every field has a "?" bubble (mouse over it, tab to it, or tap it) that says in plain words what it is.
 import { h, icon, clear, toast, copyText, modal, confirmDialog, askAdmin, fmtBytes, ago } from "../dom.js";
@@ -122,7 +122,7 @@ export function mount() {
     scrollTo(0, y);
   }
   function head() {
-    return h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "Databases"), h("p", { class: "muted" }, "Databases for your machines and programs: set up the right kind in a few clicks, keep them healthy, and keep them patched. They all live on one protected database server that Yado runs for you.")),
+    return h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "Databases"), h("p", { class: "muted" }, "Databases for your machines and programs: set up the right kind in a few clicks, keep them healthy, and keep them patched. They all live on one protected database server that Yado One runs for you.")),
       st.preview ? chip("Preview: nothing here is real", "warn", "In the preview nothing real is created") : null,
       ready() ? chip(st.level === "ok" ? "All well" : st.level === "warn" ? "Needs a look" : "Needs attention", LV[st.level] || "info") : null,
       h("button", { class: "btn sm ghost", onclick: async () => { try { await api("/api/db/leave", {}); } catch { /* already closed */ } gateOpen = false; clearTimeout(timer); showGate("The Databases page is closed again."); } }, icon("lock", 15), "Close this page"));
@@ -147,14 +147,14 @@ export function mount() {
           h("button", { class: "btn danger", onclick: wipe }, icon("trash", 16), "Delete everything for good"))) : null,
       ph === "off" || ph === "kept" ? h("div", { class: "card dir-step" },
         h("h2", {}, ph === "kept" ? "Or start again" : "Step 0: Set up the database server"),
-        h("p", { class: "lead muted" }, "Before the wizard can make a database, Yado needs one place to keep them all. It is a small, protected machine that is always on, even while Yado is locked or restarting. Everything on it is encrypted, only the machines you choose can reach it, and it is checked for security fixes around the clock."),
+        h("p", { class: "lead muted" }, "Before the wizard can make a database, Yado One needs one place to keep them all. It is a small, protected machine that is always on, even while Yado One is locked or restarting. Everything on it is encrypted, only the machines you choose can reach it, and it is checked for security fixes around the clock."),
         h("div", { class: "dir-what" }, h("div", {}, h("b", {}, "What you get"), h("ul", {}, h("li", {}, "PostgreSQL, MariaDB (MySQL) and Redis, from Ubuntu's signed software"), h("li", {}, "Encrypted connections, a long random password for every database"), h("li", {}, "Maintenance and schedules, security alerts and one-click patches"))),
           h("div", {}, h("b", {}, "What it uses"), h("ul", {}, h("li", {}, "About 2 GB of memory and 2 processor cores, all the time"), h("li", {}, "Up to 20 GB of disk (it only takes what the databases hold)"), h("li", {}, "The first time, 10 to 25 minutes to build its system, with the Internet")))),
         h("ul", { class: "dir-checks" }, pf.checks.map((c) => h("li", { class: ico[c.level][1] }, icon(ico[c.level][0], 18), h("div", {}, h("b", {}, c.title), c.detail ? h("div", { class: "muted" }, c.detail) : null, c.fix ? h("div", { class: "fix" }, c.fix) : null)))),
         h("details", { class: "dir-adv", open: !!open.opts, ontoggle: (e) => { open.opts = e.target.open; } }, h("summary", {}, "Settings (the defaults are fine)"),
           h("div", { class: "dir-grid" }, field("Memory", mem, { help: "How much memory the database server may use. 2 GB suits a handful of small databases; choose more for busy ones." }),
             field("Install security fixes at", win, { help: "Security fixes are installed by themselves at this time of night, after a restore point is saved. Urgent ones are installed sooner." }),
-            field("Check for new flaws every (hours)", hrs, { help: "How often Yado looks for newly published security problems in the database software, and for anything that does not look right." }),
+            field("Check for new flaws every (hours)", hrs, { help: "How often Yado One looks for newly published security problems in the database software, and for anything that does not look right." }),
             field("Install fixes by themselves", h("label", { class: "dir-check" }, auto, h("span", {}, "Yes, with an automatic undo if a fix does not pass the self-test")), { help: "Leave this on unless you want to press Apply patch yourself every time." }))),
         h("div", { class: "dir-nav" }, h("button", { class: "btn ghost", onclick: () => { sig = ""; load(); } }, icon("refresh", 16), "Check again"), h("span", { class: "spacer" }),
           h("button", { class: "btn primary", disabled: !pf.ok, onclick: make }, pf.ok ? "Set up the database server" : "Fix the red items first", icon("arrow", 17)))) : null];
@@ -183,11 +183,11 @@ export function mount() {
     return h("div", { class: "card dir-status bad" }, h("h2", {}, "Something stopped the set-up"), note("bad", j.error || (st.vm && st.vm.error) || "The database server did not come up."), jobSteps(j),
       h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => act("Try the set-up again.", (pw) => api("/api/db/server/retry", { admin_password: pw }), "Trying again.") }, icon("refresh", 16), "Try again"),
         h("button", { class: "btn", onclick: () => resetPage("Reset the Databases page to default and take away what was made so far.") }, icon("rewind", 16), "Reset to default")),
-      h("p", { class: "hint" }, "Try again carries on where it stopped. Reset to default clears this message and what was half-made, shows the first page again and builds the system from scratch next time. A database that already exists is never touched. This often helps after Yado was restarted while the server was being built."),
+      h("p", { class: "hint" }, "Try again carries on where it stopped. Reset to default clears this message and what was half-made, shows the first page again and builds the system from scratch next time. A database that already exists is never touched. This often helps after Yado One was restarted while the server was being built."),
       j.tail ? h("details", { class: "dir-log" }, h("summary", {}, "Details for the technically minded"), h("pre", {}, j.tail)) : null);
   }
 
-  // ---- the catalog: every kind of database Yado knows ----------------------------------------------------------------------------------------------------
+  // ---- the catalog: every kind of database Yado One knows ----------------------------------------------------------------------------------------------------
   function catalogCard(pick) {
     const groups = (cat && cat.engines) || [];
     const sel = pick ? wiz.engine : "";
@@ -197,13 +197,13 @@ export function mount() {
       const ok = e.hosted && works(e);
       const b = h(pick && ok ? "button" : "div", { type: "button", class: `db-engine ${ok ? "" : "off"} ${sel === e.id ? "on" : ""}`, role: pick && ok ? "radio" : null, "aria-checked": pick && ok ? String(sel === e.id) : null,
         onclick: pick && ok ? () => { wiz.engine = e.id; keep(); drawWiz(); } : null },
-      h("div", { class: "row" }, icon("db", 18), h("b", {}, e.name), e.hosted ? chip(works(e) ? "Yado runs it for you" : `${app.name} cannot use it`, works(e) ? "ok" : "warn") : chip("You run it yourself", "")),
+      h("div", { class: "row" }, icon("db", 18), h("b", {}, e.name), e.hosted ? chip(works(e) ? "Yado One runs it for you" : `${app.name} cannot use it`, works(e) ? "ok" : "warn") : chip("You run it yourself", "")),
       h("p", { class: "muted" }, e.blurb), e.good_for && e.good_for.length ? h("ul", { class: "db-good" }, e.good_for.map((x) => h("li", {}, x))) : null,
       !e.hosted ? h("div", { class: "db-why" }, h("p", {}, h("b", {}, "Why not: "), e.why), h("p", {}, h("b", {}, "Instead: "), e.instead)) : null);
       return b;
     }))));
     if (pick) return h("div", {}, ...body);
-    return h("details", { class: "card dir-lazy", open: !!open.cat, ontoggle: (e) => { open.cat = e.target.open; } }, h("summary", {}, h("h3", {}, "Every kind of database Yado knows"), tip("The wizard knows these. Yado runs the first group for you from Ubuntu's signed software. The others cannot be shipped by Yado (their licence or their source stops it), so the page says why and what to do instead.", "Kinds of database")),
+    return h("details", { class: "card dir-lazy", open: !!open.cat, ontoggle: (e) => { open.cat = e.target.open; } }, h("summary", {}, h("h3", {}, "Every kind of database Yado One knows"), tip("The wizard knows these. Yado One runs the first group for you from Ubuntu's signed software. The others cannot be shipped by Yado One (their licence or their source stops it), so the page says why and what to do instead.", "Kinds of database")),
       h("div", { class: "stack", style: { gap: "14px" } }, ...body));
   }
 
@@ -223,9 +223,9 @@ export function mount() {
     return h("div", { class: "card dir-step" }, h("h2", {}, n ? "Set up another database" : "Set up your first database"),
       h("p", { class: "lead muted" }, "This wizard knows the common kinds of database and which programs need which. Tell it what the database is for and it makes the database, a long random password, a firewall rule that lets only that machine in, and the exact settings to type on the machine."),
       h("div", { class: "dir-purpose" },
-        big("For a machine", "Pick one of your machines. Yado looks inside it for programs that need a database (WordPress, Nextcloud, Gitea and many more), suggests the right kind and writes the settings for that machine.", "cube", () => start("vm")),
+        big("For a machine", "Pick one of your machines. Yado One looks inside it for programs that need a database (WordPress, Nextcloud, Gitea and many more), suggests the right kind and writes the settings for that machine.", "cube", () => start("vm")),
         big("In advance, for later", "Make the database now and give it to a machine or program later. Nobody can connect to it until you do.", "clock", () => start("later"))),
-      h("p", { class: "hint" }, "Not sure which kind you need? Look at “Every kind of database Yado knows” at the bottom of this page, or pick the machine: the wizard works it out from what is installed on it."));
+      h("p", { class: "hint" }, "Not sure which kind you need? Look at “Every kind of database Yado One knows” at the bottom of this page, or pick the machine: the wizard works it out from what is installed on it."));
   }
   function start(k) { kind = k; detect = null; planned = null; nameErr = ""; wiz.engine = ""; wiz.app = ""; if (k === "later") wiz.vid = ""; step = k === "vm" ? "machine" : "type"; keep(); drawWiz(); scrollTo(0, 0); }
   const go = (to) => { step = to; if (to !== "review") planned = null; keep(); drawWiz(); scrollTo(0, 0); };
@@ -257,7 +257,7 @@ export function mount() {
     const d = detect, apps = (d && d.apps) || [];
     const pickApp = (a) => { wiz.app = a.app || ""; const hosted = (cat.engines.flatMap((g) => g.items).filter((e) => e.hosted).map((e) => e.id)); wiz.engine = (a.needs || []).find((x) => hosted.includes(x)) || ""; keep(); drawWiz(); };
     return [h("h2", {}, "Step 2: What on " + m.name + " needs a database?"),
-      h("p", { class: "lead muted" }, "Yado reads the list of installed software straight from the machine's disk. Nothing is started inside the machine and no password is needed. It then shows which programs need a database."),
+      h("p", { class: "lead muted" }, "Yado One reads the list of installed software straight from the machine's disk. Nothing is started inside the machine and no password is needed. It then shows which programs need a database."),
       detecting ? h("div", { class: "row muted" }, h("span", { class: "spin" }), "Looking inside the machine…") : null,
       !detecting && d && !d.scanned ? note("info", d.why || "This machine has not been read yet.") : null,
       !detecting && d && d.scanned && !apps.length ? note("info", "Nothing that needs a database was found. That is normal for a machine that has not had its programs installed yet. Choose “Something else” and pick the kind of database yourself.") : null,
@@ -275,8 +275,8 @@ export function mount() {
     return [h("h2", {}, (kind === "vm" ? "Step 3: " : "Step 1: ") + "Which kind of database?"),
       h("p", { class: "lead muted" }, app ? `${app.name} can use ${app.needs.map((e) => (cat.engines.flatMap((g) => g.items).find((x) => x.id === e) || { name: e }).name).join(" or ")}. The first one is the usual choice.` : "Choose the kind of database the program asks for. If it says “MySQL”, choose MariaDB. If you are not sure, PostgreSQL is a very good default for new software."),
       kind === "later" ? field("Is it for a particular program? (optional)", h("select", { class: "input", id: "db-app", "aria-label": "Program", onchange: (e) => { wiz.app = e.target.value; const a = cat.apps.find((x) => x.id === wiz.app); if (a && !a.needs.includes(wiz.engine) && !(a.also || []).includes(wiz.engine)) wiz.engine = ""; keep(); drawWiz(); } },
-        h("option", { value: "" }, "No: just a database"), cat.apps.map((a) => h("option", { value: a.id, selected: a.id === wiz.app }, `${a.name} (${a.kind})`))), { help: "Choosing the program lets Yado pick the right kind of database and write the exact steps for it later. You can leave it empty." }) : null,
-      none ? note("warn", h("b", {}, `${app.name} needs ${app.needs.map((e) => (all.find((x) => x.id === e) || { name: e }).name).join(" or ")}. `), "Yado cannot run that kind for you (the reason is shown below). Follow the advice under “Instead”, or choose “Something else” on the previous page if the program can also use another kind.") : null,
+        h("option", { value: "" }, "No: just a database"), cat.apps.map((a) => h("option", { value: a.id, selected: a.id === wiz.app }, `${a.name} (${a.kind})`))), { help: "Choosing the program lets Yado One pick the right kind of database and write the exact steps for it later. You can leave it empty." }) : null,
+      none ? note("warn", h("b", {}, `${app.name} needs ${app.needs.map((e) => (all.find((x) => x.id === e) || { name: e }).name).join(" or ")}. `), "Yado One cannot run that kind for you (the reason is shown below). Follow the advice under “Instead”, or choose “Something else” on the previous page if the program can also use another kind.") : null,
       catalogCard(true), nav(kind === "vm" ? "software" : null, "name", "Next: name it", !wiz.engine)];
   }
   const WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -286,8 +286,8 @@ export function mount() {
     const day = s.every === "day" ? null : h("select", { class: "input", "aria-label": "On which day", onchange: (e) => { s.day = +e.target.value; onChange(); } }, s.every === "week" ? WEEK.map((d, i) => h("option", { value: i, selected: +s.day === i }, d)) : Array.from({ length: 28 }, (_, i) => h("option", { value: i + 1, selected: +s.day === i + 1 }, `Day ${i + 1}`)));
     const tm = h("input", { class: "input", type: "time", value: s.time || "03:30", "aria-label": "At what time", onchange: (e) => { s.time = e.target.value || "03:30"; onChange(); } });
     const lv = h("select", { class: "input", "aria-label": "How thorough", onchange: (e) => { s.level = e.target.value; onChange(true); } }, [["quick", "Quick: the app keeps running"], ["full", "Full: the app is paused for a while"]].map(([v, l]) => h("option", { value: v, selected: s.level === v }, l)));
-    return h("div", { class: "db-sched" }, h("label", { class: "dir-check" }, on, h("span", {}, "Look after this database by itself", h("small", {}, "Yado saves a copy and tidies it at the time you choose, no password needed."))),
-      s.on ? h("div", { class: "dir-grid" }, field("How often", every), day ? field(s.every === "week" ? "Day" : "Day of the month", day) : null, field("At", tm, { help: "Choose a quiet time, such as the middle of the night. Maintenance is skipped if Yado was off at that time and is more than six hours late." }),
+    return h("div", { class: "db-sched" }, h("label", { class: "dir-check" }, on, h("span", {}, "Look after this database by itself", h("small", {}, "Yado One saves a copy and tidies it at the time you choose, no password needed."))),
+      s.on ? h("div", { class: "dir-grid" }, field("How often", every), day ? field(s.every === "week" ? "Day" : "Day of the month", day) : null, field("At", tm, { help: "Choose a quiet time, such as the middle of the night. Maintenance is skipped if Yado One was off at that time and is more than six hours late." }),
         field("How thorough", lv, { help: "Quick: saves a copy and refreshes statistics while the program keeps working. Full: also rebuilds and checks. The database is closed to its program while it runs, and the machine is shown as being in maintenance. Use full at a quiet time." })) : null);
   }
   function stepName() {
@@ -299,8 +299,8 @@ export function mount() {
     const paintSched = (redo) => { if (redo) { clear(box).append(scheduleForm(wiz.sched, paintSched)); } keep(); };
     box.append(scheduleForm(wiz.sched, paintSched));
     return [h("h2", {}, (kind === "vm" ? "Step 4: " : "Step 2: ") + "Name it, and look after it"),
-      h("p", { class: "lead muted" }, `A new ${eng.name} database${app ? ` for ${app.name}` : ""}. Leave the name empty and Yado chooses a good one.`),
-      h("div", { class: "dir-two" }, field("Database name", nm, { help: "The name the program asks for (“database name”). Small letters, digits and _, starting with a letter. The database user gets the same name. Leave it empty to let Yado choose.", hint: nameErr || "Leave empty for a suggested name." }),
+      h("p", { class: "lead muted" }, `A new ${eng.name} database${app ? ` for ${app.name}` : ""}. Leave the name empty and Yado One chooses a good one.`),
+      h("div", { class: "dir-two" }, field("Database name", nm, { help: "The name the program asks for (“database name”). Small letters, digits and _, starting with a letter. The database user gets the same name. Leave it empty to let Yado One choose.", hint: nameErr || "Leave empty for a suggested name." }),
         field("What it is for (optional)", lb, { help: "A note for you, shown in the list of databases. For example: the shop's web site." })),
       h("h3", {}, "Keep it healthy"), box,
       nav("type", "review", "Next: review", false, async () => { await makePlan(); })];
@@ -318,7 +318,7 @@ export function mount() {
       result = r; kind = p.vid ? "vm" : "later"; step = null; planned = null; wiz.name = ""; wiz.label = ""; wiz.app = ""; wiz.engine = ""; keep(); drawWiz(); scrollTo(0, 0);
     });
     return [h("h2", {}, (kind === "vm" ? "Step 5: " : "Step 3: ") + "Review, then create"),
-      h("p", { class: "lead muted" }, "This is exactly what Yado will do. Nothing has been changed yet."),
+      h("p", { class: "lead muted" }, "This is exactly what Yado One will do. Nothing has been changed yet."),
       h("table", { class: "dir-review" }, h("tbody", {}, [["Kind", p.engine_name], ["Name and user", p.name], ["Description", p.label], p.vid ? ["For machine", `${p.vm_name} (${p.vm_ip})`] : ["For machine", "Nobody yet: you give it to one later"], p.app_name ? ["For program", p.app_name] : null, ["Port", String(p.port)],
         ["Looked after", wiz.sched.on ? `${wiz.sched.every === "day" ? "Every day" : wiz.sched.every === "week" ? "Every " + WEEK[wiz.sched.day] : "Day " + wiz.sched.day + " of every month"} at ${wiz.sched.time} (${wiz.sched.level})` : "Only when you press Perform maintenance"]].filter(Boolean).map(([k, v]) => h("tr", {}, h("th", {}, k), h("td", {}, v)))),
       ),
@@ -334,7 +334,7 @@ export function mount() {
     const wait = db && db.vid;
     return h("div", { class: "stack", style: { gap: "16px" } },
       h("div", { class: "card dir-done" }, h("div", { class: "dir-bigok" }, icon("check", 34)), h("div", {}, h("h2", {}, fresh ? `“${db.name}” is ready` : `Settings for “${db.name}”`), h("p", { class: "muted" }, wait ? `Only ${db.vm_name} can reach it, over an encrypted connection.` : "Nobody can reach it yet. Give it to a machine when you are ready: press “Give to a machine” in its row."))),
-      password ? note("warn", h("b", {}, "Copy the password now. "), "Yado does not keep it anywhere and cannot show it again. If you lose it, “New password” makes another one in a moment.") : null,
+      password ? note("warn", h("b", {}, "Copy the password now. "), "Yado One does not keep it anywhere and cannot show it again. If you lose it, “New password” makes another one in a moment.") : null,
       h("div", { class: "card" }, h("div", { class: "row" }, h("h3", {}, "The settings to type"), tip("These are the values a program asks for when it is told where its database is. Copy each line, or the whole block.", "The settings")), code((ins.values || []).join("\n"), "the settings"),
         c.url ? h("div", {}, h("div", { class: "hint" }, "Or, for programs that take one address:"), code(c.url, "the connection address")) : null),
       (ins.steps || []).length ? h("div", { class: "card" }, h("h3", {}, db.app_name ? `In ${db.app_name}` : "In the program"), h("ol", { class: "dir-steps" }, ins.steps.map((s) => h("li", {}, s)))) : null,
@@ -366,7 +366,7 @@ export function mount() {
     const m = st.maintenance;
     if (!m || m.state !== "running") return null;
     return h("div", { class: "card dir-status warn" }, h("div", { class: "row" }, h("span", { class: "spin" }), h("h3", {}, `Looking after “${m.name}”`), chip(m.level === "full" ? "Full: its program is paused" : "Quick: its program keeps running", "warn")),
-      h("p", { class: "muted" }, m.detail || "Working…"), h("p", { class: "hint" }, `Started ${ago(m.started)}. ` + (m.level === "full" ? "The database is closed to its program until this finishes, and the machine shows “Database in maintenance”. Yado opens it again by itself, whatever happens." : "Nothing is closed.")));
+      h("p", { class: "muted" }, m.detail || "Working…"), h("p", { class: "hint" }, `Started ${ago(m.started)}. ` + (m.level === "full" ? "The database is closed to its program until this finishes, and the machine shows “Database in maintenance”. Yado One opens it again by itself, whatever happens." : "Nothing is closed.")));
   }
 
   // ---- the list of databases --------------------------------------------------------------------------------------------------------------------------
@@ -386,7 +386,7 @@ export function mount() {
       h("div", { class: "dir-facts" }, [["Used by", who], ["Size", d.bytes ? fmtBytes(d.bytes) : "–"], ["Open connections", d.connections], ["Last maintenance", last ? h("span", {}, chip(last.ok ? "Done" : "Problem", last.ok ? "ok" : "bad"), ` ${ago(last.at)} (${last.level}, ${mins(last.seconds)})`) : "Never"],
         ["Looks after itself", d.schedule.on ? `${d.schedule_text}${d.next ? ` · next ${fmtDate(d.next)}` : ""}` : "No"], ["Saved copies", d.dumps && d.dumps.length ? `${d.dumps.length}, newest ${ago(Math.max(...d.dumps.map((x) => x.at)))}` : "None yet"]].map(([k, v]) => h("div", {}, h("small", {}, k), h("b", {}, v)))),
       last && !last.ok && last.error ? note("warn", last.error) : null,
-      m && m.state === "stuck" ? note("bad", "This database is still closed to its program after maintenance. Yado keeps trying to open it. If it stays closed, press Perform maintenance and choose Full: opening the database is the last thing a full maintenance does.") : null,
+      m && m.state === "stuck" ? note("bad", "This database is still closed to its program after maintenance. Yado One keeps trying to open it. If it stays closed, press Perform maintenance and choose Full: opening the database is the last thing a full maintenance does.") : null,
       h("div", { class: "row db-btns" },
         h("button", { class: "btn primary", disabled: busyNow, title: busyNow ? "Another database is being looked after right now" : "", onclick: () => maintDialog(d) }, icon("shield", 15), "Perform maintenance"),
         h("button", { class: "btn", onclick: () => schedDialog(d) }, icon("clock", 15), d.schedule.on ? "Change the schedule" : "Schedule it"),
@@ -404,7 +404,7 @@ export function mount() {
       clear(cards).append(...[["quick", "Quick", "The program keeps running."], ["full", "Full", "The program is paused while it runs."]].map(([k, t, s]) => h("button", { type: "button", class: `dir-opt ${level === k ? "on" : ""}`, role: "radio", "aria-checked": String(level === k), onclick: () => { level = k; paint(); } }, h("b", {}, t), h("span", {}, s), h("span", {}, (cat.levels[k] || {}).about || ""))));
       const tasks = d.tasks.filter((t) => level === "full" || t.level === "quick"), total = tasks.reduce((a, t) => a + (t.minutes || 0), 0);
       clear(info).append(h("p", { class: "muted" }, `What it will do (about ${total} minutes, depending on the size):`), h("ul", { class: "db-tasks" }, tasks.map((t) => h("li", {}, h("b", {}, t.name), h("div", { class: "muted" }, t.what)))),
-        level === "full" ? note("warn", h("b", {}, "The database is closed to its program while this runs. "), d.vid ? `The machine ${d.vm_name || ""} is shown as being in maintenance. ` : "", "Yado opens it again by itself when it is done, and also if anything goes wrong.") : null,
+        level === "full" ? note("warn", h("b", {}, "The database is closed to its program while this runs. "), d.vid ? `The machine ${d.vm_name || ""} is shown as being in maintenance. ` : "", "Yado One opens it again by itself when it is done, and also if anything goes wrong.") : null,
         level === "full" && d.maintenance_mode ? h("div", {}, h("p", { class: "muted" }, `Put ${d.maintenance_mode.app} into its maintenance mode first so that visitors see a notice instead of errors:`), d.maintenance_mode.on ? code(d.maintenance_mode.on, "the command") : null, h("p", { class: "muted" }, d.maintenance_mode.on ? "and afterwards:" : ""), d.maintenance_mode.off ? code(d.maintenance_mode.off, "the command") : null, h("p", { class: "hint" }, d.maintenance_mode.note)) : null);
     };
     paint();
@@ -416,7 +416,7 @@ export function mount() {
     const box = h("div");
     const paint = () => { clear(box).append(scheduleForm(s, (redo) => { if (redo) paint(); })); };
     paint();
-    const m = modal({ title: `Schedule maintenance for “${d.label}”`, wide: true, body: [h("p", { class: "muted" }, "Yado looks after the database by itself at the time you choose. For a full maintenance it closes the database to its program for a while and opens it again afterwards. Nothing about the firewall changes, and no password is needed when the time comes."), box,
+    const m = modal({ title: `Schedule maintenance for “${d.label}”`, wide: true, body: [h("p", { class: "muted" }, "Yado One looks after the database by itself at the time you choose. For a full maintenance it closes the database to its program for a while and opens it again afterwards. Nothing about the firewall changes, and no password is needed when the time comes."), box,
       d.schedule.on ? h("p", { class: "hint" }, `Now: ${d.schedule_text}.`) : null],
     actions: [{ label: "Cancel", kind: "ghost", close: true },
       d.schedule.on ? { label: "Switch it off", kind: "ghost", close: false, onclick: async () => { const r = await act("Stop looking after this database by itself.", (pw) => api(`/api/db/databases/${d.id}/schedule`, { admin_password: pw, schedule: { on: false } }), "Schedule switched off."); if (r) m.close(); return false; } } : null,
@@ -427,7 +427,7 @@ export function mount() {
     const m = modal({ title: `Settings for the machine: “${d.label}”`, wide: true, body: [body], actions: [{ label: "Close", kind: "ghost", close: true }] });
     try {
       const ins = await api(`/api/db/databases/${d.id}/instructions`);
-      clear(body).append(note("info", "The password is not shown here: Yado does not keep it. Press “New password” if you need to type it again; the old one stops working at once."), connectCard(ins, d, "", false));
+      clear(body).append(note("info", "The password is not shown here: Yado One does not keep it. Press “New password” if you need to type it again; the old one stops working at once."), connectCard(ins, d, "", false));
     } catch (e) { m.close(); err(e); }
   }
   async function giveDialog(d) {
@@ -437,7 +437,7 @@ export function mount() {
     const sel = h("select", { class: "input", "aria-label": "Machine", onchange: (e) => { vid = e.target.value; } }, ms.map((x) => h("option", { value: x.vid }, `${x.name}${x.ip ? ` (${x.ip})` : ""}`)));
     const apps = cat.apps.filter((a) => a.needs.includes(d.engine) || (a.also || []).includes(d.engine));
     const ap = h("select", { class: "input", "aria-label": "Program", onchange: (e) => { app = e.target.value; } }, h("option", { value: "" }, "Not sure / something else"), apps.map((a) => h("option", { value: a.id, selected: a.id === app }, a.name)));
-    const m = modal({ title: `Give “${d.label}” to a machine`, body: [h("p", { class: "muted" }, "Only this machine will be able to reach the database. Yado adds the firewall rule on Share & network and writes the settings for the machine."), field("Machine", sel), field("Program (optional)", ap, { help: "The program on the machine that will use this database. It lets Yado write the exact steps for that program." })],
+    const m = modal({ title: `Give “${d.label}” to a machine`, body: [h("p", { class: "muted" }, "Only this machine will be able to reach the database. Yado One adds the firewall rule on Share & network and writes the settings for the machine."), field("Machine", sel), field("Program (optional)", ap, { help: "The program on the machine that will use this database. It lets Yado One write the exact steps for that program." })],
       actions: [{ label: "Cancel", kind: "ghost", close: true }, { label: "Give it", kind: "primary", close: false, onclick: async () => { const r = await act(`Let the machine reach the database “${d.name}”.`, (pw) => api(`/api/db/databases/${d.id}/attach`, { admin_password: pw, vid, app }), "Done."); if (r) { m.close(); settingsDialog((st.databases || []).find((x) => x.id === d.id) || d); } return false; } }] });
   }
   async function detach(d) {
@@ -462,14 +462,14 @@ export function mount() {
     const exposed = al.some((a) => /^cve:/.test(a.id));
     const rows = al.map((a) => h("li", { class: `dir-alert ${LV[a.level] || "info"} ${a.ack ? "ack" : ""}` }, icon(a.level === "info" ? "info" : "alert", 18), h("div", {}, h("b", {}, a.title, a.cve ? chip(a.cve, "bad") : null), a.detail ? h("div", { class: "muted" }, a.detail) : null, a.fix ? h("div", { class: "fix" }, a.fix) : null),
       a.ack ? h("span", { class: "hint" }, "read") : h("button", { class: "btn sm ghost", onclick: async () => { try { await api("/api/db/ack", { id: a.id }); sig = ""; await load(); } catch (e) { err(e); } } }, "Mark as read")));
-    const patch = () => act("Apply the waiting security fixes to the database server. A restore point is saved first, and Yado goes back by itself if the fix does not pass its self-test.", (pw) => api("/api/db/server/patch", { admin_password: pw }), "Patching has started.");
-    return h("div", { class: "card" }, h("div", { class: "row" }, h("h3", {}, "Security and patches"), tip("Yado reads the security lists for PostgreSQL, MariaDB and Redis several times a day and checks that nothing about the server looks wrong: the firewall, the machines, the saved copies. A fix is a newer system for the database server. Apply patch builds it, saves a restore point, switches over and tests it. If the test fails it goes back by itself.", "Security and patches"), h("span", { class: "spacer" }),
+    const patch = () => act("Apply the waiting security fixes to the database server. A restore point is saved first, and Yado One goes back by itself if the fix does not pass its self-test.", (pw) => api("/api/db/server/patch", { admin_password: pw }), "Patching has started.");
+    return h("div", { class: "card" }, h("div", { class: "row" }, h("h3", {}, "Security and patches"), tip("Yado One reads the security lists for PostgreSQL, MariaDB and Redis several times a day and checks that nothing about the server looks wrong: the firewall, the machines, the saved copies. A fix is a newer system for the database server. Apply patch builds it, saves a restore point, switches over and tests it. If the test fails it goes back by itself.", "Security and patches"), h("span", { class: "spacer" }),
       h("button", { class: "btn sm ghost", onclick: async () => { try { await api("/api/db/server/check", {}); toast("Looking for new flaws now.", "ok"); } catch (e) { err(e); } } }, icon("refresh", 15), "Check now"),
       h("button", { class: `btn sm ${waiting ? "primary" : ""}`, disabled: (b.state === "running") || !!im.patching, onclick: patch }, icon("shield", 15), im.patching ? "Patching…" : b.state === "running" ? "Building the fix…" : "Apply patch")),
     b.state === "running" ? buildBar(b) : null,
     im.newer ? note("info", h("b", {}, "A newer system for the database server is ready. "), `It was built ${im.newer_built ? im.newer_built.slice(0, 10) : "recently"}. It is installed by itself at ${st.conf.window}${st.conf.auto_update ? "" : " if you switch automatic fixes on"}, or press Apply patch to do it now.`) : null,
     al.length ? h("ul", { class: "dir-alerts" }, rows) : h("p", { class: "muted" }, "Nothing needs your attention. Last check for known flaws: " + (up.checked ? fmtDate(up.checked) : "waiting for the first check") + `. Installed: ${(st.engines || []).filter((e) => e.installed).map((e) => `${e.name.split(" (")[0]} ${e.version || ""}`.trim()).join(", ") || "–"}.`),
-    exposed ? note("warn", h("b", {}, "A known flaw has no fix from Ubuntu yet. "), "Until it exists, only the machines you chose can reach the database server, over encrypted connections. Yado applies the fix as soon as it is published.") : null);
+    exposed ? note("warn", h("b", {}, "A known flaw has no fix from Ubuntu yet. "), "Until it exists, only the machines you chose can reach the database server, over encrypted connections. Yado One applies the fix as soon as it is published.") : null);
   }
 
   // ---- the server itself -----------------------------------------------------------------------------------------------------------------------------------
@@ -493,7 +493,7 @@ export function mount() {
   }
   function optionsDialog() {
     const c = st.conf, win = h("input", { class: "input", type: "time", value: c.window, "aria-label": "Update time" }), hrs = h("input", { class: "input", type: "number", min: 1, max: 24, value: c.checks_hours, "aria-label": "Hours between checks" }), auto = h("input", { type: "checkbox", checked: !!c.auto_update });
-    const m = modal({ title: "Settings of the database server", body: [field("Install security fixes at", win, { help: "Fixes are installed by themselves at this time. Urgent ones are installed sooner." }), field("Check for new flaws every (hours)", hrs, { help: "How often Yado looks for newly published security problems." }),
+    const m = modal({ title: "Settings of the database server", body: [field("Install security fixes at", win, { help: "Fixes are installed by themselves at this time. Urgent ones are installed sooner." }), field("Check for new flaws every (hours)", hrs, { help: "How often Yado One looks for newly published security problems." }),
       field("Install fixes by themselves", h("label", { class: "dir-check" }, auto, h("span", {}, "Yes, with an automatic undo if a fix does not pass the self-test")))],
     actions: [{ label: "Cancel", kind: "ghost", close: true }, { label: "Save", kind: "primary", close: false, onclick: async () => { const r = await act("Change the settings of the database server.", (pw) => api("/api/db/server/options", { admin_password: pw, auto_update: auto.checked, window: win.value || "03:30", checks_hours: +hrs.value || 6 }), "Saved."); if (r) m.close(); return false; } }] });
   }

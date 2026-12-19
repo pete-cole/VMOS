@@ -78,12 +78,12 @@ def test_the_log_and_the_comments_download_as_files_and_the_log_can_be_deleted(b
     with pg.expect_download() as d:
         pg.click("#pv-visits-dl")
     name = d.value.suggested_filename
-    assert name.startswith("Yado-Preview-visitors-") and name.endswith(".csv")
+    assert name.startswith("Yado-One-Preview-visitors-") and name.endswith(".csv")
     body = Path(d.value.path()).read_bytes().decode("utf-8-sig")
     assert body.splitlines()[0] == "Date and time (UTC),IP address,Location,Signed in as" and "192.0.2.88" in body and len(body.splitlines()) == 6
     with pg.expect_download() as d:
         pg.click("#pv-comments-dl")
-    assert d.value.suggested_filename.startswith("Yado-Preview-comments-")
+    assert d.value.suggested_filename.startswith("Yado-One-Preview-comments-")
     assert "The portal was quick to open" in Path(d.value.path()).read_bytes().decode("utf-8-sig")
     pg.locator("#pv-card .pv-visits tbody tr", has_text="192.0.2.88").locator("button[aria-label='Delete this line']").click()          # one line
     until(lambda: site.core.previewer.visit_summary()["signins"] == 4)
@@ -157,8 +157,8 @@ def test_nothing_on_the_directory_services_page_shows_the_person(browser, site):
 def test_the_home_page_welcomes_visitors_in_the_logo_lettering_and_the_comments_open_in_the_page(browser, site):
     pg = open_console(browser, site, route="home")
     pg.wait_for_selector(".pv-welcome")
-    assert pg.inner_text(".pv-welcome").replace("\n", " ").strip() == "Welcome to Yado Public Preview"
-    assert pg.inner_text(".pv-welcome .yw") == "Yado"
+    assert pg.inner_text(".pv-welcome").replace("\n", " ").strip() == "Welcome to Yado One Public Preview"
+    assert pg.inner_text(".pv-welcome .yw") == "Yado One"
     assert pg.evaluate("getComputedStyle(document.querySelector('.pv-welcome .yw')).fontWeight") == "650"       # the logo's own lettering
     heading_y = pg.evaluate("document.querySelector('.pv-head h1').getBoundingClientRect().top")
     under_y = pg.evaluate("document.querySelector('.pv-under button').getBoundingClientRect().top")
@@ -188,7 +188,7 @@ def test_the_home_page_has_none_of_it_when_the_preview_is_off(browser, bare):
 def test_the_preview_person_sees_the_welcome_and_can_send_a_comment_but_has_no_console(browser, site):
     pg = portal_as_preview(browser, site)
     pg.wait_for_selector(".pv-welcome")
-    assert pg.inner_text(".pv-welcome").replace("\n", " ").strip() == "Welcome to Yado Public Preview"
+    assert pg.inner_text(".pv-welcome").replace("\n", " ").strip() == "Welcome to Yado One Public Preview"
     assert pg.locator("text=Open the admin console").count() == 0 and pg.locator("text=Developers").count() == 0
     assert not pg.locator(".ptop button:has-text('Password')").is_visible()                          # a shared sign-in: its password is the administrator's to set
     pg.click("button:has-text('Leave Comments')")

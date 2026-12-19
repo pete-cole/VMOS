@@ -1,4 +1,4 @@
-import { $, h, icon, mark, clear, toast, modal, confirmDialog, BRAND_NOTE, HERO_MARK } from "./dom.js";
+import { $, h, icon, mark, clear, toast, modal, confirmDialog, BRAND_NOTE, HERO_MARK, wordmark } from "./dom.js";
 import { api } from "./api.js";
 import { attachPaste } from "./clip.js";
 import { loadViewer, stageWriter, watchStall, facts } from "./screenload.js";
@@ -41,7 +41,7 @@ function render(st) {
   app(st);
 }
 function card(...kids) { clear(root).append(h("div", { class: "lockcard" }, h("div", { title: BRAND_NOTE, style: { display: "grid", placeItems: "center", marginBottom: "18px" } }, mark(HERO_MARK)), ...kids)); floatingGuide("signin", "signing in"); }
-function fatal(msg) { stopAll(); card(h("h1", {}, "Can't reach Yado"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg), h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Try again")); floatingGuide("index", "Yado"); }
+function fatal(msg) { stopAll(); card(h("h1", {}, "Can't reach Yado One"), h("p", { class: "muted", style: { margin: "8px 0 18px" } }, msg), h("button", { class: "btn primary", onclick: boot }, icon("refresh", 17), "Try again")); floatingGuide("index", "Yado One"); }
 
 /* ---------- sealed, sign in, locked ---------- */
 function sealed() {
@@ -137,7 +137,7 @@ function app(st) {
     const shut = h("button", { class: "btn sm", style: { display: "none" }, title: "Switch your machine off", onclick: () => shutDown() }, icon("power", 15), "Shut down");
     const pwBtn = h("button", { class: "btn sm", onclick: changePassword, style: { display: st.domain || (st.preview && st.preview.you) ? "none" : "" } }, icon("key", 15), "Password");
     ui = { idle, main, nm, key: "", shut };
-    clear(root).append(h("div", { class: "pshell" }, h("header", { class: "ptop" }, h("div", { class: "brand", style: { padding: 0 }, title: BRAND_NOTE }, mark(28, 4), h("span", {}, "Yado")), h("span", { class: "spacer" }), idle,
+    clear(root).append(h("div", { class: "pshell" }, h("header", { class: "ptop" }, h("div", { class: "brand", style: { padding: 0 }, title: BRAND_NOTE }, mark(28, 4), wordmark()), h("span", { class: "spacer" }), idle,
       h("span", { class: "chip" }, icon("user", 14), nm),
       pwBtn, h("button", { class: "btn sm", onclick: lockNow }, icon("lock", 15), "Lock"), shut, h("button", { class: "btn sm", onclick: signOut }, "Sign out"), guideLinks()), main));
     timer = setInterval(poll, 2500);
@@ -198,7 +198,7 @@ function list(st) {
   if (isAdmin) body.push(h("div", { class: "card", style: { marginBottom: "16px", borderColor: "color-mix(in srgb,var(--admin) 45%,var(--line))" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("key", 22), h("div", { style: { flex: 1 } }, h("b", {}, "Administrator"), h("p", { class: "muted" }, "People, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.")),
     h("a", { class: "btn primary", href: "/admin" }, icon("arrow", 16), "Open the admin console"))));
   if (st.preview && st.preview.on && st.preview.you) body.push(h("div", { class: "card", style: { marginBottom: "16px", borderColor: "color-mix(in srgb,var(--admin) 45%,var(--line))" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("key", 22), h("div", { style: { flex: 1 } },
-    h("b", {}, "The admin page, with some parts locked"), h("p", { class: "muted" }, "Look at how Yado is run, and try it on machines of your own: make another one on the Machines screen and give it to yourself, then open it from this page. Settings can be looked at but not changed, and nothing that could harm the site is allowed.")),
+    h("b", {}, "The admin page, with some parts locked"), h("p", { class: "muted" }, "Look at how Yado One is run, and try it on machines of your own: make another one on the Machines screen and give it to yourself, then open it from this page. Settings can be looked at but not changed, and nothing that could harm the site is allowed.")),
     h("a", { class: "btn primary", href: "/admin" }, icon("arrow", 16), "Open the admin page"))));
   if (building) body.push(h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, h("div", { class: "spin" }), h("div", { style: { flex: 1 } }, h("b", {}, pv.status === "queued" ? "Waiting for its turn…" : `Preparing your machine… ${pv.pct}%`),
     h("p", { class: "muted" }, "It is being copied from your role's template and sealed with a key only you hold. You can leave this page open: it appears here when it is ready.")), ), h("div", { class: "meter", style: { marginTop: "10px" } }, h("i", { style: { width: `${pv.pct || 3}%` } }))));

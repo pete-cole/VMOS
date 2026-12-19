@@ -1,4 +1,4 @@
-"""The cloud hub: a small program on a cloud machine (for example an Ubuntu ARM instance in Oracle Cloud) that phones reach with the "Connect to VMOS VPN" app, and that VMOS reaches back
+"""The cloud hub: a small program on a cloud machine (for example an Ubuntu ARM instance in Oracle Cloud) that phones reach with the "Connect to Yado One VPN" app, and that VMOS reaches back
 into, so no port has to be opened on the network VMOS lives in.
 
 The hub is an UNTRUSTED relay (hub/vmos_relay.py). It passes encrypted WireGuard packets between a phone and VMOS and holds no key that could open one: the tunnel is between the phone
@@ -367,7 +367,7 @@ class Hub:
         self.st.update(version=str(hello.get("version", ""))[:20], ports=hello.get("ports"), max_lanes=hello.get("max_lanes"))
 
     def learn_version(self) -> str:
-        """The hub's version. When nothing has read it yet (Yado has just started: it is kept in memory only) the hub is asked now, for a few seconds at most. The periodic beat reads it too, so
+        """The hub's version. When nothing has read it yet (Yado One has just started: it is kept in memory only) the hub is asked now, for a few seconds at most. The periodic beat reads it too, so
         this is for a person who is quicker than the first beat. Empty when the hub cannot be asked or does not answer."""
         v = self.st.get("version") or ""
         conf = self.conf()
@@ -441,7 +441,7 @@ class Hub:
                 try:
                     d = self._call({"cmd": "heartbeat"})
                     self._note(state="ok", error="", last_ok=int(self.now()), relay_active=bool(d.get("relay_active")), seen_ip=d.get("ip", ""))
-                    if not self.st.get("version") or self.beats % RECONCILE_EVERY == 1:      # the first beat after Yado starts reads the hub's version (nobody has to press "Test the hub now" for it), and now and then again, so a hub that was updated is noticed
+                    if not self.st.get("version") or self.beats % RECONCILE_EVERY == 1:      # the first beat after Yado One starts reads the hub's version (nobody has to press "Test the hub now" for it), and now and then again, so a hub that was updated is noticed
                         try:
                             self._learn(self._hello())
                         except HubError:

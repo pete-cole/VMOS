@@ -7,8 +7,8 @@ import secrets
 
 from . import plan as P
 
-WINDOWS_NOTE = ("Windows installs its own updates (Windows Update). The tools Yado uses to arrange that from outside are not available on this server, so open the machine and let Windows Update run; "
-                "Yado reads the result from the disk afterwards.")
+WINDOWS_NOTE = ("Windows installs its own updates (Windows Update). The tools Yado One uses to arrange that from outside are not available on this server, so open the machine and let Windows Update run; "
+                "Yado One reads the result from the disk afterwards.")
 JOB_MINUTES = "This usually takes 30 to 90 minutes."
 IDLE_BYTES = 4 << 20                                                                                  # a machine that wrote less than this to its disk in 5 minutes is doing nothing
 RECOVER_RETRY = 1800                                                                                  # seconds before a clean-up that failed is tried again
@@ -99,7 +99,7 @@ class PatchMixin:
         if dry_run:
             work = [r for r in work if r["how"] == "job"]                                      # a practice run exists only for Windows machines updated from outside
             if not work:
-                raise VulnError("A practice run needs a Windows machine that Yado can update from outside, with something waiting to be fixed.")
+                raise VulnError("A practice run needs a Windows machine that Yado One can update from outside, with something waiting to be fixed.")
         if not work:
             blocked = next((r["how_note"] for r in prev["machines"] if r["plan"] and not r["plan"]["empty"] and not r.get("how") and r.get("how_note")), "")
             held = sorted({k for r in prev["machines"] if r["plan"] for k in r["plan"]["held_kbs"]})
@@ -444,7 +444,7 @@ class PatchMixin:
             return self._job_write(t, jid, mode, launcher, job, step, skip)
         except VulnError as e:
             if getattr(e, "not_writable", False):
-                raise VulnError(f"The disk of “{name}” is still marked as not shut down completely, even after Yado started it once and switched it off. Restart it from the Start menu, switch it off, and try again. Nothing was installed.")
+                raise VulnError(f"The disk of “{name}” is still marked as not shut down completely, even after Yado One started it once and switched it off. Restart it from the Start menu, switch it off, and try again. Nothing was installed.")
             raise
 
     def _run_guest(self, t, jid, job, step, settle=False) -> str:
@@ -467,7 +467,7 @@ class PatchMixin:
                 le = getattr(c.runtime, "last_exit", None) or {}
                 if le.get("vm") == vid and isinstance(le.get("code"), int) and le["code"] < 0:
                     raise VulnError(f"“{name}” was killed from outside in the middle of the update (signal {-le['code']}); the usual cause is that the server ran out of memory. "
-                                    "Give the server more memory (or free some) and try again. Windows did not get to shut down, so Yado starts it once and shuts it down properly before the next try.")
+                                    "Give the server more memory (or free some) and try again. Windows did not get to shut down, so Yado One starts it once and shuts it down properly before the next try.")
                 return "off"
             now = self.now()
             waited = now - t0
@@ -509,7 +509,7 @@ class PatchMixin:
         except OSError:
             return ""
         return "" if fast else ("This server has no usable hardware virtualization (the Home page says Slow mode), so Windows runs in software emulation and its updates can take several hours. "
-                                "Yado keeps waiting while Windows is busy.")
+                                "Yado One keeps waiting while Windows is busy.")
 
     def _enough_memory(self, t):
         """A Windows machine that updates uses all of the memory it was given. When the server cannot spare that, Linux stops the machine in the middle of the update. Say so before anything is changed."""
@@ -527,7 +527,7 @@ class PatchMixin:
             own = next(int(l.split()[1]) << 10 for l in open("/proc/self/status") if l.startswith("VmRSS:"))
         except (OSError, StopIteration, ValueError):
             pass
-        more = f" Yado itself is using {own / 2 ** 30:.1f} GB of it; restarting the Yado service gives most of that back." if own > (1 << 30) else ""
+        more = f" Yado One itself is using {own / 2 ** 30:.1f} GB of it; restarting the Yado One service gives most of that back." if own > (1 << 30) else ""
         raise VulnError(f"The server has {avail / 2 ** 30:.1f} GB of free memory, and “{t['name']}” needs {need / 2 ** 30:.1f} GB while Windows updates (plus about half a GB for the server), "
                         f"so Linux would stop the machine in the middle of the update.{more} Free some memory, give the machine less memory in its settings, or add RAM to the server. Nothing was changed.")
 
@@ -572,9 +572,9 @@ class PatchMixin:
                 if how == "running":
                     rec["running"] = True
                     mins = int((self.now() - began) // 60)
-                    job["log"].append(f"“{name}” was still installing its updates after {mins} minutes; Yado stopped waiting and left it running.")
-                    return False, (f"Windows was still installing its updates inside “{name}” after {mins // 60} h {mins % 60} min, so Yado stopped waiting. Nothing was cut off, and the machine was left running: "
-                                   "look at its screen. When Windows has finished and has switched the machine off by itself, Yado takes the update job off its disk and checks it again on its own. "
+                    job["log"].append(f"“{name}” was still installing its updates after {mins} minutes; Yado One stopped waiting and left it running.")
+                    return False, (f"Windows was still installing its updates inside “{name}” after {mins // 60} h {mins % 60} min, so Yado One stopped waiting. Nothing was cut off, and the machine was left running: "
+                                   "look at its screen. When Windows has finished and has switched the machine off by itself, Yado One takes the update job off its disk and checks it again on its own. "
                                    "Until then the weakness is still shown as open."), rep0
                 self._say(job, step, f"Reading what Windows did inside “{name}”…", 88)
                 result, log = self._job_read(vid, jid)

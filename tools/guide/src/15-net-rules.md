@@ -8,7 +8,7 @@ The **grid** at the top shows what each zone may reach. Click a square to see on
 
 * **Your rules**, read from the top. **The first rule that matches decides.**
 * **From roles**: made automatically from each role's network settings. They carry a padlock: change the role instead.
-* **Built in**: Yado's starting rules and the rules behind your port forwards. The port-forward rules carry a padlock (change the port forward instead). Yado's own starting rules can be edited or removed, but if you remove one, the traffic it allowed is blocked.
+* **Built in**: Yado One's starting rules and the rules behind your port forwards. The port-forward rules carry a padlock (change the port forward instead). Yado One's own starting rules can be edited or removed, but if you remove one, the traffic it allowed is blocked.
 * Anything no rule allows is dropped.
 
 ## Add a rule
@@ -36,6 +36,6 @@ The **grid** at the top shows what each zone may reach. Click a square to see on
 * Any change, including a removal, can be undone from [History](topic:net-history).
 
 !!! note "What rules cannot control"
-    Traffic between the Internet and your local network does not pass through Yado, so a rule cannot control it. Who reaches the Yado server from outside is decided by the server's own firewall (for example `ufw`).
+    Traffic between the Internet and your local network does not pass through Yado One, so a rule cannot control it. Who reaches the Yado One server from outside is decided by the server's own firewall (for example `ufw`).
 
 Use [Test](topic:net-test) to check a rule does what you meant.

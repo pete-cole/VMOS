@@ -171,7 +171,7 @@ class Runner:
     def _keys(self):
         k = self.key
         if k is None:
-            raise RunnerError(f"The {self.prof.poss} key is not available, so its data disk cannot be opened. It is given to the runner when Yado is unlocked.", "nokey")
+            raise RunnerError(f"The {self.prof.poss} key is not available, so its data disk cannot be opened. It is given to the runner when Yado One is unlocked.", "nokey")
         v = self.prof.vid
         return hkdf(k, f"disk:{v}:{self.prof.store}", 64), hkdf(k, f"mac:{v}", 32), hkdf(k, f"meta:{v}", 32), self.admin_pub
 

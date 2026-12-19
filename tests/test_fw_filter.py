@@ -122,7 +122,7 @@ def test_a_failed_download_leaves_the_old_copy_alone(tmp_path, source):
 def test_a_list_that_is_too_big_is_refused(tmp_path, source, monkeypatch):
     lists = W.Lists(tmp_path / "f", source.url)
     monkeypatch.setattr(W, "MAX_FILE_BYTES", 40)
-    with pytest.raises(PolicyError, match="bigger than Yado is willing to load"):
+    with pytest.raises(PolicyError, match="bigger than Yado One is willing to load"):
         lists.fetch_one("malware")
     assert not list((tmp_path / "f").glob("malware.lst*"))
 

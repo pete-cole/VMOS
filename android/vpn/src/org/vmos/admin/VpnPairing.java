@@ -37,23 +37,23 @@ final class VpnPairing {
 
     /** @throws IllegalArgumentException with a sentence saying what is wrong */
     static VpnPairing parse(JSONObject v) {
-        if (v == null) throw new IllegalArgumentException("This VMOS server did not send VPN settings. Update VMOS, then pair again.");
+        if (v == null) throw new IllegalArgumentException("This Yado One server did not send VPN settings. Update Yado One, then pair again.");
         byte[] pub = B64.decode(v.optString("vmos_pub", ""));
         byte[] psk = B64.decode(v.optString("psk", ""));
-        if (pub == null || pub.length != 32) throw new IllegalArgumentException("VMOS sent a public key that is not 32 bytes.");
-        if (psk == null || psk.length != 32) throw new IllegalArgumentException("VMOS sent a pre-shared key that is not 32 bytes.");
+        if (pub == null || pub.length != 32) throw new IllegalArgumentException("Yado One sent a public key that is not 32 bytes.");
+        if (psk == null || psk.length != 32) throw new IllegalArgumentException("Yado One sent a pre-shared key that is not 32 bytes.");
         String a = v.optString("address", ""), m = v.optString("vmos_address", "");
-        if (!privateV4(a)) throw new IllegalArgumentException("VMOS gave this phone an address that is not a private IPv4 address: " + a);
-        if (!privateV4(m)) throw new IllegalArgumentException("VMOS gave its own tunnel address as something that is not a private IPv4 address: " + m);
-        if (a.equals(m)) throw new IllegalArgumentException("VMOS gave this phone its own address.");
+        if (!privateV4(a)) throw new IllegalArgumentException("Yado One gave this phone an address that is not a private IPv4 address: " + a);
+        if (!privateV4(m)) throw new IllegalArgumentException("Yado One gave its own tunnel address as something that is not a private IPv4 address: " + m);
+        if (a.equals(m)) throw new IllegalArgumentException("Yado One gave this phone its own address.");
         int portal = v.optInt("portal_port", 8443);
-        if (portal < 1 || portal > 65535) throw new IllegalArgumentException("VMOS sent a page port that is not valid.");
+        if (portal < 1 || portal > 65535) throw new IllegalArgumentException("Yado One sent a page port that is not valid.");
         JSONObject hub = v.optJSONObject("hub");
-        if (hub == null) throw new IllegalArgumentException("VMOS sent no relay address.");
+        if (hub == null) throw new IllegalArgumentException("Yado One sent no relay address.");
         String host = hub.optString("host", "");
         int port = hub.optInt("port", 0);
-        if (!hostOk(host)) throw new IllegalArgumentException("VMOS sent a relay address that is not valid.");
-        if (port < 1024 || port > 65535) throw new IllegalArgumentException("VMOS sent a relay port that is not valid.");
+        if (!hostOk(host)) throw new IllegalArgumentException("Yado One sent a relay address that is not valid.");
+        if (port < 1024 || port > 65535) throw new IllegalArgumentException("Yado One sent a relay port that is not valid.");
         int ka = v.optInt("keepalive", 25);
         if (ka < 10 || ka > 120) ka = 25;
         return new VpnPairing(pub, psk, a, m, portal, host, port, ka);

@@ -9,14 +9,14 @@ const BLOCKED_PAIRS = (s, d) => ["wan", "lan"].includes(s) && ["wan", "lan", "ho
 function grid(app, filter, pick) {
   const { cx } = app, pol = cx.pol, all = [...pol.rules, ...cx.d.generated].filter((r) => r.enabled);
   const own = [...pol.zones.map((z) => [z.id, z.name]), ...vpnZones(pol)];
-  const rowZ = [...own, ["lan", "Local network"], ["wan", "Internet"]], colZ = [...own, ["wan", "Internet"], ["lan", "Local network"], ["host", "Yado server"]];
+  const rowZ = [...own, ["lan", "Local network"], ["wan", "Internet"]], colZ = [...own, ["wan", "Internet"], ["lan", "Local network"], ["host", "Yado One server"]];
   const cell = (s, d) => {
-    if (BLOCKED_PAIRS(s, d)) return h("td", { class: "na", title: "This traffic doesn't pass through Yado" });
+    if (BLOCKED_PAIRS(s, d)) return h("td", { class: "na", title: "This traffic doesn't pass through Yado One" });
     const rs = all.filter((r) => r.src_zone === s && r.dst_zone === d), a = rs.filter((r) => r.action === "allow").length, b = rs.length - a, z = pol.zones.find((x) => x.id === s);
     let cls = "none", text = "—", tip = "Blocked: no rule allows it.";
     if (s === d && z) { const open = z.intra === "allow"; cls = open ? "ok" : "bad"; text = open ? "✓ open" : "✕ apart"; tip = open ? "Machines here may talk to each other." : "Machines here are kept apart."; if (rs.length) text += ` · ${rs.length}`; }
     else if (s === d && s === "vpn") { const open = pol.vpn.intra === "allow"; cls = open ? "ok" : "bad"; text = open ? "✓ open" : "✕ apart"; tip = open ? "VPN devices may talk to each other." : "VPN devices are kept apart."; if (rs.length) text += ` · ${rs.length}`; }
-    else if (d === "host" && s === "vpn" && (pol.vpn.ping || pol.vpn.portal)) { cls = "ok"; text = `✓ basics${rs.length ? ` · ${rs.length}` : ""}`; tip = "Ping and the Yado sign-in page are allowed by the VPN's own settings."; }
+    else if (d === "host" && s === "vpn" && (pol.vpn.ping || pol.vpn.portal)) { cls = "ok"; text = `✓ basics${rs.length ? ` · ${rs.length}` : ""}`; tip = "Ping and the Yado One sign-in page are allowed by the VPN's own settings."; }
     else if (d === "host" && z && (z.host.dhcp || z.host.dns || z.host.ping)) { cls = "ok"; text = `✓ basics${rs.length ? ` · ${rs.length}` : ""}`; tip = "Addresses, name lookup and ping are allowed by the zone's own settings."; }
     else if (a && b) { cls = "mix"; text = `✓ ${a} · ✕ ${b}`; tip = "Some traffic is allowed, some blocked."; }
     else if (a) { cls = "ok"; text = `✓ ${a}`; tip = "Allowed by at least one rule."; }
@@ -53,7 +53,7 @@ export function mountRules(app) {
     if (await change("Change the order of the rules.", (pw) => send(`/api/fw/rules/${r.id}/move`, pw, { to: pol.rules.indexOf(other) }))) app.reload();
   }
   async function del(r) {
-    if (!(await confirmDialog({ title: `Remove “${r.name}”?`, message: r.origin === "system" ? "This is one of Yado's own starting rules. Without it, the traffic it allowed is blocked. You can go back from History." : "The rule is removed. You can go back from History.", confirm: "Remove", danger: true }))) return;
+    if (!(await confirmDialog({ title: `Remove “${r.name}”?`, message: r.origin === "system" ? "This is one of Yado One's own starting rules. Without it, the traffic it allowed is blocked. You can go back from History." : "The rule is removed. You can go back from History.", confirm: "Remove", danger: true }))) return;
     if (await change(`Remove the rule “${r.name}”.`, (pw) => send(`/api/fw/rules/${r.id}/delete`, pw))) { toast("Rule removed.", "ok"); app.reload(); }
   }
   function section(title, hintText, rows, empty) {
@@ -65,7 +65,7 @@ export function mountRules(app) {
     clear(listBox).append(
       section("Your rules", "Read from the top. The first rule that matches decides.", mine.map((r) => row(r, { mine: !filter.src && !filter.dst && !q, i: all.indexOf(r), n: all.length })), filter.src || filter.dst || q ? "No rule of yours matches this view." : "You haven't added any rules. Machines follow their zone's settings and the rules below."),
       section("From roles", "Made automatically from each role's network settings. Edit them on the Roles screen.", roles.map((r) => row(r, { locked: true })), "No role has network settings yet."),
-      section("Built in", "Yado's starting rules and the rules behind your port forwards.", builtin.map((r) => row(r, { locked: r.origin.startsWith("nat:") })), "None in this view."),
+      section("Built in", "Yado One's starting rules and the rules behind your port forwards.", builtin.map((r) => row(r, { locked: r.origin.startsWith("nat:") })), "None in this view."),
       h("div", { class: "rrow lock" }, icon("shield", 18, "faint"), h("div", {}, h("div", { class: "rn" }, "Everything else is blocked"), h("div", { class: "hint" }, "Traffic that no rule allows is dropped.")), h("span")));
   }
   function paintGrid() {
@@ -96,7 +96,7 @@ export function ruleEditor(app, r, preset = {}) {
   const body = () => ({ name: name.value.trim(), src_zone: sz.value, dst_zone: dz.value, src: sa.value, dst: da.value, service: sv.value, action: act.value, schedule: sch.value, log: log.i.checked, comment: comment.value });
   function paint() {
     const b = body(); preview.replaceChildren(icon("arrow", 16), h("span", {}, sentence(cx, { ...b, schedule: b.schedule })));
-    const bad = BLOCKED_PAIRS(b.src_zone, b.dst_zone) ? "Traffic between the Internet and your local network doesn't pass through Yado, so a rule can't control it." : b.dst_zone === "host" && ["wan", "lan"].includes(b.src_zone) ? "Who reaches the Yado server from outside is controlled by the server's own firewall." : "";
+    const bad = BLOCKED_PAIRS(b.src_zone, b.dst_zone) ? "Traffic between the Internet and your local network doesn't pass through Yado One, so a rule can't control it." : b.dst_zone === "host" && ["wan", "lan"].includes(b.src_zone) ? "Who reaches the Yado One server from outside is controlled by the server's own firewall." : "";
     clear(warn).append(bad ? note("warn", bad) : null); save.disabled = !!bad;
   }
   let save;
@@ -116,7 +116,7 @@ export function ruleEditor(app, r, preset = {}) {
 /* ---------------------------------------------------------------------------------------------------------------- try a connection */
 export function mountTest(app) {
   const { cx } = app, pol = cx.pol, machines = Object.values(cx.machines);
-  const gateways = pol.zones.map((z) => { const m = cx.d.overview.zones.find((x) => x.id === z.id); return [m.gateway, `Yado server (${z.name} side)`]; });
+  const gateways = pol.zones.map((z) => { const m = cx.d.overview.zones.find((x) => x.id === z.id); return [m.gateway, `Yado One server (${z.name} side)`]; });
   const pick = (label, dflt, typed) => {
     const s = sel([{ group: "Machines", items: machines.map((m) => [`machine:${m.vid}`, `${m.name} (${m.ip})`]) }, { group: "The server", items: gateways }, ["other", typed]], dflt, { "aria-label": label });
     const t = input({ placeholder: "an IP address, such as 192.168.1.20", "aria-label": `${label} address`, inputmode: "decimal" }), box = h("div", { style: { marginTop: "8px", display: "none" } }, t);

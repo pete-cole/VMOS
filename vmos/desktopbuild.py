@@ -1,4 +1,4 @@
-"""Making the Yado apps for Windows and Ubuntu on this server, from pieces that can all be checked.
+"""Making the Yado One apps for Windows and Ubuntu on this server, from pieces that can all be checked.
 
 What goes in: Electron (the program that shows a web page in a window of its own), exactly the version and SHA-256 written in desktopapp/runtime.json, which is only used
 after its hash matches; the small program in desktopapp/app (the part that pins this server's certificate, keeps every other address out and updates itself); and one file
@@ -104,7 +104,7 @@ def extract(zip_path: Path, dest: Path) -> None:
 
 
 def stage(platform: str, zip_path: Path, config: dict, dest: Path) -> Path:
-    """Electron plus the Yado app, ready to be packed: dest/ holds Yado.exe (Windows) or yado (Ubuntu) and resources/app."""
+    """Electron plus the Yado One app, ready to be packed: dest/ holds Yado.exe (Windows) or yado (Ubuntu) and resources/app."""
     extract(zip_path, dest)
     exe_from, exe_to = ("electron.exe", "Yado.exe") if platform == "win" else ("electron", "yado")
     (dest / exe_from).rename(dest / exe_to)
@@ -172,9 +172,9 @@ def build_linux(stage_dir: Path, out: Path, deb_version: str, work: Path, dpkg_d
     put(L / "postinst", deb / "postinst", 0o755)
     put(L / "postrm", deb / "postrm", 0o755)
     (deb / "control").write_text(
-        "Package: yado\nVersion: " + deb_version + "\nSection: net\nPriority: optional\nArchitecture: amd64\nMaintainer: Yado server <root@localhost>\n"
+        "Package: yado\nVersion: " + deb_version + "\nSection: net\nPriority: optional\nArchitecture: amd64\nMaintainer: Yado One server <root@localhost>\n"
         "Installed-Size: " + str(_size_kib(root)) + "\nDepends: " + DEB_DEPENDS + "\n"
-        "Description: Yado for your computer\n Your Yado server's console and user portal in a window of its own. It talks to that one server only and\n"
+        "Description: Yado One for your computer\n Your Yado One server's console and user portal in a window of its own. It talks to that one server only and\n"
         " trusts only the certificate authority that server made. Updates come from the same server, signed.\n")
     for d in [root, *[p for p in root.rglob("*") if p.is_dir()]]:
         os.chmod(d, 0o755)

@@ -22,13 +22,13 @@ The lengths are **15 minutes**, **30 minutes**, **1 hour** and **24 hours**.
 The button turns purple and counts down. Any admin change (a firewall rule, a new person, saving a file edit) now goes straight through.
 
 !!! tip "A shortcut"
-    Every time Yado asks for the admin password it also offers **After this, stop asking for**. Choose a length there, press **Approve**, and the window opens as part of the same step.
+    Every time Yado One asks for the admin password it also offers **After this, stop asking for**. Choose a length there, press **Approve**, and the window opens as part of the same step.
 
 ![The password question with the length to choose](shot:62-window-prompt)
 
 ### Approve with your phone instead
 
-If a VMOS VPN phone has [fingerprint approval](topic:phone-app) switched on, each card in the key button's box also has **Approve on my phone**. Choose the length, press it, tap the two-digit number on the phone and touch the fingerprint sensor: the window opens without the admin password. The question that asks for the admin password has the same button, **Approve on my phone instead**. A window that was opened this way is logged as opened *via phone*.
+If a Yado One VPN phone has [fingerprint approval](topic:phone-app) switched on, each card in the key button's box also has **Approve on my phone**. Choose the length, press it, tap the two-digit number on the phone and touch the fingerprint sensor: the window opens without the admin password. The question that asks for the admin password has the same button, **Approve on my phone instead**. A window that was opened this way is logged as opened *via phone*.
 
 ![The key button's box with the phone buttons](shot:85-phone-admin-window)
 

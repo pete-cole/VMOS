@@ -1,4 +1,4 @@
-"""The VMOS side of the "Connect to VMOS VPN" phone app, and its door in the firewall.
+"""The VMOS side of the "Connect to Yado One VPN" phone app, and its door in the firewall.
 
 A phone using the VPN app reaches VMOS through a WireGuard tunnel that ends here, on an interface of its own (vmoshub0). The tunnel's packets come through the cloud hub, which only
 relays them and cannot read them (see hub.py): this server dials out to the hub, so nothing is opened in the home router.

@@ -432,7 +432,7 @@ class VMOS:
         if self.domacc and self.domacc.is_bound(vid):
             raise VMOSError("This machine is a computer of the domain. Every copy would claim the same place in the domain. Copy a machine that has not joined it, and join each new machine after it is made.")
         if vm["name"] == SELFTEST_NAME or (self.bay_hold or {}).get("vid") == vid:
-            raise VMOSError("This machine is in use by Yado right now. Try again in a moment.")
+            raise VMOSError("This machine is in use by Yado One right now. Try again in a moment.")
 
     def _register_template(self, vid, src_vid, src_name, label, note):
         self.index.x("INSERT INTO templates(vm_id,label,note,created) VALUES(?,?,?,?)", vid, label, note, time.time())
@@ -844,7 +844,7 @@ class VMOS:
             if self.is_running(vid) or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
                 raise VMOSError("Switch the machine off completely first. A frozen machine keeps its memory, which the operator could still read.")
             if vm["name"] == SELFTEST_NAME or self.maint.busy_with(vid) or vid in self._cloning or (self.bay_hold or {}).get("vid") == vid:
-                raise VMOSError("This machine is in use by Yado right now. Try again in a moment.")
+                raise VMOSError("This machine is in use by Yado One right now. Try again in a moment.")
             if self.vuln and self.vuln.patching():
                 raise VMOSError("Patches are being installed right now. Wait for them to finish, then hand the machine over.")
             if any(o["status"] in ("pending", "error", "unmapped") for o in self.index.overlay_latest(vid)):
@@ -1221,7 +1221,7 @@ class VMOS:
             if self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
                 raise VMOSError("This machine is a template for new people. Preview would change a template everyone is built from. Make a machine from the template, and give that one.")
             if vm["name"] == SELFTEST_NAME or vid in self._cloning or vid in self._assigning:
-                raise VMOSError("This machine is in use by Yado right now. Try again in a moment.")
+                raise VMOSError("This machine is in use by Yado One right now. Try again in a moment.")
             self.admin(admin_pw, "vm.preview_give", vm=vid, to="Preview")
             self.previewer.give(vid)
 
@@ -1408,7 +1408,7 @@ class VMOS:
                 st = self.drivers.status()
                 if st["state"] in ("downloading", "verifying", "idle"):
                     pct = f" ({int(100 * st['got'] / st['total'])}%)" if st.get("total") else ""
-                    raise VMOSError(f"Yado is still fetching the Windows drivers disc{pct}. It is a one-time download of about 0.7 GB, and the machine starts as soon as it is here. Try again in a minute.")
+                    raise VMOSError(f"Yado One is still fetching the Windows drivers disc{pct}. It is a one-time download of about 0.7 GB, and the machine starts as soon as it is here. Try again in a minute.")
                 note = "The Windows drivers disc could not be downloaded (" + (st.get("error") or "no reason given") + "), so this machine started without it. Open its settings to try again."
         if self.index.kv_get(f"display:{vid}") == "virtio":
             extra["display"] = "virtio"
@@ -1444,7 +1444,7 @@ class VMOS:
             return VMOSError(f"This server doesn't have enough free memory to start “{vm['name']}”: it needs {vm['mem'] / 1024:.1f} GB and only "
                              f"{avail / 2 ** 30:.1f} GB is free. Open the machine's settings and give it less memory (shut down other programs on the server to free more).")
         if re.search(r"/dev/kvm[^\n]*denied|denied[^\n]*/dev/kvm", m, re.I):
-            return VMOSError("Yado isn't allowed to use hardware virtualization. Run:  sudo usermod -aG kvm vmos && sudo systemctl restart vmos")
+            return VMOSError("Yado One isn't allowed to use hardware virtualization. Run:  sudo usermod -aG kvm vmos && sudo systemctl restart vmos")
         noise = re.compile(r"falling back to tcg|Could not access KVM kernel module|failed to initialize kvm", re.I)
         detail = " ".join(l.strip() for l in m.splitlines() if l.strip() and not noise.search(l))
         return VMOSError(f"The machine could not start. {detail[:320]}")
@@ -1660,7 +1660,7 @@ class VMOS:
                 st = p.stat()
                 row = {"name": p.name, "size": st.st_size, "mtime": st.st_mtime, "kind": "cd" if p.suffix.lower() == ".iso" else "disk"}
                 if p.name == _kiosk.IMAGE:
-                    row["note"] = "Yado Kiosk Browser: a machine that shows one locked-down web browser with a fixed set of bookmarks. Give it to people with a browser-only role."
+                    row["note"] = "Yado One Kiosk Browser: a machine that shows one locked-down web browser with a fixed set of bookmarks. Give it to people with a browser-only role."
                 if row["kind"] == "cd":
                     try:
                         row["warning"] = fetcher.disc_problem(p, st.st_size) or fetcher.disc_warning(p)
@@ -1767,7 +1767,7 @@ class VMOS:
         cap = self.cfg.max_drop_mb << 20
         used = sum(f.stat().st_size for f in d.iterdir() if f.is_file())
         if want and used + want > cap:
-            raise VMOSError(f"That is more than the {self.cfg.max_drop_mb} MB Yado sends into a machine at once. Send fewer files at a time, or put big ones in the image library instead.")
+            raise VMOSError(f"That is more than the {self.cfg.max_drop_mb} MB Yado One sends into a machine at once. Send fewer files at a time, or put big ones in the image library instead.")
         total, avail = self._meminfo()
         if avail and (used + want) * 2 + (256 << 20) > avail:
             raise VMOSError("The server does not have enough free memory to hold those files while it makes the drive (they are kept in memory, never on disk).")
@@ -1896,7 +1896,7 @@ class VMOS:
         cap = self.cfg.max_upload_mb << 20
         used = sum(f.stat().st_size for f in have)
         if want and used + want > cap:
-            raise VMOSError(f"That is more than the {self.cfg.max_upload_mb} MB Yado puts into a machine at once. Upload fewer files at a time.")
+            raise VMOSError(f"That is more than the {self.cfg.max_upload_mb} MB Yado One puts into a machine at once. Upload fewer files at a time.")
         total, avail = self._meminfo()
         if avail and (used + want) * 3 + (256 << 20) > avail:
             raise VMOSError("The server does not have enough free memory to hold those files until they are written (they are kept in memory, never on the server's disk, while they wait).")
@@ -1922,7 +1922,7 @@ class VMOS:
             if not vol:
                 raise VMOSError("That volume is not on this machine's disk.")
             if not vol["writable"]:
-                raise VMOSError(f"Yado cannot write into this kind of volume ({vol['type'] or 'unknown'}), or cannot tell which volume it is.")
+                raise VMOSError(f"Yado One cannot write into this kind of volume ({vol['type'] or 'unknown'}), or cannot tell which volume it is.")
             folder = prefetch.clean_path(folder)
             taken = {e["name"].lower() for e in prefetch.list_dir(store, volume, folder)["entries"]}
         except prefetch.DiskError as e:
@@ -2063,7 +2063,7 @@ class VMOS:
         need, reserve = self._backup_need(only), max(2 << 30, du.total // 33)
         if du.free - need < reserve:
             gb = lambda b: f"{b / (1 << 30):.1f} GB"                            # noqa: E731
-            raise VMOSError(f"There is not enough room for a backup: it needs about {gb(need)} and the disk has {gb(du.free)} free (Yado keeps {gb(reserve)} free so the server cannot fill up). "
+            raise VMOSError(f"There is not enough room for a backup: it needs about {gb(need)} and the disk has {gb(du.free)} free (Yado One keeps {gb(reserve)} free so the server cannot fill up). "
                             "Free some space first (Performance, Storage) or move the backups to a bigger disk.")
 
     # ---- files waiting for a machine ----------------------------------------------------------------------------

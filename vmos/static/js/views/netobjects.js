@@ -23,7 +23,7 @@ export function mount(app) {
   return { el };
 }
 async function del(app, kind, o) {
-  if (!(await confirmDialog({ title: `Remove “${o.name}”?`, message: "If a rule still uses it, Yado tells you which one and leaves it in place.", confirm: "Remove", danger: true }))) return;
+  if (!(await confirmDialog({ title: `Remove “${o.name}”?`, message: "If a rule still uses it, Yado One tells you which one and leaves it in place.", confirm: "Remove", danger: true }))) return;
   if (await change(`Remove “${o.name}”.`, (pw) => send(`/api/fw/objects/${kind}/${o.id}/delete`, pw))) { toast("Removed.", "ok"); app.reload(); }
 }
 function editor(app, kind, o, title, fields, collect) {
@@ -46,7 +46,7 @@ function addressEditor(app, a) {
   const type = seg(ATYPES, a ? a.type : "host", () => paint()), val = input({ "aria-label": "Value" }, a && a.type !== "group" ? a.value : "");
   const others = [...pol.addresses.filter((x) => x.id !== (a && a.id) && !/^pn\d/.test(x.id)).map((x) => [x.id, x.name]), ...cx.roles.map((r) => [`role:${r}`, `People in the role ${r}`])];
   const members = checklist(others, a ? a.members : []), valF = field("Value", val), memF = field("Members", members.el, "Pick the addresses this group stands for.");
-  const hints = { host: "One IPv4 address.", range: "First and last address, separated by a dash.", network: "An address and size, such as 192.168.1.0/24.", fqdn: "A name like intranet.example.com. Yado looks it up again every few minutes." };
+  const hints = { host: "One IPv4 address.", range: "First and last address, separated by a dash.", network: "An address and size, such as 192.168.1.0/24.", fqdn: "A name like intranet.example.com. Yado One looks it up again every few minutes." };
   function paint() { const g = type.value === "group"; valF.style.display = g ? "none" : ""; memF.style.display = g ? "" : "none"; if (!g) { val.placeholder = HOLD[type.value]; valF.querySelector(".hint").textContent = hints[type.value]; } }
   valF.append(h("span", { class: "hint" }, ""));
   editor(app, "address", a, "New address", [field("Name", name), field("Kind", type.el), valF, memF, field("Note (optional)", noteI)], () => ({ name: name.value.trim(), type: type.value, value: val.value.trim(), members: members.value, note: noteI.value }));

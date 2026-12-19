@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Yado</title>
+<html lang="en"><head><meta charset="utf-8"><title>Yado One</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <style>
 *{box-sizing:border-box}html,body{height:100%;margin:0}
@@ -25,14 +25,14 @@ const el = (t, props, ...kids) => { const e = document.createElement(t); Object.
 function draw(s) {
   m.replaceChildren(el('div', { className: 'mark', textContent: '宿' }));
   if (s.phase === 'choose') {
-    m.append(el('h1', { textContent: 'Yado' }), el('p', { textContent: 'Where to?' }),
+    m.append(el('h1', { textContent: 'Yado One' }), el('p', { textContent: 'Where to?' }),
       el('div', { className: 'row' },
         Object.assign(el('button', { onclick: () => yado.choose('portal') }, 'Sign in to my machine', el('small', { textContent: 'For users: your own machine, after you sign in' })), {}),
         el('button', { className: 'ghost', onclick: () => yado.choose('admin') }, 'Administrator console', el('small', { textContent: 'Machines, security, network and settings' }))));
   } else if (s.phase === 'connecting') {
-    m.append(el('h1', { textContent: 'Connecting…' }), el('div', { className: 'spin' }), el('p', { textContent: 'Looking for your Yado server.' }));
+    m.append(el('h1', { textContent: 'Connecting…' }), el('div', { className: 'spin' }), el('p', { textContent: 'Looking for your Yado One server.' }));
   } else {
-    m.append(el('h1', { textContent: s.title || 'Can\u2019t open Yado' }), el('p', { className: s.danger ? 'bad' : '', textContent: s.message || '' }),
+    m.append(el('h1', { textContent: s.title || 'Can\u2019t open Yado One' }), el('p', { className: s.danger ? 'bad' : '', textContent: s.message || '' }),
       el('div', { className: 'row' }, el('button', { onclick: () => yado.retry() }, 'Try again'), el('button', { className: 'ghost', onclick: () => yado.quit() }, 'Close')));
     if (s.details && s.details.length) m.append(el('ul', {}, ...s.details.map((d) => el('li', { textContent: d }))));
   }

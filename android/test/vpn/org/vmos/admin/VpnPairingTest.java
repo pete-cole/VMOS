@@ -68,11 +68,11 @@ public final class VpnPairingTest {
             ok(refused(v), "address " + bad);
             v = good();
             v.put("vmos_address", bad);
-            ok(refused(v), "VMOS address " + bad);
+            ok(refused(v), "Yado One address " + bad);
         }
         v = good();
         v.put("address", "10.78.0.1");
-        ok(refused(v), "the phone and VMOS cannot share an address");
+        ok(refused(v), "the phone and Yado One cannot share an address");
         for (String okAddr : new String[] {"10.0.0.5", "172.16.3.4", "172.31.255.254", "192.168.1.9", "100.64.0.1", "100.127.255.1"}) {
             v = good();
             v.put("address", okAddr);

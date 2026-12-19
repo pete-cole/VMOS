@@ -82,7 +82,7 @@ final class Client {
                 Diag.log(path + " at " + base + " failed: " + last);
             }
         }
-        r.error = "Could not reach VMOS (" + last + ")";
+        r.error = "Could not reach Yado One (" + last + ")";
         return r;
     }
 

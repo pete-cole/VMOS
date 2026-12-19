@@ -1,4 +1,4 @@
-# The VMOS VPN phone app ("Connect to VMOS VPN")
+# The Yado One VPN phone app ("Connect to Yado One VPN")
 
 A second phone app, next to the Tailscale one. It opens the VMOS admin console through its own WireGuard tunnel to VMOS, with a relay in the cloud
 (the [Cloud hub](CLOUD-HUB.md), on an Oracle Cloud instance) in the middle. No Tailscale on the phone, no account at anybody.
@@ -65,7 +65,7 @@ to say the relay has moved; nothing else in `vpn` is ever changed after pairing.
 
 | Part | Where |
 |---|---|
-| Second QR code ("2b Add a phone (VMOS VPN app, no Tailscale)"), pairing, per-phone IP/PSK/lane | `vmos/phoneapp/service.py` (`new_invite(app="vpn")`, `_enroll_vpn`, `_vpn_answer`), `vmos/phoneapi.py` |
+| Second QR code ("2b Add a phone (Yado One VPN app, no Tailscale)"), pairing, per-phone IP/PSK/lane | `vmos/phoneapp/service.py` (`new_invite(app="vpn")`, `_enroll_vpn`, `_vpn_answer`), `vmos/phoneapi.py` |
 | Hub lanes | `vmos/hub.py` `set_lanes`; the lane list is replaced as a whole, and a pairing is refused (503 `hub-down`, nothing kept) if the hub cannot take it |
 | The tunnel interface and its firewall table | `vmos/fw/phonevpn.py` (rules, checks), `vmos/fw/apply.py` (`phonevpn`, `_hub_up`: `ip link add type wireguard`, `wg syncconf`), state from `vmos/fw/store.py` |
 | Sign-in rules for tunnel addresses | `vmos/api.py` `tailnet_refusal`, `vmos/phoneapp/service.py` `gate`, `session` |

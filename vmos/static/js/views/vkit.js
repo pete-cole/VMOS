@@ -82,7 +82,7 @@ export const kbWhy = (info, kb) => {
 
 /** Reject, or approve again, one update that is listed as having a problem. Asks for the admin password. Returns true when it was saved. */
 export async function decideKb(kb, reject) {
-  const pw = await askAdmin(reject ? `Reject KB${kb}. No Windows update that Yado runs will install it, on any machine, until you approve it again.` : `Approve KB${kb} again. Windows updates that Yado runs may install it.`);
+  const pw = await askAdmin(reject ? `Reject KB${kb}. No Windows update that Yado One runs will install it, on any machine, until you approve it again.` : `Approve KB${kb} again. Windows updates that Yado One runs may install it.`);
   if (pw == null) return false;
   try { await api("/api/vuln/kbissues/decide", { admin_password: pw, choices: [{ kb, reject }] }); toast(reject ? `KB${kb} will be left out of Windows updates.` : `KB${kb} may be installed again.`, "ok"); return true; }
   catch (er) { toast(er.message, "error"); return false; }

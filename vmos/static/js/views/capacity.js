@@ -11,7 +11,7 @@ export function capacityPanel() {
   let d = null, timer = null, gone = false;
 
   async function setOn(want) {
-    const pw = await askAdmin(want ? "Allowing several machines to be awake at once needs your admin password." : "Limiting Yado to one awake machine needs your admin password.");
+    const pw = await askAdmin(want ? "Allowing several machines to be awake at once needs your admin password." : "Limiting Yado One to one awake machine needs your admin password.");
     if (pw == null) return false;
     try { d = await api("/api/multi", { enabled: want, admin_password: pw }); } catch (e) { toast(e.message, "error", 8000); return false; }
     toast(want ? "Several machines can be awake at once again." : "Only one machine will be awake at a time.", "ok");
@@ -29,7 +29,7 @@ export function capacityPanel() {
     const head = h("div", { class: "row", style: { gap: "14px", flexWrap: "nowrap" } }, h("span", { class: "appico" }, icon("chip", 24)),
       h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { class: "row", style: { gap: "10px" } }, h("h3", { style: { margin: 0 } }, "Several machines at once"), h("span", { class: `chip ${on ? "ok" : ""}`, id: "cap-state" }, on ? "On" : "Off")),
         h("p", { class: "hint", style: { marginTop: "4px" } }, on
-          ? "More than one machine can be awake together. Before each machine is turned on, Yado checks that the server has the memory and processors for it, and tells you if it doesn't."
+          ? "More than one machine can be awake together. Before each machine is turned on, Yado One checks that the server has the memory and processors for it, and tells you if it doesn't."
           : "Off, for lab testing: only one machine is awake at a time. Turning another on freezes the one that is awake.")),
       toggle(on, (want) => setOn(want), "Allow several machines to be awake at once"));
     const body = [head];

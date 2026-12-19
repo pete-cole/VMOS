@@ -1,4 +1,4 @@
-"""Fingerprint approval from a paired phone: unlock the vault, or open an admin window, by answering a prompt on the phone (the VMOS VPN app). Manual sign-in always still works.
+"""Fingerprint approval from a paired phone: unlock the vault, or open an admin window, by answering a prompt on the phone (the Yado One VPN app). Manual sign-in always still works.
 
 How it fits together (docs/VPN-APP.md has the long version):
 
@@ -126,7 +126,7 @@ class Approvals:
 
     # ------------------------------------------------------------------------------------------------------------------ telling a phone that its app can be updated
     def latest(self) -> dict | None:
-        """The newest VMOS VPN app this server offers ({code, name}), read from the app file itself (it does not need the vault)."""
+        """The newest Yado One VPN app this server offers ({code, name}), read from the app file itself (it does not need the vault)."""
         from .phoneapp.service import TEMPLATE_VPN, template_meta
         path = Path(self.template_path or TEMPLATE_VPN)
         try:
@@ -165,9 +165,9 @@ class Approvals:
         with self.mu:
             p = self.conf["phones"].get(did)
             if p is None or self.c.cfg.staging:
-                raise ApprovalError("Fingerprint approval is not on for that phone, so Yado has no way to send it a notice.", 404, "unknown")
+                raise ApprovalError("Fingerprint approval is not on for that phone, so Yado One has no way to send it a notice.", 404, "unknown")
             if not meta:
-                raise ApprovalError("This Yado has no phone app to offer.", 409, "no-app")
+                raise ApprovalError("This Yado One has no phone app to offer.", 409, "no-app")
             if int(p.get("ver") or 0) >= meta["code"]:
                 raise ApprovalError("This phone's app is already up to date.", 409, "current")
             if "upd" not in (p.get("caps") or []):
@@ -243,12 +243,12 @@ class Approvals:
         v = st.get("version") or ""
         if not v:                                                            # right after VMOS starts, before the first check of the hub: do not guess (a hub that was never updated would pass)
             if st.get("state") == "down" and st.get("error"):
-                return f"Yado cannot reach the cloud hub right now ({str(st['error']).rstrip('. ')[:160]}), so it cannot tell if the hub is new enough. Fix that first (VPN page, Cloud hub card, Test the hub now)."
-            return "Yado has not read the cloud hub's version yet. It reads it by itself a moment after it starts; if this stays, open the VPN page, Cloud hub card, press Test the hub now, then try again."
+                return f"Yado One cannot reach the cloud hub right now ({str(st['error']).rstrip('. ')[:160]}), so it cannot tell if the hub is new enough. Fix that first (VPN page, Cloud hub card, Test the hub now)."
+            return "Yado One has not read the cloud hub's version yet. It reads it by itself a moment after it starts; if this stays, open the VPN page, Cloud hub card, press Test the hub now, then try again."
         return self._version_verdict(v)
 
     def ensure_hub_version(self):
-        """Before something that needs the hub's version (and before any lock is taken): read it now if Yado does not have it yet, which is the case in the first moments after it starts."""
+        """Before something that needs the hub's version (and before any lock is taken): read it now if Yado One does not have it yet, which is the case in the first moments after it starts."""
         hub = getattr(self.c, "hub", None)
         learn = getattr(hub, "learn_version", None)
         if callable(learn):
@@ -267,7 +267,7 @@ class Approvals:
         v = ((getattr(getattr(self.c, "hub", None), "st", None) or {}).get("version")) or ""
         if v and _vtuple(v) < _vtuple(P.MAILBOX_MIN_VERSION):
             return f"The cloud hub runs version {v} and phone approval needs {P.MAILBOX_MIN_VERSION}. Update the hub: run its install command again on the cloud machine. {tail}"
-        return f"Yado cannot reach the cloud hub's phone mailbox right now. The usual cause is a hub that has not been updated to version {P.MAILBOX_MIN_VERSION}. {tail}"
+        return f"Yado One cannot reach the cloud hub's phone mailbox right now. The usual cause is a hub that has not been updated to version {P.MAILBOX_MIN_VERSION}. {tail}"
 
     def mailbox_note(self, did: str) -> str:
         """For the APP page, for a phone that is switched on: empty while the hub answers VMOS's hellos, else why the phone would not hear a request."""
@@ -288,13 +288,13 @@ class Approvals:
         with self.mu:
             a = self.armed.get(did)
             if not a or a["exp"] < self.now():
-                raise ApprovalError("Fingerprint approval is not switched on in Yado for this phone yet. In Yado open the APP page, find this phone, choose Switch on fingerprint approval and type the admin password. Then tap the button in the app within five minutes.", 403, "not-armed")
+                raise ApprovalError("Fingerprint approval is not switched on in Yado One for this phone yet. In Yado One open the APP page, find this phone, choose Switch on fingerprint approval and type the admin password. Then tap the button in the app within five minutes.", 403, "not-armed")
             why = self.hub_ready()
             if why:
                 raise ApprovalError(why, 409, "hub")
             lane = dev.get("lane") or {}
             if not lane.get("vmos_port") or dev.get("app") != "vpn" or not dev.get("wg_pub"):
-                raise ApprovalError("This phone has no lane on the cloud hub. Pair it again with the VMOS VPN app.", 409, "no-lane")
+                raise ApprovalError("This phone has no lane on the cloud hub. Pair it again with the Yado One VPN app.", 409, "no-lane")
             try:
                 PP, s_vol, s_adm = S.unb64(body.get("chan_pub"), 32), S.unb64(body.get("s_vol"), 32), S.unb64(body.get("s_adm"), 32)
                 vp, VP = S.new_pair()
@@ -354,7 +354,7 @@ class Approvals:
         try:
             return socket.gethostname()[:40]
         except OSError:
-            return "Yado"
+            return "Yado One"
 
     # ------------------------------------------------------------------------------------------------------------------ requests
     def start_request(self, purpose: str, ip: str = "", tok: str = "", minutes: int = 0) -> dict:
@@ -368,7 +368,7 @@ class Approvals:
             raise ApprovalError("No phone is set up for fingerprint approval.", 409, "none")
         who = self.phones_for(purpose)
         if not who:
-            raise ApprovalError("The VMOS VPN app on your phone does not know how to do this yet. Open the app so that it can update itself (it offers the update once a day), then try again. The password works now.", 409, "old-app")
+            raise ApprovalError("The Yado One VPN app on your phone does not know how to do this yet. Open the app so that it can update itself (it offers the update once a day), then try again. The password works now.", 409, "old-app")
         with self.mu:
             t = self.mono()
             self.starts = [x for x in self.starts if t - x < 600]
@@ -596,7 +596,7 @@ class Approvals:
                 r["state"], r["did"], r["secret"] = "approved", did, bytearray(secret)
                 r["acked"] = True
             else:
-                why = {"denied": "You said no on the phone.", "wrong": "The number picked on the phone was not the one Yado showed."}.get(str(plain.get("why")), "The phone did not approve it.")
+                why = {"denied": "You said no on the phone.", "wrong": "The number picked on the phone was not the one Yado One showed."}.get(str(plain.get("why")), "The phone did not approve it.")
                 r["phones"].discard(did)
                 self.by_rid.pop(rid, None)
                 if not r["phones"]:

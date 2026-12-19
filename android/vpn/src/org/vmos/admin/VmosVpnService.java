@@ -84,7 +84,7 @@ public class VmosVpnService extends VpnService {
                 VpnState.reset();
                 VpnState.problem = "";
                 cfg = c;
-                Builder b = new Builder().setSession("VMOS VPN").setMtu(MTU).addAddress(c.address, 32).addRoute(c.vmosAddress, 32).setBlocking(true);
+                Builder b = new Builder().setSession("Yado One VPN").setMtu(MTU).addAddress(c.address, 32).addRoute(c.vmosAddress, 32).setBlocking(true);
                 b.addAllowedApplication(getPackageName());                      // this app only
                 tun = b.establish();
                 if (tun == null) {
@@ -141,7 +141,7 @@ public class VmosVpnService extends VpnService {
                 VpnState.touch();
                 watchNetworks();
                 tunnel.start();
-                Diag.log("the tunnel is on: this phone " + c.address + " to VMOS " + c.vmosAddress + " through the relay " + c.hubHost + ":" + c.hubPort);
+                Diag.log("the tunnel is on: this phone " + c.address + " to Yado One " + c.vmosAddress + " through the relay " + c.hubHost + ":" + c.hubPort);
                 startWatcher();
             } catch (Exception e) {
                 Diag.log("the tunnel could not start: " + e);
@@ -224,7 +224,7 @@ public class VmosVpnService extends VpnService {
 
     @Override
     public void onRevoke() {
-        VpnState.problem = "Android switched the VMOS VPN off (another VPN app was turned on, or it was switched off in Settings).";
+        VpnState.problem = "Android switched the Yado One VPN off (another VPN app was turned on, or it was switched off in Settings).";
         Diag.log("the VPN was switched off by Android");
         shutdown();
         super.onRevoke();

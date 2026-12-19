@@ -111,7 +111,7 @@ public class ApprovalActivity extends Activity {
         col.setBackgroundColor(BG);
         col.setPadding(dp(24), dp(48), dp(24), dp(24));
         col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.addView(text("VMOS", 16, ACCENT, true));
+        col.addView(text("Yado One", 16, ACCENT, true));
         head = text("", 24, TEXT, true);
         head.setGravity(Gravity.CENTER);
         head.setPadding(0, dp(12), 0, dp(6));
@@ -119,7 +119,7 @@ public class ApprovalActivity extends Activity {
         detail = text("", 14, DIM, false);
         detail.setGravity(Gravity.CENTER);
         col.addView(detail);
-        TextView how = text("Tap the number that VMOS is showing on its screen.", 17, TEXT, false);
+        TextView how = text("Tap the number that Yado One is showing on its screen.", 17, TEXT, false);
         how.setGravity(Gravity.CENTER);
         how.setPadding(0, dp(28), 0, dp(8));
         col.addView(how);
@@ -182,7 +182,7 @@ public class ApprovalActivity extends Activity {
             return;
         }
         head.setText(ask.what());
-        detail.setText((ask.host.length() > 0 ? "Asked by " + ask.host : "Asked by VMOS") + (ask.ip.length() > 0 ? " · from " + ask.ip : ""));
+        detail.setText((ask.host.length() > 0 ? "Asked by " + ask.host : "Asked by Yado One") + (ask.ip.length() > 0 ? " · from " + ask.ip : ""));
         for (int k = 0; k < 3; k++) pick[k].setText(ask.choices[k]);
         status.setTextColor(DIM);
         enable(true);
@@ -193,11 +193,11 @@ public class ApprovalActivity extends Activity {
     private void chosen(String number) {
         if (done || ask == null) return;
         if (!number.equals(ask.code)) {
-            refuse("wrong", "That is not the number VMOS shows. Nothing was approved.");
+            refuse("wrong", "That is not the number Yado One shows. Nothing was approved.");
             return;
         }
         KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-        Intent confirm = km == null || !km.isDeviceSecure() ? null : km.createConfirmDeviceCredentialIntent("VMOS", ask.what() + (ask.host.length() > 0 ? " on " + ask.host : ""));
+        Intent confirm = km == null || !km.isDeviceSecure() ? null : km.createConfirmDeviceCredentialIntent("Yado One", ask.what() + (ask.host.length() > 0 ? " on " + ask.host : ""));
         if (confirm == null) {
             status.setTextColor(BAD);
             status.setText("This phone has no screen lock to confirm with. Nothing was approved.");
@@ -237,13 +237,13 @@ public class ApprovalActivity extends Activity {
         byte[] secret = null;
         try {
             secret = store.secret(ask.usesAdminSecret());
-            reply(true, "", secret, "Approved. VMOS is opening.", GOOD);
+            reply(true, "", secret, "Approved. Yado One is opening.", GOOD);
         } catch (Client.AuthNeeded e) {
             status.setTextColor(WARN);
             status.setText("Android wants the fingerprint again. Tap the number again.");
             enable(true);
         } catch (Client.KeyGone e) {
-            end("Android erased the key that protects this approval (the screen lock was removed or reset). In VMOS, switch fingerprint approval off and on again for this phone.", BAD, false);
+            end("Android erased the key that protects this approval (the screen lock was removed or reset). In Yado One, switch fingerprint approval off and on again for this phone.", BAD, false);
         } catch (Exception e) {
             Diag.log("could not release the secret: " + e);
             end("Could not approve (" + e.getMessage() + "). Nothing was approved.", BAD, false);

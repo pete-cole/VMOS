@@ -1,4 +1,4 @@
-"""The menu on the left of the console, in a real browser: when the window is shorter than the menu, the menu scrolls so every entry can be reached and the name Yado stays at its top;
+"""The menu on the left of the console, in a real browser: when the window is shorter than the menu, the menu scrolls so every entry can be reached and the name Yado One stays at its top;
 when the window is tall enough nothing scrolls. (Run against a preview-mode copy of the program, see tools/demosite.py.)"""
 import sys
 from pathlib import Path

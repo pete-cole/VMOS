@@ -13,7 +13,7 @@ Every unlock, machine start, approval and refusal is recorded in a chain, where 
 
 ## How long things take
 
-An unlock says how long it took: *Vault unlocked (checking the password 1.1 s, opening 0.2 s)*. If opening took a second or more, the slowest part is named. When a page takes three seconds or more to start answering, the log says so: *A page took 4.2 seconds to start answering*, with the page's address (nothing that was typed into it). The same page is written at most once a minute. If Yado feels slow, look here first: it shows which part was slow.
+An unlock says how long it took: *Vault unlocked (checking the password 1.1 s, opening 0.2 s)*. If opening took a second or more, the slowest part is named. When a page takes three seconds or more to start answering, the log says so: *A page took 4.2 seconds to start answering*, with the page's address (nothing that was typed into it). The same page is written at most once a minute. If Yado One feels slow, look here first: it shows which part was slow.
 
 ## Check it has not been changed
 

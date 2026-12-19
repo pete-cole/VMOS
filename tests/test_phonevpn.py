@@ -1,4 +1,4 @@
-"""The VMOS VPN phone app, seen from the server: the second QR code, pairing (a tunnel key, a pre-shared key, an address and a lane on the cloud hub), who may sign in through the
+"""The Yado One VPN phone app, seen from the server: the second QR code, pairing (a tunnel key, a pre-shared key, an address and a lane on the cloud hub), who may sign in through the
 tunnel, what the firewall is told, how a phone is removed, and the daily update offer that both phone apps use. A pretend phone does exactly what the Android app does."""
 import base64
 import hashlib
@@ -126,7 +126,7 @@ def test_the_vpn_qr_code_hands_out_the_vpn_app_stamped_for_this_one_phone(hubbed
     cert = core.phone._identity()[1]
     assert A.cert_sha256(cert) == core.phone.overview()["signer"]                   # both apps are signed with the same key of this server
     page = c.get(inv["url"].replace("https://192.168.1.20:8443", ""))
-    assert page.status_code == 200 and "VMOS VPN" in page.text and "one VPN at a time" in page.text and "Tailscale" in page.text
+    assert page.status_code == 200 and "Yado One VPN" in page.text and "one VPN at a time" in page.text and "Tailscale" in page.text
     assert core.phone.overview()["invites"][0]["app"] == "vpn"
 
 
@@ -138,7 +138,7 @@ def test_a_vpn_code_made_for_the_public_name_can_be_downloaded_and_paired_from_a
     inv = ok(call(c, "/api/app/invite", label="Away", host="yado.one", app="vpn"))
     token = inv["url"].rsplit("/", 1)[1]
     assert inv["url"] == f"https://yado.one/app/i/{token}" and inv["apk_url"] == inv["url"] + "/VMOS.apk" and inv["public"] is True and inv["app"] == "vpn"
-    tun = TestClient(app, client=("127.0.0.1", 40000))                                      # as cloudflared on this server reaches Yado
+    tun = TestClient(app, client=("127.0.0.1", 40000))                                      # as cloudflared on this server reaches Yado One
     h = {"cf-connecting-ip": "8.8.4.4"}
     page = tun.get(f"/app/i/{token}", headers=h)
     assert page.status_code == 200 and "any connection, home or away" in page.text and "Stay on your home Wi-Fi" not in page.text

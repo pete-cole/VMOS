@@ -1,4 +1,4 @@
-"""The main address is for people: it goes straight to the sign-in page. It keeps the console's own screens only where they are needed (first set-up, a sealed Yado that has to be unlocked, an administrator who is
+"""The main address is for people: it goes straight to the sign-in page. It keeps the console's own screens only where they are needed (first set-up, a sealed Yado One that has to be unlocked, an administrator who is
 already signed in), and /admin always opens them. First on the server's own answers, then in a real browser."""
 import sys
 from pathlib import Path
@@ -86,7 +86,7 @@ def test_the_sign_in_page_can_be_installed_as_an_app_without_signing_in(app):
     r = app.get("/manifest.webmanifest")
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/manifest+json")
     m = r.json()
-    assert m["name"] == "Yado" and m["start_url"] == "/portal" and m["scope"] == "/" and m["display"] == "standalone" and m["id"] == "/portal"
+    assert m["name"] == "Yado One" and m["start_url"] == "/portal" and m["scope"] == "/" and m["display"] == "standalone" and m["id"] == "/portal"
     from PIL import Image
     import io
     sizes = set()

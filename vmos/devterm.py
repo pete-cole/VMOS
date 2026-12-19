@@ -124,7 +124,7 @@ class DevTerm:
         if not live:
             out["why"] = NOT_LIVE
         elif not out["lib"]:
-            out["why"] = "The SSH library Yado needs for this is not installed yet. Run the update command on the server once, and it will be."
+            out["why"] = "The SSH library Yado One needs for this is not installed yet. Run the update command on the server once, and it will be."
         elif not k:
             out["why"] = "Make the terminal key first."
         elif not c["enabled"]:
@@ -208,7 +208,7 @@ class DevTerm:
             if len(parts) >= 2:
                 lines.append(f"{pat} {parts[0]} {parts[1]}")
         if not lines:
-            raise DevError("Yado cannot read this server's SSH host keys (in /etc/ssh), so it cannot be sure it is talking to this server. Is the SSH server installed?  sudo apt install openssh-server")
+            raise DevError("Yado One cannot read this server's SSH host keys (in /etc/ssh), so it cannot be sure it is talking to this server. Is the SSH server installed?  sudo apt install openssh-server")
         try:
             return ssh.import_known_hosts("\n".join(lines) + "\n")
         except Exception:
@@ -217,7 +217,7 @@ class DevTerm:
     async def _connect(self, cfg):
         ssh = _lib()
         if not ssh:
-            raise DevError("The SSH library Yado needs for this is not installed yet. Run the update command on the server once, and it will be.")
+            raise DevError("The SSH library Yado One needs for this is not installed yet. Run the update command on the server once, and it will be.")
         key = self._key()
         if not key or not cfg["user"]:
             raise DevError("The terminal is not set up yet.")

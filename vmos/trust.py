@@ -116,7 +116,7 @@ def info(path, host: str = "", now: datetime | None = None) -> dict | None:
 def powershell(hexfp: str, store: str = "CurrentUser") -> str:
     """The Windows commands: check the downloaded file is the certificate whose fingerprint is shown here, then trust it."""
     return ("$f = Join-Path $env:USERPROFILE \"Downloads\\" + FILE_NAME + "\"\n"
-            "if ((Get-FileHash $f -Algorithm SHA256).Hash -ne '" + hexfp + "') { throw 'This file is not the certificate shown on the Yado page.' }\n"
+            "if ((Get-FileHash $f -Algorithm SHA256).Hash -ne '" + hexfp + "') { throw 'This file is not the certificate shown on the Yado One page.' }\n"
             "Import-Certificate -FilePath $f -CertStoreLocation Cert:\\" + store + "\\Root")
 
 
@@ -134,7 +134,7 @@ def _e(x) -> str:
 
 def _steps(i: dict) -> str:
     """The download, its fingerprint, and the Windows steps."""
-    what = ("This is the small certificate authority Yado made on this server (<code>" + _e(i["subject"]) + "</code>). It stands behind the server's certificate; its key stays on the server, "
+    what = ("This is the small certificate authority Yado One made on this server (<code>" + _e(i["subject"]) + "</code>). It stands behind the server's certificate; its key stays on the server, "
             "where only the administrator account (root) can use it." if i["kind"] == "ca" else
             "This is the server's own certificate (<code>" + _e(i["subject"]) + "</code>).")
     ps = powershell(i["hex"])
@@ -150,31 +150,31 @@ def _steps(i: dict) -> str:
             "<p class=\"muted\">For every user of this PC, run PowerShell as administrator and change <code>CurrentUser</code> to <code>LocalMachine</code>.</p>"
             "<p><b>Or with the mouse.</b></p><ol><li>Double-click the downloaded file, then <b>Install Certificate…</b></li><li>Choose <b>Current User</b> and <b>Next</b>.</li>"
             "<li>Choose <b>Place all certificates in the following store</b>, <b>Browse…</b>, pick <b>Trusted Root Certification Authorities</b>, then <b>Next</b> and <b>Finish</b>.</li>"
-            "<li>Confirm with <b>Yes</b>.</li></ol><p>Then close every browser window and open Yado again. Chrome and Edge now show the padlock.</p>"
+            "<li>Confirm with <b>Yes</b>.</li></ol><p>Then close every browser window and open Yado One again. Chrome and Edge now show the padlock.</p>"
             "<p class=\"muted\">Firefox keeps its own list. Either choose Advanced, then Accept the Risk once, or open <code>about:config</code> and set "
             "<code>security.enterprise_roots.enabled</code> to <code>true</code> to use the Windows list.</p></div>"
             "<div class=\"card\"><h2>What this does, and how to undo it</h2><p>This PC then accepts certificates from this server's authority. The installer makes exactly one with it: "
             "this server's, for the names above. To undo it, press Windows+R, type <code>certmgr.msc</code>, open <b>Trusted Root Certification Authorities</b> then <b>Certificates</b>, "
             "find <code>" + _e(i["subject"]) + "</code>, and delete it.</p>"
-            "<p class=\"muted\">The Yado phone app does not use this: it checks the server's own certificate by its fingerprint.</p></div>")
+            "<p class=\"muted\">The Yado One phone app does not use this: it checks the server's own certificate by its fingerprint.</p></div>")
 
 
 def page(i: dict | None) -> str:
     """The page, as plain HTML (no script needed to read it; trust.js only adds the Copy buttons)."""
     head = ("<!doctype html><html lang=\"en\" data-theme=\"dark\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "<title>Trust this server - Yado</title><meta name=\"color-scheme\" content=\"dark light\"><link rel=\"stylesheet\" href=\"/static/css/app.css\">"
+            "<title>Trust this server - Yado One</title><meta name=\"color-scheme\" content=\"dark light\"><link rel=\"stylesheet\" href=\"/static/css/app.css\">"
             "<style>" + _CSS + "</style><script src=\"/static/js/theme.js\"></script><script src=\"/static/js/trust.js\" defer></script></head><body><main class=\"trust\">"
-            "<p><a href=\"/\">&larr; Back to Yado</a></p><h1>Trust this server on your PC</h1>")
+            "<p><a href=\"/\">&larr; Back to Yado One</a></p><h1>Trust this server on your PC</h1>")
     tail = "</main></body></html>"
     if i is None:
-        return head + ("<div class=\"card\"><p>Yado is not using HTTPS here, so there is no certificate to trust. It is set to be opened from this computer only.</p>"
-                       "<p class=\"muted\">To open Yado from other computers over HTTPS, run  <code>sudo ./deploy/install.sh --lan</code>  in the Yado folder on the server.</p></div>") + tail
-    out = [head, "<p class=\"muted\">Your browser warns about this page because Yado made its own HTTPS certificate on this server, instead of buying one from a company your browser knows. "
+        return head + ("<div class=\"card\"><p>Yado One is not using HTTPS here, so there is no certificate to trust. It is set to be opened from this computer only.</p>"
+                       "<p class=\"muted\">To open Yado One from other computers over HTTPS, run  <code>sudo ./deploy/install.sh --lan</code>  in the Yado One folder on the server.</p></div>") + tail
+    out = [head, "<p class=\"muted\">Your browser warns about this page because Yado One made its own HTTPS certificate on this server, instead of buying one from a company your browser knows. "
            "Tell this PC once that the certificate is yours, and the warning goes away. Your passwords are encrypted either way: the warning is about <i>who</i> you are talking to.</p>"]
     if i["covers"] is False:
         extra = _e(i["host"])
-        out.append(f"<div class=\"note warn\"><b>You opened Yado as <code>{extra}</code>, and this certificate does not list that name.</b> The warning would stay even after you trust it. "
-                   "Open Yado with one of the names listed below, or add this one when making a new server certificate: "
+        out.append(f"<div class=\"note warn\"><b>You opened Yado One as <code>{extra}</code>, and this certificate does not list that name.</b> The warning would stay even after you trust it. "
+                   "Open Yado One with one of the names listed below, or add this one when making a new server certificate: "
                    f"<pre>cd ~/VMOS &amp;&amp; sudo VMOS_CERT_NAMES=\"{extra}\" ./deploy/install.sh --lan --new-cert</pre></div>")
     if i["days_left"] < 0:
         out.append("<div class=\"note warn\"><b>The server's certificate has expired</b> (" + _e(i["expires"]) + "). Make a new one on the server: <pre>" + NEW + "</pre>"

@@ -24,7 +24,7 @@ async function latest(ctx) {
 /* Windows: fetch the installer, check it is exactly what the notice says, run it quietly (it replaces this program for this user only, no administrator needed). */
 async function fetchInstaller(ctx, n) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yado-update-'));
-  const file = path.join(dir, 'Yado-Setup.exe');
+  const file = path.join(dir, 'Yado-One-Setup.exe');
   const r = await ctx.ses.fetch(ctx.origin + '/desktop/download/win', { credentials: 'omit' });
   if (!r.ok || !r.body) throw new Error('The server could not send the update (' + r.status + ').');
   const h = crypto.createHash('sha256');
@@ -48,8 +48,8 @@ async function fetchInstaller(ctx, n) {
 async function offer(ctx, n, manual) {
   const { dialog, win } = ctx;
   const pick = await dialog.showMessageBox(win, {
-    type: 'info', title: 'Yado update', message: 'A new version of Yado is ready' + (n.version ? ' (' + n.version + ')' : '') + '.',
-    detail: (n.notes ? n.notes + '\n\n' : '') + 'It comes from your own Yado server and is checked before it is installed. Yado will close and open again.' + (PLATFORM === 'linux' ? '\nYou will be asked for your administrator password.' : ''),
+    type: 'info', title: 'Yado One update', message: 'A new version of Yado One is ready' + (n.version ? ' (' + n.version + ')' : '') + '.',
+    detail: (n.notes ? n.notes + '\n\n' : '') + 'It comes from your own Yado One server and is checked before it is installed. Yado One will close and open again.' + (PLATFORM === 'linux' ? '\nYou will be asked for your administrator password.' : ''),
     buttons: ['Update now', 'Later'], defaultId: 0, cancelId: 1, noLink: true,
   });
   if (pick.response !== 0) return false;
@@ -61,7 +61,7 @@ async function offer(ctx, n, manual) {
   }
   // Linux: the part that needs administrator rights is a root-owned helper that reads its server from a root-owned file and checks everything itself. Nothing is passed to it.
   await new Promise((res) => execFile('/usr/bin/pkexec', ['/usr/lib/yado/yado-update'], { timeout: 20 * 60 * 1000 }, (err, _o, stderr) => {
-    if (err) dialog.showMessageBox(win, { type: 'error', title: 'Yado update', message: 'The update did not finish.', detail: String(stderr || err.message).slice(0, 600) + '\n\nYou can also run:  sudo /usr/lib/yado/yado-update' });
+    if (err) dialog.showMessageBox(win, { type: 'error', title: 'Yado One update', message: 'The update did not finish.', detail: String(stderr || err.message).slice(0, 600) + '\n\nYou can also run:  sudo /usr/lib/yado/yado-update' });
     else { ctx.app.relaunch(); ctx.app.exit(0); }
     res();
   }));
@@ -73,9 +73,9 @@ async function check(ctx, manual) {
   try {
     const n = await latest(ctx);
     if (n.serial > ctx.cfg.serial) return await offer(ctx, n, manual);
-    if (manual) await ctx.dialog.showMessageBox(ctx.win, { type: 'info', title: 'Yado update', message: 'You have the latest version.', buttons: ['OK'] });
+    if (manual) await ctx.dialog.showMessageBox(ctx.win, { type: 'info', title: 'Yado One update', message: 'You have the latest version.', buttons: ['OK'] });
   } catch (e) {
-    if (manual) await ctx.dialog.showMessageBox(ctx.win, { type: 'warning', title: 'Yado update', message: 'Could not check for updates.', detail: String(e.message).slice(0, 400), buttons: ['OK'] });
+    if (manual) await ctx.dialog.showMessageBox(ctx.win, { type: 'warning', title: 'Yado One update', message: 'Could not check for updates.', detail: String(e.message).slice(0, 400), buttons: ['OK'] });
   }
 }
 

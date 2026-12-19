@@ -1,12 +1,12 @@
 title: Start here
 group: Start
-lead: What Yado is, how to sign in, and how to use this guide.
+lead: What Yado One is, how to sign in, and how to use this guide.
 
-Yado runs several computers ("machines") on one server. Every machine is stored as an encrypted file. **Several machines can be awake at once**, as long as the server has the memory and processors for them (there is a switch to allow only one at a time); the rest are sealed and use no memory. You work with all of it from a web browser.
+Yado One runs several computers ("machines") on one server. Every machine is stored as an encrypted file. **Several machines can be awake at once**, as long as the server has the memory and processors for them (there is a switch to allow only one at a time); the rest are sealed and use no memory. You work with all of it from a web browser.
 
 ## How to use this guide
 
-* **Every screen in Yado has a "How to use this page" link at the top right.** It opens the page of this guide for exactly the screen you are on, in a new tab. On *Share & network* and *Security and Vulnerabilities* it follows the tab you are looking at (Zones, VPN, Web filtering and so on).
+* **Every screen in Yado One has a "How to use this page" link at the top right.** It opens the page of this guide for exactly the screen you are on, in a new tab. On *Share & network* and *Security and Vulnerabilities* it follows the tab you are looking at (Zones, VPN, Web filtering and so on).
 * **The "Guide" button next to it downloads this whole guide as one PDF**, to read offline or print.
 * The pages are written as short numbered steps. Pictures show what you should see. Orange or red notes at the top of a picture appear only when something on the server is not set up (for example WireGuard is not installed); they are not something you did wrong.
 
@@ -16,7 +16,7 @@ Yado runs several computers ("machines") on one server. Every machine is stored 
 ## Sign in
 
 1. In a browser, open `https://<server-ip>:8443/portal` (replace `<server-ip>` with the server's address).
-2. Your browser warns that the certificate is not trusted. That is expected: Yado made its own certificate. Choose **Advanced**, then **Continue**. (To stop that warning for good on a Windows PC, see [Stop the browser warning](topic:signin).)
+2. Your browser warns that the certificate is not trusted. That is expected: Yado One made its own certificate. Choose **Advanced**, then **Continue**. (To stop that warning for good on a Windows PC, see [Stop the browser warning](topic:signin).)
 3. Type your user name and password.
 
 ![The sign-in page](shot:22-portal-signin)
@@ -24,7 +24,7 @@ Yado runs several computers ("machines") on one server. Every machine is stored 
 Everyone signs in at the same address. People land on their own machine. Administrators land on the console. Auditors land on the activity log. See [Sign in and unlock](topic:signin).
 
 !!! note "After the server restarts"
-    The vault is sealed again after every restart. Until it is unlocked, nobody can sign in at the portal. The person who runs Yado opens `https://<server-ip>:8443/` and types the **volume password**.
+    The vault is sealed again after every restart. Until it is unlocked, nobody can sign in at the portal. The person who runs Yado One opens `https://<server-ip>:8443/` and types the **volume password**.
 
 ![The unlock screen](shot:21-unlock)
 
@@ -32,7 +32,7 @@ Everyone signs in at the same address. People land on their own machine. Adminis
 
 | Password | What it does | Where you type it |
 |---|---|---|
-| **Volume password** | Unlocks all the data when Yado starts. | The unlock screen, and when you change it. |
+| **Volume password** | Unlocks all the data when Yado One starts. | The unlock screen, and when you change it. |
 | **Admin password** | Approves anything with consequences: deleting, saving edits, firewall changes, sending files between machines. | A small box that appears when you press an orange **key** button. To stop being asked for a while, open an [admin window](topic:windows). |
 
 They must be different. Neither can be recovered if lost, because the data is encrypted with a key made from them. Keep them somewhere safe.
@@ -58,7 +58,7 @@ The menu is on the left (along the bottom on a phone).
 | Performance | Which cores are busy, and what is using the memory | [Performance](topic:performance) |
 | System | Is the server ready? Self-test | [System](topic:system) |
 | DEV (top bar, next to APP) | Try changes in a preview, publish them, go back to an earlier version | [Developers](topic:developers) |
-| APP (top bar, next to Guide) | Use Yado on your Android phone, over Tailscale or with the VMOS VPN app | [Phone app](topic:phone-app) |
+| APP (top bar, next to Guide) | Use Yado One on your Android phone, over Tailscale or with the Yado One VPN app | [Phone app](topic:phone-app) |
 | Help | Answers to common questions | [Help](topic:help) |
 
 The **✦** button in the top bar starts a guided tour: *Welcome* (2 minutes), *Share & network* (3 minutes) and *Security and Vulnerabilities* (3 minutes). The **moon** button switches between light and dark. The **padlock** locks the console. The **key** opens the [admin and lock windows](topic:windows).
@@ -69,6 +69,6 @@ The layout adapts and the screen works with touch. Use the HTTPS address. On a p
 
 ![Machines on a phone](shot:70-mobile-machines)
 
-## If you are testing Yado
+## If you are testing Yado One
 
 Go to [Test plan](topic:testing) for a list of things to try and what to report, and to [Known limits](topic:limits) for what is not built yet, so you are not surprised.

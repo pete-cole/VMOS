@@ -10,10 +10,10 @@ The tabs across the top are the sections. Each has its own page in this guide:
 
 | Tab | What it is for | Guide page |
 |---|---|---|
-| Start here | Say what you are trying to do; Yado asks, shows and checks | [Start here](topic:net-start) |
+| Start here | Say what you are trying to do; Yado One asks, shows and checks | [Start here](topic:net-start) |
 | My set-ups | Change, test, switch off or remove what Start here made | [My set-ups](topic:net-setups) |
-| Outside computers | Let computers outside Yado sign in to Active Directory | [Outside computers](topic:net-outside) |
-| Seclusion | Cut off computers outside Yado that are not kept up to date, and fix them | [Seclusion](topic:net-seclusion) |
+| Outside computers | Let computers outside Yado One sign in to Active Directory | [Outside computers](topic:net-outside) |
+| Seclusion | Cut off computers outside Yado One that are not kept up to date, and fix them | [Seclusion](topic:net-seclusion) |
 | Overview | Zones at a glance, name servers | this page |
 | Zones | Create and edit separate networks | [Zones](topic:net-zones) |
 | Access rules | Allow or block traffic between zones | [Access rules](topic:net-rules) |
@@ -31,10 +31,10 @@ The tabs across the top are the sections. Each has its own page in this guide:
 
 ## What you see on the Overview tab
 
-* The three fixed places that always exist: **the Internet**, **your local network** and **this computer** (the Yado server).
+* The three fixed places that always exist: **the Internet**, **your local network** and **this computer** (the Yado One server).
 * One card for each **zone**: its network, which machines are in it, whether they may talk to each other, and where they can reach. **See rules** shows the rules for that zone. **Move** pins one machine to another zone (the machine must be asleep).
 * Three tiles: rules you made, port forwards and address sharing, and when the settings were last applied.
-* **Name servers machines use.** Machines ask the Yado server to look up website names, and it asks these. Type new ones separated by commas and press **Save** (admin password).
+* **Name servers machines use.** Machines ask the Yado One server to look up website names, and it asks these. Type new ones separated by commas and press **Save** (admin password).
 
 !!! note "Orange or red notes at the top"
     *Rules are saved but not enforced* means machine networking is off on this server (`VMOS_NET=none`): everything still works as a preview and **Test** shows what would happen. *The last change could not be applied* means the firewall kept its previous settings; press **Try again** or read the reason.

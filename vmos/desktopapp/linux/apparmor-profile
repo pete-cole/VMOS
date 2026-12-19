@@ -1,4 +1,4 @@
-# Ubuntu 24.04 and later stop ordinary programs from using the sandbox that Chromium (which Yado is built on) needs. This allows it for Yado only.
+# Ubuntu 24.04 and later stop ordinary programs from using the sandbox that Chromium (which Yado One is built on) needs. This allows it for Yado One only.
 abi <abi/4.0>,
 include <tunables/global>
 

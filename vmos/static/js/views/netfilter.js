@@ -11,7 +11,7 @@ const lines = (t) => [...new Set(t.split(/[\s,;]+/).map((x) => x.trim().toLowerC
 export function mount(app) {
   const { cx } = app, pol = cx.pol, body = h("div", { class: "stack", style: { gap: "20px" } });
   let data = null, timer = null, dead = false;
-  const intro = note("info", h("b", {}, "How web filtering works. "), "A machine asks for a website by name before it connects. For a machine under a profile, Yado answers blocked names with a dead address, so the page never loads. ",
+  const intro = note("info", h("b", {}, "How web filtering works. "), "A machine asks for a website by name before it connects. For a machine under a profile, Yado One answers blocked names with a dead address, so the page never loads. ",
     "It checks names only: it cannot see inside encrypted pages, block one page of a site, or stop someone who uses a VPN, a proxy site or a web address that is just numbers. A browser's own “secure DNS” setting can also bypass it, so lock that setting in the machine if it matters.");
 
   async function load() {
@@ -46,7 +46,7 @@ export function mount(app) {
         h("td", {}, c.ready ? sizeText(c.bytes) : ""), h("td", { class: "hint" }, c.ready ? ago(c.at) : "")))]);
     const errs = Object.entries(j.errors || {});
     const lists = h("div", { class: "card", style: { padding: 0 } }, h("div", { class: "row", style: { padding: "18px 20px 6px" } }, h("div", { style: { flex: 1, minWidth: "240px" } }, h("h3", {}, "Website lists"),
-        h("p", { class: "hint", style: { marginTop: "4px" } }, "The categories are made from the free, public-domain lists of The Block List Project. Yado downloads the ones your profiles use, and refreshes them every week. Lists block exact names, as published.")),
+        h("p", { class: "hint", style: { marginTop: "4px" } }, "The categories are made from the free, public-domain lists of The Block List Project. Yado One downloads the ones your profiles use, and refreshes them every week. Lists block exact names, as published.")),
       h("div", { class: "row", style: { gap: "8px" } }, h("button", { class: "btn", disabled: j.running, onclick: () => update("used") }, j.running ? `Downloading ${j.done + 1} of ${j.total}…` : "Update lists in use"),
         anyMissing ? h("button", { class: "btn ghost", disabled: j.running, onclick: () => update("all") }, "Download all") : null)),
       errs.length ? h("div", { style: { padding: "0 20px 8px" } }, note("bad", h("b", {}, "Some lists could not be downloaded. "), errs.map(([f, e]) => `${f}: ${e}`).join(" · "), " The old copy stays in use.")) : null,

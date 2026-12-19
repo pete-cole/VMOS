@@ -52,10 +52,10 @@ export function mount() {
   function paintBanner() {
     const d = app.d; if (!d) return;
     const s = d.summary, bad = d.machines.filter((m) => m.open).length, ready = s.level !== "none";
-    const head = !ready ? ["shield", "Nothing has been checked yet", "Yado has not read what is installed on your machines. Start a check: it takes a minute and changes nothing."]
+    const head = !ready ? ["shield", "Nothing has been checked yet", "Yado One has not read what is installed on your machines. Start a check: it takes a minute and changes nothing."]
       : s.level === "act" ? ["alert", `${plural(s.exploited || s.sev.critical, "weakness", "weaknesses")} need${(s.exploited || s.sev.critical) === 1 ? "s" : ""} action now`, `${s.exploited ? `${s.exploited} being exploited by attackers right now. ` : ""}${s.cves} known on ${plural(bad, "machine")} in all.`]
       : s.level === "watch" ? ["info", `${plural(s.cves, "known weakness", "known weaknesses")} on ${plural(bad, "machine")}`, "None are being exploited right now, but they should be patched."]
-      : ["check", "All clear", `Nothing known is wrong with the ${plural(s.scanned, "machine")} Yado has read.`];
+      : ["check", "All clear", `Nothing known is wrong with the ${plural(s.scanned, "machine")} Yado One has read.`];
     const kind = !ready ? "" : s.level === "act" ? "bad" : s.level === "watch" ? "warn" : "ok";
     const tile = (n, t, k = "") => h("div", { class: `vtile ${k}` }, h("div", { class: "big" }, String(n)), h("div", { class: "hint" }, t));
     clear(banner).append(
@@ -113,7 +113,7 @@ export function mount() {
 
   const TABVIEW = { vulns: (a) => vulns.mount(a), machines: (a) => machines.mount(a), history: (a) => history.mount(a), sources: (a) => sources.mount(a), account: () => account.mount("account"), log: () => account.mount("log") };
   const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Security and Vulnerabilities"),
-    h("p", {}, "Yado keeps a list of what is installed on every machine and checks it each day against public vulnerability databases. When something is wrong it tells you which machines are affected, patches them with one click, and then proves the patch worked."))),
+    h("p", {}, "Yado One keeps a list of what is installed on every machine and checks it each day against public vulnerability databases. When something is wrong it tells you which machines are affected, patches them with one click, and then proves the patch worked."))),
   tourNudge("security"), banner, jobBox, strip, body);
   app.badge = () => paintBanner();
   reload().then(() => { fromAlert(); return api("/api/vuln/job").then((r) => { if (r.job && r.job.state === "running") watch(); }).catch(() => {}); });

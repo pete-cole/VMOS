@@ -25,7 +25,7 @@ const rd = (n) => fs.readFileSync(path.join(dir, n), 'utf8');
 const fp = (pem) => crypto.createHash('sha256').update(new crypto.X509Certificate(pem).raw).digest('hex');
 const sign = crypto.generateKeyPairSync('ed25519');
 const signRaw = sign.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
-const cfgOf = (trust) => g.parseConfig(JSON.stringify({ v: 1, name: 'Yado', serial: 5, build: 'b1', version: '1.0.0', servers: ['https://ubuntu.mshome.net:8443', 'https://192.168.1.20:8443'], trust, sign: signRaw }));
+const cfgOf = (trust) => g.parseConfig(JSON.stringify({ v: 1, name: 'Yado One', serial: 5, build: 'b1', version: '1.0.0', servers: ['https://ubuntu.mshome.net:8443', 'https://192.168.1.20:8443'], trust, sign: signRaw }));
 const caTrust = { kind: 'ca', ca: rd('ca.pem'), fp: fp(rd('ca.pem')) };
 
 test('a certificate made by the pinned authority is accepted for the names it was made for', () => {
@@ -75,7 +75,7 @@ function notice(obj, key = sign.privateKey) {
   const body = Buffer.from(JSON.stringify(obj));
   return { p: body.toString('base64'), s: crypto.sign(null, body, key).toString('base64') };
 }
-const good = { v: 1, serial: 9, version: '1.0.1', platform: 'win', file: 'Yado-Setup.exe', sha256: 'b'.repeat(64), size: 1000 };
+const good = { v: 1, serial: 9, version: '1.0.1', platform: 'win', file: 'Yado-One-Setup.exe', sha256: 'b'.repeat(64), size: 1000 };
 test('an update notice signed by the server is opened; anything else is refused', () => {
   assert.strictEqual(g.openNotice(notice(good), signRaw).serial, 9);
   const other = crypto.generateKeyPairSync('ed25519');

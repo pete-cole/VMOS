@@ -1,6 +1,6 @@
 """Who a visitor is and where from, as far as one web request can tell.
 
-The address. Through the Cloudflare tunnel every visitor reaches Yado from this server's own loopback address (cloudflared runs here), and Cloudflare puts the real address in
+The address. Through the Cloudflare tunnel every visitor reaches Yado One from this server's own loopback address (cloudflared runs here), and Cloudflare puts the real address in
 ``cf-connecting-ip``. That header is believed only when the request really arrives from loopback, and only if it holds a public address: a request from anywhere else could write
 anything in it. Otherwise the address the connection came from is used.
 

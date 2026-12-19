@@ -1,4 +1,4 @@
-; Yado for Windows. Made on the Yado server for that server only (vmos/desktopbuild.py fills in the -D values).
+; Yado One for Windows. Made on the Yado One server for that server only (vmos/desktopbuild.py fills in the -D values).
 ; It installs for the person who runs it (no administrator rights, nothing outside their own folders) and can be removed again from
 ; Settings > Apps, or with "Uninstall Yado" in the Start menu folder.
 Unicode true
@@ -10,28 +10,28 @@ Unicode true
   !error "pass -DVERSION=..."
 !endif
 
-Name "Yado"
+Name "Yado One"
 OutFile "${OUT}"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\Yado"
 InstallDirRegKey HKCU "Software\Yado" "InstallDir"
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
-BrandingText "Yado"
+BrandingText "Yado One"
 CRCCheck on
 
 VIProductVersion "${VERSION4}"
-VIAddVersionKey "ProductName" "Yado"
-VIAddVersionKey "FileDescription" "Yado for Windows"
+VIAddVersionKey "ProductName" "Yado One"
+VIAddVersionKey "FileDescription" "Yado One for Windows"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-VIAddVersionKey "CompanyName" "Yado"
+VIAddVersionKey "CompanyName" "Yado One"
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Yado.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Open Yado"
+!define MUI_FINISHPAGE_RUN_TEXT "Open Yado One"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -46,11 +46,12 @@ Section "Install"
   SetOutPath "$INSTDIR"
   File /r "${SRC}/*.*"
   WriteUninstaller "$INSTDIR\Uninstall Yado.exe"
-  CreateShortCut "$SMPROGRAMS\Yado.lnk" "$INSTDIR\Yado.exe" "" "$INSTDIR\Yado.exe" 0
+  Delete "$SMPROGRAMS\Yado.lnk"                                           ; the shortcut an earlier version made, before the name became Yado One
+  CreateShortCut "$SMPROGRAMS\Yado One.lnk" "$INSTDIR\Yado.exe" "" "$INSTDIR\Yado.exe" 0
   WriteRegStr HKCU "Software\Yado" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Yado" "DisplayName" "Yado"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Yado" "DisplayName" "Yado One"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Yado" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Yado" "Publisher" "Yado"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Yado" "Publisher" "Yado One"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Yado" "DisplayIcon" "$INSTDIR\Yado.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Yado" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Yado" "UninstallString" '"$INSTDIR\Uninstall Yado.exe"'
@@ -74,6 +75,7 @@ FunctionEnd
 Section "Uninstall"
   nsExec::Exec 'taskkill /F /T /IM Yado.exe'
   Sleep 800
+  Delete "$SMPROGRAMS\Yado One.lnk"
   Delete "$SMPROGRAMS\Yado.lnk"
   RMDir /r "$INSTDIR"
   RMDir /r "$APPDATA\Yado"

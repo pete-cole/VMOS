@@ -262,7 +262,7 @@ class FirstPw(BaseModel):
 
 def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     core = core or VMOS(cfg)
-    app = FastAPI(title="Yado", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Yado One", docs_url=None, redoc_url=None, openapi_url=None)
     # Cookies belong to a host name, not to a port, so the live site (8443) and the Hot Staging Zone (8444) would otherwise overwrite each other's sign-in. The preview uses names of its own.
     CK, CKU = ("vmos_s", "vmos_u_s") if core.cfg.staging else ("vmos", "vmos_u")
     sessions: dict[str, float] = {}
@@ -317,7 +317,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         ph = core.phone
         if ph:
             return ph.gate(ip, cookie, path)
-        return None if any(path == o or path.startswith(o) for o in (VPN_OPEN_PATHS if is_vpn(ip) else OPEN_PATHS)) else "Yado is locked."
+        return None if any(path == o or path.startswith(o) for o in (VPN_OPEN_PATHS if is_vpn(ip) else OPEN_PATHS)) else "Yado One is locked."
 
     slow_seen: dict[str, float] = {}
 
@@ -456,7 +456,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.get("/")
     def home(request: Request):
-        # The main address is for people: it goes straight to the sign-in page. It keeps the console's own screens only where they are needed: the first set-up, unlocking a sealed Yado,
+        # The main address is for people: it goes straight to the sign-in page. It keeps the console's own screens only where they are needed: the first set-up, unlocking a sealed Yado One,
         # and an administrator who is already signed in. /admin below always opens them.
         # A paired phone's app opens the console at this address with its own pass (vmos_dev): it is not sent to the portal, whose pages the phone gate does not allow.
         if core.initialised() and core.vault.unlocked and not alive(request.cookies.get(CK)) and not request.cookies.get("vmos_dev"):
@@ -477,7 +477,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def trust_file():
         raw = trust.der(os.environ.get("VMOS_TLS_CERT", "") or "/nonexistent")
         if raw is None:
-            raise HTTPException(404, "Yado is not using HTTPS here, so there is no certificate to download.")
+            raise HTTPException(404, "Yado One is not using HTTPS here, so there is no certificate to download.")
         return Response(raw, media_type="application/x-x509-ca-cert", headers={"Content-Disposition": f'attachment; filename="{trust.FILE_NAME}"'})
 
     # The apps for computers (vmos/desktop.py): open like /trust, for the same reason. They hold nothing but what every visitor is shown anyway: the installers (no secret in them), this
@@ -496,7 +496,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if not r:
             raise HTTPException(404, "That app is not ready yet." if plat else "There is no such download.")
         path, _ = r
-        name = "Yado-Setup.exe" if plat == "win" else "yado.deb"
+        name = "Yado-One-Setup.exe" if plat == "win" else "yado.deb"
         return FileResponse(path, media_type="application/vnd.microsoft.portable-executable" if plat == "win" else "application/vnd.debian.binary-package", filename=name)
 
     @app.get("/desktop/install.sh")
@@ -547,7 +547,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def init(b: InitIn, response: Response):
         need = core.cfg.setup_code
         if need and not hmac.compare_digest(b.setup_code.strip().upper().encode(), need.strip().upper().encode()):
-            raise AuthError("That setup code is not right. It was printed in the terminal when Yado was installed.")
+            raise AuthError("That setup code is not right. It was printed in the terminal when Yado One was installed.")
         core.init(b.volume_password, b.admin_password)
         return _login(response)
 
@@ -573,7 +573,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/logout")
     def console_logout(request: Request, response: Response):
-        """Sign out (the button at the top right of the console): this browser's console sign-in ends. Yado stays unlocked and machines keep running (Lock is the button for that).
+        """Sign out (the button at the top right of the console): this browser's console sign-in ends. Yado One stays unlocked and machines keep running (Lock is the button for that).
         If the administrator came in through the portal, that sign-in ends too, like the portal's own Sign out. Works even when the sign-in has already run out."""
         tok = request.cookies.get(CK)
         lk = linked.pop(tok or "", None)
@@ -753,7 +753,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 async for chunk in request.stream():
                     size += len(chunk)
                     if size > room:
-                        raise VMOSError(f"That is more than the {core.cfg.max_drop_mb} MB Yado sends into a machine at once. Send fewer files at a time.")
+                        raise VMOSError(f"That is more than the {core.cfg.max_drop_mb} MB Yado One sends into a machine at once. Send fewer files at a time.")
                     f.write(chunk)
         except BaseException:
             path.unlink(missing_ok=True)
@@ -784,7 +784,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 async for chunk in request.stream():
                     size += len(chunk)
                     if size > room:
-                        raise VMOSError(f"That is more than the {core.cfg.max_upload_mb} MB Yado puts into a machine at once. Upload fewer files at a time.")
+                        raise VMOSError(f"That is more than the {core.cfg.max_upload_mb} MB Yado One puts into a machine at once. Upload fewer files at a time.")
                     f.write(chunk)
         except BaseException:
             path.unlink(missing_ok=True)
@@ -1258,7 +1258,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def web_manifest():
         # What lets Edge or Chrome install the sign-in page as an app of its own. That app is the browser itself, so there is no installer for Windows' Smart App Control to block.
         # Open like the sign-in page: the browser asks for it before anyone has signed in.
-        return JSONResponse({"name": "Yado", "short_name": "Yado", "description": "Your Yado server: machines, files and the administrator console.", "id": "/portal", "start_url": "/portal", "scope": "/",
+        return JSONResponse({"name": "Yado One", "short_name": "Yado One", "description": "Your Yado One server: machines, files and the administrator console.", "id": "/portal", "start_url": "/portal", "scope": "/",
                              "display": "standalone", "background_color": "#12182a", "theme_color": "#12182a",
                              "icons": [{"src": "/static/img/app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
                                        {"src": "/static/img/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}]}, media_type="application/manifest+json")
@@ -1368,7 +1368,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if s.domain:
             raise HTTPException(400, "Your password belongs to the domain. Change it on your computer (press Ctrl+Alt+Del, then Change a password), not here.")
         if core.previewer.is_preview(s.uid):
-            raise HTTPException(400, "This is the shared Public Preview sign-in, so its password is set by the person who runs Yado, not here.")
+            raise HTTPException(400, "This is the shared Public Preview sign-in, so its password is set by the person who runs Yado One, not here.")
         core.accounts.change_password(s.uid, b.old_password, b.new_password)
         core.index.save()
         core.audit.log("portal.password_changed", actor=s.uid)
@@ -1459,7 +1459,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"                 # no look-alike characters
         code = "".join(secrets.choice(alphabet) for _ in range(8))
         core.cfg.setup_code = f"{code[:4]}-{code[4:]}"
-        print(f"\n  Yado setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
+        print(f"\n  Yado One setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
     app.state.core = core
     from . import dbapi, devapi, dirapi, fwapi, healthapi, hubapi, phoneapi, vulnapi
     fwapi.register(app, core, S)

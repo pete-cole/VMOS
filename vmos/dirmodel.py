@@ -134,7 +134,7 @@ def join_info(domain, netbios, fqdn, dc_ip, gateway="", kind="other") -> dict:
     local = kind == "local" or d.endswith(".local")
     win_pre = [
         "# Open PowerShell as Administrator on the Windows computer, then run these one at a time.",
-        "# 1. The computer must ask Yado for names. This should show the address of the Yado network gateway" + (f" ({gateway})" if gateway else "") + ":",
+        "# 1. The computer must ask Yado One for names. This should show the address of the Yado One network gateway" + (f" ({gateway})" if gateway else "") + ":",
         "Get-DnsClientServerAddress -AddressFamily IPv4 | Format-Table InterfaceAlias, ServerAddresses",
         "# 2. The computer must be able to find the domain. This should list " + fqdn + ":",
         f"Resolve-DnsName -Type SRV _ldap._tcp.dc._msdcs.{d}",
@@ -170,7 +170,7 @@ def join_info(domain, netbios, fqdn, dc_ip, gateway="", kind="other") -> dict:
         ]
     lin += [
         'echo "Looking for the domain..."',
-        'realm discover "$DOMAIN" || { echo "The domain was not found. Check that this computer gets its network settings from Yado (DNS), and that the Directory page shows the service as running." >&2; exit 1; }',
+        'realm discover "$DOMAIN" || { echo "The domain was not found. Check that this computer gets its network settings from Yado One (DNS), and that the Directory page shows the service as running." >&2; exit 1; }',
         'echo "Joining (you will be asked for the Administrator password)..."',
         'sudo realm join --user="$ADMIN" "$DOMAIN"',
         "if command -v pam-auth-update >/dev/null; then sudo pam-auth-update --enable mkhomedir; fi",
@@ -181,7 +181,7 @@ def join_info(domain, netbios, fqdn, dc_ip, gateway="", kind="other") -> dict:
     ns = gateway or dc_ip
     mac_check = [
         "# Open Terminal on the Mac (you need an administrator account on it). Run these one at a time.",
-        "# 1. The Mac must ask Yado for names (it gets this by itself from Yado's network). This should show the address of the Yado network gateway" + (f" ({gateway})" if gateway else "") + ":",
+        "# 1. The Mac must ask Yado One for names (it gets this by itself from Yado One's network). This should show the address of the Yado One network gateway" + (f" ({gateway})" if gateway else "") + ":",
         "scutil --dns | grep nameserver | head -3",
     ]
     if local:
@@ -327,7 +327,7 @@ def exposure_alert(cve, priority, summary, status, package):
         return None
     word = "A fix is being prepared by Ubuntu" if status == "pending" else "Ubuntu has not released a fix yet"
     return alert(f"cve:{cve}", lvl, f"{cve} in {package}: {word}", (summary or "")[:500],
-                 "Yado checks every few hours and installs the fix by itself as soon as it exists. Until then: let only the computers that need the domain reach it, and watch the alerts.", cve)
+                 "Yado One checks every few hours and installs the fix by itself as soon as it exists. Until then: let only the computers that need the domain reach it, and watch the alerts.", cve)
 
 
 def build_hash(path) -> str:

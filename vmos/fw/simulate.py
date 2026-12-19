@@ -115,7 +115,7 @@ def evaluate(state: dict, src: str, dst: str, proto: str = "tcp", port: int | No
             break
         else:
             out["path"] = "outside"
-            return finish(None, "discard", "This traffic is not for the machines: nothing here forwards it, so Yado's firewall never sees it.")
+            return finish(None, "discard", "This traffic is not for the machines: nothing here forwards it, so Yado One's firewall never sees it.")
     if sz == "host":
         return finish(None, "allow", "Traffic from the server itself is not filtered.")
     if sz == dz and sz not in ("wan", "lan", "host"):
@@ -137,7 +137,7 @@ def evaluate(state: dict, src: str, dst: str, proto: str = "tcp", port: int | No
             if v["ping"] and proto == "icmp" and icmp == "echo-request":
                 return finish(None, "allow", "Devices on the VPN may ping the server.")
             if v["portal"] and proto == "tcp" and port == int((state.get("uplink") or {}).get("web_port") or 8443):
-                return finish(None, "allow", "People on the VPN may open the Yado sign-in page.")
+                return finish(None, "allow", "People on the VPN may open the Yado One sign-in page.")
         elif sz == dn:
             h = z["host"]
             if h["dhcp"] and proto == "udp" and port == 67:
@@ -152,7 +152,7 @@ def evaluate(state: dict, src: str, dst: str, proto: str = "tcp", port: int | No
             if r["src_zone"] == sz and r["dst_zone"] == "host" and _rule_hit(pol, r, machines, fqdn, src, dst, proto, port, icmp):
                 how = "allow" if r["action"] == "allow" else "discard"
                 return finish(r, how, f"Rule “{r['name']}” {'lets it through' if how == 'allow' else 'stops it'}.")
-        return finish(None, "discard", "Nothing lets this zone reach the Yado server itself, so it is dropped.")
+        return finish(None, "discard", "Nothing lets this zone reach the Yado One server itself, so it is dropped.")
     for r in rules:
         if r["src_zone"] == sz and r["dst_zone"] == dz and _rule_hit(pol, r, machines, fqdn, src, dst, proto, port, icmp):
             how = {"allow": "allow", "deny": "deny", "discard": "discard"}[r["action"]]

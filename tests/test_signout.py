@@ -1,4 +1,4 @@
-"""Sign out, the button at the top right of the console: this browser's console sign-in ends, Yado stays unlocked, and the browser is sent to the sign-in page. An administrator who came in
+"""Sign out, the button at the top right of the console: this browser's console sign-in ends, Yado One stays unlocked, and the browser is sent to the sign-in page. An administrator who came in
 through the portal is signed out of the portal too."""
 import sys
 from pathlib import Path
@@ -33,7 +33,7 @@ def test_sign_out_ends_this_console_and_leaves_yado_unlocked(web):
     r = c.post("/api/logout", json={}, headers=H)
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert c.get("/api/window").status_code == 401                     # no longer signed in
-    assert core.vault.unlocked                                              # but Yado is not locked, and nothing was frozen
+    assert core.vault.unlocked                                              # but Yado One is not locked, and nothing was frozen
     r = c.get("/", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "/portal"      # the main address now leads to the sign-in page
     assert c.post("/api/unlock", json={"volume_password": VOL}, headers=H).status_code == 200   # and the administrator can come back in

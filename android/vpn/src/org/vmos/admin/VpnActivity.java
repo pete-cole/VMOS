@@ -143,7 +143,7 @@ public class VpnActivity extends Activity {
             updater = new Updater(this, prefs, client, "vpn");
             Diag.log("VPN app started; " + (paired() ? "paired" : "not paired yet"));
         } catch (Exception e) {
-            say("This copy of the app has no pairing information. Scan a new QR code from the APP page in VMOS to install it again.", BAD);
+            say("This copy of the app has no pairing information. Scan a new QR code from the APP page in Yado One to install it again.", BAD);
             Diag.log("no pairing information in the app: " + e.getMessage());
             return;
         }
@@ -191,8 +191,8 @@ public class VpnActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(22), dp(40), dp(22), dp(28));
-        col.addView(text("VMOS VPN", 34, ACCENT, true));
-        col.addView(text("Connect to VMOS without Tailscale", 15, DIM, false));
+        col.addView(text("Yado One VPN", 34, ACCENT, true));
+        col.addView(text("Connect to Yado One without Tailscale", 15, DIM, false));
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundColor(PANEL);
@@ -200,7 +200,7 @@ public class VpnActivity extends Activity {
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cp.topMargin = dp(26);
         card.setLayoutParams(cp);
-        String[] names = {"Phone key", "Tunnel to VMOS", "VMOS"};
+        String[] names = {"Phone key", "Tunnel to Yado One", "Yado One"};
         for (int i = 0; i < rows.length; i++) {
             rows[i] = text("• " + names[i], 16, DIM, false);
             rows[i].setPadding(0, dp(6), 0, dp(6));
@@ -226,7 +226,7 @@ public class VpnActivity extends Activity {
         copy = button("Copy diagnostics", new View.OnClickListener() {
             public void onClick(View v) {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(ClipData.newPlainText("VMOS diagnostics", Diag.text()));
+                cm.setPrimaryClip(ClipData.newPlainText("Yado One diagnostics", Diag.text()));
                 Toast.makeText(VpnActivity.this, "Copied", Toast.LENGTH_SHORT).show();
             }
         });
@@ -239,7 +239,7 @@ public class VpnActivity extends Activity {
                 ApprovalService.stop(VpnActivity.this);
                 if (keys != null) keys.erase();
                 Diag.log("pairing forgotten on this phone");
-                say("Forgotten. Remove this phone on the APP page in VMOS if it is still listed, then scan a new QR code and install the app again.", WARN);
+                say("Forgotten. Remove this phone on the APP page in Yado One if it is still listed, then scan a new QR code and install the app again.", WARN);
                 forget.setVisibility(View.GONE);
             }
         });
@@ -314,7 +314,7 @@ public class VpnActivity extends Activity {
                 if (r.isForMainFrame()) {
                     Diag.log("page failed: " + e.getDescription());
                     showPanel();
-                    say("The connection to VMOS dropped (" + e.getDescription() + "). Trying the tunnel again.", BAD);
+                    say("The connection to Yado One dropped (" + e.getDescription() + "). Trying the tunnel again.", BAD);
                     long now = System.currentTimeMillis();
                     if (now - lastAuto > 15000) {
                         lastAuto = now;
@@ -506,7 +506,7 @@ public class VpnActivity extends Activity {
         if (authRequired && !deviceSecure()) {
             step(0, "✗", BAD, "Phone key: no screen lock");
             quiet = false;
-            fail("VMOS keeps this phone's keys behind a fingerprint or screen lock, and this phone has none. In Android Settings, under Security, add a fingerprint or a PIN, then tap Try again.");
+            fail("Yado One keeps this phone's keys behind a fingerprint or screen lock, and this phone has none. In Android Settings, under Security, add a fingerprint or a PIN, then tap Try again.");
             return;
         }
         if (!paired() && !pair()) return;
@@ -514,20 +514,20 @@ public class VpnActivity extends Activity {
         if (!VpnState.running) {
             if (!startTunnel()) return;
         } else if (!VpnState.connected && !waitConnected()) {                 // running, but between sessions (a change of network): give it time, do not start over
-            step(1, "✗", BAD, "Tunnel to VMOS: not up");
-            fail("The tunnel is not up. VMOS may be off, the cloud relay may be down, or this phone is not listed (APP page and Cloud hub card in VMOS). Open Diagnostics for details, then tap Try again.");
+            step(1, "✗", BAD, "Tunnel to Yado One: not up");
+            fail("The tunnel is not up. Yado One may be off, the cloud relay may be down, or this phone is not listed (APP page and Cloud hub card in Yado One). Open Diagnostics for details, then tap Try again.");
             return;
         }
-        step(1, "✓", GOOD, "Tunnel to VMOS: up");
+        step(1, "✓", GOOD, "Tunnel to Yado One: up");
         String device = prefs.getString("device", "");
         List<String> via = new ArrayList<String>();
         via.add(store.portal());
-        step(2, "…", WARN, "VMOS: signing in");
+        step(2, "…", WARN, "Yado One: signing in");
         if (authRequired && !recentAuth() && (!quiet || System.currentTimeMillis() - lastSession > PASS_STALE)) {
-            step(2, "…", WARN, "VMOS: waiting for your fingerprint");
+            step(2, "…", WARN, "Yado One: waiting for your fingerprint");
             if (!authenticate()) {
-                step(2, "✗", BAD, "VMOS: locked");
-                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+                step(2, "✗", BAD, "Yado One: locked");
+                fail("Yado One is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
                 return;
             }
         }
@@ -537,29 +537,29 @@ public class VpnActivity extends Activity {
                 Diag.log("the pass was not refreshed: the key is locked");
                 return;
             }
-            step(2, "…", WARN, "VMOS: waiting for your fingerprint");
+            step(2, "…", WARN, "Yado One: waiting for your fingerprint");
             if (authenticate()) s = client.session(via, device, new ArrayList<String>());
             if (s.needAuth) {
-                step(2, "✗", BAD, "VMOS: locked");
-                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+                step(2, "✗", BAD, "Yado One: locked");
+                fail("Yado One is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
                 return;
             }
         }
         if (s.keyGone) {
             quiet = false;
-            step(2, "✗", BAD, "VMOS: key erased");
+            step(2, "✗", BAD, "Yado One: key erased");
             forgetButton();
-            fail("Android erased this phone's key, which happens when the screen lock is removed or reset. Tap Forget this pairing, remove the phone on the APP page in VMOS, then scan a new QR code and install the app again.");
+            fail("Android erased this phone's key, which happens when the screen lock is removed or reset. Tap Forget this pairing, remove the phone on the APP page in Yado One, then scan a new QR code and install the app again.");
             return;
         }
         if (!s.ok) {
-            step(2, "✗", BAD, "VMOS: could not sign in");
+            step(2, "✗", BAD, "Yado One: could not sign in");
             boolean gone = s.reached && (s.data.optString("code").equals("unknown-device") || s.data.optString("code").equals("revoked"));
             if (gone) {
                 quiet = false;
                 forgetButton();
             }
-            fail(s.reached ? s.error : "The tunnel is up but VMOS did not answer (" + s.error + "). Is VMOS running, and is this phone still listed on its APP page?");
+            fail(s.reached ? s.error : "The tunnel is up but Yado One did not answer (" + s.error + "). Is Yado One running, and is this phone still listed on its APP page?");
             return;
         }
         String[] hub = VpnPairing.hubOnly(s.data.optJSONObject("vpn"));      // VMOS may say the relay moved
@@ -578,9 +578,9 @@ public class VpnActivity extends Activity {
         lastSession = System.currentTimeMillis();
         passToken = token;
         passBase = where;
-        step(2, "✓", GOOD, "VMOS: connected");
+        step(2, "✓", GOOD, "Yado One: connected");
         if (updater != null) {
-            if (updateNow) {                                                         // the person tapped "VMOS app update ready": ask the server now, not tomorrow
+            if (updateNow) {                                                         // the person tapped "Yado One app update ready": ask the server now, not tomorrow
                 updateNow = false;
                 updater.checkNow(where, token);
             } else {
@@ -609,12 +609,12 @@ public class VpnActivity extends Activity {
 
     /** First time: make the tunnel key on this phone, hand its public half and the one-time code to VMOS, keep what VMOS answers (checked first). Returns false after showing why not. */
     private boolean pair() throws Exception {
-        step(0, "…", WARN, "Phone key: pairing with VMOS");
+        step(0, "…", WARN, "Phone key: pairing with Yado One");
         if (authRequired && !recentAuth()) {
             step(0, "…", WARN, "Phone key: waiting for your fingerprint");
             if (!authenticate()) {
                 step(0, "✗", BAD, "Phone key: locked");
-                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+                fail("Yado One is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
                 return false;
             }
         }
@@ -624,7 +624,7 @@ public class VpnActivity extends Activity {
             priv = store.privateKeyForPairing();
         } catch (Client.AuthNeeded e) {
             step(0, "✗", BAD, "Phone key: locked");
-            fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+            fail("Yado One is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
             return false;
         } catch (Client.KeyGone e) {
             store.erase();
@@ -636,7 +636,7 @@ public class VpnActivity extends Activity {
         Arrays.fill(priv, (byte) 0);
         List<String> bases = pairingServers();
         if (bases.isEmpty()) {
-            fail("This app has no server address. Scan a new QR code from the APP page in VMOS.");
+            fail("This app has no server address. Scan a new QR code from the APP page in Yado One.");
             return false;
         }
         JSONObject b = new JSONObject();
@@ -659,15 +659,15 @@ public class VpnActivity extends Activity {
         }
         if (!e.ok) {
             step(0, "✗", BAD, "Phone key: not paired");
-            fail(e.reached ? "VMOS would not pair this phone: " + e.error
-                    : "VMOS can't be reached to pair. Pairing needs a normal way in just once: join your home Wi-Fi (or switch Tailscale on), or scan a QR code made for the public address, then tap Try again. (" + e.error + ")");
+            fail(e.reached ? "Yado One would not pair this phone: " + e.error
+                    : "Yado One can't be reached to pair. Pairing needs a normal way in just once: join your home Wi-Fi (or switch Tailscale on), or scan a QR code made for the public address, then tap Try again. (" + e.error + ")");
             return false;
         }
         VpnPairing p;
         try {
             p = VpnPairing.parse(e.data.optJSONObject("vpn"));
         } catch (IllegalArgumentException x) {
-            step(0, "✗", BAD, "Phone key: VMOS sent something unusable");
+            step(0, "✗", BAD, "Phone key: Yado One sent something unusable");
             fail(x.getMessage());
             return false;
         }
@@ -682,7 +682,7 @@ public class VpnActivity extends Activity {
             Diag.log("could not keep the VPN settings: " + x);
             step(0, "✗", BAD, "Phone key: could not keep the settings");
             forgetButton();
-            fail("VMOS paired this phone, but the phone could not keep the VPN settings (" + x.getMessage() + "). Tap Forget this pairing, remove the phone on the APP page in VMOS, then scan a new QR code.");
+            fail("Yado One paired this phone, but the phone could not keep the VPN settings (" + x.getMessage() + "). Tap Forget this pairing, remove the phone on the APP page in Yado One, then scan a new QR code.");
             return false;
         }
         prefs.edit().putString("device", e.data.optString("device")).apply();
@@ -692,21 +692,21 @@ public class VpnActivity extends Activity {
 
     /** Ask Android for the VPN permission (once), unlock the keys, start the service and wait until a session with VMOS is up. */
     private boolean startTunnel() throws Exception {
-        step(1, "…", WARN, "Tunnel to VMOS: starting");
+        step(1, "…", WARN, "Tunnel to Yado One: starting");
         Intent consent = VpnService.prepare(this);
         if (consent != null) {
-            step(1, "…", WARN, "Tunnel to VMOS: waiting for Android's VPN question");
+            step(1, "…", WARN, "Tunnel to Yado One: waiting for Android's VPN question");
             if (!askVpn(consent)) {
-                step(1, "✗", BAD, "Tunnel to VMOS: not allowed");
+                step(1, "✗", BAD, "Tunnel to Yado One: not allowed");
                 fail("Android's VPN question was not accepted, so the tunnel can't start. Tap Try again and choose OK. (Starting this VPN switches the Tailscale app's VPN off while it is on.)");
                 return false;
             }
         }
         if (authRequired && !recentAuth()) {
-            step(1, "…", WARN, "Tunnel to VMOS: waiting for your fingerprint");
+            step(1, "…", WARN, "Tunnel to Yado One: waiting for your fingerprint");
             if (!authenticate()) {
-                step(1, "✗", BAD, "Tunnel to VMOS: locked");
-                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+                step(1, "✗", BAD, "Tunnel to Yado One: locked");
+                fail("Yado One is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
                 return false;
             }
         }
@@ -715,28 +715,28 @@ public class VpnActivity extends Activity {
             c = store.load();
         } catch (Client.AuthNeeded e) {
             if (!authenticate()) {
-                step(1, "✗", BAD, "Tunnel to VMOS: locked");
-                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
+                step(1, "✗", BAD, "Tunnel to Yado One: locked");
+                fail("Yado One is locked. Tap Try again, then confirm with your fingerprint or screen lock.");
                 return false;
             }
             c = store.load();
         } catch (Client.KeyGone e) {
-            step(1, "✗", BAD, "Tunnel to VMOS: key erased");
+            step(1, "✗", BAD, "Tunnel to Yado One: key erased");
             quiet = false;
             forgetButton();
-            fail("Android erased the keys of the tunnel (this happens when the screen lock is removed or reset). Tap Forget this pairing, remove the phone on the APP page in VMOS, then scan a new QR code and install the app again.");
+            fail("Android erased the keys of the tunnel (this happens when the screen lock is removed or reset). Tap Forget this pairing, remove the phone on the APP page in Yado One, then scan a new QR code and install the app again.");
             return false;
         }
         VpnState.problem = "";
         VpnState.pending = c;
         VpnState.touch();
         startService(new Intent(this, VmosVpnService.class));
-        step(1, "…", WARN, "Tunnel to VMOS: contacting the relay");
+        step(1, "…", WARN, "Tunnel to Yado One: contacting the relay");
         if (waitConnected()) return true;
         String why = VpnState.problem;
         stopTunnel();
-        step(1, "✗", BAD, "Tunnel to VMOS: not up");
-        fail(why.length() > 0 ? why : "The tunnel did not come up in 30 seconds. VMOS may be off, the cloud relay may be down, or this phone is not listed (APP page and Cloud hub card in VMOS). Open Diagnostics for details, then tap Try again.");
+        step(1, "✗", BAD, "Tunnel to Yado One: not up");
+        fail(why.length() > 0 ? why : "The tunnel did not come up in 30 seconds. Yado One may be off, the cloud relay may be down, or this phone is not listed (APP page and Cloud hub card in Yado One). Open Diagnostics for details, then tap Try again.");
         return false;
     }
 
@@ -806,18 +806,18 @@ public class VpnActivity extends Activity {
                 if (!r.data.optBoolean("on", false) && approvals.on()) {
                     approvals.erase();
                     ApprovalService.stop(this);
-                    Diag.log("VMOS says fingerprint approval is off for this phone: switched off here too");
+                    Diag.log("Yado One says fingerprint approval is off for this phone: switched off here too");
                 }
             }
         } catch (Exception e) {
-            Diag.log("could not ask VMOS about fingerprint approval: " + e);
+            Diag.log("could not ask Yado One about fingerprint approval: " + e);
         }
         paintBar();
         if (serverArmed && !approvals.on() && !offered) {
             offered = true;
             runOnUiThread(new Runnable() {
                 public void run() {
-                    new AlertDialog.Builder(VpnActivity.this).setTitle("Fingerprint approval").setMessage("VMOS is ready to turn on fingerprint approval for this phone. Turn it on now?")
+                    new AlertDialog.Builder(VpnActivity.this).setTitle("Fingerprint approval").setMessage("Yado One is ready to turn on fingerprint approval for this phone. Turn it on now?")
                             .setPositiveButton("Turn on", new DialogInterface.OnClickListener() {
                                 public void onClick(DialogInterface d, int w) {
                                     turnOnApproval();
@@ -854,7 +854,7 @@ public class VpnActivity extends Activity {
                     barText.setTextColor(hearing ? GOOD : WARN);
                     barBtn.setText("Turn off");
                 } else {
-                    barText.setText(serverArmed ? "VMOS is ready to turn on fingerprint approval" : "Fingerprint approval is off");
+                    barText.setText(serverArmed ? "Yado One is ready to turn on fingerprint approval" : "Fingerprint approval is off");
                     barText.setTextColor(serverArmed ? WARN : DIM);
                     barBtn.setText("Turn on");
                 }
@@ -896,11 +896,11 @@ public class VpnActivity extends Activity {
             return;
         }
         if (passToken.length() == 0) {
-            notice("This phone is not signed in to VMOS yet. Wait for the page to load, then tap Turn on again.");
+            notice("This phone is not signed in to Yado One yet. Wait for the page to load, then tap Turn on again.");
             return;
         }
         if (!notificationsAllowed() && !askNotifications()) {
-            notice("Without permission to show notifications the request cannot reach you. Allow notifications for VMOS VPN, then tap Turn on again.");
+            notice("Without permission to show notifications the request cannot reach you. Allow notifications for Yado One VPN, then tap Turn on again.");
             return;
         }
         if (!authenticate()) {
@@ -926,17 +926,17 @@ public class VpnActivity extends Activity {
             Client.Result r = ApprovalApi.call(passBase, passToken, pin, "enable", b);
             if (!r.ok) {
                 approvals.erase();
-                notice(r.reached ? r.error : "VMOS could not be reached. " + r.error);
+                notice(r.reached ? r.error : "Yado One could not be reached. " + r.error);
                 return;
             }
             byte[] vp = B64.decode(r.data.optString("vmos_pub"));
             if (vp == null || vp.length != 32) {
                 approvals.erase();
-                notice("VMOS sent something this app cannot use. Nothing was changed.");
+                notice("Yado One sent something this app cannot use. Nothing was changed.");
                 return;
             }
-            approvals.commit(vp, r.data.optString("name", "VMOS"));
-            answer = r.data.optString("name", "VMOS");
+            approvals.commit(vp, r.data.optString("name", "Yado One"));
+            answer = r.data.optString("name", "Yado One");
         } finally {
             f.wipe();
         }
@@ -951,7 +951,7 @@ public class VpnActivity extends Activity {
     }
 
     private void turnOffApproval() {
-        new AlertDialog.Builder(this).setTitle("Turn off fingerprint approval?").setMessage("VMOS will no longer be able to unlock or open admin windows with this phone. The passwords still work. Turning it on again needs the admin password in VMOS.")
+        new AlertDialog.Builder(this).setTitle("Turn off fingerprint approval?").setMessage("Yado One will no longer be able to unlock or open admin windows with this phone. The passwords still work. Turning it on again needs the admin password in Yado One.")
                 .setPositiveButton("Turn off", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         new Thread(new Runnable() {
@@ -959,9 +959,9 @@ public class VpnActivity extends Activity {
                                 String told = "";
                                 if (passToken.length() > 0) {
                                     Client.Result r = ApprovalApi.call(passBase, passToken, pin, "disable", new JSONObject());
-                                    if (!r.ok) told = " VMOS could not be told (" + r.error + "): switch it off on the APP page in VMOS too.";
+                                    if (!r.ok) told = " Yado One could not be told (" + r.error + "): switch it off on the APP page in Yado One too.";
                                 } else {
-                                    told = " VMOS was not reachable: switch it off on the APP page in VMOS too.";
+                                    told = " Yado One was not reachable: switch it off on the APP page in Yado One too.";
                                 }
                                 approvals.erase();
                                 ApprovalService.stop(VpnActivity.this);
@@ -1006,7 +1006,7 @@ public class VpnActivity extends Activity {
     }
 
     private void batteryDialog() {
-        new AlertDialog.Builder(this).setTitle("Hear VMOS when the phone is idle").setMessage("Android puts apps to sleep to save battery, which can make a request from VMOS arrive late. To hear it as soon as it is sent, let VMOS VPN run without battery limits. Android asks you once. If you say no, requests still arrive, but may wait until the phone wakes up.")
+        new AlertDialog.Builder(this).setTitle("Hear Yado One when the phone is idle").setMessage("Android puts apps to sleep to save battery, which can make a request from Yado One arrive late. To hear it as soon as it is sent, let Yado One VPN run without battery limits. Android asks you once. If you say no, requests still arrive, but may wait until the phone wakes up.")
                 .setPositiveButton("Allow", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         try {
@@ -1034,7 +1034,7 @@ public class VpnActivity extends Activity {
 
     private boolean authenticate() {
         KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-        final Intent i = km == null ? null : km.createConfirmDeviceCredentialIntent("VMOS", "Confirm it's you to open VMOS");
+        final Intent i = km == null ? null : km.createConfirmDeviceCredentialIntent("Yado One", "Confirm it's you to open Yado One");
         if (i == null) {
             Diag.log("no screen lock to confirm with");
             return false;
@@ -1090,7 +1090,7 @@ public class VpnActivity extends Activity {
             endFull();
             web.setVisibility(View.GONE);
             panel.setVisibility(View.VISIBLE);
-            say("Locked. Confirm it's you to open VMOS.", DIM);
+            say("Locked. Confirm it's you to open Yado One.", DIM);
             lastAuth = 0;
             connect(false);
         } else {

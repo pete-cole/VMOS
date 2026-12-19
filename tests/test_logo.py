@@ -1,4 +1,4 @@
-"""The Yado logo: an orange tile with an old Japanese roof over a computer chip. Each roof line flashes orange and goes back to black, one after another from left to
+"""The Yado One logo: an orange tile with an old Japanese roof over a computer chip. Each roof line flashes orange and goes back to black, one after another from left to
 right, and small beams of orange light run along the chip's wires. Everything that shows the logo is drawn by tools/logo.py, and everything stands still for people who
 ask their system for less motion."""
 import re
@@ -62,7 +62,7 @@ def test_the_phone_app_icons_are_the_new_tile_and_the_vpn_one_has_a_teal_edge():
     assert a.size == v.size == (192, 192) and a.getpixel((0, 0))[3] == 0 and v.getpixel((0, 0))[3] == 0      # rounded corners are clear
     assert a.getpixel((96, 8))[:3] == (240, 122, 26)                                                          # the tile's orange
     assert v.getpixel((96, 5))[:3] == (70, 220, 180)                                                          # the VPN app's edge
-    for manifest, label in (("android/AndroidManifest.xml", 'android:label="Yado"'), ("android/vpn/AndroidManifest.xml", 'android:label="Yado VPN"')):
+    for manifest, label in (("android/AndroidManifest.xml", 'android:label="Yado One"'), ("android/vpn/AndroidManifest.xml", 'android:label="Yado One VPN"')):
         assert label in (ROOT / manifest).read_text()
 
 
@@ -83,7 +83,7 @@ def test_the_sidebar_corner_has_a_big_tight_still_logo_and_the_name_beside_it_st
     css = (STATIC / "css" / "app.css").read_text()
     assert ".brand span{--b:#fff;display:inline-block;color:var(--b)}" in css and "vpulse" not in css       # white, no pulsing
     assert "[data-theme=light] .brand span{--b:var(--text)}" in css                                           # on the light theme the letters are dark instead of white
-    assert ".rail .brand{gap:16px;padding:0 4px 8px;font-size:42px}" in css and ".rail .brand .mark{width:46px;height:46px}" in css   # the narrow, icon-only sidebar keeps the logo inside it
+    assert ".rail .brand{gap:16px;padding:0 4px 8px;font-size:36px}" in css and ".rail .brand .mark{width:46px;height:46px}" in css   # the narrow, icon-only sidebar keeps the logo inside it
     main = (STATIC / "js" / "main.js").read_text()
     assert "brandMark(64)" in main and "export function brandMark(size = 64) { return drawMark(LOGO_TIGHT, size, false); }" in (STATIC / "js" / "dom.js").read_text()   # a still picture
     assert ".mark.still .st,.mark.still .bl,.mark.still .beam,.mark.still .halo{animation:none}.mark.still .beam,.mark.still .halo{display:none}" in css   # "still" stops every moving part
@@ -105,4 +105,30 @@ def test_from_64_pixels_up_the_word_yado_stands_under_the_house_in_black_and_the
     icon = Image.open(ROOT / "android/res/drawable/ic_launcher.png").convert("RGBA")
     dark = [(x, y) for y in range(130, 175) for x in range(40, 152) if sum(icon.getpixel((x, y))[:3]) < 150]   # letters in the lower part of the icon
     assert len(dark) > 300, len(dark)
-    assert 'android:versionCode="8"' in (ROOT / "android/AndroidManifest.xml").read_text() and 'android:versionCode="7"' in (ROOT / "android/vpn/AndroidManifest.xml").read_text()
+    assert 'android:versionCode="9"' in (ROOT / "android/AndroidManifest.xml").read_text() and 'android:versionCode="9"' in (ROOT / "android/vpn/AndroidManifest.xml").read_text()
+
+
+def _bounds(d):
+    from fontTools.pens.boundsPen import BoundsPen
+    from fontTools.svgLib.path import parse_path
+    bp = BoundsPen(None)
+    parse_path(d, bp)
+    return bp.bounds
+
+
+def test_one_stands_under_yado_at_exactly_the_same_width_in_the_same_face_and_the_whole_name_fits_the_tile():
+    y, o = _bounds(logo.WORD_D), _bounds(logo.ONE_D)
+    assert abs(y[0] - o[0]) < 1.5 and abs(y[2] - o[2]) < 1.5                       # first and last letter end where "Yado" does: the same width
+    assert o[3] - o[1] > 0 and -o[1] < -y[1]                                       # ONE is a line of capitals a little shorter than the tallest letter of Yado
+    t = logo.tile("w", "full", word=True)
+    assert t.count('class="word"') == 1 and t.count('class="word one"') == 1 and t.index('class="word"') < t.index('class="word one"')
+    assert logo.LOCK["top"] >= 36 and logo.LOCK["bottom"] <= 364                   # house, Yado and ONE all stand inside the rounded tile with room to spare
+    assert 'class="word one"' not in logo.tile("p", "full") and 'class="word one"' not in logo.tile("s", "small", word=True)
+
+
+def test_the_name_beside_the_logo_is_yado_with_one_under_it_in_the_menu_and_the_portal_header():
+    dom, css = (STATIC / "js" / "dom.js").read_text(), (STATIC / "css" / "app.css").read_text()
+    assert 'export function wordmark()' in dom and 'h("b", { "aria-hidden": "true" }, "Yado")' in dom and '["O", "N", "E"]' in dom
+    assert ".wm i{display:flex;justify-content:space-between" in css                  # ONE is spread across the width of Yado, flush at both ends
+    for page in ("main.js", "portal.js"):
+        assert "wordmark()" in (STATIC / "js" / page).read_text()

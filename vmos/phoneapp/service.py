@@ -1,4 +1,4 @@
-"""VMOS on the administrator's phone: over Tailscale (the VMOS app), or through a WireGuard tunnel of its own (the VMOS VPN app, which needs the cloud hub).
+"""VMOS on the administrator's phone: over Tailscale (the VMOS app), or through a WireGuard tunnel of its own (the Yado One VPN app, which needs the cloud hub).
 
 What this keeps, all of it in the encrypted vault:
   invites   a one-time code per QR code (only a hash of it is kept), good for 15 minutes, for one phone
@@ -13,7 +13,7 @@ How a phone gets in, and why only that phone can:
      A request that comes over Tailscale without that pass, or from another address, is refused before anything else looks at it.
 The administrator still signs in to the console on the phone with their own password: the pass opens the door, not the console.
 
-The VMOS VPN app works the same way, with one difference in step 3. Pairing gives the phone a tunnel address (10.78.0.x), a pre-shared key and a lane on the cloud hub, and VMOS
+The Yado One VPN app works the same way, with one difference in step 3. Pairing gives the phone a tunnel address (10.78.0.x), a pre-shared key and a lane on the cloud hub, and VMOS
 adds that phone to its own tunnel interface (fw/phonevpn.py), which is closed to everything except the VMOS web port. The phone's key never leaves the phone and the hub only relays.
 
 Both apps also ask once a day whether a newer copy of the app exists. The answer is the same app, signed with this server's key (Android refuses an update signed by anyone else),
@@ -286,7 +286,7 @@ class PhoneApp:
     def servers(self, prefer: str = "", first: bool = False, public: bool = True) -> list[dict]:
         """Where a phone should look for VMOS, best first: the Tailscale address, then the addresses on the home network. With first, the address asked for comes before the Tailscale one
         (the VPN app has no Tailscale: it is paired from the home network, and a phone that waits for an address it cannot reach loses seconds).
-        The public name (the Cloudflare tunnel) comes last and only for the Yado app: the VPN app reaches the server through its own tunnel, and uses the public name only to pair, from a QR code made for it (_vpn_servers)."""
+        The public name (the Cloudflare tunnel) comes last and only for the Yado One app: the VPN app reaches the server through its own tunnel, and uses the public name only to pair, from a QR code made for it (_vpn_servers)."""
         port, out, pub = self.c.cfg.port, [], (self.st["public_host"] if public else "")
         if pub and prefer == pub:
             prefer = ""                                                              # the public name is added at the end, with no port
@@ -501,7 +501,7 @@ class PhoneApp:
             raise PhoneError("That app is not one VMOS knows.", 400, "bad-app")
         pv = PREVIEW_CTX.get()
         if pv and app != "tailscale":
-            raise PhoneError(NOT_ALLOWED, 403, "not-allowed")                          # the Public Preview pairs the Yado app only: the VPN app changes the firewall
+            raise PhoneError(NOT_ALLOWED, 403, "not-allowed")                          # the Public Preview pairs the Yado One app only: the VPN app changes the firewall
         self._admin(admin_pw, "phone.invite", app=app)
         with self.mu:
             if pv and (sum(1 for i in self.st["invites"].values() if i.get("owner") == "preview" and i["state"] in ("waiting", "downloaded"))
@@ -526,7 +526,7 @@ class PhoneApp:
                 raise PhoneError("That address is not valid.", 400, "bad-host")
             pub = self.st["public_host"]
             host = host.lower() if pub and host.lower() == pub else host           # typed in a different case: still the public name
-            host = host or (pub if app != "vpn" else "")                          # a public address is set: that is what the Yado app's QR code uses, unless one was typed (the VPN app's QR code uses the home address unless the public name is chosen)
+            host = host or (pub if app != "vpn" else "")                          # a public address is set: that is what the Yado One app's QR code uses, unless one was typed (the VPN app's QR code uses the home address unless the public name is chosen)
             lan = [a["ip"] for a in local_addresses() if a["kind"] == "lan"]
             ts = self._ts(True)
             ts_ip = (ts.get("me") or {}).get("ip4") if ts.get("state") == "running" else ""
@@ -704,7 +704,7 @@ class PhoneApp:
                     raise PhoneError("This copy of the app was made for a different QR code.", 403, "wrong-install")
                 locked = body.get("auth") is True
                 if self.st["require_auth"] and not locked:
-                    raise PhoneError("This phone has no fingerprint or screen lock set up. In Android Settings, under Security, add a fingerprint or a PIN, then open the VMOS VPN app again.", 403, "no-lock")
+                    raise PhoneError("This phone has no fingerprint or screen lock set up. In Android Settings, under Security, add a fingerprint or a PIN, then open the Yado One VPN app again.", 403, "no-lock")
                 hub = self._hub()
                 if wg == hub.vmos_pub() or any(d.get("wg_pub") == wg for d in self._vpn_devices()):
                     raise PhoneError("This tunnel key is already in use. Forget the pairing in the app and pair again.", 409, "key-in-use")
@@ -831,7 +831,7 @@ class PhoneApp:
             bound = True
             if ip != dev.get("vpn_ip"):                                        # the VPN app signs in through its tunnel and nowhere else
                 self._audit("phone.refused", device=dev["id"], why="not through the tunnel")
-                raise PhoneError("This phone has to sign in through its VMOS VPN tunnel.", 403, "wrong-address")
+                raise PhoneError("This phone has to sign in through its Yado One VPN tunnel.", 403, "wrong-address")
         else:
             bound = bool(dev["ip"]) or self._try_bind(dev)
             if is_tailnet(ip) and dev["ip"] != ip:
@@ -1053,7 +1053,7 @@ class PhoneApp:
     def _vpn_pass(self, cookie, ip) -> dict:
         d = self._pass(cookie, ip)
         if d.get("app") != "vpn":
-            raise PhoneError("Fingerprint approval is only for the VMOS VPN app.", 400, "wrong-app")
+            raise PhoneError("Fingerprint approval is only for the Yado One VPN app.", 400, "wrong-app")
         if self._appr() is None:
             raise PhoneError("Fingerprint approval is not available here.", 400, "staging")
         return d
@@ -1063,8 +1063,8 @@ class PhoneApp:
         a = self._appr()
         d = self._device(did)
         if a is None or d.get("app") != "vpn":
-            raise PhoneError("Fingerprint approval is only for phones paired with the VMOS VPN app.", 400, "wrong-app")
-        a.ensure_hub_version()                                           # right after Yado starts nothing has read the hub's version yet: ask it now rather than send the administrator to a test button
+            raise PhoneError("Fingerprint approval is only for phones paired with the Yado One VPN app.", 400, "wrong-app")
+        a.ensure_hub_version()                                           # right after Yado One starts nothing has read the hub's version yet: ask it now rather than send the administrator to a test button
         why = a.hub_ready()
         if why:
             raise PhoneError(why, 409, "hub")
@@ -1103,7 +1103,7 @@ class PhoneApp:
         a = self._appr()
         d = self.st["devices"].get(did)
         if a is None or not d or d.get("revoked") or d.get("app") != "vpn":
-            raise PhoneError("That phone is not a VMOS VPN app phone in this list.", 404, "unknown")
+            raise PhoneError("That phone is not a Yado One VPN app phone in this list.", 404, "unknown")
         try:
             out = a.notify_update(did)
         except ApprovalError as e:

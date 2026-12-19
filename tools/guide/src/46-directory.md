@@ -4,45 +4,45 @@ lead: Your own Active Directory for Windows PCs, Windows servers and Linux machi
 
 [[tour]]
 
-An **Active Directory** is the sign-in system of a Windows network: one list of people and computers, one password for each person, and rules that apply on every computer. Yado builds one for you with **Samba**, the same software that many businesses use in place of a Windows domain controller. It runs inside its own small protected machine (about 1.5 GB of memory), so it costs a fraction of a Windows server.
+An **Active Directory** is the sign-in system of a Windows network: one list of people and computers, one password for each person, and rules that apply on every computer. Yado One builds one for you with **Samba**, the same software that many businesses use in place of a Windows domain controller. It runs inside its own small protected machine (about 1.5 GB of memory), so it costs a fraction of a Windows server.
 
 Open **Directory Services** in the menu. The page walks you from nothing to a working domain, then shows you how to connect your computers.
 
-!!! note "It keeps running when Yado locks"
-    The directory is made to be **always on**. Locking Yado, restarting Yado, and updating Yado do not stop it, so computers can keep signing in. Its data stays encrypted on disk, and its key is kept only in the memory of its own small service. If the **whole server** is shut down (for example the Ubuntu machine that Yado runs in), the directory powers off cleanly and **starts again by itself when you first unlock Yado** after the server is back. The only other way to stop it is to **switch it off** on this page, which needs your admin password.
+!!! note "It keeps running when Yado One locks"
+    The directory is made to be **always on**. Locking Yado One, restarting Yado One, and updating Yado One do not stop it, so computers can keep signing in. Its data stays encrypted on disk, and its key is kept only in the memory of its own small service. If the **whole server** is shut down (for example the Ubuntu machine that Yado One runs in), the directory powers off cleanly and **starts again by itself when you first unlock Yado One** after the server is back. The only other way to stop it is to **switch it off** on this page, which needs your admin password.
 
 ## The seven steps
 
 The page shows all seven steps at the top and ticks each one as you go. Every field has a small **?**: hold the mouse over it (or press Tab to it, or tap it) for a plain explanation.
 
-1. **Check.** Yado checks that the server has enough memory and disk, and tells you in words if something needs fixing. Without hardware acceleration (KVM) it still works, only more slowly.
+1. **Check.** Yado One checks that the server has enough memory and disk, and tells you in words if something needs fixing. Without hardware acceleration (KVM) it still works, only more slowly.
 2. **Name.** Choose the domain name. For **testing or a home lab** choose a name ending in **.local**, such as `lab.local`: it is fully supported. For something you will keep, use a name you own as a part of it, such as `ad.yourcompany.com`, so certificates can be issued for it. The short name and server name are filled in for you.
-3. **Network.** The directory server lives in **its own protected zone** (recommended): it has no Internet access, and only the zones you tick can reach it, only on the ports sign-in needs. Yado also answers name questions for your computers, so computers that get their settings from Yado need no DNS changes.
+3. **Network.** The directory server lives in **its own protected zone** (recommended): it has no Internet access, and only the zones you tick can reach it, only on the ports sign-in needs. Yado One also answers name questions for your computers, so computers that get their settings from Yado One need no DNS changes.
 4. **Security.** Every safe setting is already on (see below). Open **Advanced** only if you have a reason to change password rules, size or the update time.
-5. **Password.** Choose the **Administrator** password. Let Yado make a strong one and copy it into your password manager, or type your own. Yado never stores it and never shows it again.
-6. **Create.** Review everything in one table and press **Create my Active Directory**. You type your admin password once, because Yado changes the firewall.
+5. **Password.** Choose the **Administrator** password. Let Yado One make a strong one and copy it into your password manager, or type your own. Yado One never stores it and never shows it again.
+6. **Create.** Review everything in one table and press **Create my Active Directory**. You type your admin password once, because Yado One changes the firewall.
 7. **Join computers.** When it says **Your Active Directory service is ready**, the page shows the exact steps for Windows, Linux and Mac, with a **Copy** button on every command.
 
-The first time, Yado builds the directory server's system from Ubuntu's own packages. This takes **10 to 25 minutes** and needs the Internet. You can close the page or lock the screen: it carries on by itself, and the page picks it up when you come back. If Yado is restarted in the middle, **Try again** carries on from where it stopped.
+The first time, Yado One builds the directory server's system from Ubuntu's own packages. This takes **10 to 25 minutes** and needs the Internet. You can close the page or lock the screen: it carries on by itself, and the page picks it up when you come back. If Yado One is restarted in the middle, **Try again** carries on from where it stopped.
 
-**If step 1 says the server cannot reach the Ubuntu software archive**, it tells you why in plain words: the name could not be looked up (DNS), nothing answered (a firewall or no route), a proxy wants a sign-in, or the mirror refused the request. Yado uses the same Ubuntu mirror and the same web proxy that the server's own package manager (apt) is set up for, and tries the standard address (archive.ubuntu.com) after that. The message includes a `curl` command you can run on the server to see exactly what it sees. Fix the connection, then press **Check again**; the answer is remembered for a minute when it works and for a few seconds when it does not.
+**If step 1 says the server cannot reach the Ubuntu software archive**, it tells you why in plain words: the name could not be looked up (DNS), nothing answered (a firewall or no route), a proxy wants a sign-in, or the mirror refused the request. Yado One uses the same Ubuntu mirror and the same web proxy that the server's own package manager (apt) is set up for, and tries the standard address (archive.ubuntu.com) after that. The message includes a `curl` command you can run on the server to see exactly what it sees. Fix the connection, then press **Check again**; the answer is remembered for a minute when it works and for a few seconds when it does not.
 
 ## Users and groups
 
-The **Users and groups** tab, next to **Directory** at the top of the page, is where people are made and given their computers. It has **Domain users and groups** (the people of your domain), **Computers of the domain** (which Yado machine is which joined computer) and **Local accounts** (people who sign in to Yado itself). A domain user signs in to the Yado portal with their domain name and password, and is shown the computer you gave them. See [Users and groups](topic:people) for the whole story.
+The **Users and groups** tab, next to **Directory** at the top of the page, is where people are made and given their computers. It has **Domain users and groups** (the people of your domain), **Computers of the domain** (which Yado One machine is which joined computer) and **Local accounts** (people who sign in to Yado One itself). A domain user signs in to the Yado One portal with their domain name and password, and is shown the computer you gave them. See [Users and groups](topic:people) for the whole story.
 
 !!! note "If domain users cannot sign in to the portal yet"
-    A directory server built before domain sign-in was added cannot check a password for the portal. The **Security alerts** card on this page then says **Domain users cannot sign in to the portal yet**. Press **Build a newer system disc** (10 to 25 minutes, nothing is interrupted), then **Switch to the newer system** (it restarts for a minute or two). After that, domain users can sign in at the portal. They can type their plain name (for example `Pete`), `CORP\Pete` or `pete@corp.local`. If a local Yado account has the same plain name, that account is used, so the domain's own spelling (`CORP\Pete`) is the one to type.
+    A directory server built before domain sign-in was added cannot check a password for the portal. The **Security alerts** card on this page then says **Domain users cannot sign in to the portal yet**. Press **Build a newer system disc** (10 to 25 minutes, nothing is interrupted), then **Switch to the newer system** (it restarts for a minute or two). After that, domain users can sign in at the portal. They can type their plain name (for example `Pete`), `CORP\Pete` or `pete@corp.local`. If a local Yado One account has the same plain name, that account is used, so the domain's own spelling (`CORP\Pete`) is the one to type.
 
 ## Connecting a computer
 
-**Windows PC or Windows Server.** The computer must be in a zone you allowed and get its settings from Yado. Open PowerShell as Administrator and run the two commands the page shows: the first checks that the computer can find the domain, the second joins it (`Add-Computer`) and restarts. Sign in afterwards with `SHORTNAME\username`. Windows Server works in exactly the same way. To use the Windows administration tools (Active Directory Users and Computers, Group Policy) install **RSAT** on a joined Windows PC.
+**Windows PC or Windows Server.** The computer must be in a zone you allowed and get its settings from Yado One. Open PowerShell as Administrator and run the two commands the page shows: the first checks that the computer can find the domain, the second joins it (`Add-Computer`) and restarts. Sign in afterwards with `SHORTNAME\username`. Windows Server works in exactly the same way. To use the Windows administration tools (Active Directory Users and Computers, Group Policy) install **RSAT** on a joined Windows PC.
 
 **Linux.** The page gives you a script to save as `join-domain.sh` and run with `bash`. It works on Ubuntu, Debian, Fedora and RHEL and compatible systems. For a **.local** domain it already includes the one extra setting Linux needs.
 
-**Mac.** The Mac must be in a zone you allowed and get its settings from Yado. Open Terminal and run the commands the page shows: the first checks that the Mac can find the domain, and the second joins it with `dsconfigad`. For a **.local** domain the page adds one more setting (a small file in `/etc/resolver`), because a Mac also uses `.local` names for Bonjour. At the login window choose **Other…** and type `SHORTNAME\\username`. If you prefer clicking, the same thing is under System Settings → Users & Groups → Network Account Server. Apple calls its built-in Active Directory support “legacy”, but it still works in current macOS. These steps have **not been tried on a real Mac yet**: if one does not match what you see, tell us what it says.
+**Mac.** The Mac must be in a zone you allowed and get its settings from Yado One. Open Terminal and run the commands the page shows: the first checks that the Mac can find the domain, and the second joins it with `dsconfigad`. For a **.local** domain the page adds one more setting (a small file in `/etc/resolver`), because a Mac also uses `.local` names for Bonjour. At the login window choose **Other…** and type `SHORTNAME\\username`. If you prefer clicking, the same thing is under System Settings → Users & Groups → Network Account Server. Apple calls its built-in Active Directory support “legacy”, but it still works in current macOS. These steps have **not been tried on a real Mac yet**: if one does not match what you see, tell us what it says.
 
-**Computers outside Yado.** A Windows, Linux or Mac computer that is on your local network (or the VPN) rather than inside a Yado zone can join too. Open **Share & network** and choose **Computers outside Yado need to reach Active Directory** on [Start here](topic:net-start): it lets in only the computers you list, then the [Outside computers](topic:net-outside) tab shows the route, the name setting and the join steps to type on each.
+**Computers outside Yado One.** A Windows, Linux or Mac computer that is on your local network (or the VPN) rather than inside a Yado One zone can join too. Open **Share & network** and choose **Computers outside Yado One need to reach Active Directory** on [Start here](topic:net-start): it lets in only the computers you list, then the [Outside computers](topic:net-outside) tab shows the route, the name setting and the join steps to type on each.
 
 **Other devices.** NAS boxes, printers and VPN appliances can join, or look people up, with the values the page lists. Use the secure LDAP address (port 636): plain LDAP is refused on purpose.
 
@@ -54,18 +54,18 @@ Each computer appears under **Computers that have joined** within a minute.
 - **Locked in a zone.** The directory server cannot start a connection to anything, and nothing outside the zones you chose can reach it.
 - **Only the Administrator can add computers.** By default any user may add ten computers to a domain; here the limit is zero.
 - **Accounts lock after repeated wrong passwords** (10 tries, 30 minutes by default).
-- **Encrypted disk and restore points.** The data is encrypted by Yado. A restore point is saved every day and before every update.
-- **Tamper alarm.** Yado refuses to start a system disc that has been changed since it was built, and the running directory server is checked for anything that was not there when it started.
+- **Encrypted disk and restore points.** The data is encrypted by Yado One. A restore point is saved every day and before every update.
+- **Tamper alarm.** Yado One refuses to start a system disc that has been changed since it was built, and the running directory server is checked for anything that was not there when it started.
 - **A self-test every 6 hours** really signs in, asks for a Kerberos ticket, tries to read the directory without logging in (which must fail), and checks the encryption, the firewall, the time service and the password rules.
 - **Audit-log watching.** Every sign-in and change is read for signs of an attack, such as a new member of **Domain Admins** that was not added from this page, or a change to the directory's own settings from the network.
 
 ## Staying ahead of new flaws
 
-Software that handles sign-in is attacked all the time, and new flaws are now found, and used, within days. Yado therefore does not wait for you to remember:
+Software that handles sign-in is attacked all the time, and new flaws are now found, and used, within days. Yado One therefore does not wait for you to remember:
 
 - Every few hours (6 by default) it compares the programs inside the directory server with **Ubuntu's security lists**.
-- If a flaw has **no fix yet**, a **Security alerts** card says so, in plain words, with the reference number. Until the fix exists Yado keeps the directory reachable only from the zones you chose and watches for the attack's signature. If the server is reachable from computers you do not trust, press **Pause access** until the fix arrives.
-- When Ubuntu publishes the fix, Yado builds a new system, saves a restore point, switches to it at your **update time** (urgent Samba security fixes do not wait for it), tests the result and **goes back by itself** if the test fails.
+- If a flaw has **no fix yet**, a **Security alerts** card says so, in plain words, with the reference number. Until the fix exists Yado One keeps the directory reachable only from the zones you chose and watches for the attack's signature. If the server is reachable from computers you do not trust, press **Pause access** until the fix arrives.
+- When Ubuntu publishes the fix, Yado One builds a new system, saves a restore point, switches to it at your **update time** (urgent Samba security fixes do not wait for it), tests the result and **goes back by itself** if the test fails.
 - You can always press **Build a new system disc** and **Switch to the newer system** yourself.
 
 ## Running it day to day
@@ -81,10 +81,10 @@ Everything is done on the **Directory** page, and every change asks for your adm
 
 ## It keeps running: locks, restarts, shutdowns
 
-- **Yado locks or restarts:** nothing changes for the directory. It keeps its own key in memory, separate from Yado's vault, so a lock cannot interrupt a sign-in. Alerts and audit entries made while Yado is locked are kept, encrypted, and written to the audit log at the next unlock.
-- **Yado is updated:** the update does not restart the directory.
-- **The whole server is shut down or restarted** (for example the Ubuntu machine on your laptop): the directory is told to shut down and has time to finish writing, then powers off. Its data is on disk, encrypted. When the server is back, Yado starts and the directory comes back by itself **as soon as you first unlock Yado**. Until that first unlock nothing can sign in, because the key that opens the directory's disk is itself protected by your Yado password. If the power is cut without warning, the directory's database is built to recover by itself, and the self-test checks it when it comes back.
-- **Without hardware acceleration** (KVM, for instance a Hyper-V machine that does not pass it through) the directory server needs a few minutes to start after each unlock. Turning on nested virtualization for the Yado machine in Hyper-V (`Set-VMProcessor -VMName <name> -ExposeVirtualizationExtensions $true`, with the machine shut down) makes it much quicker.
+- **Yado One locks or restarts:** nothing changes for the directory. It keeps its own key in memory, separate from Yado One's vault, so a lock cannot interrupt a sign-in. Alerts and audit entries made while Yado One is locked are kept, encrypted, and written to the audit log at the next unlock.
+- **Yado One is updated:** the update does not restart the directory.
+- **The whole server is shut down or restarted** (for example the Ubuntu machine on your laptop): the directory is told to shut down and has time to finish writing, then powers off. Its data is on disk, encrypted. When the server is back, Yado One starts and the directory comes back by itself **as soon as you first unlock Yado One**. Until that first unlock nothing can sign in, because the key that opens the directory's disk is itself protected by your Yado One password. If the power is cut without warning, the directory's database is built to recover by itself, and the self-test checks it when it comes back.
+- **Without hardware acceleration** (KVM, for instance a Hyper-V machine that does not pass it through) the directory server needs a few minutes to start after each unlock. Turning on nested virtualization for the Yado One machine in Hyper-V (`Set-VMProcessor -VMName <name> -ExposeVirtualizationExtensions $true`, with the machine shut down) makes it much quicker.
 - **Switch it off:** only with your admin password. You can keep the data (switch it on again later) or delete it.
 
 ## After it is running
@@ -102,7 +102,7 @@ The page becomes a dashboard:
 - **Switch off or remove**: switch it off and keep the data, or delete everything (you type the domain name to confirm).
 
 !!! warning "Backups and restore points"
-    The weekly backup of your Yado settings does **not** include the directory's data. Its protection is its **restore points** (daily, before every update, and whenever you press **Save one now**).
+    The weekly backup of your Yado One settings does **not** include the directory's data. Its protection is its **restore points** (daily, before every update, and whenever you press **Save one now**).
 
 !!! tip "Limits to know about"
-    One directory server per Yado (so no second server to take over if it is off), computers outside Yado (for instance other machines on your office network or in Hyper-V) cannot reach it yet because it lives in a Yado zone, and the domain runs at the Windows Server 2016 level, which is the highest Samba supports. Windows 10 and 11 and current Windows Server versions are expected to join without trouble; the steps were written from Microsoft's and Samba's documentation and checked against a real Samba directory, but not yet tried on every Windows version, so tell us if one of yours does not join.
+    One directory server per Yado One (so no second server to take over if it is off), computers outside Yado One (for instance other machines on your office network or in Hyper-V) cannot reach it yet because it lives in a Yado One zone, and the domain runs at the Windows Server 2016 level, which is the highest Samba supports. Windows 10 and 11 and current Windows Server versions are expected to join without trouble; the steps were written from Microsoft's and Samba's documentation and checked against a real Samba directory, but not yet tried on every Windows version, so tell us if one of yours does not join.

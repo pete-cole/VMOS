@@ -153,7 +153,7 @@ export function mount(app) {
     const checker = card("Check an address", "Type an address to see whether threat blocking would stop it, and why.", h("div", { class: "row" }, h("div", { style: { flex: 1, minWidth: "220px" } }, qa), h("button", { class: "btn primary", onclick: go }, "Check")), out);
 
     const intro = note("info", h("b", {}, "How threat blocking works. "), "It judges traffic between your machines and the Internet, before your access rules see it, and never judges your local network. ",
-      "It does not cover the Yado server's own ports (use your server's firewall for that), and it cannot see inside encrypted traffic. Lists are public and automatic: they are not perfect, so use ", h("b", {}, "Check an address"), " when something is blocked that should not be, and add it to the exceptions.");
+      "It does not cover the Yado One server's own ports (use your server's firewall for that), and it cannot see inside encrypted traffic. Lists are public and automatic: they are not perfect, so use ", h("b", {}, "Check an address"), " when something is blocked that should not be, and add it to the exceptions.");
     clear(body).append(intro, status, known, countries, never, flood, checker);
   }
 

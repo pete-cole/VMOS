@@ -111,7 +111,7 @@ final class Updater {
                 try {
                     AlertDialog.Builder b = new AlertDialog.Builder(act);
                     b.setTitle("An update is available");
-                    b.setMessage("A newer VMOS app" + (u.name.length() > 0 ? " (" + u.name + ")" : "") + " is ready on your VMOS server." + (u.notes.length() > 0 ? "\n\n" + u.notes : "")
+                    b.setMessage("A newer Yado One app" + (u.name.length() > 0 ? " (" + u.name + ")" : "") + " is ready on your Yado One server." + (u.notes.length() > 0 ? "\n\n" + u.notes : "")
                             + "\n\nUpdate now downloads it from your server, and Android asks you to confirm the install. Later asks again in 24 hours.");
                     b.setPositiveButton("Update now", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {

@@ -256,7 +256,7 @@ def test_a_machine_given_to_preview_stays_the_administrators_and_preview_opens_i
     portal.enter(s, vid)
     assert core.runtime.active == vid and portal.runs[s.token] == vid            # it woke without a key of Preview's: it was never sealed
     assert core.snapshot(vid)["id"]                                              # and it is still the administrator's: restore points, no "belongs to a person"
-    with pytest.raises(Exception, match="backed up by the people who run Yado"):
+    with pytest.raises(Exception, match="backed up by the people who run Yado One"):
         portal.backup(s, vid)
     assert any(e.get("event") == "preview.given" for e in core.audit_view(50)["events"])
 

@@ -108,7 +108,7 @@ final class Http {
                 } catch (GeneralSecurityException e) {
                     throw new CertificateException(e);
                 }
-                if (pin == null || pin.length() != 64 || !got.equalsIgnoreCase(pin)) throw new CertificateException("this is not your VMOS server (its certificate is different)");
+                if (pin == null || pin.length() != 64 || !got.equalsIgnoreCase(pin)) throw new CertificateException("this is not your Yado One server (its certificate is different)");
             }
 
             @Override

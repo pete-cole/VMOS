@@ -2,8 +2,8 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
 <policyconfig>
   <action id="one.yado.update">
-    <description>Update Yado</description>
-    <message>Authentication is required to update Yado</message>
+    <description>Update Yado One</description>
+    <message>Authentication is required to update Yado One</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

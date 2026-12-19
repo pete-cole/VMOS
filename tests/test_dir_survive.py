@@ -68,7 +68,7 @@ def test_without_its_port_a_locked_directory_waits_for_the_unlock_and_then_start
     rig.core.lock()
     rig.d.next_try = 0
     rig.d._tick()
-    assert not rig.d.alive() and len(rig.spawned) == n and "Yado is locked" in rig.d.all_alerts()[0]["detail"]
+    assert not rig.d.alive() and len(rig.spawned) == n and "Yado One is locked" in rig.d.all_alerts()[0]["detail"]
     rig.core.unlock(VOL)
     fw_port(rig)
     rig.d.next_try = 0

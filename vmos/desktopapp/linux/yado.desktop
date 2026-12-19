@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=Yado
-Comment=Your Yado server, in a window of its own
+Name=Yado One
+Comment=Your Yado One server, in a window of its own
 Exec=/usr/bin/yado %U
 Icon=yado
 Terminal=false

@@ -40,7 +40,7 @@ export function attachPaste({ host, getRfb, onFiles = null }) {
     if (busy) { toast("Still typing the last paste. Press Esc to stop it.", "info"); return; }
     const { steps, odd } = plan(text);
     if (!steps.length) { toast("The clipboard has no text to type.", "info"); return; }
-    if (steps.length > MAX_CHARS) { toast(`That is ${steps.length.toLocaleString()} characters. Yado types up to ${MAX_CHARS.toLocaleString()} at a time; put the rest in a file instead.`, "error"); return; }
+    if (steps.length > MAX_CHARS) { toast(`That is ${steps.length.toLocaleString()} characters. Yado One types up to ${MAX_CHARS.toLocaleString()} at a time; put the rest in a file instead.`, "error"); return; }
     if (steps.length > ASK_ABOVE) {
       const secs = Math.ceil(steps.length / (SPEEDS[speed] || SPEEDS.normal).burst * (SPEEDS[speed] || SPEEDS.normal).gap / 1000);
       if (!(await confirmDialog({ title: "Type a lot of text?", message: `${steps.length.toLocaleString()} characters will be typed into whatever is selected inside the machine. That takes about ${secs < 90 ? secs + " seconds" : Math.round(secs / 60) + " minutes"}.`, confirm: "Type it" }))) return;

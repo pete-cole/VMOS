@@ -100,7 +100,7 @@ def update(db, http, months=3, now=None, **_) -> dict:
         return {"ok": False, "error": str(e)}
     docs = idx.get("value") if isinstance(idx, dict) else None
     if not isinstance(docs, list):
-        return {"ok": False, "error": "Microsoft's list of monthly updates came back in a shape Yado does not understand."}
+        return {"ok": False, "error": "Microsoft's list of monthly updates came back in a shape Yado One does not understand."}
     wanted = set(recent_ids(now, months))
     avail = {str(d.get("ID")): d for d in docs if isinstance(d, dict) and DOC_RE.match(str(d.get("ID")))}
     todo = [i for i in sorted(wanted) if i in avail]

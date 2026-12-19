@@ -75,7 +75,7 @@ export function mount() {
     const m = d.memory, rows = d.uses;
     clear(uses).append(h("div", { class: "uhead" }, h("b", {}, "What is using the memory"), h("span", { class: "muted" }, `${fmtBytes(m.used)} in use of ${fmtBytes(m.total)}`)),
       ...rows.map((r) => {
-        const sub = r.kind === "machine" ? (r.given ? `given ${fmtBytes(r.given)}` : "") : r.kind === "vmos" ? "this program" : r.kind === "helper" ? `${r.count} started by Yado (updates, file work)` : r.kind === "system" ? "the system itself" : r.count > 1 ? `${r.count} programs` : "";
+        const sub = r.kind === "machine" ? (r.given ? `given ${fmtBytes(r.given)}` : "") : r.kind === "vmos" ? "this program" : r.kind === "helper" ? `${r.count} started by Yado One (updates, file work)` : r.kind === "system" ? "the system itself" : r.count > 1 ? `${r.count} programs` : "";
         return h("div", { class: `urow ${r.kind}` }, h("div", { class: "who" }, h("b", {}, r.label), sub ? h("span", { class: "hint" }, sub) : null),
           h("div", { class: "ubar", "aria-hidden": "true" }, h("i", { style: { width: `${Math.max(0.6, (r.bytes / m.total) * 100).toFixed(1)}%` } })), h("div", { class: "amt" }, fmtBytes(r.bytes)), h("div", { class: "share" }, pc(r.bytes, m.total)));
       }),

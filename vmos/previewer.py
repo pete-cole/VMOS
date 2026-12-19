@@ -98,7 +98,7 @@ class Previewer:
 
     def _need_open(self):
         if not self.c.vault.unlocked or self.c.accounts is None or self.c.index is None:
-            raise PreviewError("Yado is locked. Unlock it first.")
+            raise PreviewError("Yado One is locked. Unlock it first.")
 
     def roles(self) -> list[dict]:
         """The roles the Preview person can have: ordinary people only. Never one that can run the system or read the audit log."""
@@ -400,7 +400,7 @@ class Previewer:
         rows = self.c.index.q("SELECT created, kind, name, who, ip, place, body FROM preview_notes ORDER BY created DESC, rowid DESC")
         data = csv_bytes(["Date and time (UTC)", "Type", "Name given", "Signed in as", "IP address", "Location", "Comment"],
                          [[self._utc(r["created"]), r["kind"], r["name"], r["who"], r["ip"], r["place"], r["body"]] for r in rows])
-        return data, f"Yado-Preview-comments-{self._utc(self.now())[:10]}.csv"
+        return data, f"Yado-One-Preview-comments-{self._utc(self.now())[:10]}.csv"
 
     # ---- the visitor log: one line for each time somebody signed in as Preview -----------------------------------------------------------
     @staticmethod
@@ -430,7 +430,7 @@ class Previewer:
         self._need_open()
         rows = self.c.index.q("SELECT at, ip, place, who FROM preview_visits ORDER BY at DESC, rowid DESC")
         data = csv_bytes(["Date and time (UTC)", "IP address", "Location", "Signed in as"], [[self._utc(r["at"]), r["ip"], r["place"], r["who"]] for r in rows])
-        return data, f"Yado-Preview-visitors-{self._utc(self.now())[:10]}.csv"
+        return data, f"Yado-One-Preview-visitors-{self._utc(self.now())[:10]}.csv"
 
     def delete_visit(self, vid: str) -> int:
         self._need_open()

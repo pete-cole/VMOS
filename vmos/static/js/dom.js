@@ -59,10 +59,15 @@ export function icon(name, size = 20, cls = "") {
 }
 
 /** The soft hint shown when the mouse rests on the logo: where the name comes from. */
-export const BRAND_NOTE = "Yado (宿) is the Japanese word for “inn”: a safe place to stay.";
+export const BRAND_NOTE = "Yado (宿) is the Japanese word for “inn”: a safe place to stay. Yado One: one safe place for all your IT.";
 
-/** The Yado mark: an orange tile with an old Japanese roof over a computer chip. The roof's tile lines turn orange one after another, left to right, and small
- *  beams of orange light run along the chip's wires. Small sizes get a plainer chip so it still reads; from 64 pixels up the word Yado stands under the house in
+/** The name beside the logo, as text: “Yado One”, and under it “ONE” spread to the same width, in the same face (the picture of the logo does the same). */
+export function wordmark() {
+  return h("span", { class: "wm", role: "img", "aria-label": "Yado One" }, h("b", { "aria-hidden": "true" }, "Yado"), h("i", { "aria-hidden": "true" }, ...["O", "N", "E"].map((c) => h("u", {}, c))));
+}
+
+/** The Yado One mark: an orange tile with an old Japanese roof over a computer chip. The roof's tile lines turn orange one after another, left to right, and small
+ *  beams of orange light run along the chip's wires. Small sizes get a plainer chip so it still reads; from 64 pixels up the word Yado One stands under the house in
  *  black (`word`, on by default from 64, never in the sidebar where the name sits beside it). The logo keeps moving even when the phone or PC is set to remove
  *  animations (app.css exempts it). The pictures are drawn by tools/logo.py. `lit` is no longer used; `dance = false` gives a mark that does not move. */
 let logoCount = 0;

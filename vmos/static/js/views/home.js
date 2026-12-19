@@ -21,7 +21,7 @@ export function mount() {
     const steps = [
       { k: "machine", t: "Create your first machine", d: "Install an operating system, or import one you already have.", run: createMachineDialog },
       { k: "started", t: "Start it", d: "Open the screen and use it like any computer.", run: () => (S.vms.length ? go("machines") : createMachineDialog()) },
-      { k: "checked", t: "Check it for weaknesses", d: "Yado reads what is installed, straight from its disk, and tells you what needs updating.", run: () => go("security") },
+      { k: "checked", t: "Check it for weaknesses", d: "Yado One reads what is installed, straight from its disk, and tells you what needs updating.", run: () => go("security") },
       { k: "restore_point", t: "Make a restore point", d: "A rewind button for the machine, before you try something risky.", run: () => go("restore") },
       { k: "backup", t: "Back up your vault", d: "A safe copy you can restore if the disk ever fails.", run: () => go("security") },
     ];
@@ -35,7 +35,7 @@ export function mount() {
           h("button", { class: "btn primary", onclick: () => go("console") }, icon("monitor", 18), "Open screen"), h("button", { class: "btn", onclick: suspendActive }, icon("pause", 17), "Suspend"), h("button", { class: "btn ghost", onclick: shutdownActive }, icon("power", 17), "Shut down")));
     } else {
       const last = S.shared.find((v) => v.id === S.last) || S.shared[0];
-      bay = h("div", { class: "bay empty" }, h("div", { class: "bay-top" }, h("span", { class: "dot" }), "Memory bay · empty"), h("div", { class: "thumb" }, h("div", { class: "empty-art", title: BRAND_NOTE, style: { position: "relative" } }, mark(HERO_MARK), h("h3", {}, S.shared.length ? "Nothing is awake" : "Welcome to Yado"),
+      bay = h("div", { class: "bay empty" }, h("div", { class: "bay-top" }, h("span", { class: "dot" }), "Memory bay · empty"), h("div", { class: "thumb" }, h("div", { class: "empty-art", title: BRAND_NOTE, style: { position: "relative" } }, mark(HERO_MARK), h("h3", {}, S.shared.length ? "Nothing is awake" : "Welcome to Yado One"),
         h("p", {}, S.shared.length ? "Your machines are sealed in the vault. Wake one to use it." : "Let's create your first machine. It takes about a minute."),
         h("div", { class: "row", style: { justifyContent: "center", marginTop: "14px" } }, S.shared.length ? h("button", { class: "btn primary", onclick: () => openMachine(last) }, icon("play", 17), `Start ${last.name}`) : h("button", { class: "btn primary", onclick: createMachineDialog }, icon("plus", 18), "Create a machine"), S.shared.length ? h("button", { class: "btn", onclick: () => go("machines") }, "See all machines") : null))));
     }

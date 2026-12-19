@@ -1,4 +1,4 @@
-"""The VMOS VPN phone app ("Connect to VMOS VPN"): the template APK that VMOS stamps and signs for each QR code, and the plain-Java parts of it that run on a desktop JDK.
+"""The Yado One VPN phone app ("Connect to Yado One VPN"): the template APK that VMOS stamps and signs for each QR code, and the plain-Java parts of it that run on a desktop JDK.
 Not covered here (and not possible without a phone): the screens, the VPN service, the Android keystore. The tunnel code itself is test_wg_java.py and test_wg_interop.py."""
 import hashlib
 import json

@@ -46,7 +46,7 @@ export function mount() {
     h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "System"), h("p", {}, "Is this server ready to run your machines? Anything that needs attention shows what to do about it.")), h("button", { class: "btn", onclick: load }, icon("refresh", 17), "Check again")),
     h("div", {}, checks),
     h("div", { class: "card" }, h("h3", {}, "Self-test"), h("p", { class: "lead" }, "Boots a tiny machine from your own encrypted vault and proves each step works: encrypted disk, boot, display, freeze, resume. Takes about 10 seconds and leaves nothing behind."), S.active ? h("div", { class: "chip warn", style: { marginBottom: "12px", whiteSpace: "normal" } }, icon("alert", 14), "A machine is running. Suspend it first; the test needs the memory bay to itself.") : null, test.el),
-    h("div", { class: "card" }, h("h3", {}, "About"), h("p", { class: "muted", style: { margin: "6px 0 12px" } }, `Yado version ${S.overview ? S.overview.version : ""}`),
+    h("div", { class: "card" }, h("h3", {}, "About"), h("p", { class: "muted", style: { margin: "6px 0 12px" } }, `Yado One version ${S.overview ? S.overview.version : ""}`),
       h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => startTour() }, icon("spark", 16), "Replay the tour"), h("button", { class: "btn sm", onclick: () => { const blob = JSON.stringify({ when: new Date().toISOString(), version: S.overview && S.overview.version, overview: S.overview && { ...S.overview }, checks: last && last.checks }, null, 2); copyText(blob); toast("Diagnostics copied. They contain no passwords or file names.", "ok"); } }, icon("copy", 16), "Copy diagnostics"))));
   load();
   return { el, destroy: test.stop };

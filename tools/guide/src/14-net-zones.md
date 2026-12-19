@@ -4,7 +4,7 @@ lead: A zone is a separate network, like a VLAN. Create one, edit it, or remove 
 
 ![Zones](shot:32-zones)
 
-Each zone has its own address range, and the Yado server is the gateway inside it. Machines in different zones cannot talk unless a rule allows it. Which zone a machine joins is decided by its person's [role](topic:roles); the **Overview** tab can pin one machine to another zone.
+Each zone has its own address range, and the Yado One server is the gateway inside it. Machines in different zones cannot talk unless a rule allows it. Which zone a machine joins is decided by its person's [role](topic:roles); the **Overview** tab can pin one machine to another zone.
 
 The table shows each zone's name, network, whether its machines may talk to each other, whether addresses are given automatically (DHCP) and how many machines are in it.
 
@@ -12,7 +12,7 @@ The table shows each zone's name, network, whether its machines may talk to each
 
 1. Press **New zone**.
 2. Type a **Name** (for example *Finance*). The **Short name** fills in; it cannot be changed later.
-3. Check the **Network**. Yado suggests a private range. It must be a private range from /20 to /28; Yado takes the first address as its own. A **Note (optional)** is there for your own reminder.
+3. Check the **Network**. Yado One suggests a private range. It must be a private range from /20 to /28; Yado One takes the first address as its own. A **Note (optional)** is there for your own reminder.
 4. Choose the settings:
     * **Machines in this zone may talk to each other**. Turn off for strict separation.
     * **Give this zone Internet access**. Adds one rule and address sharing. You can change both later.
@@ -31,4 +31,4 @@ The table shows each zone's name, network, whether its machines may talk to each
 ## Good to know
 
 * Anti-spoofing is on by default: a machine cannot use an address or hardware address that is not its own, and IPv6 is blocked.
-* Three fixed places (*Internet*, *Local network*, *Yado server*) always exist in rules. They are not zones, so you cannot edit or remove them.
+* Three fixed places (*Internet*, *Local network*, *Yado One server*) always exist in rules. They are not zones, so you cannot edit or remove them.

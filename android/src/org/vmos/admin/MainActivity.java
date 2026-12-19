@@ -124,7 +124,7 @@ public class MainActivity extends Activity {
             updater = new Updater(this, prefs, client, "tailscale");
             Diag.log("app started; " + (prefs.getString("device", "").length() > 0 ? "paired" : "not paired yet"));
         } catch (Exception e) {
-            say("This copy of the app has no pairing information. Scan a new QR code from the APP page in VMOS to install it again.", BAD);
+            say("This copy of the app has no pairing information. Scan a new QR code from the APP page in Yado One to install it again.", BAD);
             Diag.log("no pairing information in the app: " + e.getMessage());
             return;
         }
@@ -169,7 +169,7 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(22), dp(40), dp(22), dp(28));
-        col.addView(text("VMOS", 34, ACCENT, true));
+        col.addView(text("Yado One", 34, ACCENT, true));
         col.addView(text("Your encrypted machines, in your pocket", 15, DIM, false));
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -178,7 +178,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cp.topMargin = dp(26);
         card.setLayoutParams(cp);
-        String[] names = {"Tailscale app", "Tailscale connection", "VMOS"};
+        String[] names = {"Tailscale app", "Tailscale connection", "Yado One"};
         for (int i = 0; i < rows.length; i++) {
             rows[i] = text("• " + names[i], 16, DIM, false);
             rows[i].setPadding(0, dp(6), 0, dp(6));
@@ -209,7 +209,7 @@ public class MainActivity extends Activity {
         copy = button("Copy diagnostics", new View.OnClickListener() {
             public void onClick(View v) {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(ClipData.newPlainText("VMOS diagnostics", Diag.text()));
+                cm.setPrimaryClip(ClipData.newPlainText("Yado One diagnostics", Diag.text()));
                 Toast.makeText(MainActivity.this, "Copied", Toast.LENGTH_SHORT).show();
             }
         });
@@ -218,7 +218,7 @@ public class MainActivity extends Activity {
                 prefs.edit().remove("device").apply();
                 if (keys != null) keys.erase();
                 Diag.log("pairing forgotten on this phone");
-                say("Forgotten. Remove this phone on the APP page in VMOS if it is still listed, then scan a new QR code and install the app again.", WARN);
+                say("Forgotten. Remove this phone on the APP page in Yado One if it is still listed, then scan a new QR code and install the app again.", WARN);
                 forget.setVisibility(View.GONE);
             }
         });
@@ -296,7 +296,7 @@ public class MainActivity extends Activity {
                 if (r.isForMainFrame()) {
                     Diag.log("page failed: " + e.getDescription());
                     showPanel();
-                    say("The connection to VMOS dropped (" + e.getDescription() + "). Check Tailscale, then try again.", BAD);
+                    say("The connection to Yado One dropped (" + e.getDescription() + "). Check Tailscale, then try again.", BAD);
                     long now = System.currentTimeMillis();
                     if (now - lastAuto > 15000) {                          // the phone may just have moved from Wi-Fi to 5G: look for the server again by itself, once
                         lastAuto = now;
@@ -514,14 +514,14 @@ public class MainActivity extends Activity {
         Diag.log("tailscale installed=" + installed + " addresses=" + tail);
         List<String> bases = servers(!tail.isEmpty());
         if (bases.isEmpty()) {
-            fail("This app has no server address. Scan a new QR code from the APP page in VMOS.", false);
+            fail("This app has no server address. Scan a new QR code from the APP page in Yado One.", false);
             return;
         }
-        step(2, "…", WARN, "VMOS: looking for your server");
+        step(2, "…", WARN, "Yado One: looking for your server");
         if (authRequired && !deviceSecure()) {
-            step(2, "✗", BAD, "VMOS: no screen lock");
+            step(2, "✗", BAD, "Yado One: no screen lock");
             quiet = false;
-            fail("VMOS keeps this phone's key behind a fingerprint or screen lock, and this phone has none. In Android Settings, under Security, add a fingerprint or a PIN, then tap Try again.", false);
+            fail("Yado One keeps this phone's key behind a fingerprint or screen lock, and this phone has none. In Android Settings, under Security, add a fingerprint or a PIN, then tap Try again.", false);
             return;
         }
         String device = prefs.getString("device", "");
@@ -530,8 +530,8 @@ public class MainActivity extends Activity {
             String name = (Build.MANUFACTURER + " " + Build.MODEL).trim();
             Client.Result e = client.enroll(bases, cfg.optString("invite"), prefs.getString("install", ""), name, tail);
             if (!e.ok) {
-                step(2, "✗", BAD, "VMOS: not paired");
-                fail(e.reached ? "VMOS would not pair this phone: " + e.error : unreachable(installed, tail, e.error), !e.reached);
+                step(2, "✗", BAD, "Yado One: not paired");
+                fail(e.reached ? "Yado One would not pair this phone: " + e.error : unreachable(installed, tail, e.error), !e.reached);
                 return;
             }
             device = e.data.optString("device");
@@ -540,10 +540,10 @@ public class MainActivity extends Activity {
             Diag.log("paired as " + device);
         }
         if (authRequired && !recentAuth() && (!quiet || System.currentTimeMillis() - lastSession > PASS_STALE)) {
-            step(2, "…", WARN, "VMOS: waiting for your fingerprint");
+            step(2, "…", WARN, "Yado One: waiting for your fingerprint");
             if (!authenticate()) {
-                step(2, "✗", BAD, "VMOS: locked");
-                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.", false);
+                step(2, "✗", BAD, "Yado One: locked");
+                fail("Yado One is locked. Tap Try again, then confirm with your fingerprint or screen lock.", false);
                 return;
             }
         }
@@ -553,27 +553,27 @@ public class MainActivity extends Activity {
                 Diag.log("the pass was not refreshed: the key is locked");
                 return;
             }
-            step(2, "…", WARN, "VMOS: waiting for your fingerprint");
+            step(2, "…", WARN, "Yado One: waiting for your fingerprint");
             if (authenticate()) s = client.session(servers(!tail.isEmpty()), device, tail);
             if (s.needAuth) {
-                step(2, "✗", BAD, "VMOS: locked");
-                fail("VMOS is locked. Tap Try again, then confirm with your fingerprint or screen lock.", false);
+                step(2, "✗", BAD, "Yado One: locked");
+                fail("Yado One is locked. Tap Try again, then confirm with your fingerprint or screen lock.", false);
                 return;
             }
         }
         if (s.keyGone) {
             quiet = false;
-            step(2, "✗", BAD, "VMOS: key erased");
+            step(2, "✗", BAD, "Yado One: key erased");
             runOnUiThread(new Runnable() {
                 public void run() {
                     forget.setVisibility(View.VISIBLE);
                 }
             });
-            fail("Android erased this phone's key, which happens when the screen lock is removed or reset. Tap Forget this pairing, remove the phone on the APP page in VMOS, then scan a new QR code and install the app again.", false);
+            fail("Android erased this phone's key, which happens when the screen lock is removed or reset. Tap Forget this pairing, remove the phone on the APP page in Yado One, then scan a new QR code and install the app again.", false);
             return;
         }
         if (!s.ok) {
-            step(2, "✗", BAD, "VMOS: could not sign in");
+            step(2, "✗", BAD, "Yado One: could not sign in");
             boolean gone = s.reached && (s.data.optString("code").equals("unknown-device") || s.data.optString("code").equals("revoked"));
             if (gone) quiet = false;                                      // removed in VMOS: say so, even though a page is showing
             if (gone) runOnUiThread(new Runnable() {
@@ -598,7 +598,7 @@ public class MainActivity extends Activity {
         final String where = s.base;
         final String state = s.data.optString("state");
         lastSession = System.currentTimeMillis();
-        step(2, "✓", GOOD, "VMOS: connected");
+        step(2, "✓", GOOD, "Yado One: connected");
         if (updater != null) updater.check(where, token);
         runOnUiThread(new Runnable() {
             public void run() {
@@ -614,7 +614,7 @@ public class MainActivity extends Activity {
                 panel.setVisibility(View.GONE);
                 web.setVisibility(View.VISIBLE);
                 forget.setVisibility(View.GONE);
-                if (!quiet && state.equals("waiting-tailnet") && !Http.isPublic(where)) Toast.makeText(MainActivity.this, "Paired. Turn on Tailscale to use VMOS away from home.", Toast.LENGTH_LONG).show();
+                if (!quiet && state.equals("waiting-tailnet") && !Http.isPublic(where)) Toast.makeText(MainActivity.this, "Paired. Turn on Tailscale to use Yado One away from home.", Toast.LENGTH_LONG).show();
             }
         });
     }
@@ -632,7 +632,7 @@ public class MainActivity extends Activity {
     /** Shows the phone's own lock screen (fingerprint where the phone offers it, otherwise PIN, pattern or password) and waits for the answer. Runs on the worker thread, never the screen thread. */
     private boolean authenticate() {
         KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-        final Intent i = km == null ? null : km.createConfirmDeviceCredentialIntent("VMOS", "Confirm it's you to open VMOS");
+        final Intent i = km == null ? null : km.createConfirmDeviceCredentialIntent("Yado One", "Confirm it's you to open Yado One");
         if (i == null) {
             Diag.log("no screen lock to confirm with");
             return false;
@@ -670,9 +670,9 @@ public class MainActivity extends Activity {
     }
 
     private String unreachable(boolean installed, List<String> tail, String detail) {
-        if (!installed) return "VMOS can't be reached. Install the Tailscale app (tap the button), sign in with your Google or Apple account, and switch it on. At home you can also join your Wi-Fi. (" + detail + ")";
-        if (tail.isEmpty()) return "VMOS can't be reached and Tailscale is off. Open Tailscale, sign in if it asks (Google or Apple), and switch it on, then come back and try again. (" + detail + ")";
-        return "Tailscale is on, but this phone can't reach VMOS. Is the server on, and is VMOS access switched on in its APP page? (" + detail + ")";
+        if (!installed) return "Yado One can't be reached. Install the Tailscale app (tap the button), sign in with your Google or Apple account, and switch it on. At home you can also join your Wi-Fi. (" + detail + ")";
+        if (tail.isEmpty()) return "Yado One can't be reached and Tailscale is off. Open Tailscale, sign in if it asks (Google or Apple), and switch it on, then come back and try again. (" + detail + ")";
+        return "Tailscale is on, but this phone can't reach Yado One. Is the server on, and is Yado One access switched on in its APP page? (" + detail + ")";
     }
 
     private void remember(JSONObject d, String base) {
@@ -697,7 +697,7 @@ public class MainActivity extends Activity {
             endFull();
             web.setVisibility(View.GONE);
             panel.setVisibility(View.VISIBLE);
-            say("Locked. Confirm it's you to open VMOS.", DIM);
+            say("Locked. Confirm it's you to open Yado One.", DIM);
             lastAuth = 0;
             connect(false);
         } else {

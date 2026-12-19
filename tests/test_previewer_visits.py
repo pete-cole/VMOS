@@ -102,12 +102,12 @@ def test_the_log_and_the_comments_save_as_spreadsheet_files_and_a_visitor_cannot
     sign_in(app, OTHER, cf_ipcountry="CH")
     assert v.post("/api/portal/comments", json={"kind": "comment", "text": "=cmd|' /C calc'!A1", "name": "+SUM(A1)"}).status_code == 200
     r = c.post("/api/dev/preview/visits/download")
-    assert r.headers["content-disposition"] == 'attachment; filename="Yado-Preview-visitors-1970-02-04.csv"' and r.headers["cache-control"] == "no-store"
+    assert r.headers["content-disposition"] == 'attachment; filename="Yado-One-Preview-visitors-1970-02-04.csv"' and r.headers["cache-control"] == "no-store"
     table = rows(r)
     assert table[0] == ["Date and time (UTC)", "IP address", "Location", "Signed in as"]
     assert sorted(table[1:]) == sorted([["1970-02-04 17:20:00", GOOD, "'=HYPERLINK(\"http://x\"), Kyiv, Ukraine", "Preview"], ["1970-02-04 17:20:00", OTHER, "Switzerland", "Preview"]])
     r = c.post("/api/dev/preview/comments/download")
-    assert r.headers["content-disposition"] == 'attachment; filename="Yado-Preview-comments-1970-02-04.csv"'
+    assert r.headers["content-disposition"] == 'attachment; filename="Yado-One-Preview-comments-1970-02-04.csv"'
     table = rows(r)
     assert table[0] == ["Date and time (UTC)", "Type", "Name given", "Signed in as", "IP address", "Location", "Comment"]
     assert table[1][1:] == ["comment", "'+SUM(A1)", "Preview", GOOD, "'=HYPERLINK(\"http://x\"), Kyiv, Ukraine", "'=cmd|' /C calc'!A1"]

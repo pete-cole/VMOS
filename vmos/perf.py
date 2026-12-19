@@ -99,9 +99,9 @@ def breakdown(procs, used, me, machines):
             mc = machines[pid]
             rows.append({"key": f"vm:{pid}", "label": mc["name"], "kind": "machine", "bytes": b, "count": 1, "given": mc.get("given", 0)})
         elif pid == me:
-            rows.append({"key": "vmos", "label": "Yado", "kind": "vmos", "bytes": b, "count": 1})
+            rows.append({"key": "vmos", "label": "Yado One", "kind": "vmos", "bytes": b, "count": 1})
         elif pid in helpers:
-            g = groups.setdefault("\0helpers", {"key": "helpers", "label": "Yado helpers", "kind": "helper", "bytes": 0, "count": 0})
+            g = groups.setdefault("\0helpers", {"key": "helpers", "label": "Yado One helpers", "kind": "helper", "bytes": 0, "count": 0})
             g["bytes"] += b
             g["count"] += 1
         else:

@@ -24,4 +24,4 @@ If it says *No connections from machines right now*, the awake machine is idle, 
 * **Find a surprise.** A machine talking to an address you do not know is worth a look. Check the address with [Threat blocking](topic:net-threat), and block it with an [access rule](topic:net-rules).
 * **Learn what a program needs.** Run it, watch the ports, then write a rule for exactly those.
 
-Only connections that pass through Yado appear. Machines sealed in the vault have no connections.
+Only connections that pass through Yado One appear. Machines sealed in the vault have no connections.

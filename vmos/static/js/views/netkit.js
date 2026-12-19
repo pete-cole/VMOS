@@ -20,7 +20,7 @@ export async function change(why, fn) {
 export const send = (url, pw, body = {}, method) => api(url, { ...body, admin_password: pw }, method);
 
 /* ---------- names ---------- */
-export const FIXED = { wan: "Internet", lan: "Local network", host: "Yado server" };
+export const FIXED = { wan: "Internet", lan: "Local network", host: "Yado One server" };
 /** The VPN is a zone for the rules ("VPN users"), and so is each tunnel to another site. */
 export const vpnZones = (pol) => (pol.vpn ? [["vpn", "VPN users"], ...(pol.vpn.sites || []).map((s) => [s.id, s.name])] : []);
 export const zoneLabel = (pol, id) => FIXED[id] || (pol.zones.find((z) => z.id === id) || {}).name || (vpnZones(pol).find(([v]) => v === id) || [])[1] || id;
@@ -101,7 +101,7 @@ export function sel(items, value, attrs = {}) {
 }
 export function zoneItems(pol, { source = false } = {}) {
   const own = [...pol.zones.map((z) => [z.id, z.name]), ...vpnZones(pol)];
-  return [...own, ["wan", "Internet"], ["lan", "Local network"], ...(source ? [] : [["host", "Yado server"]])];
+  return [...own, ["wan", "Internet"], ["lan", "Local network"], ...(source ? [] : [["host", "Yado One server"]])];
 }
 /** Address choices: any, saved addresses, a role's people, one machine, a whole zone. */
 export function addressItems(cx, { any = true, only = null } = {}) {

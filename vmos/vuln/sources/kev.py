@@ -25,7 +25,7 @@ def update(db, http, **_) -> dict:
         return {"ok": False, "error": err or "No answer."}
     vulns = data.get("vulnerabilities") if isinstance(data, dict) else None
     if not isinstance(vulns, list) or not vulns:
-        return {"ok": False, "error": "The catalogue came back in a shape Yado does not understand, so nothing was changed."}
+        return {"ok": False, "error": "The catalogue came back in a shape Yado One does not understand, so nothing was changed."}
     keep, seen = [], 0
     for v in vulns:
         seen += 1

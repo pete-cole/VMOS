@@ -163,7 +163,7 @@ def test_only_what_the_administrator_asked_for_is_sent_out_and_a_failing_channel
 def test_the_test_buttons_say_what_happened(lab):
     with pytest.raises(AuthError):
         lab.svc.test_notify("wrong-Admin-1!zz", "email")
-    assert lab.svc.test_notify(ADM, "email") == {"ok": True, "message": "Sent."} and lab.out.sent[-1]["subject"] == "Yado: test notification"
+    assert lab.svc.test_notify(ADM, "email") == {"ok": True, "message": "Sent."} and lab.out.sent[-1]["subject"] == "Yado One: test notification"
     assert lab.svc.test_notify(ADM, "hook")["ok"] and lab.out.sent[-1]["title"] == "Test notification"
     with pytest.raises(VulnError):
         lab.svc.test_notify(ADM, "carrier-pigeon")
@@ -250,7 +250,7 @@ def test_the_summary_names_the_machines_for_the_pop_up_on_home(lab):
     row = next(r for r in al["machines"] if r["vid"] == a)
     assert row["name"] == "Alpha" and not row["host"] and (row["exploited"], row["critical"], row["high"]) == (1, 0, 1)          # one is being exploited, the other is rated high: each counted once
     assert a in al["patchable"] and al["fixable"] == 1 and al["newest"] > 0
-    assert [r["name"] for r in al["machines"]] == ["Alpha", "This server (Yado)"]                                # worst first; equal, so by name
+    assert [r["name"] for r in al["machines"]] == ["Alpha", "This server (Yado One)"]                                # worst first; equal, so by name
     assert HOST not in al["patchable"]                                                                           # the server itself is never offered for one-click patching
     assert lab.cl.get("/api/vuln/summary", headers=H).json()["alert"]["total"] == al["total"]
 
@@ -452,7 +452,7 @@ def test_a_real_mail_server_and_a_real_web_hook_receive_exactly_the_notification
     smtp, web = servers
     n = N.Notifier(timeout=5)
     cfg = N.clean_email({"on": True, "host": "127.0.0.1", "port": smtp.server_address[1], "security": "none", "to": ["a@example.org", "b@example.org"], "from": "vmos@example.org"})
-    ok, msg = n.email(cfg, "Yado: 1 new weakness\r\nBcc: evil@example.org", "Alpha has bash 5.1 installed.")
+    ok, msg = n.email(cfg, "Yado One: 1 new weakness\r\nBcc: evil@example.org", "Alpha has bash 5.1 installed.")
     assert ok and msg == "Sent to a@example.org and b@example.org."
     assert smtp.mail and "Alpha has bash 5.1 installed." in smtp.mail[0] and "evil@example.org" not in "".join(smtp.cmds) and not any(l.lower().startswith("bcc:") for l in smtp.mail[0].splitlines())
     assert sum("RCPT" in c.upper() for c in smtp.cmds) == 2
