@@ -48,5 +48,6 @@ def test_command_line_has_no_secrets_and_isolates_net(cfg):
     cfg.net_mode = "none"
     c = build_cmd(cfg, {"id": "a", "mem": 1024, "cpus": 2, "has_cdrom": 0}, "/s", "/q", 0, "/ram/a")
     assert "user,id=n0,restrict=on" in c and any(x.startswith("virtio-net-pci") for x in c) and all(x.split("password=")[-1].split(",")[0] == "on" for x in c if "password=" in x)  # VNC password goes via QMP, never argv
+    assert "127.0.0.1:0,password=on,lossy=on" in c                  # the screen is sent lossy while it is moving (windows being dragged) and sharp again once it stops
     cfg.net_mode = "tap"
     assert any(x.startswith("tap,") and "script=no" in x for x in build_cmd(cfg, {"id": "a", "mem": 1, "cpus": 1}, "/s", "/q", 0, "/r"))

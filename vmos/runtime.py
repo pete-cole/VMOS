@@ -147,7 +147,7 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
     plan = cpu_plan(vm, kvm_usable())
     c = [cfg.qemu_bin, "-name", vm["id"], "-pidfile", f"{cfg.run_dir}/{vm['id']}.pid", *plan["accel"], "-machine", "q35,pflash0=fwcode,pflash1=fwvars" if vm.get("uefi") else "q35", "-cpu", plan["cpu"],
          "-m", str(vm["mem"]), "-smp", plan["smp"], "-device", "VGA" if compat and vm.get("display") != "virtio" else "virtio-vga", "-display", "none",
-         "-vnc", f"127.0.0.1:{vnc_display},password=on", "-qmp", f"unix:{qmp_path},server=on,wait=off",
+         "-vnc", f"127.0.0.1:{vnc_display},password=on,lossy=on", "-qmp", f"unix:{qmp_path},server=on,wait=off",
          "-rtc", ("base=localtime,driftfix=slew" if plan["kvm"] else "base=localtime") if compat else "base=utc",
          "-blockdev", f"driver=nbd,node-name=d0,server.type=unix,server.path={nbd_sock},export={xp}disk0",
          "-device", "ide-hd,drive=d0,bus=ide.0,bootindex=1" if compat else "virtio-blk-pci,drive=d0,bootindex=1",

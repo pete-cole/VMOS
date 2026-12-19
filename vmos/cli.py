@@ -62,7 +62,7 @@ def main():
             core.directory_boot()                        # an Active Directory that is already running is picked up where it is, locked or not
             core.database_boot()                         # so is a database server
         try:
-            uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="warning", **kw)
+            uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="warning", ws_per_message_deflate=False, **kw)     # the screen is already compressed: deflating it again only costs the server time on every frame
         finally:
             core.directory_end()
             core.database_end()
