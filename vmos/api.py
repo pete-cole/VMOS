@@ -22,6 +22,7 @@ from .crypto import PolicyError
 from .phoneapp.service import OPEN_PATHS, VPN_OPEN_PATHS, is_phone_net, is_vpn
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
 from .previewer import NOT_ALLOWED, PREVIEW_CTX
+from .rfbpump import RfbPump
 from . import previewgate, visitor
 from . import approveapi, selftest, syscheck, trust
 from . import desktop as desktopmod
@@ -842,6 +843,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         except OSError:
             return await ws.close(code=1011)
 
+        pump = RfbPump()                                     # asks QEMU for the next picture without waiting for the viewer's round trip
+
         async def up():
             while True:
                 msg = await ws.receive()
@@ -849,6 +852,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                     return
                 data = msg.get("bytes") or (msg.get("text") or "").encode()
                 if data:
+                    pump.client_data(data)
                     writer.write(data)
                     await writer.drain()
 
@@ -857,6 +861,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 data = await reader.read(65536)
                 if not data:
                     return
+                more = pump.server_data(data)
+                if more:
+                    writer.write(more)
                 await ws.send_bytes(data)
 
         tasks = [asyncio.create_task(up()), asyncio.create_task(down())]
@@ -1415,6 +1422,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         except OSError:
             return await ws.close(code=1011)
 
+        pump = RfbPump()                                     # asks QEMU for the next picture without waiting for the viewer's round trip
+
         async def up():
             while True:
                 msg = await ws.receive()
@@ -1422,6 +1431,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                     return
                 data = msg.get("bytes") or (msg.get("text") or "").encode()
                 if data:
+                    pump.client_data(data)
                     writer.write(data)
                     await writer.drain()
 
@@ -1430,6 +1440,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 data = await reader.read(65536)
                 if not data:
                     return
+                more = pump.server_data(data)
+                if more:
+                    writer.write(more)
                 await ws.send_bytes(data)
 
         async def watch():                                   # the screen closes the moment the session locks, ends or loses the machine
