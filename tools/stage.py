@@ -181,7 +181,7 @@ def main() -> int:
     if pages:
         manifest["pages"] = shoot(pages, prev, a.previewer)
     (ROOT / "deploy" / "change.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n")
-    paths = ["deploy/change.json", *[p["shot"] for p in manifest["pages"]]]
+    paths = ["deploy/change.json", "deploy/previews"]                                       # the whole folder, so the earlier change's pictures that were not taken again are removed in this commit, not left staged
     git("add", "-A", "--", "deploy/change.json", "deploy/previews")
     git("commit", "-q", "-m", f"Preview: {manifest['title']}\n\n{manifest['summary']}\n\n{TRAILERS}", "--", *paths, check=False)
     head = git("rev-parse", "HEAD")
