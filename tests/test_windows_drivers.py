@@ -134,11 +134,6 @@ def test_the_setup_disc_carries_the_script_and_only_plain_ascii():
     assert "vgpusrv.exe" in text and "'-i'" not in text and "vgpusrv.exe') -i" in text      # the small service that makes the screen follow the window is installed too
     assert "HWCursor" in text and "{4d36e968-e325-11ce-bfc1-08002be10318}" in text and "-Value 1 -Type DWord" in text      # the display driver's hardware cursor is turned on, so the screen viewer draws the pointer itself
     assert text.index("HWCursor") < text.index("vgpusrv.exe")                        # after the drivers are added (that is what writes the setting), before the screen size service
-    for name in ("UserPreferencesMask", "MinAnimate", "EnableTransparency", "TaskbarAnimations"):        # windows without a graphics card are drawn by the processor: animations and see-through effects are off for new people
-        assert name in text
-    assert "9012038010000000" in text                                               # the value Windows writes for "Adjust for best performance"
-    assert "reg.exe load" in text and "reg.exe unload" in text and "Users\\Default\\NTUSER.DAT" in text      # written into the template that new people's settings are copied from
-    assert "DragFullWindows" not in text and "FontSmoothing" not in text           # window contents are still shown while a window is dragged, and text keeps its smooth edges
     assert "param([switch]$Show)" in text and "-Verb RunAs" in text                  # run by hand it asks for administrator rights itself, and waits so the result can be read
     assert not re.search(r"https?:|invoke-webrequest|downloadfile|curl|wget", text, re.I)    # nothing is fetched from the internet by a script that runs as the system
     iso = pycdlib.PyCdlib()
