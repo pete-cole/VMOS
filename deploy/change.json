@@ -1,11 +1,11 @@
 {
- "id": "c-20261219-172908",
- "title": "Faster disk for machines",
- "summary": "Machines read and write their disk at the same time instead of one request at a time, and a disk flush no longer stops reads. Windows machines should feel quicker when opening things and moving the mouse. It applies to every machine, new and existing, after the update and a restart of the machine.",
+ "id": "c-20261219-180036",
+ "title": "Smoother mouse in new Windows machines",
+ "summary": "New Windows machines now get a mouse pointer that follows your mouse straight away instead of lagging a fraction of a second behind. The setting is switched on while Windows is being set up, and the display helper does the same for Windows machines that are already installed.",
  "changes": [
-  "The disk server answers up to 16 requests at once instead of one at a time",
-  "Reading the disk no longer waits for a flush to finish",
-  "Saving to the drive skips the file's modified time, so each save is shorter"
+  "Windows setup turns on the display driver's hardware cursor",
+  "The display helper for installed Windows machines turns it on too",
+  "The setup log says whether the pointer setting was changed"
  ],
  "pages": [
   {
