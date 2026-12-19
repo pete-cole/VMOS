@@ -1,10 +1,10 @@
 {
- "id": "c-20261219-201015",
- "title": "Windows moves smoothly",
- "summary": "Moving, opening and closing windows inside a machine should now keep up with your mouse, including when you come in through yado.one. The screen asks for its next picture much sooner (about 30 a second instead of about 7 over a slow link). New Windows machines also start with the slow window animations and see-through effects turned off.",
+ "id": "c-20261219-205827",
+ "title": "Windows setup: back to normal window effects",
+ "summary": "Undoes a Windows-setup change that did nothing for window dragging. New Windows machines are set up as before; the smoother window moving you already have comes from the screen stream and stays.",
  "changes": [
-  "The machine screen no longer waits for each picture to arrive before asking for the next, so dragging a window is far smoother over yado.one",
-  "New Windows machines start with window animations and see-through effects off, so opening, closing and minimising windows feels instant"
+  "New Windows machines no longer have window animations and see-through effects switched off during setup",
+  "Notes on the screen stream updated with what was measured"
  ],
  "pages": [
   {
