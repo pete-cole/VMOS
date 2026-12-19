@@ -1,10 +1,16 @@
 {
- "id": "c-20261219-185451",
- "title": "Smoother window moving on machine screens",
- "summary": "Dragging, minimizing and maximizing windows inside a machine should feel lighter. The server now sends the moving parts of the screen in a smaller form and goes back to full sharpness as soon as things stop moving, and it no longer spends time compressing the screen a second time. Machines pick this up the next time they are started.",
+ "id": "c-20261219-201015",
+ "title": "Windows moves smoothly",
+ "summary": "Moving, opening and closing windows inside a machine should now keep up with your mouse, including when you come in through yado.one. The screen asks for its next picture much sooner (about 30 a second instead of about 7 over a slow link). New Windows machines also start with the slow window animations and see-through effects turned off.",
  "changes": [
-  "Moving parts of the screen are sent smaller while they change, then sharp again",
-  "The screen link no longer compresses the picture twice"
+  "The machine screen no longer waits for each picture to arrive before asking for the next, so dragging a window is far smoother over yado.one",
+  "New Windows machines start with window animations and see-through effects off, so opening, closing and minimising windows feels instant"
  ],
- "pages": []
+ "pages": [
+  {
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
+  }
+ ]
 }
