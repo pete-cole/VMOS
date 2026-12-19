@@ -191,3 +191,37 @@ def test_restore_points_and_files_work_on_its_own_machine_with_no_admin_password
     for path in (f"/api/vms/{other}/snapshots", f"/api/vms/{other}/snapshots/override"):
         r = v.request("POST" if path.endswith("override") else "GET", path, json={"admin_password": ""})
         assert r.status_code == 403 and r.json()["detail"] == NOT_ALLOWED, path
+
+
+def test_the_network_it_sees_is_made_up_and_holds_only_its_own_machines(pv):
+    import json
+    import re
+    c, v, core = pv
+    core.create_vm("Accounts desk", 0.02, 512, 1)
+    mid = mine(v)
+    real = c.get("/api/fw").text
+    seen = v.get("/api/fw").text
+    ip = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
+    for addr in {a for a in ip.findall(real) if not a.startswith(("0.", "127.", "255."))}:
+        assert addr not in seen, addr                                                       # the real addresses of the administrator's network are not shown
+    zones = v.get("/api/fw").json()["overview"]["zones"]
+    assert {m["vid"] for z in zones for m in z["machines"]} <= {mid}                         # only its own machines are listed in the zones
+    assert "Accounts desk" not in seen and "Accounts desk" in real
+    wiz = v.get("/api/fw/wizard").json()["context"]
+    assert {m["vid"] for m in wiz["machines"]} <= {mid} and wiz["people"] == []
+    assert not [a for a in ip.findall(json.dumps(wiz)) if not a.startswith(("192.0.2.", "198.51.100.", "203.0.113.", "0.", "127.", "255."))]
+    assert v.get("/api/directory").status_code == 200
+
+
+def test_addresses_and_directory_names_are_replaced_the_same_way_every_time():
+    f = previewgate.scrub_addresses
+    a = f({"subnet": "10.77.0.0/24", "gw": "10.77.0.1", "mask": "255.255.255.0", "any": "0.0.0.0", "txt": "reach 10.77.0.1 and 10.77.0.1"})
+    assert a == f({"subnet": "10.77.0.0/24", "gw": "10.77.0.1", "mask": "255.255.255.0", "any": "0.0.0.0", "txt": "reach 10.77.0.1 and 10.77.0.1"})
+    assert a["subnet"].endswith("/24") and not a["subnet"].startswith("10.") and a["mask"] == "255.255.255.0" and a["any"] == "0.0.0.0"
+    assert a["txt"].count(a["gw"]) == 2
+    d = previewgate._directory({"conf": {"domain": "corp.example.com", "netbios": "CORP", "host": "dc1", "fqdn": "dc1.corp.example.com", "ip": "10.77.0.251"},
+                                "join": {"steps": ["Join CORP at dc1.corp.example.com (10.77.0.251)"]}, "kept": {"domain": "corp.example.com"}})
+    text = str(d)
+    assert "corp.example.com" not in text and "10.77.0.251" not in text and "demo.example.test" in text
+    body = previewgate.redact_body("/api/fw/test", b'{"from":"10.77.0.11","note":"ok"}', None)
+    assert b"10.77.0.11" not in body and b'"note":"ok"' in body

@@ -11,6 +11,7 @@ The Preview person is a shared sign-in for visitors. It is let into the administ
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 
@@ -40,7 +41,9 @@ OWN_QUERY = (("GET", "/api/console"), ("GET", "/api/preview"), ("POST", "/api/wo
 PHONE = (("POST", r"^/api/app/invite$"), ("POST", r"^/api/app/invite/[^/]+/cancel$"), ("POST", r"^/api/app/device/[^/]+/(remove|bind)$"))
 
 # the answers that are cut down on their way out (see redact)
-REDACTED = frozenset({"/api/vms", "/api/overview", "/api/pending", "/api/search", "/api/journey", "/api/vuln", "/api/vuln/summary", "/api/fw", "/api/fw/vpn", "/api/app", "/api/multi", "/api/storage"})
+REDACTED = frozenset({"/api/vms", "/api/overview", "/api/pending", "/api/search", "/api/journey", "/api/vuln", "/api/vuln/summary", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/app", "/api/multi", "/api/storage"})
+# the two POSTs it may make whose answers can name addresses: only the addresses are replaced (see scrub_addresses)
+REDACTED_POST = frozenset({"/api/fw/wizard/plan", "/api/fw/test"})
 
 _OWN = [(m, re.compile(p)) for m, p in OWN]
 _PHONE = [(m, re.compile(p)) for m, p in PHONE]
@@ -96,9 +99,13 @@ def redact(path: str, data, pv):
     elif p in ("/api/vuln", "/api/vuln/summary"):
         data = _vuln(data, own)
     elif p == "/api/fw":
-        data = {**data, "people": []}
+        data = _firewall(data, own)
     elif p == "/api/fw/vpn":
-        data = {**data, "people": [], "devices": [], "sites": []}
+        data = scrub_addresses({**data, "people": [], "devices": [], "sites": []})
+    elif p == "/api/fw/wizard":
+        data = _wizard(data, own)
+    elif p == "/api/directory":
+        data = _directory(data)
     elif p == "/api/app":
         data = _app(data, pv)
     elif p == "/api/multi":
@@ -106,6 +113,88 @@ def redact(path: str, data, pv):
     elif p == "/api/storage":
         data = {**data, "uses": [u for u in data.get("uses", []) if u.get("key") != "backups"]}
     return data
+
+
+# ---- the network and the directory: shown as a made-up network, never the real one ------------------------------------------------------------------------------------
+_IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(/\d{1,2})?(?![\w.])")
+_DOC = ("192.0.2", "198.51.100", "203.0.113")                             # the address ranges set aside for examples
+_FAKE_NAMES = (("fqdn", "dc1.demo.example.test"), ("domain", "demo.example.test"), ("netbios", "DEMO"), ("host", "dc1"))
+
+
+def _fake_ip(m):
+    ip = m.group(1)
+    octets = [int(x) for x in ip.split(".")]
+    if any(o > 255 for o in octets) or octets[0] in (0, 127, 255):         # a mask, "any" and the loopback say nothing about the network
+        return m.group(0)
+    h = int.from_bytes(hashlib.sha256(ip.encode()).digest()[:4], "big")
+    return f"{_DOC[h % 3]}.{(h // 3) % 254 + 1}{m.group(2) or ''}"
+
+
+def scrub_addresses(o):
+    """Every IPv4 address (and network, /24) in the answer becomes an address from the example ranges. The same address always becomes the same one, so the page still makes sense."""
+    if isinstance(o, str):
+        return _IPV4.sub(_fake_ip, o)
+    if isinstance(o, list):
+        return [scrub_addresses(x) for x in o]
+    if isinstance(o, dict):
+        return {k: scrub_addresses(v) for k, v in o.items()}
+    return o
+
+
+def _only_own(items, own):
+    return [m for m in items if isinstance(m, dict) and (m.get("vid") or m.get("id")) in own]
+
+
+def _firewall(d, own):
+    """The zones with only its own machines in them, the built-in rules only (what the administrator added may name people and machines), and no real addresses."""
+    d = {**d, "people": []}
+    ov = dict(d.get("overview") or {})
+    if isinstance(ov.get("zones"), list):
+        ov["zones"] = [{**z, "machines": _only_own(z.get("machines") or [], own)} for z in ov["zones"] if isinstance(z, dict)]
+    d["overview"] = ov
+    pol = dict(d.get("policy") or {})
+    for k in ("rules", "nat", "addresses", "services"):
+        if isinstance(pol.get(k), list):
+            pol[k] = [x for x in pol[k] if isinstance(x, dict) and (x.get("system") or x.get("origin") == "system" or str(x.get("id", "")).startswith("sys-"))]
+    for k in ("names_local", "names_forward", "setups", "bw_assign", "web_profiles", "schedules", "bw_classes"):
+        if k in pol:
+            pol[k] = {} if isinstance(pol[k], dict) else []
+    d["policy"] = pol
+    return scrub_addresses(d)
+
+
+def _wizard(d, own):
+    """The scenarios stay as they are; what it knows about the real network (machines, people, the directory, addresses) is cut down."""
+    d = dict(d)
+    c = dict(d.get("context") or {})
+    if isinstance(c.get("machines"), list):
+        c["machines"] = _only_own(c["machines"], own)
+    c["people"] = []
+    if isinstance(c.get("directory"), dict):
+        c["directory"] = _directory(c["directory"])
+    d["context"] = scrub_addresses(c)
+    return d
+
+
+def _directory(d):
+    """The directory's page without its real names and addresses: the domain, the server's name and the join steps show made-up ones."""
+    names = {}
+    conf, kept = d.get("conf") or {}, d.get("kept") or {}
+    for key, fake in _FAKE_NAMES:
+        real = (conf.get(key) or kept.get(key) or "")
+        if isinstance(real, str) and real:
+            names[real] = fake
+    def swap(o):
+        if isinstance(o, str):
+            for real in sorted(names, key=len, reverse=True):
+                o = re.sub(re.escape(real), names[real], o, flags=re.I)
+            return o
+        if isinstance(o, list):
+            return [swap(x) for x in o]
+        if isinstance(o, dict):
+            return {k: swap(v) for k, v in o.items()}
+        return o
+    return scrub_addresses(swap(d))
 
 
 def _vuln(d, own):
@@ -150,4 +239,6 @@ def redact_body(path: str, body: bytes, pv) -> bytes:
         data = json.loads(body)
     except ValueError:
         return body
+    if path.rstrip("/") in REDACTED_POST:
+        return json.dumps(scrub_addresses(data), separators=(",", ":")).encode()
     return json.dumps(redact(path, data, pv), separators=(",", ":")).encode()

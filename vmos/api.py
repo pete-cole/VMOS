@@ -394,7 +394,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         t0 = time.monotonic()
         try:
             r = await call_next(request)
-            if pvc and request.method == "GET" and r.status_code == 200 and request.url.path.rstrip("/") in previewgate.REDACTED:
+            if pvc and r.status_code == 200 and request.url.path.rstrip("/") in (previewgate.REDACTED if request.method == "GET" else previewgate.REDACTED_POST if request.method == "POST" else ()):
                 body = b"".join([c async for c in r.body_iterator])            # what it is shown has the other people's and the other machines' parts cut out
                 r = Response(previewgate.redact_body(request.url.path, body, core.previewer), 200, media_type="application/json")
         finally:
