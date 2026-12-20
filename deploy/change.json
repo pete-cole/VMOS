@@ -1,34 +1,18 @@
 {
- "id": "c-20261220-190050",
- "title": "Storage: shared folders, NAS and cloud storage",
- "summary": "Storage can now share folders over the network (SMB for Windows and macOS, NFS for Linux), connect to a NAS, and connect to cloud storage through a wizard with its own steps for about fifty services. A cloud or NAS folder can be shared again, given to a machine, or opened inside a machine.",
+ "id": "c-20261220-214038",
+ "title": "Storage how-to guide",
+ "summary": "Storage now has its own how-to guide: step-by-step pages for drives and pools, RAID layouts, volumes, shared folders, a NAS and cloud storage, with pictures. The How to use this page link on Storage opens it. Two small fixes on Storage: the pool wizard's Next button now switches on when you type a pool name, and the New volume box no longer says a volume can be made bigger later (that is not available yet).",
  "changes": [
-  "New Shares tab: make a shared folder on a pool or the server's drive, choose who may open it (chosen people with their own passwords, or anyone on the network), and see exactly what to type on Windows, macOS, Linux and FreeBSD",
-  "New Network and cloud tab: connect a NAS by SMB, NFS or iSCSI, find NAS devices on the network, reconnect, and keep machines' volumes on a NAS",
-  "New Add storage drop-down with a Cloud storage wizard: pick from 50 services (Amazon, Azure, Google, Oracle, Backblaze, Wasabi, Cloudflare, Dropbox, SFTP and more); each shows what to make in the cloud, what to type in Yado One, a Test button, and how to use it afterwards",
-  "Give a connected NAS or cloud folder to a machine with a sign-in made just for that machine, and the steps to type inside it",
-  "A machine's volumes are now always listed in the order they were made"
+  "New Storage how-to guide, with pictures, linked from How to use this page and the Guide menu",
+  "The test plan and the Limits page now cover Storage",
+  "Fixed: typing a pool name in Add storage now enables Next: review",
+  "Fixed: the New volume box no longer promises that a volume can be made bigger later"
  ],
  "pages": [
   {
-   "title": "Shares",
-   "route": "storage-shares",
-   "shot": "deploy/previews/storage-shares.png"
-  },
-  {
-   "title": "Network and cloud",
-   "route": "storage-network",
-   "shot": "deploy/previews/storage-network.png"
-  },
-  {
-   "title": "Cloud storage wizard",
-   "route": "storage-cloud",
-   "shot": "deploy/previews/storage-cloud.png"
-  },
-  {
-   "title": "One service: Azure",
-   "route": "storage-azure",
-   "shot": "deploy/previews/storage-azure.png"
+   "title": "Storage",
+   "route": "storage",
+   "shot": "deploy/previews/storage.png"
   }
  ]
 }
