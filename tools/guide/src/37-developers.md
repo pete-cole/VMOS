@@ -11,7 +11,7 @@ If you have set up [fingerprint approval](topic:phone-app) on your phone (Yado O
 1. Changes to Yado One are **never made live by themselves**. When there is something new, it is put on GitHub as a **preview**, not as the live version.
 2. You press **Update the Hot Staging Zone** on this page. It brings the preview onto the **Hot Staging Zone**: a second copy of Yado One with the word **PREVIEW** written across every page, so nobody can mistake it for the real thing.
 3. You try the changes there. If you find a problem, you report it, and a corrected preview replaces the old one.
-4. When you are happy, you press **Push to GitHub** on this page. The preview becomes the live version, and the server updates itself.
+4. When you are happy, you press **Publish Live** on this page. The preview becomes the live version, and the server updates itself.
 5. If you are **not** happy and do not want the changes at all, you press **Reject these changes**. The preview is thrown away, and the Hot Staging Zone goes back to being a copy of the live site. Nothing live changes.
 6. If a problem shows up later, you **go back** to one of the last four versions.
 
@@ -64,9 +64,9 @@ From then on **Open the Hot Staging Zone** and every *Open this page in the Hot 
 ## Publish
 
 1. On the live site, open **Developers** and check the preview under **Waiting for your approval**.
-2. Press **Push to GitHub**. A window explains what will happen.
-3. Tick **Do you approve of and agree to publish all changes**. **Publish** stays grey until you do.
-4. Press **Publish**.
+2. Press **Publish Live**. A window explains what will happen.
+3. Tick **Do you approve of and agree to publish all changes**. **Publish Live** stays grey until you do.
+4. Press **Publish Live** in the window.
 
 ![The Publish window](shot:37-publish)
 
@@ -114,7 +114,7 @@ The program is put back exactly as it was in that version, and the site restarts
 
 Each earlier version also has a **Delete** button. It takes that version out of the list, with its picture, so you can no longer go back to it. It asks you to tick a box first.
 
-Only the entry in the list goes. The live site, GitHub and your machines stay exactly as they are, and the live version itself cannot be deleted. Yado One keeps one older version in reserve, so after a delete that one takes its place in the list. Deleting is done by the update helper on the server, so the first time you use it, run `cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan` once (the **Push to GitHub** button does the same for you).
+Only the entry in the list goes. The live site, GitHub and your machines stay exactly as they are, and the live version itself cannot be deleted. Yado One keeps one older version in reserve, so after a delete that one takes its place in the list. Deleting is done by the update helper on the server, so the first time you use it, run `cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan` once (the **Publish Live** button does the same for you).
 
 !!! note "The starting point is not offered"
     The list begins with the version that was installed before the Developers page existed. It is shown but cannot be chosen, because going back to it would remove the Developers page itself.
@@ -240,7 +240,7 @@ Inside the terminal you are signed in already; nothing asks for a password. Comm
 | An update **did not finish** | Press **Show the details** for the log. The site keeps running its old version until the installer succeeds. |
 | The Hot Staging Zone does not open | It only runs once the live site has been copied into it. Press **Copy the live site into it**. |
 | The Hot Staging Zone does not open from `yado.one` | The public name only carries the main port. Give the zone a name of its own (see *A name of its own for the Hot Staging Zone*), or use the link on the page, which then goes to the server's address on your network, or open `https://<the server's address>:8444/admin` from a computer on that network. |
-| **Push to GitHub** is grey | The line next to it says why. Most often a machine is awake (see the note at the top, with its **Shut down** button), or the Hot Staging Zone is not showing the waiting changes yet. |
+| **Publish Live** is grey | The line next to it says why. Most often a machine is awake (see the note at the top, with its **Shut down** button), or the Hot Staging Zone is not showing the waiting changes yet. |
 | The **Update Yado One now** button is grey | The line next to it says why: a machine is awake, the helper is not installed, or an update is already running. |
 | *Make the terminal key first.* | Start at step 1 under **A terminal on the server**. |
 | *This server did not accept the terminal key for …* | The line from step 1 is not in that login's `~/.ssh/authorized_keys` on the server, or the login is spelled differently. Run the command from step 1 again, signed in as that login, then check again. |

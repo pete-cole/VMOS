@@ -105,7 +105,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <li>Changes to Yado One are <strong>never made live by themselves</strong>. When there is something new, it is put on GitHub as a <strong>preview</strong>, not as the live version.</li>
 <li>You press <strong>Update the Hot Staging Zone</strong> on this page. It brings the preview onto the <strong>Hot Staging Zone</strong>: a second copy of Yado One with the word <strong>PREVIEW</strong> written across every page, so nobody can mistake it for the real thing.</li>
 <li>You try the changes there. If you find a problem, you report it, and a corrected preview replaces the old one.</li>
-<li>When you are happy, you press <strong>Push to GitHub</strong> on this page. The preview becomes the live version, and the server updates itself.</li>
+<li>When you are happy, you press <strong>Publish Live</strong> on this page. The preview becomes the live version, and the server updates itself.</li>
 <li>If you are <strong>not</strong> happy and do not want the changes at all, you press <strong>Reject these changes</strong>. The preview is thrown away, and the Hot Staging Zone goes back to being a copy of the live site. Nothing live changes.</li>
 <li>If a problem shows up later, you <strong>go back</strong> to one of the last four versions.</li>
 </ol>
@@ -150,9 +150,9 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <h2>Publish</h2>
 <ol>
 <li>On the live site, open <strong>Developers</strong> and check the preview under <strong>Waiting for your approval</strong>.</li>
-<li>Press <strong>Push to GitHub</strong>. A window explains what will happen.</li>
-<li>Tick <strong>Do you approve of and agree to publish all changes</strong>. <strong>Publish</strong> stays grey until you do.</li>
-<li>Press <strong>Publish</strong>.</li>
+<li>Press <strong>Publish Live</strong>. A window explains what will happen.</li>
+<li>Tick <strong>Do you approve of and agree to publish all changes</strong>. <strong>Publish Live</strong> stays grey until you do.</li>
+<li>Press <strong>Publish Live</strong> in the window.</li>
 </ol>
 <figure><img src="img/37-publish.jpg" alt="The Publish window" loading="lazy"><figcaption>The Publish window</figcaption></figure>
 <p>The exact preview you reviewed is sent to GitHub, then the server installs it, as if you had run the command yourself. A list of steps shows the progress. At the end <strong>the site restarts</strong>: everyone is signed out and the vault locks, so you unlock it again with the volume password. The page reloads by itself.</p>
@@ -192,7 +192,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p>The program is put back exactly as it was in that version, and the site restarts as above. <strong>Nothing is deleted</strong>: going back adds a new version on top, so the versions you went back from stay in the list, and you can return to them. Your machines, people and settings are <strong>not</strong> changed by going back; only the program is.</p>
 <h3>Delete a version you will not need</h3>
 <p>Each earlier version also has a <strong>Delete</strong> button. It takes that version out of the list, with its picture, so you can no longer go back to it. It asks you to tick a box first.</p>
-<p>Only the entry in the list goes. The live site, GitHub and your machines stay exactly as they are, and the live version itself cannot be deleted. Yado One keeps one older version in reserve, so after a delete that one takes its place in the list. Deleting is done by the update helper on the server, so the first time you use it, run <code>cd ~/VMOS &amp;&amp; git pull &amp;&amp; sudo ./deploy/install.sh --lan</code> once (the <strong>Push to GitHub</strong> button does the same for you).</p>
+<p>Only the entry in the list goes. The live site, GitHub and your machines stay exactly as they are, and the live version itself cannot be deleted. Yado One keeps one older version in reserve, so after a delete that one takes its place in the list. Deleting is done by the update helper on the server, so the first time you use it, run <code>cd ~/VMOS &amp;&amp; git pull &amp;&amp; sudo ./deploy/install.sh --lan</code> once (the <strong>Publish Live</strong> button does the same for you).</p>
 <div class="admonition note">
 <p class="admonition-title">The starting point is not offered</p>
 <p>The list begins with the version that was installed before the Developers page existed. It is shown but cannot be chosen, because going back to it would remove the Developers page itself.</p>
@@ -345,7 +345,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <td>The public name only carries the main port. Give the zone a name of its own (see <em>A name of its own for the Hot Staging Zone</em>), or use the link on the page, which then goes to the server's address on your network, or open <code>https://&lt;the server's address&gt;:8444/admin</code> from a computer on that network.</td>
 </tr>
 <tr>
-<td><strong>Push to GitHub</strong> is grey</td>
+<td><strong>Publish Live</strong> is grey</td>
 <td>The line next to it says why. Most often a machine is awake (see the note at the top, with its <strong>Shut down</strong> button), or the Hot Staging Zone is not showing the waiting changes yet.</td>
 </tr>
 <tr>

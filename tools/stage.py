@@ -8,7 +8,7 @@ Claude (or anyone) uses this at the end of a piece of work instead of pushing it
   3. writes deploy/change.json (what was added or changed, in plain words) and commits it with the pictures,
   4. pushes that to the "staging" branch (only ever "staging": this tool refuses to push anywhere else).
 
-The administrator then runs  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan  on the server, looks at the Hot Staging Zone, and presses "Push to GitHub" on the Developers
+The administrator then runs  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan  on the server, looks at the Hot Staging Zone, and presses "Publish Live" on the Developers
 page when satisfied. That publishes exactly the commit pushed here to "main" and updates the live site; the Developers page also keeps the four previous versions to go back to.
 
     python3 tools/stage.py --title "Clearer Home page" --summary "Home says what to do next." \\
@@ -242,7 +242,7 @@ def main() -> int:
     print(f"Preview pushed to the {BRANCH} branch ({head[:7]}): {manifest['title']}")
     print("Tell the administrator to press Refresh and then Update the Hot Staging Zone on the Developers page")
     print("(or, if the live site does not have that button yet, or the progress card says the preview needs more, to run:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan)")
-    print("then look at the Hot Staging Zone (Open the Hot Staging Zone; from anywhere: https://staging.yado.one/admin), and press Push to GitHub when happy.")
+    print("then look at the Hot Staging Zone (Open the Hot Staging Zone; from anywhere: https://staging.yado.one/admin), and press Publish Live when happy.")
     print("Publishing waits while any machine is awake (the Public Preview's too): the Developers page lists them and has a Shut down button.")
     return 0
 

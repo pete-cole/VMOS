@@ -132,7 +132,7 @@ def test_the_top_bar_has_a_developers_button_and_the_page_asks_for_the_admin_pas
     pg.wait_for_selector(enter_box)
     assert pg.url.endswith("#/developers") and "Administrator only" in pg.inner_text("main")
     assert pg.get_attribute("#dev-btn", "aria-current") == "page"
-    assert not pg.query_selector("text=Push to GitHub")                                                # nothing about the changes is shown before the password
+    assert not pg.query_selector("text=Publish Live")                                                # nothing about the changes is shown before the password
     enter(pg, "not-the-admin-password")
     pg.wait_for_selector("[role=alert]:not(:empty)")
     assert pg.query_selector(enter_box) and not pg.query_selector("text=Waiting for your approval")
@@ -168,7 +168,7 @@ def test_what_is_waiting_is_shown_with_its_description_pictures_and_the_zone(bro
     t = pg.inner_text("main")
     assert "Better Home page" in t and "The Home page now shows what to do next." in t and "A new card on Home" in t and "A clearer heading" in t and "1 change · 3 files" in t
     pg.wait_for_function("() => { const l = [...document.querySelectorAll('.dv-shot img')]; return l.length >= 1 && l.every(i => i.complete && i.naturalWidth > 0); }")
-    assert pg.is_enabled("button:has-text('Push to GitHub')")
+    assert pg.is_enabled("button:has-text('Publish Live')")
     assert "Hot Staging Zone" in t and "Copy the live site into it" in t and "PREVIEW" not in pg.title()
     href = pg.get_attribute("a:has-text('Open the Hot Staging Zone')", "href")
     assert href == f"http://127.0.0.1:{world.cfg.staging_port}/admin"                                    # the same computer's name, the zone's own port, through the administrator's door (the main address goes to the sign-in page)
@@ -218,10 +218,49 @@ def test_the_hot_staging_address_is_saved_checked_and_removed_from_the_page(brow
     assert pg.errors == []
 
 
+def test_opened_through_a_public_name_one_click_saves_the_suggested_name_and_the_link_uses_it(world, monkeypatch):
+    """The page is opened as http(s)://yado.one:<port> (the name is mapped to this machine in the browser), the way it is through the tunnel: the note under the link offers the name, one click saves and checks it."""
+    from urllib.parse import urlparse
+    from vmos.dev import Dev
+    pw = pytest.importorskip("playwright.sync_api")
+    monkeypatch.setattr(Dev, "_probe_staging", lambda self, host: {"level": "ok", "code": "ok", "ok": True, "message": f"“{host}” reaches the Hot Staging Zone, showing abc1234."})
+    u = urlparse(world.url)
+    p = pw.sync_playwright().start()
+    try:
+        try:
+            b = p.chromium.launch(args=["--host-resolver-rules=MAP yado.one 127.0.0.1"])
+        except Exception as e:                                               # pragma: no cover
+            pytest.skip(f"no browser: {e}")
+        ctx = b.new_context(viewport={"width": 1200, "height": 1000}, ignore_https_errors=True)
+        ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'done'); } catch (e) {}")
+        pg = ctx.new_page()
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        base = f"{u.scheme}://yado.one:{u.port}"
+        pg.goto(f"{base}/api/system/info")
+        status = pg.evaluate("async (v) => (await fetch('/api/unlock', {method: 'POST', headers: {'X-VMOS': '1', 'Content-Type': 'application/json'}, body: JSON.stringify({volume_password: v})})).status", VOL)
+        assert status == 200
+        pg.goto(f"{base}/#/developers")
+        enter(pg)
+        pg.wait_for_selector("#dv-stg-use")
+        assert "Use staging.yado.one" in pg.inner_text("#dv-stg-use")
+        assert ":8444/admin" in pg.get_attribute("a:has-text('Open the Hot Staging Zone')", "href")            # before: the server's own address and the zone's port
+        pg.click("#dv-stg-use")
+        pg.wait_for_selector(".toast:has-text('The Hot Staging address is saved: staging.yado.one')")
+        pg.wait_for_selector("[role=status]:has-text('reaches the Hot Staging Zone')")                        # it was checked at once
+        assert world.app.state.dev.staging_host() == "staging.yado.one"
+        assert pg.get_attribute("a:has-text('Open the Hot Staging Zone')", "href") == "https://staging.yado.one/admin"
+        assert not pg.query_selector("#dv-stg-use")                                                           # the note is gone: the name is in use
+        assert errors == []
+        b.close()
+    finally:
+        p.stop()
+
+
 def test_publishing_needs_the_tick_then_pushes_exactly_what_was_reviewed_and_follows_the_update(browser, world):
     pg = open_console(browser, world)
     enter(pg)
-    pg.click("button:has-text('Push to GitHub')")
+    pg.click("button:has-text('Publish Live')")
     pg.wait_for_selector("dialog[open]")
     d = pg.inner_text("dialog[open]")
     assert "Do you approve of and agree to publish all changes" in d and "everyone is signed out" in d and "Better Home page" in d
@@ -262,7 +301,7 @@ def test_a_refused_publish_is_explained_and_nothing_moves(browser, world):
     pg = open_console(browser, world)
     enter(pg)
     pg.wait_for_selector("text=Waiting for your approval")
-    assert pg.is_disabled("button:has-text('Push to GitHub')") and "is running" in pg.inner_text("main") and "Shut it down first" in pg.inner_text("main")
+    assert pg.is_disabled("button:has-text('Publish Live')") and "is running" in pg.inner_text("main") and "Shut it down first" in pg.inner_text("main")
     assert "waits until the machine that is running is shut down" in pg.inner_text(".dv-update, main"), pg.inner_text("main")[:400]    # the reason sits next to the button, not only at the top of the page
     pg.click("button:has-text('Shut down this machine')")                                                  # one button for the machines that are awake: it asks first, and Cancel changes nothing
     pg.wait_for_selector("dialog[open]:has-text('may be lost')")
@@ -270,13 +309,13 @@ def test_a_refused_publish_is_explained_and_nothing_moves(browser, world):
     assert pg.is_enabled("button:has-text('Shut down this machine')")
     wake(world, None)
     pg.click("button:has-text('Refresh')")
-    pg.wait_for_selector("button:has-text('Push to GitHub'):not([disabled])")
+    pg.wait_for_selector("button:has-text('Publish Live'):not([disabled])")
     git(world.repo.work, "checkout", "-q", "main")
     (world.repo.work / "vmos" / "late.txt").write_text("late\n")
     git(world.repo.work, "add", "-A")
     git(world.repo.work, "commit", "-q", "-m", "Pushed to main from elsewhere")
     git(world.repo.work, "push", "-q", "origin", "main")                                                 # main moved after the page was opened
-    pg.click("button:has-text('Push to GitHub')")
+    pg.click("button:has-text('Publish Live')")
     pg.check("dialog[open] #dv-approve")
     pg.click("dialog[open] button:has-text('Publish')")
     pg.wait_for_selector(".toast.error")
@@ -289,7 +328,7 @@ def test_rejecting_asks_first_needs_the_tick_removes_the_preview_from_github_and
     pg = open_console(browser, world)
     enter(pg)
     pg.wait_for_selector("text=Waiting for your approval")
-    assert pg.is_enabled("button:has-text('Reject these changes')") and pg.is_enabled("button:has-text('Push to GitHub')")
+    assert pg.is_enabled("button:has-text('Reject these changes')") and pg.is_enabled("button:has-text('Publish Live')")
     pg.click("button:has-text('Reject these changes')")
     pg.wait_for_selector("dialog[open]")
     d = pg.inner_text("dialog[open]")
@@ -309,7 +348,7 @@ def test_rejecting_asks_first_needs_the_tick_removes_the_preview_from_github_and
     pg.wait_for_selector(".toast:has-text('The rejected changes are gone')", timeout=20000)
     helper.join(5)
     pg.wait_for_selector("text=Nothing is waiting")
-    assert not pg.query_selector("button:has-text('Reject these changes')") and not pg.query_selector("button:has-text('Push to GitHub')")
+    assert not pg.query_selector("button:has-text('Reject these changes')") and not pg.query_selector("button:has-text('Publish Live')")
     assert pg.errors == []
 
 
@@ -336,7 +375,7 @@ def test_a_preview_the_zone_does_not_show_yet_is_brought_in_with_a_button_instea
     pg.wait_for_selector(".toast:has-text('now showing the changes waiting for you')", timeout=20000)
     helper.join(5)
     pg.wait_for_function("() => !document.querySelector('main').innerText.includes('These changes are not in the Hot Staging Zone yet')")
-    assert "GitHub has newer changes" not in pg.inner_text("main") and pg.is_enabled("button:has-text('Push to GitHub')")
+    assert "GitHub has newer changes" not in pg.inner_text("main") and pg.is_enabled("button:has-text('Publish Live')")
     assert git(world.repo.origin, "for-each-ref", "refs/heads/staging") and world.repo.rev("main") == world.repo.main[4]     # nothing was published or thrown away
     assert pg.errors == []
 
@@ -466,7 +505,7 @@ def test_a_failed_update_is_reported_with_the_reason_and_a_way_to_see_the_detail
     pg = open_console(browser, world)
     enter(pg)
     pg.wait_for_selector("text=Waiting for your approval")
-    pg.click("button:has-text('Push to GitHub')")
+    pg.click("button:has-text('Publish Live')")
     pg.check("dialog[open] #dv-approve")
     helper = play_helper(world, 0.6, ok=False, message="The installer stopped with an error: apt said no")
     (world.ops / "log").mkdir(exist_ok=True)
@@ -507,7 +546,7 @@ def test_the_zone_is_marked_preview_on_every_page_and_cannot_publish(browser, tm
         pg.click("#dev-btn")
         enter(pg)
         pg.wait_for_selector("text=You are looking at the Hot Staging Zone")
-        assert not pg.query_selector("button:has-text('Push to GitHub')") or pg.is_disabled("button:has-text('Push to GitHub')")
+        assert not pg.query_selector("button:has-text('Publish Live')") or pg.is_disabled("button:has-text('Publish Live')")
         assert not pg.query_selector("text=GitHub connection")
         assert pg.errors == []
 

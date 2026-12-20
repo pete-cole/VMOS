@@ -65,7 +65,28 @@ export function mount() {
 
   const stagingAt = () => stagingHost(location.hostname, st && st.staging.addresses, st && st.staging.host);
   const stagingUrl = () => (stagingAt().via === "public" ? `https://${stagingAt().host}/admin` : `${location.protocol}//${stagingAt().host}:${(st && st.staging.port) || 8444}/admin`);      // the administrator's door: the main address goes to the sign-in page
-  const stagingWhy = () => (stagingAt().via === "lan" ? h("span", { class: "hint", style: { alignSelf: "center" } }, `You opened this page through ${location.hostname}, which does not carry the Hot Staging Zone's own port. The link goes to this server's address on your network (${stagingAt().host}), so it works from your home network. Give the Hot Staging Zone a name of its own below to open it from anywhere.`) : null);
+  const stagingSuggest = () => (isPublicName(location.hostname) ? `staging.${location.hostname.replace(/^www\./, "")}` : "");
+  const stagingWhy = () => {
+    if (stagingAt().via !== "lan") return null;
+    const name = stagingSuggest();
+    return h("span", { class: "hint", style: { alignSelf: "center" } },
+      `You opened this page through ${location.hostname}, which does not carry the Hot Staging Zone's own port. The link goes to this server's address on your network (${stagingAt().host}), so it works from your home network. `,
+      name ? h("span", {}, "To open it from anywhere, give it a name of its own: ", h("button", { class: "btn sm", id: "dv-stg-use", onclick: useSuggestedName }, icon("check", 15), `Use ${name}`), " (it is saved, then checked)")
+           : "Give the Hot Staging Zone a name of its own below to open it from anywhere.");
+  };
+  /** One click from the note under "Open the Hot Staging Zone": save the suggested name, use it for every link on this page, then ask it whether it reaches the zone. */
+  async function useSuggestedName() {
+    const name = stagingSuggest();
+    if (!name) return;
+    try {
+      await api("/api/dev/staging/address", { host: name });
+      addr = { text: name, result: { level: "warn", message: "Asking the address…" }, busy: "" };
+      await load(false, true);
+      toast(`The Hot Staging address is saved: ${name}. The links on this page use it now.`, "ok");
+      try { addr.result = await api("/api/dev/staging/address/check", {}); } catch (e) { addr.result = { level: "bad", message: e.message }; }
+      draw();
+    } catch (e) { err(e); }
+  }
 
   /** Switch off the machines that are awake, one after the other, the way the Machines page does, so that publishing can go ahead. */
   async function stopRunning() {
@@ -152,7 +173,7 @@ export function mount() {
   /** A name of its own for the Hot Staging Zone (staging.yado.one): saved here, checked from the server, and used for every "open it in the Hot Staging Zone" link on this page. */
   function addressBox() {
     const s = st.staging;
-    const suggest = isPublicName(location.hostname) ? `staging.${location.hostname.replace(/^www\./, "")}` : "";
+    const suggest = stagingSuggest();
     addr = addr || { text: s.host || suggest, result: null, busy: "" };
     const clean = () => (addr.text || "").trim().toLowerCase().replace(/^https:\/\//, "").replace(/\/+$/, "");
     const saved = () => clean() === (s.host || "");
@@ -225,9 +246,9 @@ export function mount() {
         h("details", { class: "dv-more" }, h("summary", {}, "Commits and files"), h("div", { class: "grid g2", style: { marginTop: "10px" } },
           h("div", {}, h("div", { class: "lbl" }, "Commits"), h("ul", { class: "dv-list" }, p.commits.map((c) => h("li", {}, h("code", {}, c.short), " ", c.subject)))),
           h("div", {}, h("div", { class: "lbl" }, "Files"), h("ul", { class: "dv-list dv-files" }, p.files.slice(0, 80).map((f) => h("li", {}, h("code", {}, f.path), f.added == null ? " (binary)" : ` +${f.added} −${f.removed}`)), p.files.length > 80 ? h("li", {}, `…and ${p.files.length - 80} more`) : null)))));
-      const why = st.why_not || (st.blockers.length && !ro ? `Push to GitHub waits until ${st.blockers.length === 1 ? "the machine that is running is" : "the machines that are running are"} shut down (see the note at the top of this page).` : "");
+      const why = st.why_not || (st.blockers.length && !ro ? `Publish Live waits until ${st.blockers.length === 1 ? "the machine that is running is" : "the machines that are running are"} shut down (see the note at the top of this page).` : "");
       body.push(h("div", { class: "row", style: { gap: "12px", marginTop: "16px", alignItems: "center", flexWrap: "wrap" } },
-        h("button", { class: "btn primary", disabled: !st.can_publish || ro || st.blockers.length > 0, onclick: publishDialog }, icon("upload", 17), "Push to GitHub"),
+        h("button", { class: "btn primary", disabled: !st.can_publish || ro || st.blockers.length > 0, onclick: publishDialog }, icon("upload", 17), "Publish Live"),
         h("button", { class: "btn", disabled: !st.can_reject || ro, title: st.why_not_reject || "Throw these changes away without publishing them", onclick: rejectDialog }, icon("trash", 17), "Reject these changes"),
         why ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, why) : null,
         !st.can_reject && st.why_not_reject && st.why_not_reject !== why && !ro ? h("span", { class: "hint", style: { flex: 1, minWidth: "240px" } }, `Reject: ${st.why_not_reject}`) : null));
@@ -243,10 +264,10 @@ export function mount() {
     if (st.frozen) warn.push(`${st.frozen} machine${st.frozen === 1 ? " is" : "s are"} frozen. If one does not wake up after the update, start it fresh.`);
     const m = modal({ title: "Publish these changes to the live site?", wide: true, body: [
       h("p", {}, h("b", {}, p.title)), p.summary ? h("p", { class: "muted" }, p.summary) : null, bullets(p.changes, 6),
-      h("div", { class: "dv-note", style: { marginTop: "14px" } }, icon("alert", 16), h("div", {}, h("b", {}, "What happens when you press Publish. "), "The change is pushed to GitHub (main), then this server installs it, as if you had run the update command. The site restarts: everyone is signed out and the vault locks, so you unlock it again with the volume password. Machines that are switched off or frozen are not touched.", ...warn.map((w) => h("div", { class: "hint", style: { marginTop: "4px" } }, w)))),
+      h("div", { class: "dv-note", style: { marginTop: "14px" } }, icon("alert", 16), h("div", {}, h("b", {}, "What happens when you press Publish Live. "), "The change is pushed to GitHub (main), then this server installs it, as if you had run the update command. The site restarts: everyone is signed out and the vault locks, so you unlock it again with the volume password. Machines that are switched off or frozen are not touched.", ...warn.map((w) => h("div", { class: "hint", style: { marginTop: "4px" } }, w)))),
       h("label", { class: "dv-approve", for: "dv-approve" }, box, h("span", {}, "Do you approve of and agree to publish all changes"))],
-      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Publish", kind: "primary", icon: "upload", disabled: true, close: false, onclick: go }] });
-    function sync() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Publish", kind: "primary", icon: "upload", disabled: !box.checked, close: false, onclick: go }]); }
+      actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Publish Live", kind: "primary", icon: "upload", disabled: true, close: false, onclick: go }] });
+    function sync() { m.setActions([{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Publish Live", kind: "primary", icon: "upload", disabled: !box.checked, close: false, onclick: go }]); }
     async function go() {
       if (!box.checked) return false;
       try { const r = await api("/api/dev/publish", { sha: p.sha, approved: true }); m.close("yes"); follow(r.sha, r.job, "deploy"); } catch (e) { err(e); }

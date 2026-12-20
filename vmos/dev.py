@@ -2,7 +2,7 @@
 
 How a change travels. Claude never pushes to the live branch ("main"). It pushes a preview to a branch called "staging". Running the usual update command on the server
 (cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan) installs the live site from "main" and the Hot Staging Zone from "staging", on a port of its own, with a PREVIEW
-layer over every page (see stagemode.py). You use the preview, and when you are happy you press Push to GitHub on the Developers page: this module moves "main" forward to the
+layer over every page (see stagemode.py). You use the preview, and when you are happy you press Publish Live on the Developers page: this module moves "main" forward to the
 exact commit you reviewed, and asks the root helper (deploy/devops.py, a separate systemd service) to run the same update command on this server. The helper is the only
 part that ever runs as root; this program only leaves it a small request file. Rolling back works the same way: it makes a new commit on "main" that has exactly the files of an
 earlier deployment (nothing is erased from history, and the next update command stays a simple fast-forward) and asks the helper to install it.
@@ -880,7 +880,7 @@ class Dev:
 
     def update(self, approved: bool) -> dict:
         """The update command on this server, from the page: ask the root helper to bring the VMOS folder up to GitHub's main (git pull) and install it (install.sh).
-        It is exactly what Push to GitHub does after it has pushed, minus the pushing, so nothing here can change what is on GitHub."""
+        It is exactly what Publish Live does after it has pushed, minus the pushing, so nothing here can change what is on GitHub."""
         self.need_live("Updating")
         if not approved:
             raise DevError("Tick the box to say you want to update now.")

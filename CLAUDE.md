@@ -4,7 +4,7 @@ VMOS has a **Developers** page (admin password) and a **Hot Staging Zone**: a se
 
 ## The rule
 
-**Never push to `main`.** The administrator publishes with the **Push to GitHub** button on the Developers page, which pushes the exact commit they reviewed to `main` and then runs the update command on the server by itself.
+**Never push to `main`.** The administrator publishes with the **Publish Live** button on the Developers page, which pushes the exact commit they reviewed to `main` and then runs the update command on the server by itself.
 
 At the end of a piece of work:
 
@@ -16,7 +16,7 @@ At the end of a piece of work:
            --change "One thing added or changed" --change "Another" --page home:"Home" --page machines:"Machines"
 
    This takes a picture of each `--page` from a real copy of the program on made-up data, writes `deploy/change.json`, commits it, and pushes to the **`staging`** branch only (the tool refuses anything else). `--no-push` and `--dry-run` let you look first. Use plain words in `--title`, `--summary` and `--change`: the administrator reads them on the page, and they are what the Rollback list shows later.
-4. Tell the administrator, briefly, to press **Refresh** and then **Update the Hot Staging Zone** on the Developers page, so the preview applies, then to look at it in the Hot Staging Zone (Developers page, **Open the Hot Staging Zone**; from anywhere it is **https://staging.yado.one/admin**, a second route of the Cloudflare tunnel to `https://localhost:8444`, set under **Hot Staging address**) and press **Push to GitHub** when satisfied. Publishing waits while any machine is awake (the Public Preview's too): the Developers page lists them and has a **Shut down** button. The button only exists once the live site has a version that has it; until then, or when its progress card says the preview needs more than the button can do (new Python packages, or changes to the installer's own files), tell them to run
+4. Tell the administrator, briefly, to press **Refresh** and then **Update the Hot Staging Zone** on the Developers page, so the preview applies, then to look at it in the Hot Staging Zone (Developers page, **Open the Hot Staging Zone**; from anywhere it is **https://staging.yado.one/admin**, a second route of the Cloudflare tunnel to `https://localhost:8444`, set under **Hot Staging address**) and press **Publish Live** when satisfied. Publishing waits while any machine is awake (the Public Preview's too): the Developers page lists them and has a **Shut down** button. The button only exists once the live site has a version that has it; until then, or when its progress card says the preview needs more than the button can do (new Python packages, or changes to the installer's own files), tell them to run
 
        cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan
 
