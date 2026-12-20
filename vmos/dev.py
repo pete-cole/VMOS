@@ -561,14 +561,21 @@ class Dev:
         return data
 
     # ---- what stops a restart --------------------------------------------------------------------------------------------------------
-    def blockers(self) -> list[str]:
-        c, out = self.c, []
-        for vid in c.running_ids():
+    def running_machines(self) -> list[dict]:
+        """The machines that are awake right now: [{id, name}]."""
+        out = []
+        for vid in self.c.running_ids():
             try:
-                nm = c.index.vm(vid)["name"]
+                nm = self.c.index.vm(vid)["name"]
             except KeyError:
                 nm = "A machine"
-            out.append(f"“{nm}” is running. Shut it down first: restarting the site would switch it off with no warning.")
+            out.append({"id": vid, "name": nm})
+        return out
+
+    def blockers(self) -> list[str]:
+        c, out = self.c, []
+        for m in self.running_machines():
+            out.append(f"“{m['name']}” is running. Shut it down first: restarting the site would switch it off with no warning.")
         if any(j.get("status") == "copying" for j in c._assigning.values()):
             out.append("A machine is being handed to a person. Wait for it to finish.")
         if c.maint.busy:
@@ -588,6 +595,15 @@ class Dev:
             return d if isinstance(d, dict) else {}
         except (OSError, ValueError):
             return {}
+
+    @staticmethod
+    def _lan_addresses() -> list[str]:
+        """This server's own addresses on the local network (not tunnels or machine bridges), for a link to the Hot Staging Zone when the page was opened through a public name."""
+        try:
+            from .phoneapp.service import local_addresses
+            return [a["ip"] for a in local_addresses() if a.get("kind") == "lan"][:4]
+        except Exception:                                                                    # noqa: BLE001 - a link is a convenience: never let it break the page
+            return []
 
     def staging_running(self) -> bool:
         try:
@@ -628,8 +644,8 @@ class Dev:
         sj = self._staging_json()
         out = {"staging_mode": bool(cfg.staging), "command": UPDATE_COMMAND, "helper": self.helper_ready(), "repo": {"slug": rm["slug"], "ssh": rm["ssh"], "key": self.key_info() if self.c.index else None,
                "tools": {"git": bool(shutil.which("git")), "ssh": bool(shutil.which("ssh"))}},
-               "live": live, "staging": {"installed": stg, "running": self.staging_running() if not cfg.staging else True, "port": cfg.staging_port, "cloned_at": sj.get("cloned_at"), "cloned_from": sj.get("from_commit")},
-               "history": hist, "deploy": self.deploy_status(), "blockers": [] if cfg.staging else self.blockers(), "frozen": 0 if cfg.staging else self.frozen(),
+               "live": live, "staging": {"installed": stg, "running": self.staging_running() if not cfg.staging else True, "port": cfg.staging_port, "addresses": [] if cfg.staging else self._lan_addresses(), "cloned_at": sj.get("cloned_at"), "cloned_from": sj.get("from_commit")},
+               "history": hist, "deploy": self.deploy_status(), "blockers": [] if cfg.staging else self.blockers(), "running": [] if cfg.staging else self.running_machines(), "frozen": 0 if cfg.staging else self.frozen(),
                "github": {**self.last_sync, "main": "", "staging": ""}, "pending": {"state": "none"}, "can_publish": False, "why_not": "", "can_reject": False, "why_not_reject": "",
                "update": {"can": False, "why": ""}, "term": self.term.info() if self.term else None,
                "config": {"machines": len(self.c.index.vms()) if self.c.index else 0}}

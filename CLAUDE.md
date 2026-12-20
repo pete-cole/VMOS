@@ -36,7 +36,7 @@ If `git fetch` shows `origin/main` has moved (they published, or rolled back), b
 
 | Part | Files |
 |---|---|
-| The page | `vmos/static/js/views/developers.js`, `vmos/dev.py` (logic), `vmos/devapi.py` (web API) |
+| The page (the Hot Staging Zone link: `stagingHost` in `developers.js` swaps a public name for the server's own LAN address from `staging.addresses`, because a tunnel name does not carry port 8444; `running` lists the awake machines that block publishing, with a *Shut down* button that uses `/api/workspace/shutdown?vm=`) | `vmos/static/js/views/developers.js`, `vmos/dev.py` (logic), `vmos/devapi.py` (web API) |
 | Backup / Restore Config (the setup as one file, for a new server) | `vmos/configbak.py` (file), `vmos/dev.py` + `vmos/devapi.py` (buttons), `deploy/devops.py` (`config-read`, `config-write`: the certificate and the restart) |
 | The Hot Staging Zone | `vmos/stagemode.py` (PREVIEW layer, copy of the live site), `deploy/vmos-staging.service`, `deploy/staging.sh` |
 | The root helper (applies approved changes; also the list of versions you can go back to, and deleting one from it: action `forget-version`, `Dev.forget_version`, `POST /api/dev/history/delete`. A change to `deploy/devops.py` reaches the server only through the install step) | `deploy/devops.py`, `deploy/vmos-devops.service`, `deploy/vmos-devops.path` |

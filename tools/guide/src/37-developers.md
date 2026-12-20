@@ -36,7 +36,7 @@ When the preview is in the Hot Staging Zone, the note goes away.
 ### The Hot Staging Zone
 
 1. The first time, press **Copy the live site into it**. This gives the preview a copy of your people, roles, settings and the list of machines, so the screens look like yours. It takes a few seconds.
-2. Press **Open the Hot Staging Zone**. It opens in a new tab on its own address (port 8444 on the same computer). Your browser warns about the certificate, exactly as it does for the live site: choose **Advanced**, then **Continue**.
+2. Press **Open the Hot Staging Zone**. It opens in a new tab on its own address (port 8444 on the same computer). If you opened this page through a public name such as `yado.one`, that name does not carry port 8444, so the link goes to the server's address on your home network instead, and works from there. Your browser warns about the certificate, exactly as it does for the live site: choose **Advanced**, then **Continue**.
 3. Unlock it with the **same volume password** as the live site.
 4. Use it. **PREVIEW** is written diagonally over every page in a see-through red, so you can read everything underneath, and a small label in the corner says *Hot Staging Zone · Preview*. Clicks go straight through it.
 
@@ -58,7 +58,7 @@ When the preview is in the Hot Staging Zone, the note goes away.
 The exact preview you reviewed is sent to GitHub, then the server installs it, as if you had run the command yourself. A list of steps shows the progress. At the end **the site restarts**: everyone is signed out and the vault locks, so you unlock it again with the volume password. The page reloads by itself.
 
 !!! warning "Before you publish"
-    * **Shut down any machine that is awake.** Restarting the site would switch it off with no warning, so the page will not publish until you do. Frozen machines are fine.
+    * **Shut down any machine that is awake.** Restarting the site would switch it off with no warning, so the page will not publish until you do. The note at the top lists them and has a **Shut down** button that asks each one to shut down, as the Machines page does. This includes the machines the Public Preview keeps awake for its visitors. Frozen machines are fine.
     * **Publishing waits** while a machine is being handed to a person, files are being written into a machine, or patches are being installed.
     * The preview must be the one you looked at. If a newer preview arrived after you opened the page, or the live site is not on the newest version, the page says so and sends nothing. Press **Refresh** and look again.
     * Nothing is ever forced. If GitHub's main branch changed in the meantime, the push is refused.
@@ -224,6 +224,8 @@ Inside the terminal you are signed in already; nothing asks for a password. Comm
 | *The update helper did not start* | On the server: `systemctl status vmos-devops.path`. |
 | An update **did not finish** | Press **Show the details** for the log. The site keeps running its old version until the installer succeeds. |
 | The Hot Staging Zone does not open | It only runs once the live site has been copied into it. Press **Copy the live site into it**. |
+| The Hot Staging Zone does not open from `yado.one` | The public name only carries the main port. Use the link on the page (it switches to the server's address on your network), or open `https://<the server's address>:8444/admin` from a computer on that network. |
+| **Push to GitHub** is grey | The line next to it says why. Most often a machine is awake (see the note at the top, with its **Shut down** button), or the Hot Staging Zone is not showing the waiting changes yet. |
 | The **Update Yado One now** button is grey | The line next to it says why: a machine is awake, the helper is not installed, or an update is already running. |
 | *Make the terminal key first.* | Start at step 1 under **A terminal on the server**. |
 | *This server did not accept the terminal key for …* | The line from step 1 is not in that login's `~/.ssh/authorized_keys` on the server, or the login is spelled differently. Run the command from step 1 again, signed in as that login, then check again. |

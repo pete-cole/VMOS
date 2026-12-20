@@ -179,6 +179,18 @@ def test_what_is_waiting_is_shown_with_its_description_pictures_and_the_zone(bro
     pg.click("dialog[open] button:has-text('Close')")
 
 
+def test_the_hot_staging_link_uses_the_servers_own_address_when_the_page_was_opened_through_a_public_name(browser, world):
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("text=Waiting for your approval")
+    host = lambda name, ips: pg.evaluate("async ([n, a]) => (await import('/static/js/views/developers.js')).stagingHost(n, a)", [name, ips])    # noqa: E731
+    lan = ["192.168.192.7"]
+    assert host("yado.one", lan) == {"host": "192.168.192.7", "viaLan": True}                              # a public name carries only the main port
+    assert host("yado.one", []) == {"host": "yado.one", "viaLan": False}                                   # nothing better known: the name as before
+    for same in ("192.168.192.7", "10.0.0.5", "localhost", "ubuntu", "ubuntu.local", "nas.lan", "::1"):
+        assert host(same, lan) == {"host": same, "viaLan": False}, same                                   # an address or a local name already reaches the port
+
+
 def test_publishing_needs_the_tick_then_pushes_exactly_what_was_reviewed_and_follows_the_update(browser, world):
     pg = open_console(browser, world)
     enter(pg)
@@ -205,13 +217,31 @@ def test_publishing_needs_the_tick_then_pushes_exactly_what_was_reviewed_and_fol
     assert pg.errors == []
 
 
+def wake(world, vid):
+    """Make a machine count as awake (the demo site keeps a pool of pretend machines); wake(world, None) puts them all to sleep."""
+    from demosite import DemoRuntime
+    pool = world.core.runtime
+    pool.rts.clear()
+    pool.fg = None
+    if vid:
+        rt = DemoRuntime(world.cfg)
+        rt.vm = vid
+        pool.rts[vid] = rt
+        pool.fg = vid
+
+
 def test_a_refused_publish_is_explained_and_nothing_moves(browser, world):
-    world.core.runtime.vm = world.core.index.vms()[0]["id"]                                              # a machine is awake
+    wake(world, world.core.index.vms()[0]["id"])                                                         # a machine is awake
     pg = open_console(browser, world)
     enter(pg)
     pg.wait_for_selector("text=Waiting for your approval")
     assert pg.is_disabled("button:has-text('Push to GitHub')") and "is running" in pg.inner_text("main") and "Shut it down first" in pg.inner_text("main")
-    world.core.runtime.vm = None
+    assert "waits until the machine that is running is shut down" in pg.inner_text(".dv-update, main"), pg.inner_text("main")[:400]    # the reason sits next to the button, not only at the top of the page
+    pg.click("button:has-text('Shut down this machine')")                                                  # one button for the machines that are awake: it asks first, and Cancel changes nothing
+    pg.wait_for_selector("dialog[open]:has-text('may be lost')")
+    pg.click("dialog[open] button:has-text('Cancel')")
+    assert pg.is_enabled("button:has-text('Shut down this machine')")
+    wake(world, None)
     pg.click("button:has-text('Refresh')")
     pg.wait_for_selector("button:has-text('Push to GitHub'):not([disabled])")
     git(world.repo.work, "checkout", "-q", "main")

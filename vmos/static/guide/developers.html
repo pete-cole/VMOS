@@ -121,7 +121,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <h3>The Hot Staging Zone</h3>
 <ol>
 <li>The first time, press <strong>Copy the live site into it</strong>. This gives the preview a copy of your people, roles, settings and the list of machines, so the screens look like yours. It takes a few seconds.</li>
-<li>Press <strong>Open the Hot Staging Zone</strong>. It opens in a new tab on its own address (port 8444 on the same computer). Your browser warns about the certificate, exactly as it does for the live site: choose <strong>Advanced</strong>, then <strong>Continue</strong>.</li>
+<li>Press <strong>Open the Hot Staging Zone</strong>. It opens in a new tab on its own address (port 8444 on the same computer). If you opened this page through a public name such as <code>yado.one</code>, that name does not carry port 8444, so the link goes to the server's address on your home network instead, and works from there. Your browser warns about the certificate, exactly as it does for the live site: choose <strong>Advanced</strong>, then <strong>Continue</strong>.</li>
 <li>Unlock it with the <strong>same volume password</strong> as the live site.</li>
 <li>Use it. <strong>PREVIEW</strong> is written diagonally over every page in a see-through red, so you can read everything underneath, and a small label in the corner says <em>Hot Staging Zone · Preview</em>. Clicks go straight through it.</li>
 </ol>
@@ -146,7 +146,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <div class="admonition warning">
 <p class="admonition-title">Before you publish</p>
 <ul>
-<li><strong>Shut down any machine that is awake.</strong> Restarting the site would switch it off with no warning, so the page will not publish until you do. Frozen machines are fine.</li>
+<li><strong>Shut down any machine that is awake.</strong> Restarting the site would switch it off with no warning, so the page will not publish until you do. The note at the top lists them and has a <strong>Shut down</strong> button that asks each one to shut down, as the Machines page does. This includes the machines the Public Preview keeps awake for its visitors. Frozen machines are fine.</li>
 <li><strong>Publishing waits</strong> while a machine is being handed to a person, files are being written into a machine, or patches are being installed.</li>
 <li>The preview must be the one you looked at. If a newer preview arrived after you opened the page, or the live site is not on the newest version, the page says so and sends nothing. Press <strong>Refresh</strong> and look again.</li>
 <li>Nothing is ever forced. If GitHub's main branch changed in the meantime, the push is refused.</li>
@@ -326,6 +326,14 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <tr>
 <td>The Hot Staging Zone does not open</td>
 <td>It only runs once the live site has been copied into it. Press <strong>Copy the live site into it</strong>.</td>
+</tr>
+<tr>
+<td>The Hot Staging Zone does not open from <code>yado.one</code></td>
+<td>The public name only carries the main port. Use the link on the page (it switches to the server's address on your network), or open <code>https://&lt;the server's address&gt;:8444/admin</code> from a computer on that network.</td>
+</tr>
+<tr>
+<td><strong>Push to GitHub</strong> is grey</td>
+<td>The line next to it says why. Most often a machine is awake (see the note at the top, with its <strong>Shut down</strong> button), or the Hot Staging Zone is not showing the waiting changes yet.</td>
 </tr>
 <tr>
 <td>The <strong>Update Yado One now</strong> button is grey</td>

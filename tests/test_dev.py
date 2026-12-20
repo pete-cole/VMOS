@@ -300,10 +300,12 @@ def test_publish_waits_while_a_machine_is_awake_or_work_is_in_flight(world):
     with pytest.raises(DevError, match="Desk.*running"):
         d.publish(r.staging, True)
     assert d.blockers()[0].startswith("“Desk”")
+    assert d.state()["running"] == [{"id": vm["id"], "name": "Desk"}]                                        # the page offers to shut these down
+    assert isinstance(d.state()["staging"]["addresses"], list)                                                 # the server's own addresses, for the Hot Staging Zone link
     with pytest.raises(DevError, match="running"):
         d.clone_staging()
     core.runtime.vm = None
-    assert d.blockers() == []
+    assert d.blockers() == [] and d.state()["running"] == []
     assert r.rev("main") == r.main[4] and request(world) is None
     d.publish(r.staging, True)
 

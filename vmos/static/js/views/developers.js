@@ -1,5 +1,5 @@
 // Developers: look at the changes waiting in the Hot Staging Zone, publish them to GitHub (which also updates this server) or reject them, and go back to an earlier version.
-import { h, icon, clear, toast, copyText, modal, editing } from "../dom.js";
+import { h, icon, clear, toast, copyText, modal, editing, confirmDialog } from "../dom.js";
 import { api } from "../api.js";
 import { devWithPhone } from "../phoneapprove.js";
 
@@ -7,6 +7,15 @@ const fmtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle
 const fmtStamp = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" }) : "unknown time");      // date and time with seconds, for the visitor log
 const KIND = { publish: "Published", rollback: "Went back", update: "Updated by hand", install: "Installed", pull: "Updated from this page" };
 const when = (e) => fmtDate(e.at);
+
+/** Which computer name the Hot Staging Zone link should use. The zone listens on its own port, and a public name (yado.one through a tunnel) carries only the main one:
+ *  there the server's own address on the local network is used instead. An address, "localhost", a one-word name and a .local or .lan name already reach the port. */
+export function stagingHost(hostname, lanAddresses) {
+  const direct = /^[\d.]+$/.test(hostname) || hostname.includes(":") || hostname === "localhost" || !hostname.includes(".") || /\.(local|lan|home|internal|localdomain)$/.test(hostname);
+  if (direct) return { host: hostname, viaLan: false };
+  const ip = (lanAddresses || [])[0];
+  return ip ? { host: ip, viaLan: true } : { host: hostname, viaLan: false };
+}
 
 /** A small list of what changed: the first few lines, the rest behind a button. */
 function bullets(items, max = 4) {
@@ -42,10 +51,29 @@ function loadXterm() {
 export function mount() {
   const el = h("div", { class: "stack dv", style: { gap: "22px" } });
   let st = null, timer = null, watch = null, dead = false, refreshing = false, testResult = null;
+  let stopping = false;                                                       // the awake machines are being shut down from the note at the top
   let term = null, termForm = null, termResult = null;                       // the open terminal (kept across redraws), the login boxes' text, and the last connection check
   const termHost = h("div", { class: "dv-term", role: "region", "aria-label": "Terminal on this server" });
 
-  const stagingUrl = () => `${location.protocol}//${location.hostname}:${(st && st.staging.port) || 8444}/admin`;                 // the administrator's door: the main address goes to the sign-in page
+  const stagingAt = () => stagingHost(location.hostname, st && st.staging.addresses);
+  const stagingUrl = () => `${location.protocol}//${stagingAt().host}:${(st && st.staging.port) || 8444}/admin`;                 // the administrator's door: the main address goes to the sign-in page
+  const stagingWhy = () => (stagingAt().viaLan ? h("span", { class: "hint", style: { alignSelf: "center" } }, `You opened this page through ${location.hostname}, which does not carry the Hot Staging Zone's own port. The link goes to this server's address on your network (${stagingAt().host}), so it works from your home network.`) : null);
+
+  /** Switch off the machines that are awake, one after the other, the way the Machines page does, so that publishing can go ahead. */
+  async function stopRunning() {
+    const list = st.running || [];
+    if (!list.length) return;
+    const names = list.map((m) => `“${m.name}”`).join(", ");
+    const ok = await confirmDialog({ title: `Shut down ${list.length === 1 ? "this machine" : `these ${list.length} machines`}?`, confirm: "Shut down", danger: true,
+      message: `${names} will be asked to shut down, like pressing the power button. Anything not saved inside ${list.length === 1 ? "it" : "them"} may be lost, and anyone using ${list.length === 1 ? "it" : "them"} is cut off. Nothing is deleted.` });
+    if (!ok) return;
+    stopping = true; draw();
+    try {
+      for (const m of list) {
+        try { await api(`/api/workspace/shutdown?vm=${encodeURIComponent(m.id)}`, {}); toast(`“${m.name}” is off.`, "ok"); } catch (e) { toast(`“${m.name}”: ${e.message}`, "error"); }
+      }
+    } finally { stopping = false; await refresh(); }
+  }
   const err = (e) => toast(e.message, "error");
 
   // ---- the password gate ---------------------------------------------------------------------------------------------------------------
@@ -108,6 +136,7 @@ export function mount() {
         h("a", { class: `btn primary ${s.running ? "" : "disabled"}`, href: stagingUrl(), target: "_blank", rel: "noopener", "aria-disabled": s.running ? null : "true", onclick: (e) => { if (!s.running) { e.preventDefault(); toast("It is not running yet. Press “Copy the live site into it” first.", "info"); } } }, icon("share", 17), "Open the Hot Staging Zone"),
         h("button", { class: "btn", onclick: cloneDialog }, icon("copy", 17), s.cloned_at ? "Copy the live site into it again" : "Copy the live site into it"),
         s.running ? h("button", { class: "btn ghost", onclick: async () => { try { const r = await api("/api/dev/staging/restart", {}); follow("", r.job, "restart-staging"); } catch (e) { err(e); } } }, icon("refresh", 17), "Restart it") : null,
+        stagingWhy(),
         h("span", { class: "hint", style: { alignSelf: "center" } }, "The first time, your browser warns about the certificate for this address, as it did for the live one. Choose Advanced, then Continue.")) : null);
   }
 
@@ -148,7 +177,7 @@ export function mount() {
         h("details", { class: "dv-more" }, h("summary", {}, "Commits and files"), h("div", { class: "grid g2", style: { marginTop: "10px" } },
           h("div", {}, h("div", { class: "lbl" }, "Commits"), h("ul", { class: "dv-list" }, p.commits.map((c) => h("li", {}, h("code", {}, c.short), " ", c.subject)))),
           h("div", {}, h("div", { class: "lbl" }, "Files"), h("ul", { class: "dv-list dv-files" }, p.files.slice(0, 80).map((f) => h("li", {}, h("code", {}, f.path), f.added == null ? " (binary)" : ` +${f.added} −${f.removed}`)), p.files.length > 80 ? h("li", {}, `…and ${p.files.length - 80} more`) : null)))));
-      const why = st.why_not;
+      const why = st.why_not || (st.blockers.length && !ro ? `Push to GitHub waits until ${st.blockers.length === 1 ? "the machine that is running is" : "the machines that are running are"} shut down (see the note at the top of this page).` : "");
       body.push(h("div", { class: "row", style: { gap: "12px", marginTop: "16px", alignItems: "center", flexWrap: "wrap" } },
         h("button", { class: "btn primary", disabled: !st.can_publish || ro || st.blockers.length > 0, onclick: publishDialog }, icon("upload", 17), "Push to GitHub"),
         h("button", { class: "btn", disabled: !st.can_reject || ro, title: st.why_not_reject || "Throw these changes away without publishing them", onclick: rejectDialog }, icon("trash", 17), "Reject these changes"),
@@ -619,7 +648,8 @@ export function mount() {
       h("button", { class: "btn", disabled: refreshing || ro, onclick: refresh }, icon("refresh", 17), "Refresh"), h("button", { class: "btn ghost", onclick: leave }, icon("lock", 17), "Lock this page")),
       ro ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, h("b", {}, "You are looking at the Hot Staging Zone. "), "Publishing and going back only work on the live site. This is how the page will look there.")) : null,
       st.github.error && !ro ? h("div", { class: "dv-note bad" }, icon("alert", 16), h("div", {}, st.github.error)) : null,
-      st.blockers.length && !ro ? h("div", { class: "dv-note" }, icon("alert", 16), h("div", {}, st.blockers.join(" "), " Publishing and going back wait until then.")) : null,
+      st.blockers.length && !ro ? h("div", { class: "dv-note" }, icon("alert", 16), h("div", {}, st.blockers.join(" "), " Publishing and going back wait until then.",
+        (st.running || []).length ? h("div", { style: { marginTop: "10px" } }, h("button", { class: "btn", disabled: stopping, onclick: stopRunning }, icon("power", 17), stopping ? "Shutting down…" : `Shut down ${st.running.length === 1 ? "this machine" : `these ${st.running.length} machines`}`)) : null)) : null,
       h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
         st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
       progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, configCard(), termCard(), historyCard(), keyCard());
