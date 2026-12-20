@@ -1,17 +1,16 @@
 {
- "id": "c-20261220-123645",
- "title": "A name of its own for the Hot Staging Zone",
- "summary": "The Developers page can now keep the Hot Staging Zone's own public name (for example staging.yado.one), check that it works, and open the preview through it. Nothing else about how you publish changes.",
+ "id": "c-20261220-132048",
+ "title": "Windows pointer: back to the normal arrow",
+ "summary": "New Windows machines keep the normal mouse pointer. A Windows machine that was switched to the driver's own pointer, which showed as a dot or a tiny cross, is put back when the improved display is applied again.",
  "changes": [
-  "New Hot Staging address box on the Developers page: type the name, Save, and press Check it to see in plain words whether it reaches the preview",
-  "Open the Hot Staging Zone uses that name, with no port, so it works from outside the network",
-  "The guide and the update steps explain how to set the name up in Cloudflare once"
+  "The display driver's hardware cursor is left off during Windows setup",
+  "Applying the improved display again turns it off on a machine where it had been switched on"
  ],
  "pages": [
   {
-   "title": "Developers page",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
