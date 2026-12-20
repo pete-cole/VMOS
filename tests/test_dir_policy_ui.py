@@ -201,6 +201,20 @@ def test_a_single_computer_policy_offers_only_the_computers_it_can_go_to_and_say
     assert not pg.errors
 
 
+def test_the_studio_lists_every_setting_as_a_card_that_is_tall_enough_to_read_and_scrolls(browser, site):
+    directory_ready(site)
+    pg = policy_tab(browser, site)
+    cards = pg.locator("#pol-custom .pol-card")
+    until(lambda: cards.count() >= 55)
+    first = pg.locator("#pol-custom .pol-card").first.bounding_box()
+    assert first["height"] > 70, first                                                        # not squeezed to a strip when the list scrolls
+    box = pg.locator("#pol-custom .pol-scroll")
+    assert box.evaluate("e => e.scrollHeight > e.clientHeight + 200") and box.evaluate("e => e.clientHeight <= 800")
+    pg.click("#pol-custom .pol-areachip:has-text('Linux computers')")
+    until(lambda: all("Linux only" in t for t in pg.locator("#pol-custom .pol-card").all_inner_texts()) and pg.locator("#pol-custom .pol-card").count() == 3)
+    assert not pg.errors
+
+
 def test_the_studio_builds_a_named_custom_policy_saves_it_for_later_and_applies_it_to_chosen_computers(browser, site):
     directory_ready(site)
     pg = policy_tab(browser, site)
