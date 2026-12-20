@@ -1,0 +1,7 @@
+[Unit]
+Description=Start the Yado One storage helper when the Storage page leaves a request
+[Path]
+PathExists=/var/lib/vmos-storage/request/req.json
+Unit=vmos-storage.service
+[Install]
+WantedBy=multi-user.target

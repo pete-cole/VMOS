@@ -1,0 +1,9 @@
+[Unit]
+Description=Yado One storage helper (partitions, RAID, formats and mounts drives when the Storage page asks)
+Documentation=file:///opt/vmos/docs/DEPLOY.md
+[Service]
+Type=oneshot
+# Runs as root on purpose: partitioning, mdadm, mkfs and mount need it. Started only by vmos-storage.path when the Storage page leaves a request. It looks every drive up again and
+# refuses the system drive, anything mounted and anything that is not the drive the page meant (see storhelper.py).
+ExecStart=/usr/bin/python3 /usr/local/lib/vmos/storhelper.py run
+TimeoutStartSec=0

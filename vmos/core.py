@@ -48,7 +48,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Pool(self.cfg)           # a Pool: several machines may be awake at once (a single Runtime, as some tests give, keeps the older one-at-a-time way)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.stor = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = None
         self.previewer = Previewer(self)               # the Public Preview person and its comments (vmos/previewer.py)
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
@@ -162,6 +162,8 @@ class VMOS:
         lap("vulnerabilities")
         self.vmkeys = {}
         self.stores = {}
+        from .stor.manager import StorageManager
+        self.stor = StorageManager(self)                   # drives, pools and the volumes machines can be given (vmos/stor/); the Hot Staging Zone gets made-up drives
         self._assigning = {}
         self._finish_handovers()
         if c.staging:
@@ -241,7 +243,7 @@ class VMOS:
                 self.index.save()
             self.windows.clear("locked")                   # windows end with the lock, and their key is forgotten
             self.vault.lock()
-            self.stores = self.index = self.nbd = self.accounts = None
+            self.stores = self.index = self.nbd = self.accounts = self.stor = None
 
     # ---- helpers ----------------------------------------------------------------------------------------------------
     def _vmdir(self, vid):
@@ -1258,6 +1260,8 @@ class VMOS:
             self.domacc.forget_vm(vid)
         if self.database:
             self.database.vm_deleted(vid)                  # its databases are kept, closed to everyone, until they are given to another machine
+        if self.stor:
+            self.stor.machine_deleted(vid)                 # its volumes are kept; they are only no longer attached to it
 
     # ---- install disc (the installer ISO that a machine boots from the first time) ---------------------------------------
     def mark_install_disc(self, vid, title):
@@ -1359,6 +1363,11 @@ class VMOS:
             if self.index.kv_get(f"uefi:{vid}"):
                 exports[f"{xp}nvram"] = Export(self._store(vid, "nvram"))
                 vm = {**vm, "uefi": True}
+            vols = self.stor.for_start(vid) if self.stor else []      # the volumes this machine has been given (raises, with nothing touched, if a pool is not there)
+            for v in vols:
+                exports[f"{xp}{v['export']}"] = Export(v["store"], readonly=v["ro"])
+            if vols:
+                vm = {**vm, "volumes": [{"export": v["export"], "serial": v["serial"], "ro": v["ro"]} for v in vols]}
             self._clear_exports(vid)
             self.nbd.exports.update(exports)
             ram = self._vmdir(vid) / "ram.state.enc"

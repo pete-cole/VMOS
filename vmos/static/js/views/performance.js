@@ -1,10 +1,10 @@
 import { h, clear, fmtBytes } from "../dom.js";
 import { api } from "../api.js";
 import { awakeVms } from "../store.js";
-import { mountStorage } from "./storage.js";
+import { mountStorage } from "./storageuse.js";
 
 // How hard the server is working: one square per logical processor core (yellow while it works),
-// a memory graph (black, yellow grid), the list of who holds the memory and (views/storage.js) the disk: how full, who uses it and a clean-up button. The server samples every couple of seconds and keeps about 20 minutes.
+// a memory graph (black, yellow grid), the list of who holds the memory and (views/storageuse.js) the disk: how full, who uses it and a clean-up button. The server samples every couple of seconds and keeps about 20 minutes.
 const SPANS = [[60, "1 minute"], [300, "5 minutes"], [1200, "20 minutes"]];
 const KEEP = 1200;
 const POLL = 2000;

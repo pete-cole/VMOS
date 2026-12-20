@@ -172,6 +172,16 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
         # The Windows drivers disc (virtio-win): a public disc kept on the server, shared by every Windows machine, read-only, never a boot device. It always has the SATA port ide.3,
         # whether or not the installer disc is still attached, so that a machine sees the same hardware before and after the installer is removed.
         c += ["-blockdev", f"driver=file,node-name=cd2,filename={vm['drivers']},read-only=on", "-device", "ide-cd,drive=cd2,bus=ide.3"]
+    for i, v in enumerate(vm.get("volumes") or []):
+        # Volumes (vmos/stor/): extra disks the administrator gave this machine, on the disk server like its own disk. Named by serial inside the machine ("YADO-<id>"), so they are found
+        # whatever they are called there. A Windows-style machine gets them on a second SATA controller (the built-in one has no free port: disk, disc, setup disc and drivers disc use four).
+        c += ["-blockdev", f"driver=nbd,node-name=v{i},server.type=unix,server.path={nbd_sock},export={xp}{v['export']}" + (",read-only=on" if v.get("ro") else "")]
+        if compat:
+            if i == 0:
+                c += ["-device", "ahci,id=ahci1"]
+            c += ["-device", f"ide-hd,drive=v{i},bus=ahci1.{i},serial={v['serial']}"]
+        else:
+            c += ["-device", f"virtio-blk-pci,drive=v{i},serial={v['serial']}"]
     nic = "e1000e" if compat else "virtio-net-pci"
     # The NIC is ALWAYS present so a frozen machine resumes whether or not the host network is up. Only its backend differs:
     # the real private tap, or an isolated dead-end (restrict=on: the guest sees a link but can reach nothing).

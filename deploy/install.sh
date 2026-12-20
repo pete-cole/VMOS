@@ -15,6 +15,7 @@ MODE=""; TAILSCALE=1; NEWCERT=0; for a in "$@"; do case "$a" in --lan) MODE=lan;
 SRC=$(cd "$(dirname "$0")/.." && pwd); ENVF=/etc/vmos/vmos.env; PORT=8443
 . "$SRC/deploy/tailscale.sh"
 . "$SRC/deploy/staging.sh"
+. "$SRC/deploy/storage.sh"
 . "$SRC/deploy/cert.sh"
 echo "${B}VMOS installer${N}"
 # Running it again (an update) keeps the way VMOS is already set up, instead of quietly switching it back to "only this computer".
@@ -55,6 +56,13 @@ if apt-get install -y -qq libguestfs-tools python3-guestfs ntfs-3g >/dev/null 2>
   ok "Tools for updating and editing switched-off machines (libguestfs)"
 else
   warn "Could not install libguestfs. VMOS still works, but updating and editing switched-off machines needs it. Later:  sudo apt-get install libguestfs-tools python3-guestfs ntfs-3g   then run this installer again."
+fi
+
+# The Storage page: RAID, partitioning, formats and drive health. Optional too: without these the page still lists the drives and says what to install.
+if apt-get install -y -qq mdadm gdisk parted xfsprogs smartmontools >/dev/null 2>&1; then
+  ok "Storage tools (RAID, partitions, formats, drive health)"
+else
+  warn "Could not install the storage tools. The Storage page lists drives but cannot make pools until you run:  sudo apt-get install mdadm gdisk parted xfsprogs smartmontools"
 fi
 
 # The Yado apps for Windows and Ubuntu are made by this server (vmos/desktop.py): the Windows installer with NSIS, the Ubuntu package with dpkg-deb (already here). Optional too.
@@ -178,6 +186,8 @@ fi
 step "6/7  The Developers page and the Hot Staging Zone"
 # Optional: if either part cannot be set up, the live site above is already running and is not affected.
 setup_devops && setup_staging || warn "The Developers page will not be able to update VMOS until this works. The messages above say why. Everything else is unaffected."
+
+setup_storage || warn "The Storage page will not be able to change drives until this works. The messages above say why. Everything else is unaffected."
 
 step "7/7  Done"
 echo

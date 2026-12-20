@@ -79,7 +79,7 @@ def _shoot(pages, out_dir, shots, previewer=False):
             raise SystemExit("the demo site would not unlock")
         ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'later'); } catch (e) {}")        # no "Welcome to VMOS" question over the picture
         pg = ctx.new_page()
-        dbsite = dbctx = polsite = polctx = None
+        dbsite = dbctx = polsite = polctx = stsite = stctx = None
         for route, title in pages:
             where, page = site, pg
             if route == "databases":                                                      # behind the admin password, and only worth a picture once the database server and a sample database exist: made in preview mode
@@ -90,7 +90,13 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 if polsite is None:
                     polsite, polctx = _policy_site(b, tempfile.mkdtemp(prefix="vmos-demo-pol-"))
                 where, page = polsite, polctx.new_page()
-            page.goto(where.url + ("/#/directory" if route.startswith("directory-policy") else route if route.startswith("/") else f"/#/{route}"))
+            if route.startswith("storage"):                                               # the Storage page: made-up drives, so it has its own copy in preview mode
+                if stsite is None:
+                    stsite, stctx = _storage_site(b, tempfile.mkdtemp(prefix="vmos-demo-stor-"))
+                where, page = stsite, stctx.new_page()
+            page.goto(where.url + ("/#/directory" if route.startswith("directory-policy") else "/#/storage" if route.startswith("storage") else route if route.startswith("/") else f"/#/{route}"))
+            if route.startswith("storage"):
+                _storage_tab(page, route)
             if route == "directory-policy":
                 page.wait_for_selector("#pol-dom-select", timeout=15000)
                 page.select_option("#pol-dom-select", index=1)                            # the first recommended policy, so the description under the drop-down is in the picture
@@ -124,6 +130,8 @@ def _shoot(pages, out_dir, shots, previewer=False):
             dbsite.stop()
         if polsite is not None:
             polsite.stop()
+        if stsite is not None:
+            stsite.stop()
         b.close()
     return shots
 
@@ -187,6 +195,52 @@ def _databases_site(b, tmp):
                                                                       "schedule": {"on": True, "every": "week", "day": 6, "time": "03:30", "level": "quick"}}})
     post("/api/db/databases", {"admin_password": ADM, "form": {"engine": "postgres", "mode": "later", "name": "reports", "label": "Reports, for a machine I will set up later"}})
     return site, ctx
+
+
+def _storage_site(b, tmp):
+    """A second throw-away copy in the Hot Staging Zone's preview mode (made-up drives): signed in, with a mirrored pool made from two of them, one drive pair left free, and two volumes, one of them given to a machine."""
+    from demosite import ADM, VOL, Site
+    hdr = {"X-VMOS": "1", "Content-Type": "application/json"}
+    site = Site(Path(tmp) / "storsite", staging=True)
+    site.start()
+    ctx = b.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True, device_scale_factor=1)
+    ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'later'); } catch (e) {}")
+    post = lambda path, body: ctx.request.post(site.url + path, data=json.dumps(body), headers=hdr)           # noqa: E731
+    if post("/api/unlock", {"volume_password": VOL}).status != 200:
+        raise SystemExit("the demo site would not unlock for the Storage page")
+    o = ctx.request.get(site.url + "/api/stor", headers=hdr).json()
+    free = {d["name"]: d["key"] for d in o["disks"] if d["state"] == "free"}
+    pair = [free[n] for n in ("sdb", "sdc") if n in free]
+    if len(pair) == 2:
+        r = post("/api/stor/pools", {"admin_password": ADM, "name": "Family files", "disks": pair, "level": "raid1", "fs": "ext4"})
+        if r.status != 200:
+            raise SystemExit("the demo site would not make the sample pool: " + r.text()[:200])
+        for _ in range(100):                                                                   # the pretend job takes a moment
+            o = ctx.request.get(site.url + "/api/stor", headers=hdr).json()
+            if not (o.get("job") and o["job"].get("state") == "running"):
+                break
+            time.sleep(0.2)
+        pool = next((p["id"] for p in o["pools"] if p["name"] == "Family files"), None)
+        mach = next((m["id"] for m in o["machines"] if m.get("name") == "Accounts desk"), None)
+        if pool:
+            post("/api/stor/volumes", {"admin_password": ADM, "name": "Accounts data", "pool": pool, "size_gb": 200, "attach": [{"vm": mach, "ro": False}] if mach else []})
+            post("/api/stor/volumes", {"admin_password": ADM, "name": "Photos and video", "pool": pool, "size_gb": 800})
+    return site, ctx
+
+
+def _storage_tab(page, route):
+    """The Storage page opens on *Start here*; the other pictures open the tab named after the route."""
+    want = {"storage-drives": "Drives", "storage-pools": "Pools", "storage-volumes": "Volumes"}.get(route)
+    page.wait_for_selector(".stp .dir-tabs", timeout=15000)
+    page.wait_for_timeout(400)
+    done = page.locator(".stp button", has_text="Dismiss")                                  # the finished "making a pool" card from the set-up would fill the top of every picture
+    if done.count():
+        done.first.click()
+        page.wait_for_timeout(200)
+    if want:
+        page.locator(".stp .dir-tab", has_text=want).first.click()
+    page.wait_for_timeout(400)
+    page.evaluate("window.scrollTo(0, 0); for (const e of document.querySelectorAll('main, .main, .content')) e.scrollTop = 0;")
 
 
 def main() -> int:

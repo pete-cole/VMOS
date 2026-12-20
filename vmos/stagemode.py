@@ -111,7 +111,7 @@ def after_open(core) -> bool:
             c._purge_vm(vid)
         except Exception:
             idx.delete_vm(vid)
-    for r in idx.q("SELECT k FROM kv WHERE k LIKE 'dev:%' OR k LIKE 'guestpw:%'"):
+    for r in idx.q("SELECT k FROM kv WHERE k LIKE 'dev:%' OR k LIKE 'guestpw:%' OR k LIKE 'stor:%'"):      # stor: the live site's pools and volumes are real drives; the preview has made-up ones
         idx.kv_del(r["k"])
     idx.x("DELETE FROM keywraps")
     idx.x("DELETE FROM files")

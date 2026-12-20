@@ -10,8 +10,8 @@ import { windowButton } from "./adminwin.js";
 import { maybeAlert } from "./valert.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
-const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["directory", "Directory Services", "key"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["databases", "Databases", "db"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
-let shown = ROUTES;                                                                         // the menu: the Public Preview gets it without the Databases page (it asks for the admin password)
+const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["directory", "Directory Services", "key"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["databases", "Databases", "db"], ["storage", "Storage", "drive"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
+let shown = ROUTES;                                                                         // the menu: the Public Preview gets it without the Databases and Storage pages (it asks for the admin password)
 /** Screens that are not in the menu: reached from a button in the top bar. */
 const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"], ["developers", "Developers", "terminal"]];
 const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install Yado One on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
@@ -32,7 +32,7 @@ async function boot() {
   try { info = await api("/api/system/info"); } catch (e) { return fatal(e.message); }
   S.info = info;
   mode.preview = !!info.preview_self; mode.self = info.preview_self || null;
-  shown = mode.preview ? ROUTES.filter((r) => r[0] !== "databases") : ROUTES;          // the Public Preview's limited console
+  shown = mode.preview ? ROUTES.filter((r) => r[0] !== "databases" && r[0] !== "storage") : ROUTES;          // the Public Preview's limited console
   if (!info.initialised) {                                  // pages without a top bar get the guide links in the corner
     floatingGuide(PAGE_GUIDE.setup, "setting up Yado One");
     return mountSetup(root, info, { done: async (tour) => { await boot(); if (tour) setTimeout(startTour, 400); } });
@@ -83,7 +83,7 @@ function paintBadge() {
   for (const id of ["nav-badge", "tab-badge"]) { const b = document.getElementById(id); if (!b) continue; b.hidden = !t; b.textContent = t > 99 ? "99+" : String(t); b.className = `nbadge ${k}`; b.title = n ? `${n} being exploited or critical` : `${m} to patch or restart`; }
 }
 /* ---- the other screens are loaded ahead of the click: one at a time while the browser is idle (the Security screen first, it is the biggest), and at once when the pointer, a finger or the keyboard reaches a menu item ---- */
-const LATER = ["security", "directory", "databases", "home", "machines", "console", "share", "files", "restore", "performance", "system", "roles", "templates", "help", "app", "transfer", "developers"];
+const LATER = ["security", "directory", "databases", "home", "machines", "console", "share", "storage", "files", "restore", "performance", "system", "roles", "templates", "help", "app", "transfer", "developers"];
 const loading = new Map();
 function preload(id) {
   if (!loading.has(id)) loading.set(id, import(`./views/${id}.js`).catch(() => { loading.delete(id); return null; }));
