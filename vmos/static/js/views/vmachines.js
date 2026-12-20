@@ -44,6 +44,10 @@ async function hostCommands() {
     c.packages ? h("p", { class: "hint", style: { marginTop: "10px" } }, "This brings every package up to date, not only the ones named in a weakness: a kernel, for one, is replaced by a newer package rather than upgraded, so naming it would never work.") : null,
     c.restart ? h("div", { class: "note warn", style: { marginTop: "10px" } }, icon("refresh", 18), h("div", {}, h("b", {}, "A restart is needed. "), "A newer kernel is already installed, or an update asked for a restart. Until the server has restarted, it still runs the old one and the weaknesses stay on the list.")) : null,
     c.other ? h("p", { class: "hint", style: { marginTop: "10px" } }, `${plural(c.other, "other weakness", "other weaknesses")} ha${c.other === 1 ? "s" : "ve"} no fix published yet (or only for Ubuntu Pro). They will be listed as fixable, and you will be told, as soon as one is published.`) : null,
+    c.tidy ? h("div", { style: { marginTop: "14px" } }, h("div", { class: "lbl" }, "Optional clean-up"),
+      h("p", { class: "hint", style: { margin: "4px 0 8px" } }, `${plural(c.unused, "package", "packages")} of an older kernel ${c.unused === 1 ? "is" : "are"} still installed but not in use. They are never counted as weaknesses and no update can change them. To take them off the server (apt shows what it will remove and asks first):`),
+      h("div", { class: "codebox" }, h("pre", { class: "mono", style: { margin: 0, whiteSpace: "pre-wrap" } }, c.tidy)),
+      h("div", { style: { marginTop: "8px" } }, h("button", { class: "btn sm", id: "vh-copy-tidy", onclick: () => copyText(c.tidy) }, icon("copy", 15), "Copy the clean-up"))) : null,
     h("p", { class: "hint", style: { marginTop: "10px" } }, "Afterwards choose “Check now” on this card. Yado One reads the server again and tells you what is left.")],
   actions: [{ label: "Close", kind: "ghost" }, c.commands.length ? { label: "Copy the commands", kind: "primary", close: false, onclick: () => copyText(text) } : null].filter(Boolean) });
 }

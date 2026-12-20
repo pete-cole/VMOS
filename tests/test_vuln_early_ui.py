@@ -136,3 +136,31 @@ def test_a_dialog_that_is_open_is_not_disturbed_by_the_early_answer(browser, sit
     assert p.vuln_calls == first, "an open dialog must not be pulled out from under the person"
     assert p.pg.locator("#probe[open]").count() == 1
     p.close()
+
+
+def test_the_page_says_when_advisory_details_are_still_being_read_in_the_background_and_when_that_stopped(browser, site):
+    p = Page(browser, site)
+    state = {"c": {"state": "running", "started": 1_800_000_000, "finished": 0, "left": 3200, "total": 4114, "text": "Reading advisory 64 of 3,200", "error": ""}}
+
+    def vuln(route):
+        if route.request.method == "GET" and route.request.url.split("?")[0].endswith("/api/vuln"):
+            r = route.fetch()
+            d = r.json()
+            d["catchup"] = state["c"]
+            route.fulfill(response=r, body=json.dumps(d), content_type="application/json")
+        else:
+            route.continue_()
+    p.pg.route("**/api/vuln", vuln)
+    p.open()
+    p.pg.wait_for_selector("text=Still reading the details of")
+    assert "advisories in the background" in p.pg.locator("main").inner_text() and "You can check, read or patch machines meanwhile" in p.pg.locator("main").inner_text()
+    state["c"] = {"state": "error", "started": 1_800_000_000, "finished": 1_800_000_100, "left": 3000, "total": 4114, "text": "", "error": "The server answered 503."}
+    p.pg.reload()
+    p.pg.wait_for_selector("text=Reading the advisory details is paused")
+    assert "The server answered 503. It tries again later." in p.pg.locator("main").inner_text()
+    state["c"] = {"state": "done", "started": 1_800_000_000, "finished": 1_800_000_100, "left": 0, "total": 4114, "text": "", "error": ""}
+    p.pg.reload()
+    p.pg.wait_for_selector(".vhead")
+    assert "in the background" not in p.pg.locator("main").inner_text()                  # nothing is said once it is done
+    assert not p.errors, p.errors
+    p.close()

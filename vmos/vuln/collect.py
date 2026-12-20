@@ -58,7 +58,9 @@ def read_text(path, n=1 << 16):
 
 # -- Linux
 DPKG_FMT = "${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\t${db:Status-Abbrev}\n"
-KERNEL_PKG = re.compile(r"^linux-(?:image|image-unsigned|modules|modules-extra|headers|tools|cloud-tools|buildinfo)-(\d+\.\d.*)\Z")
+# A kernel's own packages carry its version in the name. Besides linux-image-5.15.0-1005-azure and linux-headers-5.15.0-1005 there are the ones a flavour names itself
+# (linux-azure-tools-5.15.0-1005, linux-azure-cloud-tools-5.15.0-1005) and those of a newer series of the same flavour (linux-azure-6.8-headers-6.8.0-1077).
+KERNEL_PKG = re.compile(r"^linux-(?:[a-z][a-z0-9]*(?:-\d+\.\d+)?-)?(?:image|image-unsigned|modules|modules-extra|headers|tools|cloud-tools|buildinfo)-(\d+\.\d.*)\Z")
 
 
 def parse_os_release(txt):

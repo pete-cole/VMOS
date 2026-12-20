@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import re
+import threading
 import time
 
 from .. import cvss
@@ -18,6 +19,7 @@ ECO_RE = re.compile(r"^(Ubuntu|Debian)(:[A-Za-z0-9.]+)*\Z")
 PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.\-]{0,99}\Z")
 TTL = 20 * 3600
 PROBE = "osv2"                       # was "osv": the old one marked packages as asked before their advisories were safely stored, so those marks are not trusted
+LOCK = threading.Lock()          # one reading of advisories at a time: two would fetch the same records and write the same to-do list
 WORKERS, BATCH, BUDGET, GIVE_UP = 8, 64, 480, 3        # advisories are read eight at a time (over connections that are kept open), 64 per round; one run reads for at most 8 minutes
 
 
@@ -111,7 +113,39 @@ def _left(db) -> dict:
     return p if isinstance(p, dict) else {}
 
 
-def update(db, http, queries=(), force=False, say=None, stop=None, budget=BUDGET, clock=time.monotonic, **_) -> dict:
+def pending(db) -> int:
+    """How many advisories are on the to-do list (asked for, not read yet)."""
+    return len(_left(db))
+
+
+_CVE_IN_ID = re.compile(r"CVE-(\d{4})-\d{4,7}")
+
+
+def _order(db, ids):
+    """The order advisories are read in: the ones for weaknesses that are being exploited first, then the newest. The list can be thousands long and is read in the background;
+    what matters most should not wait at the end of it."""
+    try:
+        hot = db.kev_set()
+    except Exception:                                                     # noqa: BLE001 - an order is a convenience
+        hot = set()
+
+    def key(vid):
+        m = _CVE_IN_ID.search(vid)
+        return (0 if m and m.group(0) in hot else 1, -int(m.group(1)) if m else 0, vid)
+    return sorted(ids, key=key)
+
+
+def update(db, http, queries=(), force=False, say=None, stop=None, budget=BUDGET, clock=time.monotonic, wait=False, **_) -> dict:
+    """One reading at a time (see _update). When another is going on, this one does not wait for it unless wait is set: it says so and the other carries on with the same list."""
+    if not LOCK.acquire(blocking=bool(wait)):
+        return {"ok": True, "n": 0, "busy": True, "note": "Advisories are being read in the background."}
+    try:
+        return _update(db, http, queries, force, say, stop, budget, clock)
+    finally:
+        LOCK.release()
+
+
+def _update(db, http, queries=(), force=False, say=None, stop=None, budget=BUDGET, clock=time.monotonic) -> dict:
     """queries: (ecosystem, source package, version) of what is installed somewhere. Each is asked once a day.
 
     Two phases. First OSV is asked which advisories apply to which packages; the answers are written down at once, as a to-do list, before a package counts as asked. Then
@@ -159,7 +193,7 @@ def update(db, http, queries=(), force=False, say=None, stop=None, budget=BUDGET
         errors.append(str(e))
 
     work = []
-    for vid in sorted(pend):
+    for vid in _order(db, pend):
         m = pend[vid].get("m", "")
         if m and db.meta(f"osv:rec:{vid}") == m:
             del pend[vid]                                                     # already stored by an earlier run
@@ -175,6 +209,12 @@ def update(db, http, queries=(), force=False, say=None, stop=None, budget=BUDGET
                 batch = work[i:i + BATCH]
                 futs = [(vid, pool.submit(http.get_json, VULN + vid)) for vid in batch]
                 for vid, fu in futs:
+                    try:
+                        stop()                                            # a cancel is heard within one request, not at the end of 64 of them
+                    except BaseException:
+                        for _, f in futs:
+                            f.cancel()
+                        raise
                     done += 1
                     try:
                         rec = fu.result()
@@ -203,7 +243,7 @@ def update(db, http, queries=(), force=False, say=None, stop=None, budget=BUDGET
     out = {"ok": True, "n": len(ids) or got, "note": f"{asked} packages asked about, {len(ids)} advisories apply" if asked else f"{got:,} advisories read"}
     if left:
         out["partial"] = True
-        out["note"] += f"; {left:,} still to read, the next check carries on"
+        out["note"] += f"; {left:,} still to read, the rest is read in the background"
     if errors:
         out["warn"] = f"{len(errors)} request(s) failed: {errors[0]}"
     return out

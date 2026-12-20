@@ -92,7 +92,9 @@ class PatchMixin:
             cmds = ["sudo apt-get update", "sudo apt-get dist-upgrade"]
         if kernel or restart:
             cmds.append("sudo reboot        # a new kernel only takes over after a restart; save work in your machines first")
-        return {"commands": cmds, "packages": len(pk), "other": none, "restart": restart, "kernel": kernel}
+        unused = sorted({it["n"] for it in rep.get("items", []) if it.get("i") and collect.KERNEL_PKG.match(it["n"]) and collect.DEB_NAME.match(it["n"])})
+        tidy = ("sudo apt-get purge " + " ".join(unused[:40])) if unused else ""       # optional: the files of kernels that are installed but not running (never counted, never patched)
+        return {"commands": cmds, "packages": len(pk), "other": none, "restart": restart, "kernel": kernel, "unused": len(unused), "tidy": tidy}
 
     # ------------------------------------------------------------------------------------------------ patching
     def patch(self, admin_pw, vids=None, cves=None, restart=None, restore_point=None, dry_run=False, kb_choices=None):

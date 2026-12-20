@@ -91,6 +91,8 @@ MOD = {"kev": kev, "osv": osv, "msrc": msrc, "nvd": nvd, "epss": epss, "mshealth
 TTL = {"kev": 6 * 3600, "msrc": 6 * 3600, "epss": 12 * 3600, "mshealth": 6 * 3600, "askwoody": 6 * 3600}
 RESCAN_H, STALE_H, DAY = 6, 36, 86400
 HOST = "host"
+OSV_NOW = 45                       # seconds a check or a reading spends on advisories itself; whatever is left is read in the background (see _catchup_run)
+CATCH_SLICE = 120                  # seconds of one stretch of that background reading; the machines are matched again after each
 OUTSIDE = "oc-"                    # computers outside VMOS that report through the check-in agent (health.py) are kept like machines, under oc-<id>
 MAX_NOTES, MAX_RUNS, MAX_HISTORY = 100, 40, 80
 
@@ -141,6 +143,13 @@ class VulnService(PatchMixin):
         self.parallel = max(2, min(4, (os.cpu_count() or 2) // 2))   # how many machines' disks are read at the same time (each at a lower priority than the rest of the program)
         self._queued: list = []                         # machines asked to be read while a reading could not take them in; they are read as soon as it has finished
         self._amu = threading.Lock()                    # one reading at a time writes the list of attempts
+        self._dmu = threading.RLock()                   # whoever reads a machine's document and writes it back holds this: a reading, the matching and the notices all do, and the matching now also runs in the background
+        self.catchup = None                             # the advisories still being read after a check has ended (see _catchup_run): what the Security page shows under the summary
+        self._catch_thread = None
+        self._catch_cancel = threading.Event()
+        self._catch_on = False
+        self._catch_rev = 0                             # goes up when the background reading has matched something new
+        self._catch_retry = 0.0
         self._match_cache: dict = {}                    # what matching one package at one version found, with the revision of its rules (see match.findings_for)
         self._gc_hold = 0.0                             # (monotonic seconds) until when groups() may go on giving the last list while a check is reading
         self._gc = self._mc = self._gj = (None, None)   # the lists last built (with what they were built from), and the same list already written as JSON
@@ -162,6 +171,10 @@ class VulnService(PatchMixin):
     def stop(self):
         self._stopped = True
         self._cancel.set()
+        self._catch_cancel.set()
+        ct = self._catch_thread
+        if ct and ct.is_alive():
+            ct.join(20)
         t = self._thread
         if t and t.is_alive():
             t.join(20)
@@ -300,7 +313,8 @@ class VulnService(PatchMixin):
         rep = I.clean_report(raw, now=self.now())
         rep["source"] = "agent"
         vid = OUTSIDE + cid
-        self._save_m(vid, dict(self._mdoc(vid), vid=vid, name=name, outside=True, report=rep, scanned=rep["at"], error=""))
+        with self._dmu:
+            self._save_m(vid, dict(self._mdoc(vid), vid=vid, name=name, outside=True, report=rep, scanned=rep["at"], error=""))
         self.rematch(only=vid)
         return self.outside_exposure(cid)
 
@@ -480,13 +494,14 @@ class VulnService(PatchMixin):
             return None
 
     def _store_report(self, t, rep: dict, fp=None):
-        doc = self._mdoc(t["vid"])
-        doc = dict(doc, vid=t["vid"], name=t["name"], report=rep, scanned=rep["at"], error="", private=False)
-        if fp:
-            doc["disk_fp"] = fp
-        else:
-            doc.pop("disk_fp", None)                                       # a report that was not made from this disk's file must not stand in for a reading of it later
-        self._save_m(t["vid"], doc)
+        with self._dmu:
+            doc = self._mdoc(t["vid"])
+            doc = dict(doc, vid=t["vid"], name=t["name"], report=rep, scanned=rep["at"], error="", private=False)
+            if fp:
+                doc["disk_fp"] = fp
+            else:
+                doc.pop("disk_fp", None)                                   # a report that was not made from this disk's file must not stand in for a reading of it later
+            self._save_m(t["vid"], doc)
         with self._amu:
             att = dict(self._get("attempts", {}))
             att[t["vid"]] = {"at": self.now(), "ok": True, "error": ""}
@@ -609,7 +624,8 @@ class VulnService(PatchMixin):
                     raise VulnError("This server's package list could not be read here.")
                 inv = collect.linux_inventory
             rep = I.clean_report(inv(), now=self.now())
-            self._save_m(HOST, dict(self._mdoc(HOST), vid=HOST, name="This server (Yado One)", host=True, report=rep, scanned=rep["at"], error=""))
+            with self._dmu:
+                self._save_m(HOST, dict(self._mdoc(HOST), vid=HOST, name="This server (Yado One)", host=True, report=rep, scanned=rep["at"], error=""))
             self._end(step, True, f"{len(rep['items'])} packages")
         except Exception as e:
             self._end(step, False, str(e)[:160])
@@ -649,7 +665,7 @@ class VulnService(PatchMixin):
         self.db.set_meta(f"status:{src}", {"at": now, "ok": bool(r.get("ok")), "n": r.get("n", 0), "note": str(r.get("note", ""))[:200], "error": str(r.get("error", ""))[:300], "warn": str(r.get("warn", ""))[:300],
                                            "last_ok": now if r.get("ok") else old.get("last_ok", 0)})
 
-    def refresh_feeds(self, job=None, force=False, tried=None) -> dict:
+    def refresh_feeds(self, job=None, force=False, tried=None, osv_budget=None) -> dict:
         """Read the advisory sources for what is installed. tried: when one check reads the sources twice (once while the disks are read, once for whatever they turned up),
         this is where the first time is written down, so the second only asks about what is new and never repeats a source that has just been read or has just failed."""
         reports = list(self._reports().values())
@@ -683,6 +699,8 @@ class VulnService(PatchMixin):
             step = self._step(job, f"Reading {INFO[src]['label']}") if job is not None else None
             if src == "osv":                                               # the slow one: it shows how far it has got and stops when asked
                 kw = dict(kw, stop=self._check_cancel, say=(lambda t, f, s=step: self._progress(job, s, t, f)) if step is not None else None)
+                if osv_budget:
+                    kw["budget"] = osv_budget
             try:
                 r = MOD[src].update(self.db, self.http, **kw)
             except Cancelled:
@@ -691,35 +709,133 @@ class VulnService(PatchMixin):
                 raise
             except Exception as e:
                 r = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:150]}"}
+            if r.get("busy"):                                                # another reading of advisories is going on in the background and carries on with the same list
+                out[src] = r
+                if step is not None:
+                    self._end(step, True, "Being read in the background")
+                continue
             self._record(src, r)
             out[src] = r
             if step is not None:
-                self._end(step, bool(r.get("ok")), r.get("error") or r.get("warn") or (f"{r.get('n', 0)} records" if r.get("n") else r.get("note", "")))
+                self._end(step, bool(r.get("ok")), r.get("error") or r.get("warn") or (r.get("note", "") if r.get("partial") else f"{r.get('n', 0)} records" if r.get("n") else r.get("note", "")))
         return out
+
+    # ------------------------------------------------------------------------------------------------ advisories read in the background
+    def catchup_view(self) -> dict | None:
+        c = self.catchup
+        if not c:
+            return None
+        return {k: c.get(k) for k in ("state", "started", "finished", "left", "total", "text", "error")}
+
+    def _catch_check(self):
+        if self._catch_cancel.is_set() or self._stopped:
+            raise Cancelled()
+
+    def _catchup_kick(self, baseline=False):
+        """Advisories that a check or a reading did not get to in its first minute are read on in a thread of their own, a few at a time, at a lower priority, and the machines are matched
+        again after each stretch, so what has been read shows up while the rest comes in. Nothing waits for it: a machine can be read, a check started or an update installed meanwhile."""
+        if self._stopped or self.now() < self._catch_retry:
+            return
+        with self.mu:
+            t = self._catch_thread
+            n = osv.pending(self.db)
+            if (t and t.is_alive()) or not n:
+                if n and self.catchup and baseline:
+                    self.catchup["baseline"] = True
+                return
+            self._catch_cancel.clear()
+            self._catch_on = True
+            self.catchup = {"state": "running", "started": self.now(), "finished": 0, "left": n, "total": n, "text": "Starting", "error": "", "baseline": bool(baseline)}
+            self._catch_thread = threading.Thread(target=self._catchup_run, args=(self.catchup,), name="vmos-vuln-catchup", daemon=True)
+            self._catch_thread.start()
+
+    def _catchup_run(self, st):
+        try:
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)         # the program's other work comes first
+        except (AttributeError, OSError):
+            pass
+        fails = 0
+        try:
+            while True:
+                self._catch_check()
+                left0 = osv.pending(self.db)
+                if not left0:
+                    break
+                osvq, _ = self._queries(list(self._reports().values()))
+
+                def say(text, frac, left0=left0):
+                    st["text"] = text[:200]
+                    if frac is not None:
+                        st["left"] = max(0, int(left0 * (1 - frac)))
+                r = osv.update(self.db, self.http, queries=osvq, say=say, stop=self._catch_check, budget=CATCH_SLICE, wait=True)
+                self._record("osv", r)
+                self.rematch()
+                self._catch_rev += 1
+                left = osv.pending(self.db)
+                st["left"] = left
+                if left == 0:
+                    break
+                if r.get("ok") and left < left0:
+                    fails = 0
+                    continue
+                fails += 1
+                st["text"] = "Waiting to try again"
+                if fails >= 3:
+                    st["error"] = (r.get("error") or r.get("warn") or "The advisory source did not answer.")[:200]
+                    self._catch_retry = self.now() + 900
+                    break
+                for _ in range(60):                                                   # a minute, in one-second steps so that a cancel is heard
+                    self._catch_check()
+                    time.sleep(1)
+        except Cancelled:
+            st["state"] = "stopped"
+        except Exception as e:                                                        # noqa: BLE001 - a thread nobody watches must not die without a word
+            st["error"] = f"{type(e).__name__}: {str(e)[:160]}"
+            self._catch_retry = self.now() + 900
+        finally:
+            self._catch_on = False
+            if st["state"] == "running":
+                st["state"] = "error" if st["error"] else "done"
+            st["finished"] = self.now()
+            st["text"] = ""
+            if st["state"] == "done" and not self._stopped:
+                try:                                                                  # what turned up while it ran is told once, now
+                    j = {"steps": [], "log": [], "pct": 0, "data_rev": 0}
+                    fresh = self.rematch()
+                    self._announce(fresh, bool(st.get("baseline")), {n[2:] for n in self.store.names("m-")}, j)
+                    if not st.get("baseline"):
+                        self._announce_fixes(j)
+                except Exception:                                                     # noqa: BLE001
+                    pass
+            self._catch_rev += 1
 
     def rematch(self, only=None) -> dict:
         """Match every stored report (or just the one for `only`) against the advisory database. Returns {vid: [new findings]} (those not told to the administrator yet)."""
         extra, now, fresh = self.settings()["aliases"], self.now(), {}
         for n in ([f"m-{only}"] if only else self.store.names("m-")):
-            doc = self._get(n, {})
-            rep = doc.get("report")
-            if not rep:
-                continue
-            raw = M.findings_for(self.db, rep, extra, self._match_cache)
-            M.tag_components(raw, lambda raw=raw: self.db.get([f["cve"] for f in raw]), rep)
-            old = doc.get("findings", [])
-            prev = {(f["cve"], f["item"]["n"]): f for f in old}
-            for f in raw:
-                p = prev.get((f["cve"], f["item"]["n"]))
-                f["first"] = p["first"] if p else now
-                f["noted"] = bool(p and p.get("noted"))
-                if p and p.get("fix_new"):                                  # a fix that appeared earlier and has not been told yet is still news
-                    f["fix_new"], f["fix_told"] = p["fix_new"], bool(p.get("fix_told"))
-                if p and not p.get("fixed") and f["fixed"] and f["how"] in ("apt", "windows-update"):
-                    f["fix_new"], f["fix_told"] = now, False                 # nobody had published a fix for this one; now there is one that can be installed
-            if not _same_findings(raw, old):                               # nothing changed: the document is not written again, and nothing that was built from it is built again
-                self._save_m(n[2:], dict(doc, findings=raw))
-            fresh[n[2:]] = [f for f in raw if not f["noted"]]
+            with self._dmu:
+                doc = self._get(n, {})
+                rep = doc.get("report")
+                if not rep:
+                    continue
+                running = (rep.get("kernel") or {}).get("running") or (rep.get("os") or {}).get("kernel")
+                if running and (rep.get("os") or {}).get("family") == "linux":
+                    collect.mark_kernels(rep.get("items", []), running)      # what belongs to a kernel that is not the one running is set aside, also for a reading made before the rule for it was this wide
+                raw = M.findings_for(self.db, rep, extra, self._match_cache)
+                M.tag_components(raw, lambda raw=raw: self.db.get([f["cve"] for f in raw]), rep)
+                old = doc.get("findings", [])
+                prev = {(f["cve"], f["item"]["n"]): f for f in old}
+                for f in raw:
+                    p = prev.get((f["cve"], f["item"]["n"]))
+                    f["first"] = p["first"] if p else now
+                    f["noted"] = bool(p and p.get("noted"))
+                    if p and p.get("fix_new"):                                  # a fix that appeared earlier and has not been told yet is still news
+                        f["fix_new"], f["fix_told"] = p["fix_new"], bool(p.get("fix_told"))
+                    if p and not p.get("fixed") and f["fixed"] and f["how"] in ("apt", "windows-update"):
+                        f["fix_new"], f["fix_told"] = now, False                 # nobody had published a fix for this one; now there is one that can be installed
+                if not _same_findings(raw, old):                               # nothing changed: the document is not written again, and nothing that was built from it is built again
+                    self._save_m(n[2:], dict(doc, findings=raw))
+                fresh[n[2:]] = [f for f in raw if not f["noted"]]
         return fresh
 
     # ------------------------------------------------------------------------------------------------ what is wrong (reading)
@@ -738,7 +854,7 @@ class VulnService(PatchMixin):
         """What the lists depend on, in one value: when it is the same as last time the list built then is still right. The clock counts in five minutes, which is as exact as "new today"
         needs (a rebuild of a long list is not free). The last two parts say whether a check is reading and how far it has got (see groups)."""
         j = self.job
-        return (self._rev, self.db.rev, int(self.now() // 300), bool(j and j["state"] == "running" and j["kind"] in ("check", "scan")), j["data_rev"] if j else 0)
+        return (self._rev, self.db.rev, int(self.now() // 300), bool(j and j["state"] == "running" and j["kind"] in ("check", "scan")) or self._catch_on, (j["data_rev"] if j else 0, self._catch_rev))
 
     def groups(self) -> list[dict]:
         """Every open weakness, one row per CVE, with the machines it touches. Built once, and again only after something it is made from has changed. Nobody may change what it returns.
@@ -906,7 +1022,7 @@ class VulnService(PatchMixin):
     def overview(self, cves=True) -> dict:
         gs, ms = self.groups(), self.machines()
         return {"now": self.now(), "summary": self.summary(gs, ms), "cves": gs[:1500] if cves else [], "machines": ms, "runs": self._get("runs", [])[:15], "history": self._get("history", [])[:30],
-                "notes": self._get("notes", [])[:40], "feeds": self.feed_status(), "settings": self.public_settings(), "job": self.job_view(), "db": self.db.stats(), "ignores": self._ignores()}
+                "notes": self._get("notes", [])[:40], "feeds": self.feed_status(), "settings": self.public_settings(), "job": self.job_view(), "catchup": self.catchup_view(), "db": self.db.stats(), "ignores": self._ignores()}
 
     def overview_json(self) -> bytes:
         """overview() already written out as JSON, for the web page. The long list of weaknesses is written once and kept with the list; only the small parts are written each time."""
@@ -948,6 +1064,7 @@ class VulnService(PatchMixin):
         if sj and not sj["done"]:
             return                                                                # the self-test needs the machine bay to itself
         try:
+            self._catchup_kick()                                                 # advisories left over from before a restart are read on
             if self._get("winjobs", {}):
                 self.c.reap()                                                         # a machine that switched itself off while nobody was looking is noticed, so its leftover job can be taken away
             if self.recover_jobs():
@@ -1057,10 +1174,11 @@ class VulnService(PatchMixin):
             self._release()
             if self._yielded:
                 job["log"].append("The reading was stopped so that a machine could be started, stopped or switched. Press Read again to check it later.")
-        self.refresh_feeds(job)
+        self.refresh_feeds(job, osv_budget=OSV_NOW)
         fresh = self.rematch()
         self._announce(fresh, False, {n[2:] for n in self.store.names("m-")}, job)
         self._announce_fixes(job)
+        self._catchup_kick()
         return {"why": why[0]}
 
     def _check_job(self, job, scope, kind) -> dict:
@@ -1073,7 +1191,7 @@ class VulnService(PatchMixin):
         counts = {"read": 0, "skipped": 0, "failed": 0, "asleep": 0}
         self._scan_host(job)
         tried: dict = {}
-        early = job["_beside"] = _Beside(lambda: self.refresh_feeds(job, tried=tried), "vmos-vuln-feeds")      # the downloads for what is already known go on while the disks are read
+        early = job["_beside"] = _Beside(lambda: self.refresh_feeds(job, tried=tried, osv_budget=OSV_NOW), "vmos-vuln-feeds")      # the downloads for what is already known go on while the disks are read
         order = sorted(tg, key=lambda t: (t["vid"] != awake_id, self._mdoc(t["vid"]).get("scanned", 0)))
         stale_after = (STALE_H - 16) * 3600 if scope == "auto" else 0
         work = []
@@ -1106,7 +1224,7 @@ class VulnService(PatchMixin):
             self._end(step, True, "More is still being downloaded")
             job["data_rev"] += 1
         feeds = early.result()
-        feeds.update(self.refresh_feeds(job, tried=tried))                          # whatever the disks turned up that was not asked about yet
+        feeds.update(self.refresh_feeds(job, tried=tried, osv_budget=OSV_NOW))                          # whatever the disks turned up that was not asked about yet
         step = self._step(job, "Matching what is installed against known weaknesses")
         fresh = self.rematch()
         self._end(step, True, "")
@@ -1127,6 +1245,7 @@ class VulnService(PatchMixin):
         note = self._announce(fresh, first_run, prev_docs, job)
         if not first_run:
             self._announce_fixes(job)
+        self._catchup_kick(baseline=first_run)
         if not any(r.get("ok") for k, r in feeds.items() if k != "epss") and any(not r.get("ok") for r in feeds.values()):
             self.retry_at = self.now() + 3600                                       # nothing could be read: try again in an hour, not tomorrow
         else:
@@ -1159,11 +1278,12 @@ class VulnService(PatchMixin):
             self._audit("vuln.notify", title=note["title"][:120], channels=sorted(sent))
             self._end(step, True, ", ".join(f"{k}: {'sent' if v['ok'] else 'failed'}" for k, v in sent.items()) or "In the app")
         for vid, keys in mark.items():                                              # whatever was seen is now "told", loud or not
-            d = self._mdoc(vid)
-            for f in d.get("findings", []):
-                if (f["cve"], f["item"]["n"]) in keys:
-                    f["noted"] = True
-            self._save_m(vid, d)
+            with self._dmu:
+                d = self._mdoc(vid)
+                for f in d.get("findings", []):
+                    if (f["cve"], f["item"]["n"]) in keys:
+                        f["noted"] = True
+                self._save_m(vid, d)
         return out
 
     def _announce_fixes(self, job=None) -> dict | None:
@@ -1198,11 +1318,12 @@ class VulnService(PatchMixin):
                 if step:
                     self._end(step, True, ", ".join(f"{k}: {'sent' if v['ok'] else 'failed'}" for k, v in sent.items()) or "In the app")
         for vid, keys in marks.items():                                            # told, loud or not: it is not news again
-            d = self._mdoc(vid)
-            for f in d.get("findings", []):
-                if (f["cve"], f["item"]["n"]) in keys:
-                    f["fix_told"] = True
-            self._save_m(vid, d)
+            with self._dmu:
+                d = self._mdoc(vid)
+                for f in d.get("findings", []):
+                    if (f["cve"], f["item"]["n"]) in keys:
+                        f["fix_told"] = True
+                self._save_m(vid, d)
         return out
 
     def notes_read(self, ids=None):

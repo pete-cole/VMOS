@@ -162,3 +162,105 @@ def test_a_request_that_comes_after_the_disks_were_read_is_queued_not_refused(la
     while time.time() < end and not (lab.svc._mdoc(b).get("report") and lab.svc.job and lab.svc.job["state"] != "running"):
         time.sleep(0.05)
     assert lab.svc._mdoc(b).get("report"), lab.svc.job_view()
+
+
+# ------------------------------------------------------------------------------------------------------------ what is left of an old kernel
+def test_tools_and_headers_of_an_old_kernel_are_set_aside_with_an_optional_clean_up_instead_of_an_update_that_can_never_work(lab):
+    pk = lambda n, v, s: {"k": "deb", "n": n, "v": v, "s": s, "sv": v, "a": "amd64"}
+    old = [pk(n, "5.15.0-1005.6", "linux-azure") for n in ("linux-azure-cloud-tools-5.15.0-1005", "linux-azure-headers-5.15.0-1005", "linux-azure-tools-5.15.0-1005")]
+    new = [pk("linux-image-6.8.0-1077-azure", "6.8.0-1077.86~22.04.1", "linux-azure-6.8"), pk("linux-azure-6.8-tools-6.8.0-1077", "6.8.0-1077.86~22.04.1", "linux-azure-6.8")]
+    inv = K.linux_report(old + new + [pk("bash", "5.1-6ubuntu1.1", "bash")], kernel="6.8.0-1077-azure")
+    inv["kernel"] = {"running": "6.8.0-1077-azure", "newest": "6.8.0-1077-azure"}                                # the server has restarted into the newer kernel
+    lab.svc.host_inventory = lambda: inv
+    lab.http.st["hits"] = {"linux-azure": ["USN-9300-1"]}
+    lab.http.st["records"]["USN-9300-1"] = K.usn("USN-9300-1", "CVE-2024-9300", "linux-azure", "5.15.0-1070.77")
+    lab.run(lambda: lab.svc.check("awake"))
+    assert not [f for f in lab.svc._mdoc("host").get("findings", []) if f["cve"] == "CVE-2024-9300"]            # files of a kernel that is not running are not a weakness of this server
+    h = lab.svc.host_commands()
+    assert h["commands"] == [] and not h["kernel"] and h["unused"] == 3, h                                        # nothing is left to install
+    assert h["tidy"].startswith("sudo apt-get purge ") and all(n in h["tidy"] for n in ("linux-azure-tools-5.15.0-1005", "linux-azure-headers-5.15.0-1005", "linux-azure-cloud-tools-5.15.0-1005"))
+    assert "linux-image-6.8.0-1077-azure" not in h["tidy"] and "bash" not in h["tidy"]                             # what is running is never offered for removal
+
+
+def test_the_files_of_the_running_kernel_family_are_still_matched(lab):
+    pk = lambda n, v, s: {"k": "deb", "n": n, "v": v, "s": s, "sv": v, "a": "amd64"}
+    inv = K.linux_report([pk("linux-azure-tools-5.15.0-1005", "5.15.0-1005.6", "linux-azure"), pk("linux-image-5.15.0-1005-azure", "5.15.0-1005.6", "linux-azure")], kernel="5.15.0-1005-azure")
+    inv["kernel"] = {"running": "5.15.0-1005-azure", "newest": "5.15.0-1005-azure"}
+    lab.svc.host_inventory = lambda: inv
+    lab.http.st["hits"] = {"linux-azure": ["USN-9300-1"]}
+    lab.http.st["records"]["USN-9300-1"] = K.usn("USN-9300-1", "CVE-2024-9300", "linux-azure", "5.15.0-1070.77")
+    lab.run(lambda: lab.svc.check("awake"))
+    assert [f for f in lab.svc._mdoc("host")["findings"] if f["cve"] == "CVE-2024-9300" and f["how"] == "apt"]
+    assert lab.svc.host_commands()["unused"] == 0
+
+
+# ------------------------------------------------------------------------------------------------------------ advisories are read on in the background
+def _many_advisories(lab, n=150):
+    ids = [f"UBUNTU-CVE-2024-{5000 + i}" for i in range(n)]
+    for i in ids:
+        lab.http.st["records"][i] = dict(K.OSV_CVE, id=i, aliases=["CVE-2024-" + i.rsplit("-", 1)[1]])
+    lab.http.st["hits"]["curl"] = ids
+    return ids
+
+
+def _wait_catchup(lab, timeout=30):
+    end = time.time() + timeout
+    while time.time() < end:
+        c = lab.svc.catchup
+        if c and c["state"] != "running":
+            return c
+        time.sleep(0.02)
+    raise AssertionError("the background reading did not finish: " + str(lab.svc.catchup))
+
+
+def test_advisories_a_check_did_not_get_to_are_read_on_in_the_background_and_matched(lab, monkeypatch):
+    from vmos.vuln import service as S
+    from vmos.vuln.sources import osv
+    monkeypatch.setattr(S, "OSV_NOW", 1e-9)                                                                       # a check spends no time of its own on advisories
+    ids = _many_advisories(lab)
+    a = lab.machine("Alpha", K.SimLinux())
+    lab.run(lambda: lab.svc.check("awake"))
+    job = lab.svc.job
+    assert job["state"] == "done"
+    step = next(s for s in job["steps"] if "OSV" in s["name"])
+    assert "still to read" in step["text"] and "background" in step["text"], step                                 # the check ended without waiting for them
+    c = _wait_catchup(lab)
+    assert c["state"] == "done" and osv.pending(lab.svc.db) == 0
+    cves = {f["cve"] for f in lab.svc._mdoc(a)["findings"]}
+    assert {"CVE-2024-5000", "CVE-2024-5149"} <= cves and len(ids) == 150                                         # and matched as they arrived
+    assert lab.svc.overview()["catchup"]["state"] == "done"
+
+
+def test_a_machine_is_read_while_advisories_are_still_coming_in_and_the_page_says_so(lab, monkeypatch):
+    from vmos.vuln import service as S
+    from vmos.vuln.sources import osv
+    monkeypatch.setattr(S, "OSV_NOW", 1e-9)
+    _many_advisories(lab, 40)
+    gate = threading.Event()
+    i = next(k for k, (sub, _) in enumerate(lab.http.routes) if sub == "api.osv.dev/v1/vulns/")
+    sub, real = lab.http.routes[i]
+    lab.http.routes[i] = (sub, lambda url, body: (gate.wait(20), real(url, body))[1])                              # the advisories arrive slowly
+    a, b = lab.machine("Alpha", K.SimLinux()), lab.machine("Beta", K.SimLinux())
+    lab.run(lambda: lab.svc.check("awake"))
+    assert lab.svc.job["state"] == "done" and lab.svc.catchup["state"] == "running"
+    end = time.time() + 10
+    while time.time() < end and lab.svc.overview()["catchup"]["state"] != "running":
+        time.sleep(0.02)
+    r = lab.svc.scan(b)
+    assert "job" in r and not r.get("queued") and not r.get("joined"), r                                          # not held up by the downloading
+    end = time.time() + 30
+    while time.time() < end and not (lab.svc.job["id"] == r["job"] and lab.svc.job["state"] != "running"):
+        time.sleep(0.02)
+    assert lab.svc.job["id"] == r["job"] and lab.svc.job["state"] == "done", lab.svc.job_view()
+    assert lab.svc.catchup["state"] == "running" and osv.pending(lab.svc.db) > 0                                  # the downloading is still going on
+    gate.set()
+    assert _wait_catchup(lab)["state"] == "done" and osv.pending(lab.svc.db) == 0
+    assert {"CVE-2024-5000", "CVE-2024-5039"} <= {f["cve"] for f in lab.svc._mdoc(a)["findings"]} and {"CVE-2024-5039"} <= {f["cve"] for f in lab.svc._mdoc(b)["findings"]}
+
+
+def test_the_advisories_for_weaknesses_being_exploited_are_read_first(lab):
+    from vmos.vuln.sources import osv
+    db = lab.svc.db
+    db.put_flags("CVE-2023-0009", kev=1)
+    order = osv._order(db, ["UBUNTU-CVE-2020-1111", "UBUNTU-CVE-2024-0001", "UBUNTU-CVE-2023-0009", "USN-1-1"])
+    assert order[0] == "UBUNTU-CVE-2023-0009" and order.index("UBUNTU-CVE-2024-0001") < order.index("UBUNTU-CVE-2020-1111") and order[-1] == "USN-1-1"

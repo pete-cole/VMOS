@@ -90,6 +90,10 @@ class VulnDB:
             self.rev += 1
             self.wrev += 1
 
+    def kev_set(self) -> set:
+        """The CVE numbers on the list of weaknesses being exploited."""
+        return {r["cve"] for r in self._q("SELECT cve FROM cve_flags WHERE kev=1")}
+
     def clear_kev(self, keep):
         """Entries that left the CISA catalogue are no longer 'exploited' flags."""
         with self.mu:

@@ -246,9 +246,9 @@ def test_osv_stopping_half_way_loses_nothing_and_does_not_mark_unanswered_packag
             raise Stop()
     with pytest.raises(Stop):
         osv.update(db, http, queries=ZLIB, stop=stop_in_the_second_round)
-    assert len(db.meta("osv:pending")) == 6 and db.probed(osv.PROBE, "|".join(ZLIB[0]), 3600)                    # the package was asked, and what is left is written down
+    assert 6 <= len(db.meta("osv:pending")) <= many and db.probed(osv.PROBE, "|".join(ZLIB[0]), 3600)           # the package was asked, and what is left is written down (a stop is heard within one request, not at the end of a round)
     r = osv.update(db, http, queries=ZLIB)
-    assert r["ok"] and http.count("querybatch") == 1 and http.count("/vulns/") == many and db.meta("osv:pending") == {}
+    assert r["ok"] and http.count("querybatch") == 1 and http.count("/vulns/") >= many and db.meta("osv:pending") == {}
 
     db2, http2 = VulnDB(":memory:"), _osv_world(3)[0]
     n = itertools.count()

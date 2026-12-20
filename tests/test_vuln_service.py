@@ -73,7 +73,7 @@ def test_cancel_works_in_the_middle_of_the_advisory_step_and_nothing_is_lost(lab
     assert j["state"] == "cancelled" and asked["n"] >= 1
     assert [s["state"] for s in j["steps"] if "OSV" in s["name"]] == ["failed"] and [s["text"] for s in j["steps"] if "OSV" in s["name"]] == ["Cancelled"]
     assert not lab.svc.job_view()["error"] and lab.svc.c.bay_hold is None                                  # the machine bay is free again
-    assert asked["n"] == osv.BATCH and len(lab.svc.db.meta("osv:pending")) == 7                              # one round was read, the rest is written down for the next check
+    assert asked["n"] <= osv.BATCH and len(lab.svc.db.meta("osv:pending")) >= 7                              # the stop is heard within a request, and what was not stored is written down for the next reading
 
 
 def test_when_every_source_is_down_the_stored_knowledge_is_still_used_and_the_check_is_retried_in_an_hour(lab):
