@@ -86,15 +86,17 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 if dbsite is None:
                     dbsite, dbctx = _databases_site(b, tempfile.mkdtemp(prefix="vmos-demo-db-"))
                 where, page = dbsite, dbctx.new_page()
-            if route == "directory-policy":                                               # the Policy tab of Directory Services: needs a running (made-up) directory, so it has its own copy in preview mode
+            if route in ("directory-policy", "directory-policy-windows"):                 # the Policy tab of Directory Services: needs a running (made-up) directory, so it has its own copy in preview mode
                 if polsite is None:
                     polsite, polctx = _policy_site(b, tempfile.mkdtemp(prefix="vmos-demo-pol-"))
                 where, page = polsite, polctx.new_page()
-            page.goto(where.url + ("/#/directory" if route == "directory-policy" else route if route.startswith("/") else f"/#/{route}"))
+            page.goto(where.url + ("/#/directory" if route.startswith("directory-policy") else route if route.startswith("/") else f"/#/{route}"))
             if route == "directory-policy":
                 page.wait_for_selector("#pol-dom-select", timeout=15000)
                 page.select_option("#pol-dom-select", index=1)                            # the first recommended policy, so the description under the drop-down is in the picture
                 page.wait_for_selector("#pol-domain .pol-desc", timeout=5000)
+            if route == "directory-policy-windows":                                       # "All Windows policies": made-up template files (never Microsoft's), imported the way the page does it, then a search with one setting open
+                _windows_policies(page, where)
             page.wait_for_load_state("networkidle")
             page.wait_for_timeout(900)
             try:                                                                              # pages that read the server first (Performance) are shown with their numbers in
@@ -124,6 +126,29 @@ def _shoot(pages, out_dir, shots, previewer=False):
             polsite.stop()
         b.close()
     return shots
+
+
+def _windows_policies(page, where):
+    """Fills the studio's *All Windows policies* side with made-up template files and opens one setting, so the picture shows what the administrator will get."""
+    import base64
+    sys.path.insert(0, str(ROOT / "tests"))
+    from admx_fixtures import make_zip
+    from demosite import ADM
+    r = page.context.request.post(where.url + "/api/directory/policies/templates/import", headers={"X-VMOS": "1", "Content-Type": "application/json"},
+                                  data=json.dumps({"admin_password": ADM, "file": base64.b64encode(make_zip()).decode(), "name": "Sample templates (made up).zip", "merge": False}))
+    if r.status != 200:
+        raise SystemExit("the demo site would not take the sample template files: " + r.text()[:200])
+    page.reload()
+    page.wait_for_selector("#pol-src-win", timeout=15000)
+    page.evaluate("document.getElementById('pol-custom').scrollIntoView()")
+    page.click("#pol-src-win")
+    page.wait_for_selector("#pol-tq", timeout=5000)
+    page.fill("#pol-tq", "many")
+    page.wait_for_selector("#pol-custom .pol-tpl-results:has-text('1 setting found')", timeout=5000)           # the search answers after a short pause: open the setting only once the list is final
+    page.wait_for_timeout(300)
+    page.locator("#pol-custom .pol-tpl-h").first.click()
+    page.click("#pol-custom .pol-tpl-panel button[data-state=enabled]")                                        # the values to fill in appear once the setting is on
+    page.wait_for_selector("#pol-custom .pol-tpl-els", timeout=5000)
 
 
 def _policy_site(b, tmp):

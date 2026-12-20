@@ -1,6 +1,7 @@
 """The directory server's own gpo.* commands (the guest program, tools/directory/overlay/.../agent.py) run against a REAL Samba domain made on the spot: a policy is made, edited, limited to
 computers, linked, switched off, ordered and deleted, and Samba's own tools read the result. Needs Samba's AD packages and the Python they were built for; skipped where they are not there.
 (Not run in the ordinary test run: it makes a domain, which takes about 20 seconds.)"""
+import base64
 import json
 import os
 import subprocess
@@ -40,6 +41,17 @@ out["off"] = ag.cmd_gpo_write({"guid": g["guid"], "link": True, "off": True}, No
 out["links_after_off"] = [p["links"] for p in out["off"] if p["guid"] == g["guid"]][0]
 g2 = ag.cmd_gpo_write({"name": "Second", "files": {"machine_pol": files["machine_pol"]}, "link": True}, None)["guid"]
 out["order"] = ag.cmd_gpo_link({"order": [g["guid"], g2]}, None)["order"]
+adm = json.loads(os.environ["VMOS_TEST_ADMX"])
+g3 = ag.cmd_gpo_write({"name": "Templates", "files": {"machine_pol": adm["machine_pol"], "user_pol": adm["user_pol"], "meta": adm["meta"]}, "machine_ext": adm["machine_ext"], "user_ext": adm["user_ext"], "filter": "all", "link": True}, None)
+rd3 = ag.cmd_gpo_read({"guid": g3["guid"]}, None)
+from samba.gp_parse.gp_pol import GPPolParser
+import tempfile, xml.etree.ElementTree as ET
+def samba_reads(b64):
+    pp = GPPolParser(); pp.parse(base64.b64decode(b64)); f = tempfile.mktemp(suffix=".xml"); pp.write_xml(f)
+    return [(e.find("Key").text, e.find("ValueName").text, e.get("type_name"), [v.text for v in e.findall("Value")]) for e in ET.parse(f).getroot()]
+out["admx_samba"] = {"machine": samba_reads(rd3["files"]["machine_pol"]), "user": samba_reads(rd3["files"]["user_pol"]), "same": rd3["files"]["machine_pol"] == adm["machine_pol"] and rd3["files"]["user_pol"] == adm["user_pol"],
+                     "meta_same": rd3["files"]["meta"] == adm["meta"], "ext": [rd3["machine_ext"], rd3["user_ext"]]}
+ag.cmd_gpo_delete({"guid": g3["guid"]}, None)
 for bad in ({"name": "first"}, {"guid": "{31B2F340-016D-11D2-945F-00C04FB984F9}"}, {"guid": "../x"}, {"guid": g["guid"], "filter": ["NOPE1"]}, {"name": "z", "files": {"evil": "AA=="}}):
     try:
         ag.cmd_gpo_write(bad, None); out.setdefault("not_refused", []).append(bad)
@@ -59,6 +71,17 @@ def test_the_guest_commands_make_and_manage_real_group_policy_objects(tmp_path):
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr[-500:]
     env = {**os.environ, "VMOS_DIR_SAM": str(target / "private/sam.ldb"), "VMOS_DIR_SMB_CONF": str(target / "etc/smb.conf")}
+    from admx_fixtures import make_zip
+    from vmos import dirpolicy as P
+    from vmos import dirtemplates as T
+    tpl = T.Templates(tmp_path / "tpl")
+    tpl.import_zip(make_zip(), "x.zip")
+    pol = P.compile_policy({}, None, {}, "domain", {"apps/Many@m": {"state": "enabled", "values": {"NumText": 4, "Names": ["x", "y"], "Pairs": ["h=1"], "Lines": ["a", "b"]}}, "apps/Drop@m": {"state": "disabled"},
+                                                       "apps/Many@u": {"state": "disabled"}}, tpl)
+    assert not pol["problems"], pol["problems"]
+    b64 = lambda x: base64.b64encode(x).decode() if x else None
+    env["VMOS_TEST_ADMX"] = json.dumps({"machine_pol": b64(pol["files"]["machine_pol"]), "user_pol": b64(pol["files"]["user_pol"]), "machine_ext": pol["machine_ext"], "user_ext": pol["user_ext"],
+                                        "meta": b64(P.meta_encode({"title": "t", "admx": pol["admx"]}))})
     code = SCRIPT % {"root": str(ROOT), "agent": str(ROOT / "tools/directory/overlay/usr/local/lib/vmos-dir/agent.py"), "py": PY, "tool": TOOL}
     r = subprocess.run([PY, "-c", code], capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0, (r.stdout + r.stderr)[-1500:]
@@ -70,4 +93,11 @@ def test_the_guest_commands_make_and_manage_real_group_policy_objects(tmp_path):
     assert out["links_after_off"][0]["off"] is True
     assert out["order"][-2:] == [out["created"]["guid"], out["order"][-1]] and len(out["order"]) == 3                      # Default Domain Policy, then ours: the last one wins
     assert "not_refused" not in out
+    m = {(k, n): (t, v) for k, n, t, v in out["admx_samba"]["machine"]}                       # Samba's own reader sees every value the template settings wrote
+    K = "Software\\Policies\\Test"                                                          # the made-up templates' registry key
+    assert m[(K + "\\Many", "Enabled")] == ("REG_DWORD", ["1"]) and m[(K + "\\Many", "NumText")] == ("REG_SZ", ["4"]) and m[(K + "\\Many", "Lines")] == ("REG_MULTI_SZ", ["a", "b"])
+    assert m[(K + "\\Many\\Names", "**delvals.")] == ("REG_SZ", [" "]) and m[(K + "\\Many\\Names", "Item2")] == ("REG_SZ", ["y"]) and m[(K + "\\Drop", "**del.Gone")] == ("REG_SZ", [" "])
+    assert m[(K + "\\Many\\Pairs", "h")] == ("REG_SZ", ["1"]) and m[(K + "\\Many", "Big")] == ("REG_QWORD", ["10"])
+    assert {n for k, n, t, v in out["admx_samba"]["user"]} >= {"Enabled", "**del.Num", "**delvals."}
+    assert out["admx_samba"]["same"] and out["admx_samba"]["meta_same"] and out["admx_samba"]["ext"][0].startswith("[{35378EAC") and out["admx_samba"]["ext"][1].startswith("[{35378EAC")
     assert [d["deleted"] for d in out["deleted"]] and out["left"] == ["Default Domain Controllers Policy", "Default Domain Policy"] and len(out["domain_order_after"]) == 1

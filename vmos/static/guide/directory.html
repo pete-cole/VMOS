@@ -143,6 +143,21 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p class="admonition-title">Linux computers</p>
 <p>Windows-only settings are never sent to a Linux computer, and the page says so. A few Linux policies (the login warning, the welcome message, which domain group may use <code>sudo</code>) are read by Samba's policy client (<code>samba-gpupdate</code>); a computer joined with SSSD and realmd does not read them. Yado One cannot check from here which kind a Linux computer is.</p>
 </div>
+<h3>Every Windows policy, with Microsoft's own explanations</h3>
+<p>The studio starts with about 60 <strong>recommended settings</strong>. Windows has roughly 3,500 more (Microsoft Defender, Remote Desktop, Windows Update, Edge, Office, printers, the Start menu and a great deal else), and the <strong>All Windows policies</strong> switch in the studio lets you search and set every one of them, with the same words Microsoft uses in its Group Policy editor.</p>
+<p><strong>Load the templates once.</strong> Windows describes these settings in <em>Administrative Template</em> files (ADMX for the settings, ADML for the words). Yado One does not ship them, because they belong to Microsoft; you load your own:</p>
+<ol>
+<li>On a Windows 10, Windows 11 or Windows Server computer, open <code>C:\Windows\PolicyDefinitions</code>. Use the newest Windows you have, because it knows the newest settings.</li>
+<li>Zip everything in that folder (the <code>.admx</code> files and the language folder such as <code>en-US</code>), or right-click the folder itself and choose <strong>Compress to ZIP file</strong>.</li>
+<li>In the studio choose <strong>All Windows policies</strong>, then <strong>Import policy templates</strong>, pick the zip and enter your admin password.</li>
+</ol>
+<p>Microsoft Office, Edge, Chrome and other makers publish more ADMX files. <strong>Add more templates</strong> loads those the same way and keeps what is already there. <strong>Remove</strong> forgets the templates; policies you already made keep working and stay readable.</p>
+<p><strong>Using them.</strong> Type a word, a setting's name or even a registry value, or open a category on the left. <strong>Computer settings</strong> and <strong>Person settings</strong> are kept apart, the way Windows does. Open a setting to read what Microsoft says about it, then choose <strong>Enabled</strong>, <strong>Disabled</strong> or <strong>Not configured</strong> (the last one writes nothing) and fill in its values: numbers, text, tick boxes, choices and lists. Numbers are checked against the range Microsoft allows. Settings added from here appear in <strong>Your policy</strong> next to the recommended ones, and one policy can hold both. Review, Apply, Save for later and Edit work as before, and the computer list shows them under <em>What it gets</em> with the category they belong to.</p>
+<p>Two things to know. Settings that follow the <strong>person</strong> apply to the whole domain only, so they cannot be limited to chosen computers (the page tells you). And all of them are <strong>Windows-only</strong>: a Linux computer is told it cannot take them.</p>
+<div class="admonition note">
+<p class="admonition-title">What was and was not tested</p>
+<p>Yado One reads all 3,568 settings of a current Windows 11 template set, writes them the way Windows' Group Policy editor does, and checks the files with Samba's own policy reader. It has <strong>not</strong> been tested on a real Windows computer. A few details of how Windows treats some <em>Disabled</em> choices follow Microsoft's documentation; try a new policy on one test computer first (<code>gpupdate /force</code>, then <code>gpresult /r</code>) before sending it to the whole domain.</p>
+</div>
 <div class="admonition note">
 <p class="admonition-title">A newer system disc is needed once</p>
 <p>A directory server built before policies were added cannot manage them. The tab then says so and still lets you look around. Open the <strong>Directory</strong> tab, press <strong>Build a newer system disc</strong> (10 to 25 minutes, nothing is interrupted), then <strong>Switch to the newer system</strong>.</p>

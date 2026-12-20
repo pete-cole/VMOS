@@ -54,6 +54,25 @@ The password and lock-out rules are the domain's own (the same as on the **Direc
 !!! note "Linux computers"
     Windows-only settings are never sent to a Linux computer, and the page says so. A few Linux policies (the login warning, the welcome message, which domain group may use `sudo`) are read by Samba's policy client (`samba-gpupdate`); a computer joined with SSSD and realmd does not read them. Yado One cannot check from here which kind a Linux computer is.
 
+### Every Windows policy, with Microsoft's own explanations
+
+The studio starts with about 60 **recommended settings**. Windows has roughly 3,500 more (Microsoft Defender, Remote Desktop, Windows Update, Edge, Office, printers, the Start menu and a great deal else), and the **All Windows policies** switch in the studio lets you search and set every one of them, with the same words Microsoft uses in its Group Policy editor.
+
+**Load the templates once.** Windows describes these settings in *Administrative Template* files (ADMX for the settings, ADML for the words). Yado One does not ship them, because they belong to Microsoft; you load your own:
+
+1. On a Windows 10, Windows 11 or Windows Server computer, open `C:\Windows\PolicyDefinitions`. Use the newest Windows you have, because it knows the newest settings.
+2. Zip everything in that folder (the `.admx` files and the language folder such as `en-US`), or right-click the folder itself and choose **Compress to ZIP file**.
+3. In the studio choose **All Windows policies**, then **Import policy templates**, pick the zip and enter your admin password.
+
+Microsoft Office, Edge, Chrome and other makers publish more ADMX files. **Add more templates** loads those the same way and keeps what is already there. **Remove** forgets the templates; policies you already made keep working and stay readable.
+
+**Using them.** Type a word, a setting's name or even a registry value, or open a category on the left. **Computer settings** and **Person settings** are kept apart, the way Windows does. Open a setting to read what Microsoft says about it, then choose **Enabled**, **Disabled** or **Not configured** (the last one writes nothing) and fill in its values: numbers, text, tick boxes, choices and lists. Numbers are checked against the range Microsoft allows. Settings added from here appear in **Your policy** next to the recommended ones, and one policy can hold both. Review, Apply, Save for later and Edit work as before, and the computer list shows them under *What it gets* with the category they belong to.
+
+Two things to know. Settings that follow the **person** apply to the whole domain only, so they cannot be limited to chosen computers (the page tells you). And all of them are **Windows-only**: a Linux computer is told it cannot take them.
+
+!!! note "What was and was not tested"
+    Yado One reads all 3,568 settings of a current Windows 11 template set, writes them the way Windows' Group Policy editor does, and checks the files with Samba's own policy reader. It has **not** been tested on a real Windows computer. A few details of how Windows treats some *Disabled* choices follow Microsoft's documentation; try a new policy on one test computer first (`gpupdate /force`, then `gpresult /r`) before sending it to the whole domain.
+
 !!! note "A newer system disc is needed once"
     A directory server built before policies were added cannot manage them. The tab then says so and still lets you look around. Open the **Directory** tab, press **Build a newer system disc** (10 to 25 minutes, nothing is interrupted), then **Switch to the newer system**.
 

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 import time
+from pathlib import Path
 
 from . import dirmodel as D
 from . import dirpolicy as P
+from . import dirtemplates as TPL
 from .dirmodel import DirError
 
 LIB_MAX = 100
@@ -72,6 +74,45 @@ class PolicyMixin:
             out.append({"name": c["name"], "os": c.get("os", ""), "kind": kind, "kind_label": P.KIND_LABEL[kind], "last": c.get("last", ""), "disabled": bool(c.get("disabled"))})
         return sorted(out, key=lambda c: c["name"].lower())
 
+    # ---- the Windows policy templates (ADMX), imported once from the administrator's own PolicyDefinitions folder -----------------------------------------
+    @property
+    def tpl(self) -> TPL.Templates:
+        t = self.__dict__.get("_tpl")
+        if t is None:
+            t = self.__dict__["_tpl"] = TPL.Templates(Path(self.cfg.vault_dir) / "policy-templates")
+        return t
+
+    @staticmethod
+    def _tpl_call(fn, *a, **kw):
+        try:
+            return fn(*a, **kw)
+        except TPL.TemplateError as e:
+            raise DirError(str(e)) from None
+
+    def policy_templates_status(self) -> dict:
+        return self.tpl.status()
+
+    def policy_templates_import(self, admin_pw: str, data: bytes, name: str, merge: bool) -> dict:
+        self.c.admin(admin_pw, "directory.policy-templates", name=name[:80], merge=bool(merge))
+        st = self._tpl_call(self.tpl.import_zip, data, name, merge)
+        self.audit("policy-templates-import", name=name[:80], policies=st["count"], merge=bool(merge))
+        return st
+
+    def policy_templates_forget(self, admin_pw: str) -> dict:
+        self.c.admin(admin_pw, "directory.policy-templates-forget")
+        st = self.tpl.forget()
+        self.audit("policy-templates-forget")
+        return st
+
+    def policy_templates_tree(self, scope: str) -> dict:
+        return self._tpl_call(self.tpl.tree, scope)
+
+    def policy_templates_search(self, q: str, scope: str, cat: str, offset: int, limit: int) -> dict:
+        return self._tpl_call(self.tpl.search, q, scope, cat, offset, limit)
+
+    def policy_templates_detail(self, pid: str) -> dict:
+        return self._tpl_call(self.tpl.detail, pid)
+
     # ---- reading policies -----------------------------------------------------------------------------------------------------------
     def policy_catalog(self) -> dict:
         return P.public_catalog()
@@ -84,18 +125,23 @@ class PolicyMixin:
             return hit[1]
         r = self._gpo("gpo.read", {"guid": s["guid"]})
         files = {k: (base64.b64decode(v) if v else None) for k, v in (r.get("files") or {}).items()}
+        meta = P.meta_decode(files.get("meta"))
         try:
-            dec = P.decode_files(files, self._pol_ctx())
+            have = P._maps(files)[0]
+            adm = [dict(a, id=pid) for pid, a in (meta.get("admx") or {}).items() if isinstance(a, dict) and any((k[0], k[1].lower(), k[2].lower()) in have for k in a.get("keys") or [])]
+            skip = {(k[0], k[1].lower(), k[2].lower()) for a in adm for k in a.get("keys") or []}
+            dec = P.decode_files(files, self._pol_ctx(), skip)
+            dec["admx"] = adm
             dec["unreadable"] = False
         except ValueError:
-            dec = {"settings": {}, "raw": [], "unreadable": True}
-        dec["meta"] = P.meta_decode(files.get("meta"))
+            dec = {"settings": {}, "raw": [], "admx": [], "unreadable": True}
+        dec["meta"] = meta
         dec["has_files"] = any(files.get(k) for k in ("machine_pol", "user_pol", "audit"))
         cache[s["guid"]] = (key, dec)
         return dec
 
     def _view(self, s: dict, comps: dict) -> dict:
-        dec = {"settings": {}, "raw": [], "meta": {}, "unreadable": False, "has_files": False} if s["builtin"] else self._decoded(s)
+        dec = {"settings": {}, "raw": [], "admx": [], "meta": {}, "unreadable": False, "has_files": False} if s["builtin"] else self._decoded(s)
         meta = dec["meta"]
         link = next((x for x in s["links"] if x["domain"]), None)
         ap = s["applies"]
@@ -104,14 +150,17 @@ class PolicyMixin:
         return {"guid": s["guid"], "name": s["name"], "builtin": s["builtin"], "version": s["version"], "changed": s["changed"], "created": s["created"], "linked": bool(link),
                 "enabled": bool(link) and not link["off"], "place": link["place"] if link else 0, "applies": {"all": ap["all"], "names": names},
                 "mode": "domain" if ap["all"] else "machines", "managed": bool(meta), "kind": meta.get("kind", ""), "template": meta.get("template", ""), "template_title": t["title"] if t else "",
-                "description": meta.get("description", ""), "values": dec["settings"], "settings": P.describe(dec["settings"]), "raw": dec["raw"], "unreadable": dec["unreadable"],
-                "empty": not dec["settings"] and not dec["raw"] and not dec["unreadable"], "account": meta.get("account")}
+                "description": meta.get("description", ""), "values": dec["settings"], "settings": P.describe(dec["settings"]), "unreadable": dec["unreadable"],
+                "raw": [dict(e, friendly=self.tpl.friendly(e["scope"], e["key"], e["name"])) for e in dec["raw"]],
+                "admx": [{"id": a["id"], "title": a.get("title", a["id"]), "path": a.get("path", ""), "scope": a.get("scope", "machine"), "state": a.get("state", ""), "label": a.get("label", ""),
+                          "values": a.get("values") or {}} for a in dec["admx"]],
+                "empty": not dec["settings"] and not dec["raw"] and not dec["admx"] and not dec["unreadable"], "account": meta.get("account")}
 
     def policy_overview(self) -> dict:
         c = self.conf()
         comps = self._pol_computers()
         base = {"demo": self._demo(), "account": c["policy"], "library": self.policy_library(), "computers": comps, "policies": [], "order": [], "domain": c["domain"],
-                "needs_update": False, "offline": ""}
+                "needs_update": False, "offline": "", "templates": self.policy_templates_status()}
         if self._policy_old():
             return {**base, "needs_update": True}
         try:
@@ -139,11 +188,16 @@ class PolicyMixin:
     def policy_library(self) -> list[dict]:
         return [dict(x) for x in (self._doc_get("policy_library", []) or []) if isinstance(x, dict)]
 
-    def policy_library_save(self, name: str, description: str, settings: dict, raw, lib_id: str = "") -> list[dict]:
+    def policy_library_save(self, name: str, description: str, settings: dict, raw, lib_id: str = "", admx=None) -> list[dict]:
         name = str(name or "").strip()
         if not name or len(name) > 64:
             raise DirError("Give the policy a name of 1 to 64 characters.")
         rawc, problems = P.clean_raw(raw)
+        adm = {}
+        if admx:
+            probe = P.compile_policy({}, None, self._pol_ctx(), "domain", admx, self.tpl)
+            problems += probe["problems"]
+            adm = {pid: {"state": a["state"], "values": a["values"]} for pid, a in probe["admx"].items()}
         for sid, v in (settings or {}).items():
             st = P.BY_ID.get(sid)
             why = f"“{sid}” is not a setting this version knows." if not st else P.check_value(st, v)
@@ -151,10 +205,10 @@ class PolicyMixin:
                 problems.append(f"{st['title']}: {why}" if st else why)
         if problems:
             raise DirError(" ".join(problems[:3]))
-        if not settings and not rawc:
+        if not settings and not rawc and not adm:
             raise DirError("Pick at least one setting before saving.")
         lib = self.policy_library()
-        item = {"id": lib_id or P.new_library_id(), "name": name, "description": str(description or "")[:400], "settings": dict(settings), "raw": rawc, "saved": int(time.time())}
+        item = {"id": lib_id or P.new_library_id(), "name": name, "description": str(description or "")[:400], "settings": dict(settings), "raw": rawc, "admx": adm, "saved": int(time.time())}
         hit = next((i for i, x in enumerate(lib) if x["id"] == item["id"]), None)
         if hit is None:
             if any(x["name"].lower() == name.lower() for x in lib):
@@ -207,24 +261,25 @@ class PolicyMixin:
                     acct = D.clean_policy(acct)
                 except DirError as e:
                     problems.append(str(e))
-        comp = P.compile_policy(settings, spec.get("raw"), self._pol_ctx(), "machines" if mode == "machines" else "domain")
+        admx = spec.get("admx") or {}
+        comp = P.compile_policy(settings, spec.get("raw"), self._pol_ctx(), "machines" if mode == "machines" else "domain", admx, self.tpl)
         problems += comp["problems"]
         rawc = P.clean_raw(spec.get("raw"))[0]
-        if not settings and not rawc and not acct:
+        if not settings and not rawc and not admx and not acct:
             problems.append("Pick at least one setting.")
         tid = str(spec.get("template") or "")
         tmpl = P.T_BY_ID.get(tid)
         for c in picked:
-            why = (P.template_fits(tmpl["os"], c["kind"]) if tmpl and not spec.get("custom") else "") or P.settings_fit(settings, rawc, c["kind"])
+            why = (P.template_fits(tmpl["os"], c["kind"]) if tmpl and not spec.get("custom") else "") or P.settings_fit(settings, rawc, c["kind"], admx)
             if why:
                 problems.append(f"{c['name']}: {why}")
-        if settings or rawc:
+        if settings or rawc or admx:
             if not name:
                 problems.append("Give the policy a name.")
             elif len(name) > 64:
                 problems.append("The name can have at most 64 characters.")
-        return {"name": name, "settings": dict(settings), "raw": rawc, "mode": mode, "computers": [c["name"] for c in picked], "account": acct or None, "compiled": comp, "problems": problems,
-                "template": tid if tmpl else "", "description": str(spec.get("description") or "")[:400], "files": bool(settings or rawc)}
+        return {"name": name, "settings": dict(settings), "raw": rawc, "admx": comp["admx"], "mode": mode, "computers": [c["name"] for c in picked], "account": acct or None, "compiled": comp,
+                "problems": problems, "template": tid if tmpl else "", "description": str(spec.get("description") or "")[:400], "files": bool(settings or rawc or admx)}
 
     def policy_plan(self, spec: dict) -> dict:
         """The review step: what would be written, what could go wrong, what each chosen computer would get. Writes nothing."""
@@ -236,9 +291,11 @@ class PolicyMixin:
             notes.append("Some settings stay on a computer after this policy is removed (they are not “policy” settings in Windows). To undo them, set the opposite choice instead of deleting the policy.")
         if any(P.BY_ID[s]["os"] == "linux" for s in p["settings"] if s in P.BY_ID):
             notes.append("Linux settings are read by Samba's policy client (samba-gpupdate). A Linux computer joined only with the SSSD steps does not read them, and Yado One cannot check that from here.")
-        if any(P.BY_ID[s]["scope"] == "user" for s in p["settings"] if s in P.BY_ID):
+        if any(P.BY_ID[s]["scope"] == "user" for s in p["settings"] if s in P.BY_ID) or any(a["scope"] == "user" for a in p["admx"].values()):
             notes.append("Settings for people apply to everyone who signs in to a computer of the domain.")
-        return {"ok": not p["problems"], "problems": p["problems"], "changes": P.describe(p["settings"]), "raw": p["raw"], "restart": restart, "notes": notes, "tattoo": comp["tattoo"],
+        if p["admx"]:
+            notes.append("Settings from the Windows policy templates are written the way the Group Policy editor writes them. Yado One has checked the files against Samba's own reader, but not on a real Windows computer.")
+        return {"ok": not p["problems"], "problems": p["problems"], "changes": P.describe(p["settings"]) + P.describe_admx(p["admx"]), "raw": p["raw"], "restart": restart, "notes": notes, "tattoo": comp["tattoo"],
                 "account": p["account"], "mode": p["mode"], "computers": p["computers"], "name": p["name"]}
 
     def _write_policy(self, spec: dict, guid: str | None) -> dict:
@@ -261,10 +318,13 @@ class PolicyMixin:
         else:
             old_meta = {}
         meta = {"title": p["name"], "description": p["description"], "template": p["template"], "kind": "template" if p["template"] and not spec.get("custom") else "custom", "settings": p["settings"],
-                "raw": p["raw"], "target": {"mode": p["mode"], "computers": p["computers"]}, "account": p["account"], "created": old_meta.get("created", int(time.time())), "updated": int(time.time())}
+                "raw": p["raw"], "admx": p["admx"], "target": {"mode": p["mode"], "computers": p["computers"]}, "account": p["account"], "created": old_meta.get("created", int(time.time())), "updated": int(time.time())}
         files = {k: (base64.b64encode(v).decode() if v else None) for k, v in comp["files"].items()}
         files["inf"] = None
-        files["meta"] = base64.b64encode(P.meta_encode(meta)).decode()
+        meta_raw = P.meta_encode(meta)
+        if len(meta_raw) > P.MAX_FILE:
+            raise DirError("This policy holds too many settings to store. Split it into two policies.")
+        files["meta"] = base64.b64encode(meta_raw).decode()
         args = {"files": files, "machine_ext": comp["machine_ext"], "user_ext": comp["user_ext"], "filter": "all" if p["mode"] == "domain" else p["computers"]}
         if guid:
             args.update(guid=guid, name=p["name"])

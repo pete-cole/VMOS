@@ -5,6 +5,7 @@
 import { h, icon, clear, toast, askAdmin, confirmDialog, modal } from "../dom.js";
 import { api } from "../api.js";
 import { tip } from "./directory.js";
+import { templateBrowser, INFO } from "./dirtemplates.js";
 
 const AREA_COLOR = ["var(--ice)", "var(--ok)", "var(--bad)", "var(--lit)", "var(--admin)", "var(--warn)", "var(--ice)", "var(--ok)", "var(--lit)", "var(--admin)", "var(--warn)"];
 const WORKS = { windows: ["Windows PCs and Windows servers", "Linux computers"], windows_client: ["Windows PCs", "Windows servers and Linux computers"], windows_server: ["Windows servers", "Windows PCs and Linux computers"], linux: ["Linux computers", "Windows computers"] };
@@ -25,11 +26,11 @@ const templateFits = (tos, kind) => {
   if (tos === "windows_server" && kind === "windows_client") return "This policy is made for Windows servers, not PCs.";
   return "";
 };
-const settingsFit = (cat, values, raw, kind) => {
+const settingsFit = (cat, values, raw, kind, admx) => {
   if (kind === "unknown") return "";
   if (kind === "mac") return "Mac computers do not use Group Policy.";
   const oses = new Set(Object.keys(values).map((s) => cat.by[s] && cat.by[s].os).filter(Boolean));
-  if (raw && raw.length) oses.add("windows");
+  if ((raw && raw.length) || admx) oses.add("windows");
   if (kind === "linux") return oses.has("linux") ? "" : "Windows-only policy — it cannot be applied to a Linux computer.";
   return oses.has("windows") ? "" : "Linux-only policy — it cannot be applied to a Windows computer.";
 };
@@ -44,7 +45,9 @@ export function mountPolicy(host, { goDirectory } = {}) {
   host.append(root);
   const W = { step: 0, tid: "", name: "", settings: {}, account: null, plan: null, done: null, picking: "" };
   const M = { tid: "", name: "", picked: [], plan: null, done: null, touched: false };
-  const C = { name: "", desc: "", values: {}, raw: [], mode: "domain", picked: [], q: "", area: "All", guid: "", libId: "", template: "", plan: null, done: null, review: false };
+  const C = { name: "", desc: "", values: {}, raw: [], admx: {}, src: "rec", mode: "domain", picked: [], q: "", area: "All", guid: "", libId: "", template: "", plan: null, done: null, review: false };
+  const TB = {};                                                                         // the Windows template browser's own state (search, category, open setting)
+  let tb = null;
   const V = { sel: "", eff: null, busy: false, err: "" };
   const F = { open: {} };
   const sec = Object.fromEntries(["domain", "machine", "custom", "comps", "force"].map((k) => [k, h("section", { class: "card pol-sec", id: `pol-${k}` })]));
@@ -93,7 +96,7 @@ export function mountPolicy(host, { goDirectory } = {}) {
   }
 
   // ---- building blocks ---------------------------------------------------------------------------------------------------------------------------
-  const areaDot = (area) => h("span", { class: "pol-dot", style: { background: AREA_COLOR[Math.max(0, cat.areas.indexOf(area)) % AREA_COLOR.length] } });
+  const areaDot = (area) => h("span", { class: "pol-dot", style: { background: cat.areas.includes(area) ? AREA_COLOR[cat.areas.indexOf(area) % AREA_COLOR.length] : "var(--faint)" } });
   function osChips(t) {
     const w = WORKS[t.os] || WORKS.windows;
     return h("div", { class: "pol-works" }, h("span", { class: "chip ok" }, icon("check", 13), "Works on: " + w[0]), h("span", { class: "chip bad" }, icon("x", 13), "Cannot be applied to: " + w[1]));
@@ -322,7 +325,7 @@ export function mountPolicy(host, { goDirectory } = {}) {
   // ---- 3. the custom studio --------------------------------------------------------------------------------------------------------------------------
   let cpick = null, cardsBox = null, basketBox = null;
   function loadInStudio(p) {
-    Object.assign(C, { name: "", desc: "", values: {}, raw: [], mode: "domain", picked: [], q: "", area: "All", guid: "", libId: "", template: "", plan: null, done: null, review: false }, p);
+    Object.assign(C, { name: "", desc: "", values: {}, raw: [], admx: {}, mode: "domain", picked: [], q: "", area: "All", guid: "", libId: "", template: "", plan: null, done: null, review: false }, p);
     drawCustom();
     sec.custom.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -338,7 +341,7 @@ export function mountPolicy(host, { goDirectory } = {}) {
       h("optgroup", { label: "Ready-made policies" }, tm.filter((t) => t.settings.length).map((t) => h("option", { value: "tpl:" + t.id }, t.title))));
     from.addEventListener("change", () => {
       const [k, id] = from.value.split(/:(.*)/);
-      if (k === "lib") { const l = lib.find((x) => x.id === id); if (l) loadInStudio({ name: l.name, desc: l.description, values: clone(l.settings), raw: clone(l.raw), libId: l.id }); }
+      if (k === "lib") { const l = lib.find((x) => x.id === id); if (l) loadInStudio({ name: l.name, desc: l.description, values: clone(l.settings), raw: clone(l.raw), admx: clone(l.admx || {}), libId: l.id, src: Object.keys(l.admx || {}).length && !Object.keys(l.settings).length ? "win" : "rec" }); }
       if (k === "tpl") { const t = cat.tby[id]; if (t) loadInStudio({ name: t.title, desc: t.blurb, values: Object.fromEntries(t.settings.map((x) => [x.id, x.value])), template: t.id, mode: t.target === "machine" ? "machines" : "domain" }); }
     });
     s.append(h("div", { class: "row pol-from" }, h("div", { style: { flex: 1, minWidth: "240px" } }, from), C.guid ? h("span", { class: "chip lit" }, icon("sliders", 13), "Editing a policy in force") : null,
@@ -350,8 +353,18 @@ export function mountPolicy(host, { goDirectory } = {}) {
     const chips = h("div", { class: "pol-areas", role: "group", "aria-label": "Areas" });
     const drawChips = () => { clear(chips).append(areas.map((a) => { const n = a === "All" ? Object.keys(C.values).length : Object.keys(C.values).filter((id) => cat.by[id] && cat.by[id].area === a).length; return h("button", { type: "button", class: "pol-areachip", "aria-pressed": String(C.area === a), onclick: () => { C.area = a; drawChips(); drawCards(); } }, a === "All" ? null : areaDot(a), a, n ? h("span", { class: "cnt" }, String(n)) : null); })); };
     drawChips(); C.drawChips = drawChips;
-    s.append(h("div", { class: "pol-studio" }, h("div", { class: "pol-browser" }, h("div", { class: "pol-searchrow" }, icon("search", 18), q), chips, cardsBox), basketBox));
-    drawCards(); drawBasket();
+    const recBox = h("div", { class: "pol-rec" }, h("div", { class: "pol-searchrow" }, icon("search", 18), q), chips, cardsBox);
+    const tplHost = h("div", { class: "pol-tplhost" });
+    const winCount = h("span", { class: "cnt" });
+    const setCount = () => { winCount.textContent = ov.templates && ov.templates.imported ? ov.templates.count.toLocaleString() : "import"; };
+    tb = templateBrowser({ C, T: TB, status: () => ov.templates, onStatus: (st) => { ov.templates = st; setCount(); }, err, changed: (light) => { C.plan = null; C.review = false; if (light) drawBasketBody(); else drawBasket(); } });
+    tplHost.append(tb.el);
+    setCount();
+    const src = h("div", { class: "seg pol-seg pol-src", role: "group", "aria-label": "Where the settings come from" }, [["rec", "Recommended settings"], ["win", "All Windows policies"]].map(([k, l]) =>
+      h("button", { type: "button", id: `pol-src-${k}`, "aria-pressed": String(C.src === k), onclick: () => { C.src = k; showSrc(); } }, l, k === "win" ? winCount : h("span", { class: "cnt" }, String(cat.settings.length)))));
+    const showSrc = () => { recBox.hidden = C.src !== "rec"; tplHost.hidden = C.src !== "win"; for (const b of src.children) b.setAttribute("aria-pressed", String(b.id === `pol-src-${C.src}`)); if (C.src === "win") tb.show(); };
+    s.append(h("div", { class: "pol-studio" }, h("div", { class: "pol-browser" }, src, recBox, tplHost), basketBox));
+    showSrc(); drawCards(); drawBasket();
   }
   function drawCards() {
     if (!cardsBox || !cardsBox.isConnected) return;
@@ -364,12 +377,14 @@ export function mountPolicy(host, { goDirectory } = {}) {
       cardsBox.append(settingCard(st, C.values[st.id], (v) => { if (v === undefined) delete C.values[st.id]; else C.values[st.id] = v; C.plan = null; C.review = false; drawCards(); drawBasket(); C.drawChips && C.drawChips(); }, () => { delete C.values[st.id]; C.plan = null; C.review = false; drawCards(); drawBasket(); C.drawChips && C.drawChips(); }, { studio: true, blocked }));
     }
   }
-  const specCustom = () => ({ guid: C.guid, name: C.name.trim(), description: C.desc.trim(), template: C.template, custom: true, settings: C.values, raw: C.raw, target: { mode: C.mode, computers: C.picked }, account: null });
+  const specCustom = () => ({ guid: C.guid, name: C.name.trim(), description: C.desc.trim(), template: C.template, custom: true, settings: C.values, raw: C.raw, admx: C.admx, target: { mode: C.mode, computers: C.picked }, account: null });
+  const admxIds = () => Object.keys(C.admx);
+  const admxLabel = (e) => e.state === "enabled" ? "Enabled" + (Object.keys(e.values || {}).length ? ` · ${plural(Object.keys(e.values).length, "value")} set` : "") : "Disabled";
   function drawBasket() {
     const b = basketBox; if (!b || !b.isConnected) return;
     clear(b);
-    const ids = Object.keys(C.values), n = ids.length + C.raw.length;
-    cpick = picker({ get: comps, reason: (c) => settingsFit(cat, C.values, C.raw, c.kind), picked: C.picked, onChange: () => { C.plan = null; C.review = false; drawBasketBody(); } });
+    const ids = Object.keys(C.values), n = ids.length + C.raw.length + admxIds().length;
+    cpick = picker({ get: comps, reason: (c) => settingsFit(cat, C.values, C.raw, c.kind, admxIds().length), picked: C.picked, onChange: () => { C.plan = null; C.review = false; drawBasketBody(); } });
     b.append(h("div", { class: "pol-basket-h" }, icon("sliders", 20), h("h3", {}, C.guid ? "Edit this policy" : "Your policy"), h("span", { class: "chip" }, plural(n, "setting"))),
       h("div", { class: "field" }, h("label", { for: "pol-c-name" }, "Name", tip("A short name to tell this policy from the others. Windows shows it in its own Group Policy tools too.", "Name")), h("input", { id: "pol-c-name", class: "pol-text", maxlength: 64, value: C.name, placeholder: "For example: Front desk lock-down", oninput: (e) => { C.name = e.target.value; } })),
       h("div", { class: "field" }, h("label", { for: "pol-c-desc" }, "Note (optional)"), h("input", { id: "pol-c-desc", class: "pol-text", maxlength: 400, value: C.desc, placeholder: "What it is for", oninput: (e) => { C.desc = e.target.value; } })),
@@ -385,40 +400,46 @@ export function mountPolicy(host, { goDirectory } = {}) {
     clear(b);
     const ids = Object.keys(C.values).sort((x, y) => cat.areas.indexOf(cat.by[x].area) - cat.areas.indexOf(cat.by[y].area));
     b.append(h("h4", { class: "pol-h4" }, "Settings in this policy"),
-      ids.length || C.raw.length ? h("ul", { class: "pol-list sm" }, ids.map((id) => { const st = cat.by[id]; return h("li", {}, areaDot(st.area), h("span", {}, h("b", {}, st.title), h("small", {}, valueText(st, C.values[id]))),
+      ids.length || C.raw.length || admxIds().length ? h("ul", { class: "pol-list sm" }, ids.map((id) => { const st = cat.by[id]; return h("li", {}, areaDot(st.area), h("span", {}, h("b", {}, st.title), h("small", {}, valueText(st, C.values[id]))),
         h("button", { class: "icon-btn sm", type: "button", "aria-label": `Remove ${st.title}`, onclick: () => { delete C.values[id]; C.plan = null; C.review = false; drawCards(); drawBasket(); C.drawChips && C.drawChips(); } }, icon("x", 14))); })
         .concat(C.raw.map((r, i) => h("li", {}, h("span", { class: "pol-dot", style: { background: "var(--faint)" } }), h("span", {}, h("b", {}, r.name), h("small", {}, `${r.scope === "user" ? "Person" : "Computer"} · ${r.key} = ${Array.isArray(r.data) ? r.data.join(", ") : r.data}`)),
-          h("button", { class: "icon-btn sm", type: "button", "aria-label": `Remove ${r.name}`, onclick: () => { C.raw.splice(i, 1); C.plan = null; C.review = false; drawBasket(); } }, icon("x", 14))))))
+          h("button", { class: "icon-btn sm", type: "button", "aria-label": `Remove ${r.name}`, onclick: () => { C.raw.splice(i, 1); C.plan = null; C.review = false; drawBasket(); } }, icon("x", 14)))))
+        .concat(admxIds().sort().map((pid) => { const inf = INFO.get(pid) || { title: pid, path: "" }; return h("li", { "data-admx": pid }, h("span", { class: "pol-dot", style: { background: "var(--ice)" } }), h("span", {}, h("b", {}, inf.title), h("small", {}, `${admxLabel(C.admx[pid])}${inf.path ? " · " + inf.path : ""}`)),
+          h("button", { class: "icon-btn sm", type: "button", "aria-label": `Remove ${inf.title}`, onclick: () => { delete C.admx[pid]; C.plan = null; C.review = false; drawBasket(); if (tb) tb.refresh(); } }, icon("x", 14))); })))
         : h("p", { class: "muted pol-hint" }, "Nothing yet. Add settings from the cards on the left."),
       h("button", { class: "btn sm", type: "button", id: "pol-raw", onclick: rawDialog }, icon("plus", 15), "Add a registry value (advanced)"));
-    if (C.mode === "machines" && ids.some((id) => cat.by[id].scope === "user")) b.append(note("warn", "Some settings follow the person, not the computer, so they cannot be limited to chosen computers. Remove them or choose “Whole domain”."));
+    if (C.mode === "machines" && (ids.some((id) => cat.by[id].scope === "user") || admxIds().some((p) => p.endsWith("@u")))) b.append(note("warn", "Some settings follow the person, not the computer, so they cannot be limited to chosen computers. Remove them or choose “Whole domain”."));
     if (C.review) {
       b.append(review(C.plan, targetText(C.mode, C.picked), { applyLabel: C.guid ? "Save changes" : "Apply policy", busy: C.busy, onEdit: () => { C.review = false; drawBasketBody(); }, onApply: async () => {
         C.busy = true; drawBasketBody();
         const r = await applyPolicy(specCustom(), C.guid ? `Save the changes to “${C.name}”.` : `Apply “${C.name}” to ${C.mode === "domain" ? "every computer of the domain" : C.picked.join(", ")}.`);
         C.busy = false;
-        if (r) { const nm = C.name; C.done = C.guid ? `“${nm}” was updated.` : `“${nm}” is in force${C.mode === "domain" ? " for the whole domain" : ` on ${plural(C.picked.length, "computer")}`}.`; Object.assign(C, { values: {}, raw: [], picked: [], guid: "", libId: "", template: "", name: "", desc: "", plan: null, review: false }); renderAll(); } else drawBasketBody();
+        if (r) { const nm = C.name; C.done = C.guid ? `“${nm}” was updated.` : `“${nm}” is in force${C.mode === "domain" ? " for the whole domain" : ` on ${plural(C.picked.length, "computer")}`}.`; Object.assign(C, { values: {}, raw: [], admx: {}, picked: [], guid: "", libId: "", template: "", name: "", desc: "", plan: null, review: false }); renderAll(); } else drawBasketBody();
       } }));
     } else {
       b.append(h("div", { class: "row pol-actions" }, h("button", { class: "btn", type: "button", id: "pol-save", onclick: saveToLibrary, title: "Keep this policy in your library to use again" }, icon("folder", 16), "Save for later"), h("span", { class: "spacer" }),
         h("button", { class: "btn primary", type: "button", id: "pol-c-review", onclick: async () => {
           if (!C.name.trim()) return toast("Give the policy a name.", "error");
           if (C.mode === "machines" && !C.picked.length) return toast("Choose at least one computer.", "error");
-          if (!Object.keys(C.values).length && !C.raw.length) return toast("Add at least one setting.", "error");
+          if (!Object.keys(C.values).length && !C.raw.length && !admxIds().length) return toast("Add at least one setting.", "error");
           C.plan = null; C.review = true; drawBasketBody();
           C.plan = await planOf(specCustom()); if (!dead && C.review) drawBasketBody();
         } }, "Review", icon("right", 17))));
     }
     if (ov.library.length) {
-      b.append(h("h4", { class: "pol-h4" }, "Your library"), h("ul", { class: "pol-lib" }, ov.library.map((l) => h("li", {}, h("div", {}, h("b", {}, l.name), h("small", {}, `${plural(Object.keys(l.settings).length + l.raw.length, "setting")}${l.description ? " · " + l.description : ""}`)),
-        h("button", { class: "btn sm", type: "button", onclick: () => loadInStudio({ name: l.name, desc: l.description, values: clone(l.settings), raw: clone(l.raw), libId: l.id }) }, "Open"),
+      b.append(h("h4", { class: "pol-h4" }, "Your library"), h("ul", { class: "pol-lib" }, ov.library.map((l) => h("li", {}, h("div", {}, h("b", {}, l.name), h("small", {}, `${plural(Object.keys(l.settings).length + l.raw.length + Object.keys(l.admx || {}).length, "setting")}${l.description ? " · " + l.description : ""}`)),
+        h("button", { class: "btn sm", type: "button", onclick: () => openSaved(l) }, "Open"),
         h("button", { class: "icon-btn sm", type: "button", "aria-label": `Delete ${l.name} from the library`, onclick: async () => { if (!(await confirmDialog({ title: "Delete from the library?", message: `“${l.name}” is removed from your saved policies. Policies already in force are not touched.`, confirm: "Delete", danger: true }))) return; try { const r = await api("/api/directory/policies/library/delete", { id: l.id }); ov.library = r.library; drawBasketBody(); } catch (e) { err(e); } } }, icon("trash", 14)))))); }
+  }
+  function openSaved(l) {
+    loadInStudio({ name: l.name, desc: l.description, values: clone(l.settings), raw: clone(l.raw), admx: clone(l.admx || {}), libId: l.id });
+    if (tb) tb.know(Object.keys(l.admx || {})).then(() => { if (!dead) drawBasketBody(); });
   }
   async function saveToLibrary() {
     if (!C.name.trim()) return toast("Give the policy a name first.", "error");
-    if (!Object.keys(C.values).length && !C.raw.length) return toast("Add at least one setting first.", "error");
+    if (!Object.keys(C.values).length && !C.raw.length && !admxIds().length) return toast("Add at least one setting first.", "error");
     try {
-      const r = await api("/api/directory/policies/library", { name: C.name.trim(), description: C.desc.trim(), settings: C.values, raw: C.raw, id: C.libId });
+      const r = await api("/api/directory/policies/library", { name: C.name.trim(), description: C.desc.trim(), settings: C.values, raw: C.raw, admx: C.admx, id: C.libId });
       ov.library = r.library; C.libId = (r.library.find((x) => x.name.toLowerCase() === C.name.trim().toLowerCase()) || {}).id || C.libId;
       toast(`“${C.name.trim()}” is saved in your library.`, "ok"); drawBasketBody(); drawCustom_from();
     } catch (e) { err(e); }
@@ -475,10 +496,10 @@ export function mountPolicy(host, { goDirectory } = {}) {
       h("div", { class: "pol-chain" }, h("b", {}, "Policies that reach it, weakest first: "), e.policies.length ? e.policies.map((p, i) => h("span", { class: "pol-link" }, h("span", { class: "chip ice" }, `${i + 1}. ${p.name}`), i < e.policies.length - 1 ? icon("right", 14) : null)) : h("span", { class: "muted" }, "none")),
       e.skipped.length ? h("p", { class: "pol-skipped" }, h("b", {}, "Not reaching it: "), e.skipped.map((x) => `${x.name} (${x.why.toLowerCase()})`).join("; ")) : null,
       e.settings.length || e.raw.length ? null : note("info", "No policy sets anything for this computer. It uses its own settings."));
-    for (const a of cat.areas) {
+    for (const a of cat.areas.concat(Object.keys(byArea).filter((x) => !cat.areas.includes(x)).sort())) {
       if (!byArea[a]) continue;
-      b.append(h("div", { class: "pol-eff-area" }, h("h4", {}, areaDot(a), a), h("ul", { class: "pol-eff-list" }, byArea[a].map((x) => h("li", { "data-id": x.id }, h("div", { class: "pol-eff-main" }, h("b", {}, x.title), h("small", {}, x.help)),
-        h("div", { class: "pol-eff-val" }, h("span", { class: "chip ok" }, x.label), h("span", { class: "pol-by", title: x.overridden.length ? "Overrides: " + x.overridden.map((o) => `${o.by} (${o.label})`).join("; ") : "" }, "from ", h("b", {}, x.by), x.overridden.length ? h("span", { class: "chip warn sm" }, `overrides ${x.overridden.length}`) : null),
+      b.append(h("div", { class: "pol-eff-area" }, h("h4", {}, areaDot(a), a), h("ul", { class: "pol-eff-list" }, byArea[a].map((x) => h("li", { "data-id": x.id }, h("div", { class: "pol-eff-main" }, h("b", {}, x.title), h("small", {}, x.help || (x.id.startsWith("admx:") ? "A Windows policy setting" : ""))),
+        h("div", { class: "pol-eff-val" }, h("span", { class: `chip ${x.value === "disabled" ? "warn" : "ok"}` }, x.label), h("span", { class: "pol-by", title: x.overridden.length ? "Overrides: " + x.overridden.map((o) => `${o.by} (${o.label})`).join("; ") : "" }, "from ", h("b", {}, x.by), x.overridden.length ? h("span", { class: "chip warn sm" }, `overrides ${x.overridden.length}`) : null),
           x.scope === "user" ? h("small", {}, "For the people who sign in") : null, x.restart ? h("small", {}, "Needs a restart") : null))))));
     }
     if (e.raw.length) b.append(h("div", { class: "pol-eff-area" }, h("h4", {}, "Registry values added by hand"), h("ul", { class: "pol-eff-list" }, e.raw.map((r) => h("li", {}, h("div", { class: "pol-eff-main" }, h("b", {}, r.name), h("small", {}, `${r.key}`)), h("div", { class: "pol-eff-val" }, h("span", { class: "chip" }, Array.isArray(r.data) ? r.data.join(", ") : String(r.data)), h("span", { class: "pol-by" }, "from ", h("b", {}, r.by))))))));
@@ -488,6 +509,11 @@ export function mountPolicy(host, { goDirectory } = {}) {
   }
 
   // ---- policies in force -----------------------------------------------------------------------------------------------------------------------------
+  function editPolicy(p) {
+    for (const a of p.admx || []) INFO.set(a.id, { title: a.title, path: a.path });
+    loadInStudio({ guid: p.guid, name: p.name, desc: p.description || "", values: clone(p.values), raw: clone(p.raw).map(({ friendly, ...e }) => e), admx: Object.fromEntries((p.admx || []).map((a) => [a.id, { state: a.state, values: clone(a.values || {}) }])),
+      template: p.template, mode: p.mode === "domain" ? "domain" : "machines", picked: p.applies.names.slice(), src: (p.admx || []).length && !Object.keys(p.values).length ? "win" : "rec" });
+  }
   function drawForce() {
     const s = sec.force; clear(s);
     s.append(h("div", { class: "pol-head" }, h("span", { class: "pol-no" }, "5"), h("div", {}, h("h2", {}, "Policies in force"), h("p", { class: "muted" }, "Every policy of the domain, strongest first: when two policies set the same thing, the one higher in the list wins.")),
@@ -512,21 +538,22 @@ export function mountPolicy(host, { goDirectory } = {}) {
       const kind = p.builtin ? ["Built-in", ""] : !p.managed ? ["Made outside Yado One", "warn"] : p.kind === "template" ? ["Ready-made", "ice"] : ["Custom", "admin"];
       list.append(h("li", { class: `pol-pol ${p.enabled || dcOnly ? "" : "off"}`, "data-guid": p.guid },
         h("div", { class: "pol-pol-h" }, h("span", { class: "pol-rank" }, p.builtin ? icon("lock", 14) : String(idx + 1)),
-          h("div", { class: "pol-pol-t" }, h("b", {}, p.name), h("small", {}, p.builtin ? "Comes with the directory" : p.description || p.template_title || (p.empty ? "No settings in it" : plural(p.settings.length + p.raw.length, "setting")))),
+          h("div", { class: "pol-pol-t" }, h("b", {}, p.name), h("small", {}, p.builtin ? "Comes with the directory" : p.description || p.template_title || (p.empty ? "No settings in it" : plural(p.settings.length + p.raw.length + (p.admx || []).length, "setting")))),
           h("div", { class: "pol-chips" }, h("span", { class: `chip ${kind[1]}` }, kind[0]), h("span", { class: "chip" }, icon(p.mode === "domain" || p.builtin ? "globe" : "monitor", 13), where), dcOnly ? null : h("span", { class: `chip ${p.enabled ? "ok" : "bad"}` }, p.enabled ? "In force" : "Switched off")),
           p.builtin ? null : h("div", { class: "pol-pol-a" },
             h("button", { class: "icon-btn sm", type: "button", "aria-label": `Move ${p.name} up`, title: "Stronger", disabled: idx === 0, onclick: () => move(p, -1) }, icon("up", 15)),
             h("button", { class: "icon-btn sm", type: "button", "aria-label": `Move ${p.name} down`, title: "Weaker", disabled: idx === mine.length - 1, onclick: () => move(p, 1) }, icon("down", 15)),
             h("button", { class: "btn sm", type: "button", "aria-expanded": String(open), onclick: () => { F.open[p.guid] = !open; drawForce(); } }, open ? "Hide" : "Details"),
-            p.managed ? h("button", { class: "btn sm", type: "button", onclick: () => loadInStudio({ guid: p.guid, name: p.name, desc: p.description || "", values: clone(p.values), raw: clone(p.raw), template: p.template, mode: p.mode === "domain" ? "domain" : "machines", picked: p.applies.names.slice() }) }, icon("sliders", 14), "Edit") : null,
+            p.managed ? h("button", { class: "btn sm", type: "button", onclick: () => editPolicy(p) }, icon("sliders", 14), "Edit") : null,
             h("button", { class: "btn sm", type: "button", onclick: async () => { const pw = await askAdmin(`${p.enabled ? "Switch off" : "Switch on"} the policy “${p.name}”.`); if (pw == null) return; try { ov = await api("/api/directory/policies/state", { admin_password: pw, guid: p.guid, enabled: !p.enabled }); renderAll(); toast(p.enabled ? "Switched off." : "Switched on.", "ok"); } catch (e) { err(e); } } }, p.enabled ? "Switch off" : "Switch on"),
             h("button", { class: "icon-btn sm", type: "button", "aria-label": `Delete ${p.name}`, title: "Delete this policy", onclick: async () => {
               if (!(await confirmDialog({ title: "Delete this policy?", message: `“${p.name}” stops applying and is removed from the directory. Settings that Windows keeps after a policy is removed stay on the computers until you set the opposite choice.`, confirm: "Delete", danger: true }))) return;
               const pw = await askAdmin(`Delete the policy “${p.name}”.`); if (pw == null) return;
               try { ov = await api("/api/directory/policies/delete", { admin_password: pw, guid: p.guid }); renderAll(); toast("The policy was deleted.", "ok"); } catch (e) { err(e); } } }, icon("trash", 15))) ),
         open ? h("div", { class: "pol-pol-d" }, p.unreadable ? note("warn", "The policy's files could not be read.") : null, p.settings.length ? h("ul", { class: "pol-list sm" }, p.settings.map((x) => h("li", {}, areaDot(x.area), h("span", {}, h("b", {}, x.title), h("small", {}, x.label))))) : null,
-          p.raw.length ? h("ul", { class: "pol-list sm" }, p.raw.map((r) => h("li", {}, h("span", { class: "pol-dot", style: { background: "var(--faint)" } }), h("span", {}, h("b", {}, r.name), h("small", {}, `${r.key} = ${Array.isArray(r.data) ? r.data.join(", ") : r.data}`))))) : null,
-          !p.settings.length && !p.raw.length && !p.unreadable ? h("p", { class: "muted" }, p.builtin ? "This built-in policy sets nothing of its own here." : "This policy sets nothing that Yado One can show.") : null,
+          (p.admx || []).length ? h("ul", { class: "pol-list sm" }, p.admx.map((x) => h("li", {}, h("span", { class: "pol-dot", style: { background: "var(--ice)" } }), h("span", {}, h("b", {}, x.title), h("small", {}, `${x.label}${x.path ? " · " + x.path : ""}`))))) : null,
+          p.raw.length ? h("ul", { class: "pol-list sm" }, p.raw.map((r) => h("li", {}, h("span", { class: "pol-dot", style: { background: "var(--faint)" } }), h("span", {}, h("b", {}, r.friendly || r.name), h("small", {}, `${r.key}${r.friendly ? "\\" + r.name : ""} = ${Array.isArray(r.data) ? r.data.join(", ") : r.data}`))))) : null,
+          !p.settings.length && !p.raw.length && !(p.admx || []).length && !p.unreadable ? h("p", { class: "muted" }, p.builtin ? "This built-in policy sets nothing of its own here." : "This policy sets nothing that Yado One can show.") : null,
           p.account ? h("p", { class: "muted" }, "Also changed the domain's password rules when it was applied.") : null) : null));
     });
     s.append(list);

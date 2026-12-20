@@ -1,9 +1,12 @@
 """Web API of the Directory page (Active Directory). Reading is open to a signed-in administrator; every change needs the administrator's password again, and is written to the audit log."""
 from __future__ import annotations
 
+import base64
+
 from pydantic import BaseModel, Field
 
 from . import dirmodel as D
+from .dirmodel import DirError
 from .crypto import PolicyError
 
 PW = Field("", max_length=200)
@@ -63,6 +66,7 @@ class PolicySpec(BaseModel):
     custom: bool = False
     settings: dict = Field(default_factory=dict)
     raw: list[dict] = Field(default_factory=list, max_length=200)
+    admx: dict = Field(default_factory=dict)
     target: dict = Field(default_factory=dict)
     account: dict | None = None
 
@@ -92,7 +96,14 @@ class LibSaveIn(BaseModel):
     description: str = Field("", max_length=500)
     settings: dict = Field(default_factory=dict)
     raw: list[dict] = Field(default_factory=list, max_length=200)
+    admx: dict = Field(default_factory=dict)
     id: str = Field("", max_length=40)
+
+
+class TemplatesIn(AdminIn):
+    file: str = Field(min_length=8, max_length=56_000_000)                      # the zip of the PolicyDefinitions folder, base64
+    name: str = Field("", max_length=120)
+    merge: bool = False
 
 
 class LibDeleteIn(BaseModel):
@@ -337,7 +348,36 @@ def register(app, core, S):
 
     @app.post("/api/directory/policies/library", dependencies=S)
     def pol_lib_save(b: LibSaveIn):
-        return {"library": svc().policy_library_save(b.name, b.description, b.settings, b.raw, b.id)}
+        return {"library": svc().policy_library_save(b.name, b.description, b.settings, b.raw, b.id, b.admx)}
+
+    # the Windows policy templates (ADMX/ADML): loaded once from the administrator's own PolicyDefinitions folder, then searched and set like any other setting
+    @app.get("/api/directory/policies/templates", dependencies=S)
+    def pol_tpl_status():
+        return svc().policy_templates_status()
+
+    @app.post("/api/directory/policies/templates/import", dependencies=S)
+    def pol_tpl_import(b: TemplatesIn):
+        try:
+            data = base64.b64decode(b.file, validate=True)
+        except ValueError:
+            raise DirError("That file could not be read.") from None
+        return svc().policy_templates_import(b.admin_password, data, b.name, b.merge)
+
+    @app.post("/api/directory/policies/templates/forget", dependencies=S)
+    def pol_tpl_forget(b: AdminIn):
+        return svc().policy_templates_forget(b.admin_password)
+
+    @app.get("/api/directory/policies/templates/tree", dependencies=S)
+    def pol_tpl_tree(scope: str = "machine"):
+        return svc().policy_templates_tree(scope)
+
+    @app.get("/api/directory/policies/templates/search", dependencies=S)
+    def pol_tpl_search(q: str = "", scope: str = "machine", cat: str = "", offset: int = 0, limit: int = 40):
+        return svc().policy_templates_search(q[:200], scope, cat[:300], offset, limit)
+
+    @app.get("/api/directory/policies/templates/policy", dependencies=S)
+    def pol_tpl_policy(id: str = ""):
+        return svc().policy_templates_detail(id[:300])
 
     @app.post("/api/directory/policies/library/delete", dependencies=S)
     def pol_lib_del(b: LibDeleteIn):

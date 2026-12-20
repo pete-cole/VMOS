@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from demosite import ADM, Site                                          # noqa: E402
 from test_dev_ui import browser, open_console                           # noqa: E402,F401
@@ -66,7 +67,7 @@ def test_the_scripts_are_valid_javascript(tmp_path):
     node = shutil.which("node")
     if not node:
         pytest.skip("no node")
-    for name in ("views/dirpolicy.js", "views/directory.js"):
+    for name in ("views/dirpolicy.js", "views/dirtemplates.js", "views/directory.js"):
         f = tmp_path / (name.replace("/", "_") + ".mjs")                 # a copy that ends in .mjs: a plain .js is read as a script, and its import lines are not checked
         f.write_text((JS / name).read_text())
         r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
@@ -247,7 +248,7 @@ def test_the_studio_builds_a_named_custom_policy_saves_it_for_later_and_applies_
     assert "cannot be applied to a Linux computer" in pop.locator(".pol-opt", has_text="LAB-LINUX").inner_text()
     pop.locator(".pol-opt", has_text="DESIGN-PC").locator("input").check()
     pop.locator(".pol-opt", has_text="ACCOUNTS-PC").locator("input").check()
-    pg.click("#pol-custom h3")                                                                  # a click anywhere else closes the list
+    pg.locator("#pol-custom h3:visible").first.click()                                                                  # a click anywhere else closes the list
     pg.click("#pol-c-review")
     pg.wait_for_selector("#pol-custom .pol-review .dir-note.ok")
     assert "only to ACCOUNTS-PC, DESIGN-PC" in pg.inner_text("#pol-custom .pol-review") or "only to DESIGN-PC, ACCOUNTS-PC" in pg.inner_text("#pol-custom .pol-review")
@@ -362,4 +363,123 @@ def test_the_page_fits_a_phone_sized_screen(browser, site):
     pg.wait_for_selector("#pol-domain .pol-desc")
     pg.click("#pol-machine .pol-pickbtn") if pg.locator("#pol-machine .pol-pickbtn").count() else None
     assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), "the page is wider than the screen"
+    assert not pg.errors
+
+
+# ---- every Windows policy, from the template files -------------------------------------------------------------------------------------------------
+def import_templates(pg, tmp_path, **kw):
+    from admx_fixtures import make_zip
+    z = tmp_path / "PolicyDefinitions.zip"
+    z.write_bytes(make_zip())
+    pg.click("#pol-src-win")
+    pg.click("#tpl-import")
+    pg.wait_for_selector("dialog[open] #tpl-file")
+    pg.set_input_files("#tpl-file", str(z))
+    pg.locator("dialog[open] button:has-text('Import')").click()
+    approve(pg)
+    pg.wait_for_selector("#pol-tq")
+
+
+def test_all_windows_policies_are_loaded_once_searched_and_set_with_their_values(browser, site, tmp_path):
+    directory_ready(site)
+    pg = policy_tab(browser, site)
+    pg.click("#pol-src-win")
+    assert "Import policy templates" in pg.inner_text("#pol-custom .pol-tpl-intro")                         # nothing to browse before the templates are loaded
+    import_templates(pg, tmp_path)
+    assert "7 settings loaded" in pg.inner_text("#pol-custom .pol-tpl-bar") and "7" in pg.inner_text("#pol-src-win")
+    assert "Type a word" in pg.inner_text("#pol-custom .pol-tpl-results")
+    # the categories of every file, and a search over titles, explanations and registry names
+    pg.locator("#pol-custom .pol-tree-b", has_text="System").first.click()
+    until(lambda: pg.locator("#pol-custom .pol-tpl-item").count() == 5)
+    pg.fill("#pol-tq", "many kinds")
+    until(lambda: pg.locator("#pol-custom .pol-tpl-item").count() == 1)
+    item = pg.locator("#pol-custom .pol-tpl-item")
+    item.locator(".pol-tpl-h").click()
+    pg.wait_for_selector("#pol-custom .pol-tpl-panel")
+    assert "Everything at once." in item.inner_text() and "Works on: At least Windows 10" in item.inner_text() and "Test applications" in item.inner_text()
+    assert item.locator(".pol-tpl-els").count() == 0                                                       # not configured: no values to choose yet
+    item.locator("button[data-state=enabled]").click()
+    pg.wait_for_selector("#pol-custom .pol-tpl-els")
+    assert pg.input_value("#pol-custom .pol-tpl-els input[type=number] >> nth=0") == "30"                  # Microsoft's own default
+    num = pg.locator("#pol-custom .pol-tpl-els input[type=number]").first
+    num.fill("500")
+    num.dispatch_event("change")
+    pg.wait_for_selector(".toast.error:has-text('from 1 to 100')")                                          # outside Microsoft's own limits: refused on the spot
+    assert pg.input_value("#pol-custom .pol-tpl-els input[type=number] >> nth=0") == "30"
+    num.fill("55")
+    num.dispatch_event("change")
+    pg.locator("#pol-custom .pol-tpl-els select").select_option(label="First")
+    names = pg.locator("#pol-custom .pol-tpl-els textarea").first
+    names.fill("one\ntwo")
+    names.dispatch_event("change")
+    until(lambda: "Many kinds of values" in pg.inner_text(".pol-basket") and "Enabled" in pg.inner_text(".pol-basket") and "1 setting" in pg.inner_text(".pol-basket-h"))
+    # a person setting has its own list and cannot go to chosen computers
+    pg.click("#tpl-scope-user")
+    pg.fill("#pol-tq", "hide")
+    until(lambda: pg.locator("#pol-custom .pol-tpl-item").count() == 1 and "Hide it for people" in pg.inner_text("#pol-custom .pol-tpl-item"))
+    pg.locator("#pol-custom .pol-tpl-h").click()
+    pg.locator("#pol-custom button[data-state=enabled]").click()
+    until(lambda: "2 settings" in pg.inner_text(".pol-basket-h"))
+    pg.click("#pol-c-machines")
+    pg.wait_for_selector(".pol-basket .dir-note.warn:has-text('follow the person')")
+    pg.click("#pol-c-domain")
+    pg.fill("#pol-c-name", "Template policy")
+    pg.click("#pol-c-review")
+    pg.wait_for_selector("#pol-custom .pol-review .dir-note.ok")
+    review = pg.inner_text("#pol-custom .pol-review")
+    for part in ("Many kinds of values", "Number of days: 55", "Names: 2 items", "Hide it for people", "Samba's own reader"):
+        assert part in review, (part, review)
+    pg.click("#pol-apply")
+    approve(pg)
+    pg.wait_for_selector("#pol-custom .pol-done")
+    until(lambda: "Template policy" in force_names(pg))
+    row = pg.locator("#pol-force li.pol-pol", has_text="Template policy")
+    assert "2 settings" in row.inner_text()
+    row.locator("button:has-text('Details')").click()
+    assert "Number of days: 55" in row.inner_text() and "Test applications" in row.inner_text()
+    # a computer ends up with them, named as Microsoft names them
+    pg.click(".pol-comp[data-name='DESIGN-PC']")
+    pg.wait_for_selector("#pol-eff .pol-eff-area")
+    eff = pg.inner_text("#pol-eff")
+    assert "Many kinds of values" in eff and "Hide it for people" in eff and "Template policy" in eff
+    pg.click(".pol-comp[data-name='LAB-LINUX']")
+    pg.wait_for_selector("#pol-eff:has-text('What LAB-LINUX gets')")
+    na = pg.locator("#pol-eff .pol-eff-area.na")
+    na.wait_for()
+    na.locator("summary").click() if na.get_attribute("open") is None else None
+    assert "Cannot be applied to this computer" in na.inner_text() and "Many kinds of values" in na.inner_text(), pg.inner_text("#pol-eff")
+    # it is edited where it was made: the values come back
+    pg.locator("#pol-force li.pol-pol", has_text="Template policy").locator("button:has-text('Edit')").click()
+    until(lambda: pg.input_value("#pol-c-name") == "Template policy" and "2 settings" in pg.inner_text(".pol-basket-h"))
+    assert "Many kinds of values" in pg.inner_text(".pol-basket") and "Enabled" in pg.inner_text(".pol-basket")
+    pg.fill("#pol-tq", "many kinds")
+    pg.click("#tpl-scope-machine")
+    pg.fill("#pol-tq", "many kinds")
+    until(lambda: pg.locator("#pol-custom .pol-tpl-item.on").count() == 1)
+    pg.locator("#pol-custom .pol-tpl-h").click()
+    pg.wait_for_selector("#pol-custom .pol-tpl-els")
+    assert pg.input_value("#pol-custom .pol-tpl-els input[type=number] >> nth=0") == "55" and "one\ntwo" in pg.locator("#pol-custom .pol-tpl-els textarea").first.input_value()
+    assert not pg.errors
+
+
+def test_the_templates_can_be_removed_and_a_bad_zip_is_explained(browser, site, tmp_path):
+    directory_ready(site)
+    pg = policy_tab(browser, site)
+    pg.click("#pol-src-win")
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"this is not a zip")
+    pg.click("#tpl-import")
+    pg.wait_for_selector("dialog[open] #tpl-file")
+    pg.locator("dialog[open] button:has-text('Import')").click()
+    pg.wait_for_selector(".toast.error:has-text('Choose the zip')")
+    pg.set_input_files("#tpl-file", str(bad))
+    pg.locator("dialog[open] button:has-text('Import')").click()
+    approve(pg)
+    pg.wait_for_selector(".toast.error:has-text('not a zip file')")
+    assert "Import policy templates" in pg.inner_text("#pol-custom .pol-tpl-intro")
+    import_templates(pg, tmp_path)
+    pg.click("#tpl-forget")
+    pg.locator("dialog[open] button:has-text('Remove')").click()
+    approve(pg)
+    pg.wait_for_selector("#pol-custom .pol-tpl-intro")
     assert not pg.errors

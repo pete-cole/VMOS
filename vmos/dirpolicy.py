@@ -456,9 +456,55 @@ def clean_raw(raw) -> tuple[list[dict], list[str]]:
     return out, problems
 
 
-def compile_policy(settings: dict, raw=None, ctx: dict | None = None, target: str = "domain") -> dict:
-    """The files for a set of choices. `target` is "domain" or "machines" (per-person settings cannot be limited to computers).
-    Returns {files: {machine_pol, user_pol, audit}, machine_ext, user_ext, problems, tattoo}; files hold bytes or None."""
+MAX_ADMX = 400                                                          # Windows template settings in one policy
+
+
+def _admx_into(reg: dict, admx, tpl, target: str, problems: list) -> dict:
+    """Add the registry entries of settings from the Windows policy templates (dirtemplates.py) to `reg`. Returns what each one wrote, for the policy's own record."""
+    from .dirtemplates import TemplateError
+    out: dict[str, dict] = {}
+    if not admx:
+        return out
+    if not isinstance(admx, dict):
+        problems.append("The Windows template settings are not valid.")
+        return out
+    if len(admx) > MAX_ADMX:
+        problems.append(f"A policy can hold at most {MAX_ADMX} Windows template settings. Split it into two policies.")
+        return out
+    if tpl is None or tpl.catalog() is None:
+        problems.append("The Windows policy templates are not imported (any more), so their settings cannot be written. Import the templates again on the Policy page.")
+        return out
+    owner: dict[tuple, str] = {}
+    for pid in sorted(admx):
+        try:
+            res = tpl.compile(pid, admx[pid])
+        except TemplateError as e:
+            problems.append(f"“{pid}”: {e}")
+            continue
+        problems += res["problems"]
+        if not res["ok"]:
+            continue
+        if target == "machines" and res["scope"] == "user":
+            problems.append(f"“{res['title']}” follows the person, not the computer, so it cannot be limited to chosen computers. Apply it to the whole domain, or remove it.")
+            continue
+        clash = next((owner.get(k) or "another setting of this policy" for k in ((i[1], i[2].lower(), i[3].lower()) for i in res["reg"]) if k in reg), None)
+        if clash:
+            problems.append(f"“{res['title']}” writes a registry value that {clash} also writes. Keep only one of them.")
+            continue
+        for item in res["reg"]:
+            _, sc, key, name, typ, data = item
+            k = (sc, key.lower(), name.lower())
+            reg[k] = (sc, key, name, typ, data)
+            owner[k] = f"“{res['title']}”"
+        out[pid] = {"title": res["title"], "path": res["path"], "scope": res["scope"], "state": res["entry"]["state"], "values": res["entry"]["values"], "label": res["label"],
+                    "keys": [[i[1], i[2], i[3]] for i in res["reg"]]}
+    return out
+
+
+def compile_policy(settings: dict, raw=None, ctx: dict | None = None, target: str = "domain", admx=None, tpl=None) -> dict:
+    """The files for a set of choices. `target` is "domain" or "machines" (per-person settings cannot be limited to computers). `admx` holds settings from the Windows
+    policy templates ({"File/Name@m": {state, values}}) and `tpl` is the `Templates` store that knows them.
+    Returns {files: {machine_pol, user_pol, audit}, machine_ext, user_ext, problems, tattoo, admx}; files hold bytes or None."""
     ctx, problems = ctx or {}, []
     reg: dict[tuple, tuple] = {}
     audit: dict[str, int] = {}
@@ -487,24 +533,29 @@ def compile_policy(settings: dict, raw=None, ctx: dict | None = None, target: st
             problems.append(f"Registry value “{e['key']}\\{e['name']}” is for the person, so it cannot be limited to chosen computers.")
             continue
         reg[(e["scope"], e["key"].lower(), e["name"].lower())] = (e["scope"], e["key"], e["name"], e["type"], e["data"])
+    adm = _admx_into(reg, admx, tpl, target, problems)
     if audit:                                                           # the sub-categories only count when the old audit categories step aside
         reg[("machine", SCE.lower(), "scenoapplylegacyauditpolicy")] = ("machine", SCE, "SCENoApplyLegacyAuditPolicy", "dword", 1)
     mach = [(k, n, t, d) for sc, k, n, t, d in reg.values() if sc == "machine"]
     user = [(k, n, t, d) for sc, k, n, t, d in reg.values() if sc == "user"]
     files = {"machine_pol": preg_encode(mach) if mach else None, "user_pol": preg_encode(user) if user else None, "audit": audit_encode(audit) if audit else None}
+    if any(v and len(v) > MAX_FILE for v in files.values()):
+        problems.append("This policy is too large to store. Split it into two policies.")
     m_ext = ([(CSE_REGISTRY, TOOL_REGISTRY_M)] if mach else []) + ([(CSE_AUDIT, TOOL_AUDIT)] if audit else [])
     tattoo = sorted({f"{k}\\{n}" for sc, k, n, t, d in reg.values() if "\\policies\\" not in k.lower()})
     return {"files": files, "machine_ext": extension_text(m_ext), "user_ext": extension_text([(CSE_REGISTRY, TOOL_REGISTRY_U)] if user else []), "problems": problems,
-            "tattoo": tattoo, "count": len(reg) + len(audit)}
+            "tattoo": tattoo, "count": len(reg) + len(audit), "admx": adm}
 
 
 # ---- decode: files back into choices -------------------------------------------------------------------------------------------
-def _maps(files: dict) -> tuple[dict, dict]:
+def _maps(files: dict, skip=None) -> tuple[dict, dict]:
     reg: dict[tuple, tuple] = {}
     for fk, scope in (("machine_pol", "machine"), ("user_pol", "user")):
         raw = files.get(fk)
         if raw:
             for key, name, typ, data in preg_decode(raw):
+                if skip and (scope, key.lower(), name.lower()) in skip:         # written by a Windows template setting: told apart from the ready-made settings
+                    continue
                 reg[(scope, key.lower(), name.lower())] = (scope, key, name, typ, data)
     aud = audit_decode(files["audit"]) if files.get("audit") else {}
     return reg, aud
@@ -523,10 +574,11 @@ def _present(items, reg, aud) -> bool:
     return True
 
 
-def decode_files(files: dict, ctx: dict | None = None) -> dict:
-    """What the files say, as choices: {settings: {id: value}, raw: [entries no setting explains]}. A policy that cannot be read raises ValueError."""
+def decode_files(files: dict, ctx: dict | None = None, skip=None) -> dict:
+    """What the files say, as choices: {settings: {id: value}, raw: [entries no setting explains]}. A policy that cannot be read raises ValueError.
+    `skip` holds (scope, key, name) of registry values (lower case) that a Windows template setting explains: they are left out of both."""
     ctx = ctx or {}
-    reg, aud = _maps(files)
+    reg, aud = _maps(files, skip)
     found: dict[str, object] = {}
     used: set = set()
     for st in CATALOG:
@@ -574,6 +626,12 @@ def describe(settings: dict) -> list[dict]:
     return sorted(out, key=lambda x: (AREAS.index(x["area"]), x["title"]))
 
 
+def describe_admx(adm: dict) -> list[dict]:
+    """The rows of the review step for settings from the Windows policy templates (what `compile_policy` returned as `admx`)."""
+    rows = [{"id": "admx:" + pid, "area": a["path"], "title": a["title"], "value": a["state"], "label": a["label"], "scope": a["scope"], "os": "windows", "restart": False} for pid, a in (adm or {}).items()]
+    return sorted(rows, key=lambda x: (x["area"], x["title"]))
+
+
 # ---- which computers a policy can go to ----------------------------------------------------------------------------------------
 def computer_kind(os_name: str) -> str:
     o = (os_name or "").lower()
@@ -606,13 +664,13 @@ def template_fits(tos: str, kind: str) -> str:
     return ""
 
 
-def settings_fit(settings: dict, raw, kind: str) -> str:
-    """The same for a policy made of single settings: it fits a computer when at least one setting is meant for that kind of system."""
+def settings_fit(settings: dict, raw, kind: str, admx=None) -> str:
+    """The same for a policy made of single settings: it fits a computer when at least one setting is meant for that kind of system. Windows template settings are Windows-only."""
     if kind == "unknown":
         return ""
     if kind == "mac":
         return "Mac computers do not use Group Policy."
-    oses = {BY_ID[s]["os"] for s in settings if s in BY_ID} | ({"windows"} if raw else set())
+    oses = {BY_ID[s]["os"] for s in settings if s in BY_ID} | ({"windows"} if raw or admx else set())
     if kind == "linux":
         return "" if "linux" in oses else "Windows-only policy — it cannot be applied to a Linux computer."
     return "" if "windows" in oses else "Linux-only policy — it cannot be applied to a Windows computer."
@@ -834,6 +892,15 @@ def effective(computer: dict, policies: list[dict], order: list[str], account: d
             prev = eff.get(sid)
             eff[sid] = {"id": sid, "title": st["title"], "area": st["area"], "help": st["help"], "scope": st["scope"], "value": v, "label": value_label(st, v), "by": p["name"], "guid": p["guid"],
                         "restart": st["restart"], "overridden": ((prev or {}).get("overridden") or []) + ([{"by": prev["by"], "label": prev["label"]}] if prev else [])}
+        for a in p.get("admx") or []:
+            sid = "admx:" + a["id"]
+            if kind in ("linux", "mac"):
+                na[sid] = {"id": sid, "title": a["title"], "area": a["path"], "label": a["label"], "by": p["name"], "guid": p["guid"],
+                           "why": "Mac computers do not use Group Policy." if kind == "mac" else "Windows-only setting: it cannot be applied to a Linux computer."}
+                continue
+            prev = eff.get(sid)
+            eff[sid] = {"id": sid, "title": a["title"], "area": a["path"], "help": "", "scope": a["scope"], "value": a["state"], "label": a["label"], "by": p["name"], "guid": p["guid"],
+                        "restart": False, "overridden": ((prev or {}).get("overridden") or []) + ([{"by": prev["by"], "label": prev["label"]}] if prev else [])}
         for e in p.get("raw") or []:
             key = (e["scope"], e["key"].lower(), e["name"].lower())
             if kind == "linux" and e["scope"] != "machine":
@@ -848,7 +915,7 @@ def effective(computer: dict, policies: list[dict], order: list[str], account: d
         notes.append("Some settings need the computer to restart before they take effect.")
     return {"computer": {"name": computer.get("name", ""), "os": computer.get("os", ""), "kind": kind, "kind_label": KIND_LABEL.get(kind, "")},
             "policies": [{"guid": p["guid"], "name": p["name"]} for p in applied], "skipped": skipped,
-            "settings": sorted(eff.values(), key=lambda x: (AREAS.index(x["area"]), x["title"])), "raw": list(raw.values()),
+            "settings": sorted(eff.values(), key=lambda x: (AREAS.index(x["area"]) if x["area"] in AREAS else len(AREAS), x["area"], x["title"])), "raw": list(raw.values()),
             "not_applicable": sorted(na.values(), key=lambda x: x["title"]), "account": account, "notes": notes}
 
 
