@@ -4,19 +4,26 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import ipaddress
 import json
 import os
 import shutil
 import subprocess
 import time
 import secrets
+import socket
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import cmds as C
+from . import netcmds as NC
 
 LSBLK = "NAME,KNAME,PATH,TYPE,SIZE,MODEL,SERIAL,ROTA,TRAN,FSTYPE,FSUSED,LABEL,UUID,MOUNTPOINTS,RO,RM,WWN,PTTYPE,VENDOR"
 TOOLS = {"mdadm": "mdadm", "sgdisk": "gdisk", "wipefs": "util-linux", "mkfs.ext4": "e2fsprogs", "mkfs.xfs": "xfsprogs", "smartctl": "smartmontools", "partprobe": "parted"}
 PATHS = ("/usr/sbin", "/sbin", "/usr/bin", "/bin")
+# what each part of file sharing needs: {package: program that shows it is installed}
+NET_TOOLS = {"samba": "smbd", "nfs-kernel-server": "exportfs", "cifs-utils": "mount.cifs", "nfs-common": "mount.nfs", "open-iscsi": "iscsiadm", "rclone": "rclone", "fuse3": "fusermount3"}
+SCAN_PORTS = {"smb": 445, "nfs": 2049, "iscsi": 3260}
 GB, TB = 1 << 30, 1 << 40
 
 
@@ -77,6 +84,121 @@ class RealHost:
     def tool_packages(self):
         return sorted({TOOLS[n] for n, ok in self.tools().items() if not ok})
 
+
+    # ---- file sharing, NAS and cloud ---------------------------------------------------------------------------------------------------------
+    def packages(self):
+        """{package: installed?} for everything the sharing, NAS and cloud features use."""
+        return {pkg: bool(which(prog)) for pkg, prog in NET_TOOLS.items()}
+
+    def rclone_version(self):
+        exe = which("rclone")
+        if not exe:
+            return ""
+        try:
+            out = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=10).stdout
+            return out.split()[1].lstrip("v") if out.startswith("rclone") else ""
+        except (OSError, IndexError, subprocess.TimeoutExpired):
+            return ""
+
+    def services(self):
+        out = {}
+        for key, unit in (("smb", "smbd"), ("nfs", "nfs-server")):
+            try:
+                r = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True, timeout=5)
+                out[key] = r.stdout.strip() or "unknown"
+            except (OSError, subprocess.TimeoutExpired):
+                out[key] = "unknown"
+        return out
+
+    def addresses(self):
+        """The server's name and its addresses on real networks (not the machines' private ones): [{"ip", "network", "iface"}]."""
+        ips = []
+        try:
+            p = subprocess.run(["ip", "-j", "-4", "addr", "show"], capture_output=True, text=True, timeout=10)
+            for ifc in json.loads(p.stdout or "[]"):
+                name = ifc.get("ifname", "")
+                if name == "lo" or name.startswith(("docker", "veth", "tap", "virbr", "vmos", "br-", "wg", "tailscale")):
+                    continue
+                for a in ifc.get("addr_info", []):
+                    if a.get("scope") == "global" and a.get("local"):
+                        net = ipaddress.ip_network(f"{a['local']}/{a.get('prefixlen', 24)}", strict=False)
+                        ips.append({"ip": a["local"], "network": str(net), "iface": name})
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        return {"hostname": socket.gethostname(), "ips": ips}
+
+    def probe(self, host, port, timeout=4.0):
+        """Can this server open a connection to host:port? (Is the NAS there, and is the way not blocked?)"""
+        try:
+            with socket.create_connection((host, int(port)), timeout=timeout):
+                return True, ""
+        except socket.gaierror:
+            return False, "The name does not resolve to an address. Check the spelling, or use the numeric address."
+        except socket.timeout:
+            return False, "No answer (timed out). The address may be wrong, the device off, or a firewall in the way (some Internet providers block port 445)."
+        except OSError as e:
+            return False, f"It refused or could not be reached ({e.strerror or e})."
+
+    def net_state(self, conn):
+        """(is it connected now, why not) for a NAS or cloud connection."""
+        if conn["kind"] == "iscsi":
+            return True, ""
+        m = conn.get("mount") or NC.mount_for(conn["id"])
+        if not os.path.ismount(m):
+            return False, "It is not connected right now (the NAS may be off, the network down, or the login refused). Press Reconnect."
+        return True, ""
+
+    def discover(self, networks):
+        """Look for file servers on the given networks (each at most 1,024 addresses): who answers on SMB (445), NFS (2049) or iSCSI (3260)."""
+        targets = []
+        for n in networks:
+            try:
+                net = ipaddress.ip_network(n, strict=False)
+            except ValueError:
+                continue
+            if net.num_addresses > 1024 or not net.is_private:
+                continue
+            targets += [str(h) for h in net.hosts()]
+
+        def one(ip):
+            found = {}
+            for k, port in SCAN_PORTS.items():
+                try:
+                    with socket.create_connection((ip, port), timeout=0.5):
+                        found[k] = True
+                except OSError:
+                    pass
+            return ip, found
+        out = []
+        with ThreadPoolExecutor(max_workers=64) as ex:
+            for ip, found in ex.map(one, targets[:2048]):
+                if found:
+                    out.append({"host": ip, "name": "", "ports": found})
+        for d in out:
+            try:
+                d["name"] = socket.gethostbyaddr(d["host"])[0]
+            except OSError:
+                pass
+        return out
+
+    def exports_of(self, host):
+        """The folders an NFS server offers (showmount -e), as a list of paths; [] when it cannot be asked."""
+        exe = which("showmount")
+        if not exe:
+            return []
+        try:
+            r = subprocess.run([exe, "-e", "--no-headers", host], capture_output=True, text=True, timeout=8)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        return [ln.split()[0] for ln in r.stdout.splitlines() if ln.strip().startswith("/")][:50]
+
+    def subfolders(self, base):
+        """Folders directly inside a pool or connection (for 'share a folder that is already there'), without the folders Yado One keeps for itself."""
+        try:
+            return sorted(e.name for e in os.scandir(base) if e.is_dir(follow_symlinks=False) and not e.name.startswith(".") and e.name not in (C.SUB, "lost+found"))[:200]
+        except OSError:
+            return []
+
     # ---- the helper -------------------------------------------------------------------------------------------------------------------------------
     def ready(self):
         req = self.base / "request"
@@ -111,10 +233,20 @@ class RealHost:
     def pool_dir(self, pool):
         if pool["id"] == "system":
             return Path(self.cfg.vault_dir) / "volumes"
+        if pool.get("kind") == "network":
+            return Path(pool["mount"]) / C.SUB
         return Path(C.mount_of(pool["id"])) / C.SUB
 
     def available(self, pool):
         d = self.pool_dir(pool)
+        if pool.get("kind") == "network":
+            if not os.path.ismount(pool["mount"]):
+                return False, "The network storage is not connected right now."
+            try:
+                d.mkdir(exist_ok=True)
+            except OSError as e:
+                return False, f"Yado One cannot make its folder on that storage ({e.strerror or e}). Let the user “{C.OWNER}” write there on the NAS."
+            return (True, "") if os.access(d, os.W_OK) else (False, "Yado One is not allowed to write there.")
         if pool["id"] != "system" and not os.path.ismount(C.mount_of(pool["id"])):
             return False, "It is not mounted (a drive is missing, or it did not start). Check the drives, then restart the server."
         if pool["id"] == "system":
@@ -176,7 +308,42 @@ class DemoHost:
         self.hidden = [_disk("sdh", 8 * TB, "Seagate Exos X18", "ZL2ABCDE", True, "sas", "SEAGATE")]
         self.md = {"md0": {"level": "raid1", "array_state": "clean", "degraded": "0", "raid_disks": "2", "sync_action": "idle", "sync_completed": "none", "members": [{"dev": "sdf1", "state": "in_sync"}, {"dev": "sdg1", "state": "in_sync"}]}}
         self.syncs, self.job_, self.pending, self.health = {}, None, None, {}
+        self.down = set()                              # ids of made-up connections that are "not connected" (for tests and the preview pictures)
         self._n = 126
+
+    # ---- file sharing, NAS and cloud (made up) ----------------------------------------------------------------------------------------------
+    def packages(self):
+        return {pkg: True for pkg in NET_TOOLS}
+
+    def rclone_version(self):
+        return "1.68.2"
+
+    def services(self):
+        return {"smb": "active", "nfs": "active"}
+
+    def addresses(self):
+        return {"hostname": "yado-demo", "ips": [{"ip": "192.168.1.10", "network": "192.168.1.0/24", "iface": "eno1"}]}
+
+    def probe(self, host, port, timeout=4.0):
+        if "blocked" in str(host):
+            return False, "No answer (timed out). The address may be wrong, the device off, or a firewall in the way (some Internet providers block port 445)."
+        return True, ""
+
+    def net_state(self, conn):
+        return (False, "It is not connected right now (the NAS may be off, the network down, or the login refused). Press Reconnect.") if conn["id"] in self.down else (True, "")
+
+    def discover(self, networks):
+        return [{"host": "192.168.1.20", "name": "ds220.local", "ports": {"smb": True, "nfs": True}}, {"host": "192.168.1.31", "name": "truenas.local", "ports": {"smb": True, "nfs": True, "iscsi": True}},
+                {"host": "192.168.1.45", "name": "", "ports": {"smb": True}}]
+
+    def exports_of(self, host):
+        return ["/volume1/shared", "/volume1/backups", "/volume1/media"] if host in ("192.168.1.20", "ds220.local") else ["/mnt/tank/data", "/mnt/tank/vm"]
+
+    def subfolders(self, base):
+        try:
+            return sorted(e.name for e in os.scandir(base) if e.is_dir() and e.name != C.SUB)[:200]
+        except OSError:
+            return []
 
     # ---- reading -----------------------------------------------------------------------------------------------------------------------------------
     def snapshot(self):
@@ -212,7 +379,9 @@ class DemoHost:
         jid = secrets.token_hex(8)
         steps = self._steps(op, args)
         self.job_ = {"id": jid, "op": op, "title": {"pool.create": "Making a storage pool", "pool.adopt": "Using an existing pool", "pool.release": "Taking a pool out of use", "disk.wipe": "Erasing drives",
-                                                  "rescan": "Searching for new drives", "smart": "Checking drive health"}[op],
+                                                  "rescan": "Searching for new drives", "smart": "Checking drive health", "share.sync": "Updating file sharing", "net.connect": "Connecting network storage",
+                                                  "net.disconnect": "Disconnecting network storage", "cloud.connect": "Connecting cloud storage", "cloud.disconnect": "Disconnecting cloud storage",
+                                                  "cloud.test": "Trying the cloud login", "pkg.install": "Installing what is missing"}[op],
                      "state": "running", "started": self.now(), "ended": 0, "steps": [{"msg": m, "state": "pending"} for m in steps], "error": "", "result": {}}
         self.pending = (op, args, self.now())
         self._advance()
@@ -230,7 +399,28 @@ class DemoHost:
             return [s["msg"] for s in C.wipe_steps({"devices": devs})]
         if op == "rescan":
             return ["Ask the controllers to look for new drives", "Wait for the system to catch up"]
+        if op in ("share.sync", "net.connect", "net.disconnect", "cloud.connect", "cloud.disconnect", "cloud.test", "pkg.install"):
+            return self._net_steps(op, args)
         return [f"Check {d['name']}" for d in self.nodes if d["type"] == "disk"]
+
+    def _net_steps(self, op, args):
+        """The step names the real helper would show, taken from the same builders it uses, so the preview reads like the real thing."""
+        try:
+            if op == "share.sync":
+                shares = [NC.share_check(x) for x in args.get("shares") or []]
+                users = [{"name": u["name"], "password": u.get("password") or ""} for u in args.get("users") or []]
+                return [x["msg"] for x in NC.sync_steps({"shares": shares, "users": users, "drop_users": args.get("drop_users") or []})]
+            if op in ("net.connect", "net.disconnect"):
+                c = NC.net_check(args.get("conn") or {})
+                return [x["msg"] for x in (NC.net_steps(c) if op == "net.connect" else NC.net_off_steps(c))]
+            if op in ("cloud.connect", "cloud.disconnect"):
+                c = NC.cloud_check(args.get("conn") or {})
+                return [x["msg"] for x in (NC.cloud_steps(c) if op == "cloud.connect" else NC.cloud_off_steps(c))]
+        except NC.NetError as e:
+            raise HostError(str(e))
+        if op == "cloud.test":
+            return ["Prepare the login", "Try to open it and list what is there"]
+        return ["Update the package list"] + [f"Install {p}" for p in args.get("packages") or []]
 
     def _advance(self):
         j = self.job_
@@ -285,6 +475,18 @@ class DemoHost:
         elif op == "pool.release":
             self._release(args)
             return {"pool_id": args["pool_id"], "wiped": bool(args.get("wipe"))}
+        elif op == "share.sync":
+            return {"shares": [x.get("id") for x in args.get("shares") or []], "users": [u.get("name") for u in args.get("users") or []]}
+        elif op in ("net.connect", "cloud.connect"):
+            c = (NC.net_check if op == "net.connect" else NC.cloud_check)(args.get("conn") or {})
+            self.down.discard(c["id"])
+            return {"conn_id": c["id"], "mount": c.get("mount", ""), "kind": c["kind"]}
+        elif op in ("net.disconnect", "cloud.disconnect"):
+            return {"conn_id": (args.get("conn") or {}).get("id", "")}
+        elif op == "cloud.test":
+            return {"ok": True, "listing": ["Documents/", "Photos/", "Backups/", "notes.txt", "report-2026.pdf"], "error": ""}
+        elif op == "pkg.install":
+            return {"installed": list(args.get("packages") or [])}
         return {}
 
     def _create(self, a):
@@ -333,6 +535,11 @@ class DemoHost:
         return self.root / pool["id"]
 
     def available(self, pool):
+        if pool.get("kind") == "network":
+            if pool.get("conn") in self.down:
+                return False, "The network storage is not connected right now."
+            self.pool_dir(pool).mkdir(parents=True, exist_ok=True)
+            return True, ""
         if pool["id"] != "system" and not any(C.mount_of(pool["id"]) in C.mounts_of(n) for b in self.nodes for n, _ in C.walk(b)):
             return False, "It is not mounted."
         self.pool_dir(pool).mkdir(parents=True, exist_ok=True)
@@ -342,6 +549,6 @@ class DemoHost:
         if pool["id"] == "system":
             u = shutil.disk_usage(self.cfg.vault_dir)
             return {"total": u.total, "free": u.free, "used": u.used}
-        total = int(pool.get("size") or 0)
+        total = int(pool.get("size") or (2 * TB if pool.get("kind") == "network" else 0))
         used = int(total * 0.031)
         return {"total": total, "free": total - used, "used": used}

@@ -65,6 +65,14 @@ else
   warn "Could not install the storage tools. The Storage page lists drives but cannot make pools until you run:  sudo apt-get install mdadm gdisk parted xfsprogs smartmontools"
 fi
 
+# Connecting a NAS or a cloud service from the Storage page: the client tools only. The servers (Samba, NFS) are NOT installed here: they open network ports, so the Storage page
+# installs them the first time you make a share, and only then.
+if apt-get install -y -qq cifs-utils nfs-common fuse3 open-iscsi rclone >/dev/null 2>&1; then
+  ok "Network and cloud storage tools (SMB, NFS, iSCSI, rclone)"
+else
+  warn "Could not install every tool for NAS and cloud storage. The Storage page says what is missing and can install it; or:  sudo apt-get install cifs-utils nfs-common fuse3 open-iscsi rclone"
+fi
+
 # The Yado apps for Windows and Ubuntu are made by this server (vmos/desktop.py): the Windows installer with NSIS, the Ubuntu package with dpkg-deb (already here). Optional too.
 if apt-get install -y -qq nsis >/dev/null 2>&1; then
   ok "NSIS, to make the Windows app"

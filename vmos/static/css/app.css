@@ -616,3 +616,13 @@ button.db-engine{cursor:pointer}button.db-engine:hover{border-color:var(--faint)
 .st-att{gap:6px;padding-right:4px}.st-x{display:grid;place-items:center;width:20px;height:20px;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer}.st-x:hover{background:color-mix(in srgb,var(--bad) 25%,transparent);color:var(--bad)}
 .st-mach{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}.st-mach .dir-check{flex:1;min-width:200px}.st-mach.dim{opacity:.6}
 @media (max-width:760px){.st-starts{grid-template-columns:minmax(0,1fr)}}
+/* Storage: shares, network and cloud, and the cloud wizard */
+.st-how{margin:0;padding-left:24px;display:grid;gap:14px}.st-how-step{display:grid;gap:2px}.st-how li::marker{font-weight:700;color:var(--lit)}.st-how .dir-code{margin:2px 0 4px}
+.st-link{display:inline-flex;gap:6px;align-items:center;font-size:13.5px;color:var(--lit);text-decoration:none;font-weight:600}.st-link:hover{text-decoration:underline}
+.st-urls{display:grid;gap:4px}.st-copy{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0}.st-copy>span{min-width:130px;font-size:13px}.st-copy code{font:13px var(--mono);padding:3px 8px;border-radius:8px;background:var(--bg);border:1px solid var(--line);word-break:break-all;user-select:all}
+.st-plats{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}.st-plat{display:grid;gap:4px;align-content:start;justify-items:start;text-align:left;padding:14px;border-radius:14px;border:1px solid var(--line);background:var(--surface);cursor:pointer;color:var(--text);font:inherit}
+.st-plat:hover,.st-plat:focus-visible{border-color:var(--lit);box-shadow:0 0 0 3px var(--lit-soft)}.st-plat small{line-height:1.4}.st-plat .chip{margin-top:4px}
+.st-area{font:12.5px/1.5 var(--mono);min-height:120px;resize:vertical}
+.st-share,.st-conn{border-left:4px solid var(--lit)}
+@media (max-width:760px){.st-plats{grid-template-columns:minmax(0,1fr)}.st-copy>span{min-width:0}}
+.st-how,.st-how-step,.st-how li,.st-how .dir-code,.st-urls,.st-copy,.stp .card.stack{min-width:0}.st-how .dir-code pre{max-height:260px}

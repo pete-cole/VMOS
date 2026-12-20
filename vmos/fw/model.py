@@ -60,6 +60,7 @@ PRESET_SERVICES = [
     _svc("dns", "DNS", _tcp("53"), _udp("53")), _svc("ntp", "Time (NTP)", _udp("123")),
     _svc("ssh", "SSH", _tcp("22")), _svc("rdp", "Remote Desktop (RDP)", _tcp("3389"), _udp("3389")),
     _svc("vnc", "VNC", _tcp("5900-5999")), _svc("smb", "Windows file sharing (SMB)", _tcp("445,139"), _udp("137,138")),
+    _svc("nfs", "NFS file sharing", _tcp("2049"), _udp("2049"), note="NFS version 4 uses this one port."),
     _svc("smtp", "Mail sending (SMTP)", _tcp("25,465,587")), _svc("imap", "Mail (IMAP)", _tcp("143,993")), _svc("pop3", "Mail (POP3)", _tcp("110,995")),
     _svc("ftp", "FTP", _tcp("21")), _svc("ldap", "Directory (LDAP)", _tcp("389,636"), _udp("389")), _svc("kerberos", "Kerberos", _tcp("88"), _udp("88")),
     _svc("winrm", "Windows remote management", _tcp("5985-5986")), _svc("mssql", "SQL Server", _tcp("1433")),

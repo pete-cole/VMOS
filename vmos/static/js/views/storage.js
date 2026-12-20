@@ -1,22 +1,18 @@
-// Storage: the server's drives, storage pools (one drive, or several joined with RAID), and volumes (encrypted virtual disks) that machines are given.
+// Storage: the server's drives, storage pools (one drive, or several joined with RAID), volumes (encrypted virtual disks) that machines are given, shared folders (SMB and NFS),
+// and connections to a NAS or to cloud storage. The shares, the connections and the cloud wizard are in storshare.js, stornet.js and storcloud.js.
 // The page starts from what the person wants to do ("I added new drives", "keep my data safe", "I need more space for a machine") and says everything in plain words. Nothing about a real
 // drive changes until the administrator's password is given on the last step, after the exact commands have been shown. Every field has a "?" bubble that says what it is.
-import { h, icon, clear, toast, copyText, modal, askAdmin, ago } from "../dom.js";
+import { h, icon, clear, toast, modal, askAdmin, ago } from "../dom.js";
 import { api } from "../api.js";
-import { tip } from "./directory.js";
+import { menuButton } from "./common.js";
+import { GB, fmt, pct, field, note, code, chip, bar, OSES, jobBody } from "./storui.js";
+import { sharesTab, shareDialog } from "./storshare.js";
+import { netTab, nasDialog } from "./stornet.js";
+import { cloudWizard } from "./storcloud.js";
 
-const GB = 1024 ** 3;
-const fmt = (b) => (b == null ? "–" : b >= 1024 ** 4 ? `${(b / 1024 ** 4).toFixed(b >= 10 * 1024 ** 4 ? 0 : 1)} TB` : b >= GB ? `${(b / GB).toFixed(b >= 10 * GB ? 0 : 1)} GB` : b >= 1024 ** 2 ? `${Math.round(b / 1024 ** 2)} MB` : `${Math.round(b / 1024)} KB`);
-const pct = (a, b) => (b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0);
-const field = (label, control, { help, hint, cls = "" } = {}) => h("div", { class: `field dir-field ${cls}` }, h("label", {}, label, help ? tip(help, label) : null), control, hint ? h("div", { class: "hint" }, hint) : null);
-const note = (kind, ...kids) => h("div", { class: `dir-note ${kind}`, role: kind === "bad" ? "alert" : "note" }, icon(kind === "ok" ? "check" : kind === "info" ? "info" : "alert", 18), h("div", {}, ...kids));
-const code = (text, label) => h("div", { class: "dir-code" }, h("button", { class: "btn sm", type: "button", onclick: () => copyText(text), "aria-label": `Copy ${label || "this"}` }, icon("copy", 14), "Copy"), h("pre", {}, text));
-const chip = (text, kind = "", title = "") => h("span", { class: `chip ${kind}`, title }, text);
-const bar = (used, total, kind = "") => h("div", { class: `dbar ${kind}`, role: "img", "aria-label": `${pct(used, total)} % used` }, h("i", { style: { width: `${pct(used, total)}%` } }));
 const STATE = { system: ["System", "info"], pool: ["In a pool", "ok"], raid: ["Part of a RAID", "warn"], busy: ["In use", "warn"], data: ["Holds data", "warn"], free: ["Free", "ok"] };
 const POOLST = { ok: "ok", offline: "bad", degraded: "bad", rebuilding: "warn", checking: "warn", inactive: "bad" };
 const FLOW = [["drives", "Drives", "Pick what to use"], ["layout", "Layout", "How to join them"], ["name", "Name", "Name and format"], ["review", "Review", "Check, then create"], ["make", "Making it", "Watch it happen"]];
-const OSES = [["linux", "Linux"], ["windows", "Windows"], ["macos", "macOS"], ["freebsd", "FreeBSD"]];
 
 function health(d) {
   const x = d.health;
@@ -35,7 +31,7 @@ function flow(at) {
 
 export function mount() {
   const el = h("div", { class: "stack dir stp", style: { gap: "20px" } });
-  let o = null, tab = "overview", wiz = null, timer = null, dead = false, busy = false, again = false, sig = "", dismissed = "", planBusy = false;
+  let o = null, tab = "overview", wiz = null, cw = null, timer = null, dead = false, busy = false, again = false, sig = "", dismissed = "", planBusy = false;
 
   const changing = async (why, fn) => {
     const pw = await askAdmin(why);
@@ -52,7 +48,7 @@ export function mount() {
       const s = await api("/api/stor");
       const k = JSON.stringify({ ...s, at: 0 });
       o = s;
-      if (force || k !== sig) { sig = k; if (!wiz || wiz.step === "make") draw(); }            // a wizard that is being filled in is left alone (a redraw would take the cursor out of a field)
+      if (force || k !== sig) { sig = k; if (!cw && (!wiz || wiz.step === "make")) draw(); }            // a wizard that is being filled in is left alone (a redraw would take the cursor out of a field)
     } catch (e) { if (!o) clear(el).append(note("bad", e.message)); } finally { busy = false; }
     clearTimeout(timer);
     if (again) { again = false; return load(true); }
@@ -60,20 +56,58 @@ export function mount() {
   }
   const reload = () => load(true);
 
+  // What the other screens (shares, network and cloud, the cloud wizard) use of this page.
+  /** Wait for the helper's job with this id; calls on(job) at each look. Resolves with the finished job, or null when it cannot be followed. */
+  async function waitJob(jid, on) {
+    if (!jid) return null;
+    for (let i = 0; i < 600 && !dead; i++) {
+      let j = null;
+      try { j = (await api("/api/stor/job")).job; } catch { /* try again */ }
+      if (j && j.id === jid) { if (on) on(j); if (j.state !== "running") return j; }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    return null;
+  }
+  /** Install packages on the server (Samba, NFS, rclone ...) and wait for it. Resolves true when it worked. */
+  async function install(pk) {
+    const r = await changing(`Install ${pk.join(", ")} on this server.`, (pw) => api("/api/stor/packages", { admin_password: pw, packages: pk }));
+    if (!r) return false;
+    dismissed = ""; await load(true);
+    const j = await waitJob(r.job);
+    await load(true);
+    return !!j && j.state === "done";
+  }
+  const ctx = { get o() { return o; }, changing, reload, refresh: () => load(true), install, waitJob, setTab: (t) => { tab = t; }, openCloud: (pre) => openCloud(pre), openNas: () => nasDialog(ctx) };
+  function openCloud(pre = {}) {
+    if (!o) return;
+    if (!o.helper.ok && !o.demo) return toast("The storage helper is not installed yet. See the note at the top of the page.", "error", 8000);
+    cw = { ...pre }; wiz = null;
+    clear(el).append(cloudWizard(ctx, cw, closeCloud));
+    scrollTo(0, 0);
+  }
+  function closeCloud() { cw = null; tab = "net"; sig = ""; load(true); }
+
   function draw() {
     if (!o) return;
+    if (cw) return;                                                                          // the cloud wizard fills the page by itself
     if (wiz) return drawWizard();
     const jobOn = o.job && (o.job.state === "running" || o.job.id !== dismissed);
     clear(el).append(head(), o.demo ? note("info", h("b", {}, "This is a preview. "), "The drives below are made up, so you can try everything: making pools, RAID, volumes. Nothing here touches a real drive.") : null,
       !o.helper.ok ? note("warn", h("b", {}, "The storage helper is not installed yet. "), `${o.helper.why} You can look at your drives, but not change them. On the server, run this once:`, code(o.helper.fix, "the update command")) : null,
       o.missing.length ? note("warn", h("b", {}, "Some storage tools are missing. "), "Run this on the server, then press “Search for new drives”:", code(`sudo apt install ${o.missing.join(" ")}`, "the install command")) : null,
       jobOn ? jobCard() : null, ...o.alerts.map((a) => note(a.level === "bad" ? "bad" : a.level === "warn" ? "warn" : "info", a.text)), tabs(),
-      tab === "overview" ? overview() : tab === "drives" ? drives() : tab === "pools" ? pools() : volumes());
+      tab === "overview" ? overview() : tab === "drives" ? drives() : tab === "pools" ? pools() : tab === "volumes" ? volumes() : tab === "shares" ? sharesTab(ctx) : netTab(ctx));
   }
 
-  const head = () => h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "Storage"), h("p", { class: "muted" }, "Add drives, join them into a pool (with RAID if you want protection), and make volumes your machines can use. Each step says what it does in plain words, and shows the exact commands before anything is changed.")),
-    h("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } }, h("button", { class: "btn", type: "button", onclick: rescan }, icon("refresh", 16), "Search for new drives"), h("button", { class: "btn primary", type: "button", onclick: () => startWizard() }, icon("plus", 16), "Add storage")));
-  const tabs = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Storage sections" }, [["overview", "Start here"], ["drives", `Drives (${o.disks.length})`], ["pools", `Pools (${o.pools.filter((p) => p.id !== "system").length})`], ["volumes", `Volumes (${o.volumes.length})`]].map(([k, t]) =>
+  const addMenu = menuButton([
+    { icon: "drive", label: "Drives or a RAID pool", desc: "Use new drives on this server, alone or joined with RAID.", onclick: () => startWizard() },
+    { icon: "disc", label: "A volume for a machine", desc: "An extra encrypted disk that machines can use.", onclick: () => volumeDialog() },
+    { icon: "share", label: "A shared folder", desc: "Let other computers open a folder from this server (SMB or NFS).", onclick: () => shareDialog(ctx) },
+    { icon: "net", label: "A NAS or file server", desc: "Connect a Synology, QNAP, TrueNAS, Windows or Linux file server.", onclick: () => nasDialog(ctx) },
+    { icon: "globe", label: "Cloud storage", desc: "A wizard for Azure, Amazon, Google and about fifty more.", onclick: () => openCloud() }], "Add storage", { text: "Add storage", icon: "plus", cls: "btn primary" });
+  const head = () => h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "Storage"), h("p", { class: "muted" }, "Add drives, join them into a pool (with RAID if you want protection), make volumes your machines can use, share folders over the network, and connect a NAS or cloud storage. Each step says what it does in plain words, and shows the exact commands before anything is changed.")),
+    h("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } }, h("button", { class: "btn", type: "button", onclick: rescan }, icon("refresh", 16), "Search for new drives"), addMenu));
+  const tabs = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Storage sections" }, [["overview", "Start here"], ["drives", `Drives (${o.disks.length})`], ["pools", `Pools (${o.pools.filter((p) => p.id !== "system").length})`], ["volumes", `Volumes (${o.volumes.length})`], ["shares", `Shares (${o.shares.length})`], ["net", `Network and cloud (${o.conns.length})`]].map(([k, t]) =>
     h("button", { class: `dir-tab ${tab === k ? "on" : ""}`, type: "button", role: "tab", "aria-selected": String(tab === k), onclick: () => { tab = k; draw(); } }, t)));
 
   async function rescan() {
@@ -81,14 +115,6 @@ export function mount() {
   }
 
   // ---- the job the helper is doing ------------------------------------------------------------------------------------------------------------------------
-  function jobBody(j) {
-    const done = j.steps.filter((s) => s.state === "done" || s.state === "skipped").length;
-    return h("div", { class: "stack", style: { gap: "10px" } },
-      h("div", { class: "row", style: { gap: "10px" } }, j.state === "running" ? h("span", { class: "spin" }) : icon(j.state === "done" ? "check" : "alert", 20), h("b", {}, j.title || "Working"), h("span", { class: "muted" }, j.state === "running" ? `${done} of ${j.steps.length} steps` : j.state === "done" ? "Finished" : "Stopped")),
-      bar(done, j.steps.length || 1),
-      h("ol", { class: "st-steps" }, j.steps.map((s) => h("li", { class: s.state }, h("span", { class: "dot" }, s.state === "done" ? icon("check", 12) : s.state === "failed" ? icon("x", 12) : s.state === "running" ? h("span", { class: "spin" }) : ""), s.msg))),
-      j.state === "failed" ? note("bad", h("b", {}, "It did not work. "), j.error || "No reason was given.", " Nothing was left half-done: the drives are as they were, or blank.") : null);
-  }
   function jobCard() {
     const j = o.job;
     return h("div", { class: "card stack", style: { gap: "10px" } }, jobBody(j), j.state !== "running" ? h("div", {}, h("button", { class: "btn sm ghost", type: "button", onclick: () => { dismissed = j.id; draw(); } }, "Dismiss")) : null);
@@ -104,14 +130,18 @@ export function mount() {
     return h("div", { class: "stack", style: { gap: "16px" } },
       h("div", { class: "pstats" }, h("div", {}, h("span", { class: "k" }, "Drives"), h("b", {}, String(o.disks.length)), h("span", { class: "muted" }, `${free} free${data ? `, ${data} with old data` : ""}`)),
         h("div", {}, h("span", { class: "k" }, "Pools"), h("b", {}, String(real.length)), h("span", { class: "muted" }, real.length ? `${fmt(used)} used of ${fmt(total)}` : "none yet")),
-        h("div", {}, h("span", { class: "k" }, "Volumes"), h("b", {}, String(o.volumes.length)), h("span", { class: "muted" }, `${o.volumes.filter((v) => v.attach.length).length} given to machines`))),
+        h("div", {}, h("span", { class: "k" }, "Volumes"), h("b", {}, String(o.volumes.length)), h("span", { class: "muted" }, `${o.volumes.filter((v) => v.attach.length).length} given to machines`)),
+        h("div", {}, h("span", { class: "k" }, "Shares"), h("b", {}, String(o.shares.length)), h("span", { class: "muted" }, o.shares.length ? `${o.shares.filter((x) => x.available).length} switched on` : "none yet")),
+        h("div", {}, h("span", { class: "k" }, "Connections"), h("b", {}, String(o.conns.length)), h("span", { class: "muted" }, o.conns.length ? `${o.conns.filter((c) => c.state === "ok").length} connected` : "none yet"))),
       h("h3", { style: { margin: "6px 0 0" } }, "What do you want to do?"),
       h("div", { class: "st-starts" },
         card("plus", "I added new drives", free ? `${free} free drive${free > 1 ? "s" : ""} found. Make them into storage in a few clicks.` : "Plug the drives in, then press “Search for new drives”.", "Add storage", () => startWizard()),
         card("shield", "Keep my data safe if a drive fails", "Join two or more drives with RAID, so one can fail and nothing is lost. Yado One suggests the right kind.", "Set up protected storage", () => startWizard({ goal: "safe" })),
         card("folder", "Use drives that already have my data", o.adoptable.length ? `Found ${o.adoptable.length} you can use as they are: ${o.adoptable.map((a) => a.what).join("; ")}.` : "Nothing found that can be used as it is. A drive holding a Linux filesystem or a RAID array shows up here.", "Use what is there", adoptDialog, o.adoptable.length ? "" : "dim"),
         card("cube", "A machine needs more space", "Make a volume (an extra disk) and give it to one or more machines. Then see what to type inside Windows, Linux or macOS to use it.", "New volume", () => volumeDialog()),
-        card("share", "Share files over the network", "Make a folder other computers can open (SMB for Windows, NFS for Linux), or connect to a NAS. This comes in the next update.", "Coming next", null, "dim")));
+        card("share", "Share a folder with other computers", o.shares.length ? `${o.shares.length} shared. Make another, or see how each one is opened from Windows, macOS and Linux.` : "Make a folder that other computers open like a drive: SMB for Windows and macOS, NFS for Linux. You choose who may sign in.", "Share a folder", () => shareDialog(ctx)),
+        card("net", "Use a NAS or file server", o.conns.filter((c) => c.kind !== "cloud").length ? `${o.conns.filter((c) => c.kind !== "cloud").length} connected. Connect another, or let Yado One look for them on your network.` : "Connect a Synology, QNAP, TrueNAS, Windows or Linux file server (SMB, NFS or iSCSI). Yado One can find them for you.", "Connect a NAS", () => nasDialog(ctx)),
+        card("globe", "Use cloud storage", o.conns.filter((c) => c.kind === "cloud").length ? `${o.conns.filter((c) => c.kind === "cloud").length} connected. Connect another service.` : `Pick from ${o.net.cloud_count} services: Amazon S3, Microsoft Azure, Google Cloud, Backblaze, Wasabi, Dropbox, your own SFTP and more. Each has its own steps, in the cloud and here.`, "Choose a service", () => openCloud())));
   }
 
   // ---- drives ----------------------------------------------------------------------------------------------------------------------------------------------
@@ -373,5 +403,5 @@ export function mount() {
 
   clear(el).append(h("div", { class: "row muted" }, h("span", { class: "spin" }), "Looking at the drives…"));
   load(true);
-  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); } };
+  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); addMenu.destroy(); } };
 }

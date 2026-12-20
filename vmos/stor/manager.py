@@ -18,6 +18,7 @@ from ..crypto import PolicyError
 from . import cmds as C
 from . import model as M
 from .host import DemoHost, HostError, RealHost
+from .netmgr import NetMixin
 
 MAX_PER_VM = 6                       # volumes one machine can have (a SATA controller has six ports)
 MIN_GB, KEEP = 1, 0.98               # smallest volume; the share of a pool that volumes may add up to (the rest keeps the filesystem from filling up)
@@ -28,7 +29,7 @@ def now():
     return time.time()
 
 
-class StorageManager:
+class StorageManager(NetMixin):
     def __init__(self, core, host=None):
         self.c = core
         self.mu = threading.RLock()
@@ -74,7 +75,7 @@ class StorageManager:
         self.ix.save()
 
     def volumes_raw(self):
-        return self._raw("stor:vol:")
+        return sorted(self._raw("stor:vol:"), key=lambda v: (v.get("created", 0), v["id"]))       # in the order they were made, so a machine's disks keep the same order every start
 
     def volume(self, vid):
         v = next((v for v in self.volumes_raw() if v["id"] == vid), None)
@@ -128,6 +129,7 @@ class StorageManager:
                 self.c.audit.log("storage.done", op=j.get("op"), pool=p.get("pool") or p.get("rec", {}).get("id", ""))
             else:
                 self.c.audit.log("storage.failed", op=j.get("op"), error=str(j.get("error", ""))[:200])
+            self._settle_net(p, j)
             self.ix.save()
 
     def job(self):
@@ -147,9 +149,11 @@ class StorageManager:
         vols = self.volumes_list()
         pools = [self._pool_view(p, dview, arrs, vols) for p in self.pools()]
         job = self.job()
+        machines = self.machines()
+        net = self.net_overview(machines)
         out = {"demo": self.host.demo, "helper": {"ok": ok, "why": why, "fix": "cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan"},
-               "missing": self.host.tool_packages(), "disks": dview, "arrays": arrs, "adoptable": M.adoptable(snap, dview), "pools": pools, "volumes": vols, "machines": self.machines(),
-               "job": job, "alerts": self.alerts(dview, arrs, pools), "limits": {"per_vm": MAX_PER_VM, "min_gb": MIN_GB}, "goals": [{"id": g, "text": M.GOAL_TEXT[g]} for g in C.GOALS],
+               "missing": self.host.tool_packages(), "disks": dview, "arrays": arrs, "adoptable": M.adoptable(snap, dview), "pools": pools, "volumes": vols, "machines": machines,
+               "job": job, "alerts": self.alerts(dview, arrs, pools) + self.net_alerts(net), **net, "limits": {"per_vm": MAX_PER_VM, "min_gb": MIN_GB}, "goals": [{"id": g, "text": M.GOAL_TEXT[g]} for g in C.GOALS],
                "levels": {k: {"name": v["name"], "plain": v["plain"], "min": v["min"]} for k, v in C.LEVELS.items()}, "at": now()}
         return out
 
@@ -167,7 +171,7 @@ class StorageManager:
         elif ok and any(m["missing"] for m in members):
             status, text = "degraded", "A drive is missing"
         committed = sum(v["size"] for v in mine)
-        p_out = {**p, "level_name": C.LEVELS[p["level"]]["name"] if p.get("level") in C.LEVELS else ("Existing array" if p.get("array") else "Existing filesystem" if p["kind"] == "adopted" else ""),
+        p_out = {**p, "level_name": C.LEVELS[p["level"]]["name"] if p.get("level") in C.LEVELS else ("Existing array" if p.get("array") else "Existing filesystem" if p["kind"] == "adopted" else "A NAS folder" if p["kind"] == "network" else ""),
                  "status": status, "text": text, "total": u["total"], "free": u["free"], "used": u["used"], "committed": committed, "volumes": len(mine), "members": members,
                  "array_info": arr, "available": ok, "room_gb": self.available_gb(p["id"]) if ok else 0, "can_remove": p["id"] != "system" and not mine,
                  "why_not": "" if p["id"] != "system" and not mine else "This is the server's own drive." if p["id"] == "system" else f"Delete its {len(mine)} volume{'s' if len(mine) > 1 else ''} first."}
@@ -397,6 +401,7 @@ class StorageManager:
 
     def machine_deleted(self, vid):
         with self.mu:
+            self.machine_deleted_net(vid)
             for v in self.volumes_raw():
                 if any(a["vm"] == vid for a in v.get("attach", [])):
                     v["attach"] = [a for a in v["attach"] if a["vm"] != vid]
@@ -485,6 +490,8 @@ class StorageManager:
         p = self.pool(pid)
         if not p or pid == "system":
             raise PolicyError("There is no such pool.")
+        if p.get("kind") == "network":
+            raise PolicyError("This is a NAS folder. Take it off the “Network and cloud” tab (switch off “Keep volumes here”).")
         if any(v["pool"] == pid for v in self.volumes_raw()):
             raise PolicyError("Delete the volumes on this pool first.")
         if wipe and (confirm or "").strip().lower() != p["name"].lower():

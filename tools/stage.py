@@ -225,12 +225,37 @@ def _storage_site(b, tmp):
         if pool:
             post("/api/stor/volumes", {"admin_password": ADM, "name": "Accounts data", "pool": pool, "size_gb": 200, "attach": [{"vm": mach, "ro": False}] if mach else []})
             post("/api/stor/volumes", {"admin_password": ADM, "name": "Photos and video", "pool": pool, "size_gb": 800})
+            _storage_net_seed(post, ctx, site, hdr, ADM, pool, mach)
     return site, ctx
+
+
+def _storage_net_seed(post, ctx, site, hdr, adm, pool, mach):
+    """Made-up sharing for the Shares and Network pictures: two people, two shared folders, a NAS and a cloud bucket. Each change waits for the pretend helper to finish first (it takes one job at a time)."""
+    def wait():
+        time.sleep(0.3)
+        for _ in range(150):
+            j = ctx.request.get(site.url + "/api/stor/job", headers=hdr).json().get("job")
+            if not (j and j.get("state") == "running"):
+                return
+            time.sleep(0.2)
+
+    def go(path, body, what):
+        r = post(path, body)
+        if r.status != 200:
+            raise SystemExit(f"the demo site would not take {what}: " + r.text()[:200])
+        wait()
+    for who in ("anna", "ben"):
+        go("/api/stor/susers", {"admin_password": adm, "name": who, "password": "made-up-" + who + "-1"}, "a sample sharing user")
+    go("/api/stor/shares", {"admin_password": adm, "name": "documents", "where": {"type": "pool", "pool": pool, "sub": "documents"}, "smb": True, "guest": "no", "comment": "Letters, bills and forms",
+                            "users": [{"name": "anna", "rw": True}, {"name": "ben", "rw": False}], "machines": [mach] if mach else []}, "a sample share")
+    go("/api/stor/shares", {"admin_password": adm, "name": "photos", "where": {"type": "pool", "pool": pool, "sub": "photos"}, "smb": True, "nfs": True, "guest": "ro", "nfs_clients": ["192.168.1.0/24"]}, "a second sample share")
+    go("/api/stor/nas/connect", {"admin_password": adm, "kind": "smb", "name": "Office NAS", "host": "192.168.1.20", "share": "backup", "user": "yado", "password": "made-up-nas-1"}, "a sample NAS")
+    go("/api/stor/cloud/connect", {"admin_password": adm, "pid": "backblaze-b2", "values": {"bucket": "family-archive", "account": "000made0up0key", "key": "K000madeupkeymadeupkeymadeup"}, "name": "Family archive (Backblaze)", "ro": False, "cache": "writes", "cache_gb": 10}, "a sample cloud connection")
 
 
 def _storage_tab(page, route):
     """The Storage page opens on *Start here*; the other pictures open the tab named after the route."""
-    want = {"storage-drives": "Drives", "storage-pools": "Pools", "storage-volumes": "Volumes"}.get(route)
+    want = {"storage-drives": "Drives", "storage-pools": "Pools", "storage-volumes": "Volumes", "storage-shares": "Shares", "storage-network": "Network and cloud"}.get(route)
     page.wait_for_selector(".stp .dir-tabs", timeout=15000)
     page.wait_for_timeout(400)
     done = page.locator(".stp button", has_text="Dismiss")                                  # the finished "making a pool" card from the set-up would fill the top of every picture
@@ -239,6 +264,13 @@ def _storage_tab(page, route):
         page.wait_for_timeout(200)
     if want:
         page.locator(".stp .dir-tab", has_text=want).first.click()
+    if route in ("storage-cloud", "storage-azure"):                                          # the cloud wizard: from the Add storage drop-down, then (for Azure) its own page
+        page.locator(".stp button[aria-label='Add storage']").first.click()
+        page.locator(".menu-pop button", has_text="Cloud storage").first.click()
+        page.wait_for_selector(".st-plats", timeout=15000)
+        if route == "storage-azure":
+            page.locator(".st-plat", has_text="Microsoft Azure Blob").first.click()
+            page.wait_for_selector(".st-how", timeout=15000)
     page.wait_for_timeout(400)
     page.evaluate("window.scrollTo(0, 0); for (const e of document.querySelectorAll('main, .main, .content')) e.scrollTop = 0;")
 

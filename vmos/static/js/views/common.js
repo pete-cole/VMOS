@@ -27,10 +27,14 @@ export function emptyState(ico, title, text, ...actions) {
 let openMenu = null;                                                      // the menu that is open right now: only one at a time
 /** A three-dots button with a menu. The menu is a child of the page body while it is open (not of the card it belongs to), so no card, panel or
  *  scrolling area can cut it off; it opens downwards, or upwards when there is more room above, and always stays inside the window. */
-export function menuButton(items, label = "More") {
-  const pop = h("div", { class: "card menu-pop", role: "menu", style: { position: "fixed", left: 0, top: 0, padding: "6px", minWidth: "190px", maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 16px)", overflowY: "auto", zIndex: 200, display: "none", flexDirection: "column" } });
-  const btn = h("button", { class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false", onclick: (e) => { e.stopPropagation(); open ? close() : show(); } }, icon("more", 18));
-  for (const it of items) pop.append(h("button", { class: `btn ghost sm block ${it.danger ? "danger" : ""}`, role: "menuitem", style: { justifyContent: "flex-start", border: 0 }, onclick: () => { close(); it.onclick(); } }, icon(it.icon, 16), it.label));
+export function menuButton(items, label = "More", look = null) {
+  const pop = h("div", { class: "card menu-pop", role: "menu", style: { position: "fixed", left: 0, top: 0, padding: "6px", minWidth: look ? "320px" : "190px", maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 16px)", overflowY: "auto", zIndex: 200, display: "none", flexDirection: "column" } });
+  const toggle = (e) => { e.stopPropagation(); open ? close() : show(); };
+  // `look` ({ text, icon, cls }) makes it a button with a word on it (like “Add storage”) in place of the three dots, and items may carry a `desc` line under their label
+  const btn = look ? h("button", { class: look.cls || "btn", type: "button", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false", onclick: toggle }, look.icon ? icon(look.icon, 16) : null, look.text, icon("down", 14))
+    : h("button", { class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", "aria-expanded": "false", onclick: toggle }, icon("more", 18));
+  for (const it of items) pop.append(h("button", { class: `btn ghost ${look ? "" : "sm"} block ${it.danger ? "danger" : ""}`, role: "menuitem", style: { justifyContent: "flex-start", border: 0, textAlign: "left", ...(it.desc ? { height: "auto", padding: "8px 12px", alignItems: "flex-start", color: "var(--text)" } : {}) }, onclick: () => { close(); it.onclick(); } },
+    icon(it.icon, look ? 18 : 16), it.desc ? h("span", { style: { display: "grid", gap: "2px", whiteSpace: "normal" } }, h("b", {}, it.label), h("small", { class: "muted", style: { fontWeight: 400 } }, it.desc)) : it.label));
   const el = h("div", { style: { position: "relative" } }, btn, pop);
   let open = false;
   function place() {

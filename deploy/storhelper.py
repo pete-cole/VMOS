@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import fcntl
 import glob
+import grp
 import json
 import os
 import pwd
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -24,9 +26,11 @@ from pathlib import Path
 
 try:
     import storcmds as C
+    import stornet as N
 except ImportError:                                         # run from the source tree (tests)
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vmos" / "stor"))
     import cmds as C
+    import netcmds as N
 
 BASE = Path(os.environ.get("VMOS_STORAGE", C.HELPER))
 FSTAB = Path(os.environ.get("VMOS_FSTAB", "/etc/fstab"))
@@ -43,11 +47,11 @@ class Refused(Exception):
 
 
 # ---- running things ------------------------------------------------------------------------------------------------------------------------------
-def run(argv, timeout=6 * 3600):
-    """(return code, stdout, stderr). Replaced by the tests."""
-    env = {**os.environ, "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+def run(argv, timeout=6 * 3600, input_=None):
+    """(return code, stdout, stderr). Replaced by the tests. `input_` is text for the program's standard input (how a password is given without it showing in the list of processes)."""
+    env = {**os.environ, "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"}
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env)
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env, input=input_)
     except FileNotFoundError:
         return 127, "", f"{argv[0]}: not installed"
     except subprocess.TimeoutExpired:
@@ -370,8 +374,355 @@ def op_smart(job, args):
     os.replace(tmp, BASE / "status" / "health.json")
 
 
+# ---- sharing, NAS and cloud ---------------------------------------------------------------------------------------------------------------------------
+def have(tool):
+    return bool(shutil.which(tool, path="/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin"))
+
+
+def need(*tools):
+    miss = [t for t in tools if not have(t)]
+    if miss:
+        pk = {"smbd": "samba", "testparm": "samba", "smbpasswd": "samba", "exportfs": "nfs-kernel-server", "mount.cifs": "cifs-utils", "mount.nfs": "nfs-common", "rclone": "rclone",
+              "fusermount3": "fuse3", "iscsiadm": "open-iscsi"}
+        raise Refused("This needs " + ", ".join(sorted({pk.get(t, t) for t in miss})) + " on the server. Press “Install what is missing” on the Storage page, or run: sudo apt install " + " ".join(sorted({pk.get(t, t) for t in miss})))
+
+
+def is_mounted(path):
+    return os.path.ismount(path)
+
+
+def _chown(path, uid, gid):
+    os.chown(path, uid, gid)
+
+
+def _write_file(path, content, mode=0o644):
+    p = Path(path)
+    secret = mode & 0o077 == 0
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if secret:
+        os.chmod(p.parent, 0o700)
+    tmp = p.with_name(p.name + ".yado-tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w") as f:
+        f.write(content.rstrip("\n") + "\n")
+    os.chmod(tmp, mode)
+    os.replace(tmp, p)
+
+
+def do_ensure_group(s, ctx):
+    rc, out, err = run(["groupadd", "-f", s["name"]], 60)
+    if rc != 0:
+        raise Refused(f"The group {s['name']} could not be made: {err.strip()[-200:]}")
+
+
+def _ours(name):
+    """True when the account is one Yado One made for sharing (in the sharing group, no login)."""
+    try:
+        u = pwd.getpwnam(name)
+        g = grp.getgrnam(N.GROUP)
+    except KeyError:
+        return False
+    return u.pw_gid == g.gr_gid and u.pw_shell in ("/usr/sbin/nologin", "/sbin/nologin", "/bin/false")
+
+
+def do_ensure_user(s, ctx):
+    name = s["name"]
+    try:
+        pwd.getpwnam(name)
+        exists = True
+    except KeyError:
+        exists = False
+    if exists and not _ours(name):
+        raise Refused(f"“{name}” is already an account on this server that Yado One did not make. Choose another name.")
+    if not exists:
+        rc, out, err = run(["useradd", "-M", "-N", "-g", N.GROUP, "-s", "/usr/sbin/nologin", "-c", "Yado One sharing account", name], 60)
+        if rc != 0:
+            raise Refused(f"The account “{name}” could not be made: {err.strip()[-200:]}")
+    if s.get("password"):
+        pw = N.password(s["password"])
+        rc, out, err = run(["smbpasswd", "-a", "-s", name], 60, input_=f"{pw}\n{pw}\n")
+        if rc != 0:
+            raise Refused(f"The password for “{name}” could not be set: {err.strip()[-200:]}")
+
+
+def do_drop_user(s, ctx):
+    if not _ours(s["name"]):
+        return                                                  # not one of ours (or already gone): leave it alone
+    run(["smbpasswd", "-x", s["name"]], 60)
+    run(["userdel", s["name"]], 60)
+
+
+def do_ensure_share_dir(s, ctx):
+    path = s["path"]
+    if os.path.isdir(path):
+        return
+    gid = grp.getgrnam(N.GROUP).gr_gid
+    os.makedirs(path, exist_ok=True)
+    _chown(path, 0, gid)
+    os.chmod(path, 0o2770)
+
+
+def do_fix_perms(s, ctx):
+    if N.under(s["path"], N.NETDIR):
+        raise Refused("Permissions are not changed on a connected NAS or cloud folder.")
+    rc, out, err = run(["chgrp", "-R", N.GROUP, s["path"]], 3600)
+    rc2, out2, err2 = run(["chmod", "-R", "g+rwX", s["path"]], 3600)
+    if rc or rc2:
+        raise Refused(f"The permissions could not be changed: {(err or err2).strip()[-200:]}")
+
+
+def do_write(s, ctx):
+    if not (N.under(s["path"], N.UNITDIR) or s["path"] in (N.SMBYADO, N.EXPORTS) or N.under(s["path"], N.SECRETS) or N.under(s["path"], N.RCLONE_DIR)):
+        raise Refused("That file is not one this helper writes.")
+    _write_file(s["path"], s["content"], int(s.get("mode", 0o644)))
+
+
+def do_write_exports(s, ctx):
+    try:
+        uid = pwd.getpwnam(N.NFSUSER).pw_uid
+        gid = grp.getgrnam(N.GROUP).gr_gid
+    except KeyError:
+        raise Refused("The NFS account is missing.")
+    _write_file(N.EXPORTS, N.exports_conf(s["shares"], uid, gid), 0o644)
+
+
+def do_write_unit(s, ctx):
+    try:
+        gid = grp.getgrnam(N.GROUP).gr_gid
+    except KeyError:
+        raise Refused("The sharing group is missing.")
+    _write_file(s["path"], N.cloud_unit(s["conf"], gid), 0o644)
+
+
+def do_write_rclone(s, ctx):
+    c = s["conf"]
+    ob = {}
+    for k in c["obscure"]:
+        rc, out, err = run(["rclone", "obscure", "-"], 30, input_=c["options"][k])
+        if rc != 0 or not out.strip():
+            raise Refused("A password could not be prepared for rclone: " + (err.strip()[-200:] or "no answer"))
+        ob[k] = out.strip()
+    _write_file(s["path"], N.rclone_conf(c, ob), 0o600)
+
+
+def do_smb_include(s, ctx):
+    lines = _lines(Path(N.SMBCONF))
+    if not lines:
+        raise Refused(f"{N.SMBCONF} is missing: Samba is not installed. Install it first (sudo apt install samba).")
+    if any(N.SMBYADO in x and not x.lstrip().startswith(("#", ";")) for x in lines):
+        return
+    bak = Path(N.SMBCONF + ".yado-bak")
+    if not bak.exists():
+        bak.write_text("\n".join(lines) + "\n")
+    _write(Path(N.SMBCONF), lines + ["", N.smb_include_line()])
+
+
+def do_fstab_line(s, ctx):
+    lines = _lines(FSTAB)
+    bak = FSTAB.with_name(FSTAB.name + ".yado-bak")
+    if lines and not bak.exists():
+        bak.write_text("\n".join(lines) + "\n")
+    keep = [x for x in lines if len(x.split()) < 2 or x.split()[1] != s["path"] or x.lstrip().startswith("#")]
+    keep.append(s["line"])
+    _write(FSTAB, keep)
+    ctx["fstab"] = s["path"]
+    run(["systemctl", "daemon-reload"], 60)
+
+
+def do_rm(s, ctx):
+    Path(s["path"]).unlink(missing_ok=True)
+
+
+def do_rm_many(s, ctx):
+    for p in s["paths"]:
+        Path(p).unlink(missing_ok=True)
+
+
+def do_rm_tree(s, ctx):
+    if N.under(s["path"], N.CACHE) and s["path"] != N.CACHE:
+        shutil.rmtree(s["path"], ignore_errors=True)
+
+
+def do_wait_mount(s, ctx):
+    end = time.time() + int(s.get("seconds", 30))
+    while time.time() < end:
+        if is_mounted(s["path"]):
+            return
+        time.sleep(1)
+    rc, out, err = run(["journalctl", "-u", s["unit"], "-n", "8", "--no-pager", "-o", "cat"], 30)
+    raise Refused("It did not connect. " + (out.strip()[-500:] or "The service gave no reason; check the keys, the name and that this server can reach the Internet."))
+
+
+DO.update({"ensure_group": do_ensure_group, "ensure_user": do_ensure_user, "drop_user": do_drop_user, "ensure_share_dir": do_ensure_share_dir, "fix_perms": do_fix_perms, "write": do_write,
+           "write_exports": do_write_exports, "write_unit": do_write_unit, "write_rclone": do_write_rclone, "smb_include": do_smb_include, "fstab_line": do_fstab_line, "rm": do_rm,
+           "rm_many": do_rm_many, "rm_tree": do_rm_tree, "wait_mount": do_wait_mount})
+
+
+def _checked_shares(args):
+    shares, names, ids = [], set(), set()
+    for raw in args.get("shares") or []:
+        try:
+            sh = N.share_check(raw)
+        except N.NetError as e:
+            raise Refused(str(e))
+        if sh["name"].lower() in names or sh["id"] in ids:
+            raise Refused(f"There are two shares called “{sh['name']}”.")
+        names.add(sh["name"].lower())
+        ids.add(sh["id"])
+        if not N.allowed_share_path(sh["path"], C.POOLS, N.NETDIR):
+            raise Refused(f"“{sh['name']}” is in a place that cannot be shared.")
+        if sh["nfs"] and N.under(sh["path"], N.NETDIR):
+            raise Refused(f"“{sh['name']}” is on a connected NAS or cloud folder, which can be shared over SMB but not NFS.")
+        m = re.match(re.escape(C.POOLS) + r"/([a-z0-9]{6})/", sh["path"])
+        if m and not is_mounted(C.mount_of(m[1])):
+            raise Refused(f"The storage pool for “{sh['name']}” is not connected right now.")
+        c = re.match(re.escape(N.NETDIR) + r"/([a-z0-9]{6})(/|$)", sh["path"])
+        if c and not is_mounted(N.mount_for(c[1])):
+            raise Refused(f"The connection for “{sh['name']}” is not connected right now.")
+        shares.append(sh)
+    return shares
+
+
+def op_share_sync(job, args):
+    shares = _checked_shares(args)
+    users, seen = [], set()
+    for u in args.get("users") or []:
+        try:
+            n = N.user_name(u.get("name"))
+            pw = N.password(u["password"]) if u.get("password") else ""
+        except N.NetError as e:
+            raise Refused(str(e))
+        if n not in seen:
+            seen.add(n)
+            users.append({"name": n, "password": pw})
+    drop = []
+    for n in args.get("drop_users") or []:
+        try:
+            drop.append(N.user_name(n))
+        except N.NetError:
+            pass
+    if any(x["smb"] for x in shares):
+        need("smbd", "testparm", "smbpasswd")
+    if any(x["nfs"] for x in shares):
+        need("exportfs")
+    run_steps(job, N.sync_steps({"shares": shares, "users": users, "drop_users": drop}), {})
+    job.d["result"] = {"shares": [x["id"] for x in shares], "users": [u["name"] for u in users]}
+
+
+def _conn(args, key="conn"):
+    try:
+        return N.net_check(args.get(key) or {})
+    except N.NetError as e:
+        raise Refused(str(e))
+
+
+def _undo(steps, ctx):
+    """Take a connection away again as far as possible; one step failing never stops the rest (this runs after something already went wrong, or before a connection is made again)."""
+    for st in steps:
+        try:
+            if st.get("argv"):
+                run(st["argv"], 120)
+            elif st.get("do"):
+                DO[st["do"]](st, ctx)
+        except Exception:
+            pass
+
+
+def op_net_connect(job, args):
+    c = _conn(args)
+    if c["kind"] == "smb":
+        need("mount.cifs")
+    elif c["kind"] == "nfs":
+        need("mount.nfs")
+    else:
+        need("iscsiadm")
+    ctx = {}
+    if args.get("replace"):
+        _undo(N.net_off_steps(c), ctx)                                # the same connection with new details: take the old one away first
+    elif c["mount"] and (is_mounted(c["mount"]) or (os.path.isdir(c["mount"]) and os.listdir(c["mount"]))):
+        raise Refused("A connection with that id already exists here.")
+    try:
+        run_steps(job, N.net_steps(c), ctx)
+        if c["mount"] and not is_mounted(c["mount"]):
+            raise Refused("The folder did not connect.")
+    except Exception:
+        _undo(N.net_off_steps(c), ctx)
+        raise
+    job.d["result"] = {"conn_id": c["id"], "mount": c["mount"], "kind": c["kind"]}
+
+
+def op_net_disconnect(job, args):
+    c = _conn(args)
+    run_steps(job, N.net_off_steps(c), {})
+    job.d["result"] = {"conn_id": c["id"]}
+
+
+def _cloud(args):
+    try:
+        return N.cloud_check({**(args.get("conn") or {})})
+    except (N.NetError, ValueError, TypeError) as e:
+        raise Refused(str(e))
+
+
+def op_cloud_connect(job, args):
+    c = _cloud(args)
+    need("rclone", "fusermount3")
+    ctx = {}
+    if args.get("replace"):
+        _undo(N.cloud_off_steps(c), ctx)
+    elif is_mounted(c["mount"]):
+        raise Refused("A connection with that id already exists here.")
+    try:
+        run_steps(job, N.cloud_steps(c), ctx)
+    except Exception:
+        _undo(N.cloud_off_steps(c), ctx)
+        raise
+    job.d["result"] = {"conn_id": c["id"], "mount": c["mount"]}
+
+
+def op_cloud_disconnect(job, args):
+    c = _cloud(args)
+    run_steps(job, N.cloud_off_steps(c), {})
+    job.d["result"] = {"conn_id": c["id"]}
+
+
+def op_cloud_test(job, args):
+    c = _cloud(args)
+    need("rclone")
+    job.plan([{"msg": "Prepare the login"}, {"msg": "Try to open it and list what is there"}])
+    job.mark(0, "running")
+    tmp = BASE / "work" / f"test-{c['id']}.conf"
+    ctx = {}
+    try:
+        do_write_rclone({"path": str(tmp), "conf": c}, ctx)
+        job.mark(0, "done")
+        job.mark(1, "running")
+        rc, out, err = run(N.test_argv(c["path"], str(tmp)), 60)
+    finally:
+        tmp.unlink(missing_ok=True)
+    listing = [x for x in out.splitlines() if x.strip()][:30]
+    if rc == 0:
+        job.mark(1, "done")
+        job.d["result"] = {"ok": True, "listing": listing, "error": ""}
+    else:
+        job.mark(1, "failed")
+        job.d["result"] = {"ok": False, "listing": [], "error": (err.strip()[-600:] or "It did not answer.")}
+
+
+def op_pkg_install(job, args):
+    pk = [p for p in (args.get("packages") or []) if p in N.PACKAGES]
+    if not pk or len(pk) != len(args.get("packages") or []):
+        raise Refused("Those are not packages this helper installs.")
+    run_steps(job, [{"msg": "Refresh the list of available software", "argv": ["apt-get", "update", "-qq"], "tolerate": True},
+                    {"msg": "Install " + ", ".join(pk), "argv": ["apt-get", "install", "-y", "-qq", *pk]}], {})
+    job.d["result"] = {"packages": pk}
+
+
 HANDLERS = {"pool.create": (op_create, "Making a storage pool"), "pool.adopt": (op_adopt, "Using an existing pool"), "pool.release": (op_release, "Taking a pool out of use"),
-            "disk.wipe": (op_wipe, "Erasing drives"), "rescan": (op_rescan, "Searching for new drives"), "smart": (op_smart, "Checking drive health")}
+            "disk.wipe": (op_wipe, "Erasing drives"), "rescan": (op_rescan, "Searching for new drives"), "smart": (op_smart, "Checking drive health"),
+            "share.sync": (op_share_sync, "Updating the shared folders"), "net.connect": (op_net_connect, "Connecting network storage"), "net.disconnect": (op_net_disconnect, "Disconnecting network storage"),
+            "cloud.connect": (op_cloud_connect, "Connecting cloud storage"), "cloud.disconnect": (op_cloud_disconnect, "Disconnecting cloud storage"), "cloud.test": (op_cloud_test, "Testing the cloud login"),
+            "pkg.install": (op_pkg_install, "Installing what is missing")}
 
 
 def take_request():
