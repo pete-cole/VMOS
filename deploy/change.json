@@ -1,18 +1,25 @@
 {
- "id": "c-20261220-112728",
- "title": "Directory Services Policy",
- "summary": "Directory Services has a new Policy tab: rules for every computer of the domain (Group Policy), made with a wizard, for single computers, or built yourself in a studio.",
+ "id": "c-20261220-120646",
+ "title": "Every Windows policy in Directory Services",
+ "summary": "The custom policy studio can now search and set all of Windows' own policy settings, not only the recommended ones. You load your Windows policy template files once, and every setting appears with Microsoft's explanation and its choices.",
  "changes": [
-  "A wizard with a drop-down of recommended policies for the whole domain, with a description under each",
-  "Policies for single computers, choosing from the computers each one can be applied to",
-  "A custom policy studio with a saved-policy library",
-  "Each computer's effective policy, and a list of policies in force you can reorder, switch off, edit and delete"
+  "New All Windows policies tab in the custom policy studio, next to Recommended settings",
+  "Import policy templates: choose a zip of C:\\Windows\\PolicyDefinitions once; Office, Edge and Chrome templates can be added later",
+  "Search by word, name or registry value, or browse the categories; computer settings and person settings are kept apart",
+  "Each setting shows what Microsoft says about it and its Enabled, Disabled and Not configured choices, with numbers, text, tick boxes, choices and lists checked",
+  "These settings go into the same policy as the recommended ones, can be saved for later, edited, and show on each computer's effective policy",
+  "Removing the templates never breaks policies you already made"
  ],
  "pages": [
   {
    "title": "Directory Services: Policy",
    "route": "directory-policy",
    "shot": "deploy/previews/directory-policy.png"
+  },
+  {
+   "title": "Directory Services: All Windows policies",
+   "route": "directory-policy-windows",
+   "shot": "deploy/previews/directory-policy-windows.png"
   }
  ]
 }
