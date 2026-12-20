@@ -1,16 +1,18 @@
 {
- "id": "c-20261219-205827",
- "title": "Windows setup: back to normal window effects",
- "summary": "Undoes a Windows-setup change that did nothing for window dragging. New Windows machines are set up as before; the smoother window moving you already have comes from the screen stream and stays.",
+ "id": "c-20261220-112640",
+ "title": "Directory Services Policy",
+ "summary": "Directory Services has a new Policy tab: rules for every computer of the domain (Group Policy), made with a wizard, for single computers, or built yourself in a studio.",
  "changes": [
-  "New Windows machines no longer have window animations and see-through effects switched off during setup",
-  "Notes on the screen stream updated with what was measured"
+  "A wizard with a drop-down of recommended policies for the whole domain, with a description under each",
+  "Policies for single computers, choosing from the computers each one can be applied to",
+  "A custom policy studio with a saved-policy library",
+  "Each computer's effective policy, and a list of policies in force you can reorder, switch off, edit and delete"
  ],
  "pages": [
   {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
+   "title": "Directory Services: Policy",
+   "route": "directory-policy",
+   "shot": "deploy/previews/directory-policy.png"
   }
  ]
 }
