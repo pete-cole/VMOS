@@ -1,5 +1,5 @@
 {
- "id": "c-20261220-112640",
+ "id": "c-20261220-112728",
  "title": "Directory Services Policy",
  "summary": "Directory Services has a new Policy tab: rules for every computer of the domain (Group Policy), made with a wizard, for single computers, or built yourself in a studio.",
  "changes": [
