@@ -1,35 +1,17 @@
 {
- "id": "c-20261220-180441",
- "title": "Storage: drives, RAID pools and volumes",
- "summary": "A new Storage page finds the server's drives, joins them into pools (with RAID if you want protection) and makes encrypted volumes you can give to machines. This first stage is drives, pools and volumes; shares and NAS connections come next.",
+ "id": "c-20261220-181930",
+ "title": "Storage: fix for the server's main drive",
+ "summary": "The Storage page said the server's main drive was not available because its folder was missing. Yado One now makes that folder itself the first time it is needed, so volumes can be made on the main drive and machines with them start.",
  "changes": [
-  "New Storage page in the left menu with Start here, Drives, Pools and Volumes",
-  "Finds the server's drives and says plainly which are free, in use, or hold old data",
-  "Add storage wizard: pick drives, pick a layout (single, joined, RAID 0, 1, 5, 6, 10) with usable space and a plain warning, then see the exact commands before anything is erased",
-  "Use drives that already hold a filesystem or RAID array without erasing them",
-  "Volumes: encrypted extra disks on a pool that you give to one or more machines that are switched off",
-  "How to use it inside a machine: commands for Linux, Windows, macOS and FreeBSD"
+  "The server's main drive is ready to hold volumes without any set-up",
+  "If its folder can't be made, the page now says why instead of just 'missing'",
+  "The warning about an unavailable pool reads cleanly"
  ],
  "pages": [
-  {
-   "title": "Storage",
-   "route": "storage",
-   "shot": "deploy/previews/storage.png"
-  },
-  {
-   "title": "Drives",
-   "route": "storage-drives",
-   "shot": "deploy/previews/storage-drives.png"
-  },
   {
    "title": "Pools",
    "route": "storage-pools",
    "shot": "deploy/previews/storage-pools.png"
-  },
-  {
-   "title": "Volumes",
-   "route": "storage-volumes",
-   "shot": "deploy/previews/storage-volumes.png"
   }
  ]
 }
