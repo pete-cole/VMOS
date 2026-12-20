@@ -1,25 +1,16 @@
 {
- "id": "c-20261220-141315",
- "title": "Security: full patches, new-fix reminders, faster pages",
- "summary": "Patching now means a full upgrade, so this server's weaknesses clear after the update and a restart. You are told when a fix appears for a weakness that had none. Security pages open faster, and several machines are read at once.",
+ "id": "c-20261220-142603",
+ "title": "Publish Live button, and a one-click name for the Hot Staging Zone",
+ "summary": "The button that puts the waiting changes on the live site now says Publish Live. If the Hot Staging link was opening this server's network address, a new button under it saves staging.yado.one, checks it, and the link uses it.",
  "changes": [
-  "Patch and update commands are a full upgrade, including kernels, with a restart when one is needed",
-  "A reminder with the fix's details and an Apply the fix button when a weakness that had no fix gets one",
-  "Security and Vulnerabilities pages and machine pages load much faster",
-  "Several machines are read at the same time; a machine asked for during a reading joins it or waits its turn",
-  "Machines read again are matched only for what changed",
-  "AskWoody refusing to be read is shown as a calm note, not an error"
+  "Push to GitHub is now called Publish Live, on the button, in its confirmation window and in the guide",
+  "A Use staging.yado.one button under Open the Hot Staging Zone saves the name and checks it in one click"
  ],
  "pages": [
   {
-   "title": "Security and Vulnerabilities",
-   "route": "security",
-   "shot": "deploy/previews/security.png"
-  },
-  {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
