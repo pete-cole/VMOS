@@ -1,4 +1,6 @@
 """Storage: what the page says about the server's drives, making pools, volumes and giving them to machines. A made-up server (DemoHost) stands in for the real drives."""
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -168,6 +170,31 @@ def test_drives_that_hold_old_data_can_be_erased_and_new_ones_found(world):
 
 
 # ---- volumes -------------------------------------------------------------------------------------------------------------------------------
+def test_the_servers_own_drive_is_ready_even_before_its_folder_exists(cfg, tmp_path):
+    """The real server keeps volumes in <vault>/volumes, which nothing else makes: the first look must make it, not report "Its folder is missing"."""
+    from vmos.stor.host import RealHost
+    host = RealHost(cfg, base=tmp_path / "helper")
+    system = {"id": "system"}
+    assert not (cfg.vault_dir / "volumes").exists()
+    assert host.available(system) == (True, "")
+    assert (cfg.vault_dir / "volumes").is_dir()
+    (cfg.vault_dir / "volumes").rmdir()
+    cfg.vault_dir.chmod(0o500)                                               # a folder it cannot make: the reason is given, not a vague "missing"
+    try:
+        if os.geteuid() != 0:
+            ok, why = host.available(system)
+            assert not ok and "could not be made" in why
+    finally:
+        cfg.vault_dir.chmod(0o700)
+
+
+def test_a_pool_that_is_down_is_described_once_and_cleanly(world):
+    core, st, host, a, b, rt = world
+    host.available = lambda p: (False, "Its folder is missing.") if p["id"] == "system" else (True, "")
+    text = next(x["text"] for x in st.overview()["alerts"] if "main drive" in x["text"])
+    assert text == "The pool “This server's main drive” is not available. Its folder is missing. Machines that use its volumes will not start."
+
+
 def test_a_volume_is_an_encrypted_disk_on_a_pool(world):
     core, st, host, a, b, rt = world
     p = make_pool(st, ("sdb", "sdc"), "raid1")

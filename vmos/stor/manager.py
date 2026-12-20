@@ -190,7 +190,7 @@ class StorageManager:
                 out.append({"level": "warn", "text": f"{d['title']} ({d['name']}) has bad sectors ({h.get('realloc') or 0} moved, {h.get('pending') or 0} waiting). It still works, but keep an eye on it.", "where": "disks"})
         for p in pools:
             if not p["available"]:
-                out.append({"level": "bad", "text": f"The pool “{p['name']}” is not available: {p['text']}. Machines that use its volumes will not start.", "where": "pools"})
+                out.append({"level": "bad", "text": f"The pool “{p['name']}” is not available. {p['text'].removeprefix('Not available: ').rstrip('.')}. Machines that use its volumes will not start.", "where": "pools"})
             elif p["total"] and p["used"] / p["total"] > 0.9:
                 out.append({"level": "warn", "text": f"The pool “{p['name']}” is {p['used'] * 100 // p['total']} % full.", "where": "pools"})
         return out

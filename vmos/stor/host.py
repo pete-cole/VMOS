@@ -117,6 +117,11 @@ class RealHost:
         d = self.pool_dir(pool)
         if pool["id"] != "system" and not os.path.ismount(C.mount_of(pool["id"])):
             return False, "It is not mounted (a drive is missing, or it did not start). Check the drives, then restart the server."
+        if pool["id"] == "system":
+            try:
+                d.mkdir(parents=True, exist_ok=True)                 # Yado One's own folder on the server's drive: made the first time it is needed (nothing else ever makes it)
+            except OSError as e:
+                return False, f"Its folder could not be made ({e.strerror or e})."
         if not d.is_dir():
             return False, "Its folder is missing."
         if not os.access(d, os.W_OK):
