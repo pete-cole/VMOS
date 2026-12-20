@@ -50,6 +50,16 @@ Do these in order. Tick each when it works. If it does not, note the **page**, w
 * [ ] Open the portal on a phone. Sign in, start the machine and use its screen with touch.
 * [ ] Every page has the how-to links visible and nothing runs off the side of the screen.
 
+## 7. Storage
+
+Use a drive or folder that holds nothing important.
+
+* [ ] **Search for new drives** finds a drive you just plugged in. ([Storage](topic:storage))
+* [ ] Make a pool from it with **Add storage**. Read **Show the exact commands** first.
+* [ ] Make a **volume** on it, give it to a switched-off machine, start the machine and format and mount the volume with the steps from **How to use it inside a machine**.
+* [ ] Make a **share**, open it from a Windows, a Mac or a Linux computer with the steps from **How to open it on a computer**, and write a file.
+* [ ] Connect a real **NAS** or a cloud service with **Test it first**, and give it to a machine or share it from the server.
+
 ## What to report
 
 1. The **page** (look at the title, or the address after `#/`).

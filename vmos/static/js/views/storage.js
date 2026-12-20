@@ -277,12 +277,13 @@ export function mount() {
           chip(x.protection, x.tolerance ? "ok" : x.drives > 1 ? "bad" : ""), h("small", {}, x.plain), h("small", { class: "muted" }, `Speed: ${x.speed}`), x.warnings.map((t) => h("small", { class: "st-warn" }, t))))),
         wizNav(() => { w.step = "drives"; drawWizard(); }, () => { w.step = "name"; w.err = ""; drawWizard(); }, "Next: name it", !w.level));
     } else if (w.step === "name") {
-      const nm = h("input", { class: "input", type: "text", maxlength: 40, value: w.name, placeholder: "e.g. Archive, Fast disks, Backups", "aria-label": "Pool name", oninput: () => { w.name = nm.value; } });
+      let next = null;
+      const nm = h("input", { class: "input", type: "text", maxlength: 40, value: w.name, placeholder: "e.g. Archive, Fast disks, Backups", "aria-label": "Pool name", oninput: () => { w.name = nm.value; if (next) next.disabled = planBusy || !w.name.trim(); } });
       const fs = h("select", { class: "input", "aria-label": "Filesystem", onchange: () => { w.fs = fs.value; } }, h("option", { value: "ext4", selected: w.fs === "ext4" }, "ext4 (recommended)"), h("option", { value: "xfs", selected: w.fs === "xfs" }, "XFS (very large files and volumes)"));
       body = h("div", { class: "stack", style: { gap: "12px" } }, h("h3", { style: { margin: 0 } }, "Name it"),
         field("Name of the pool", nm, { help: "Only for you: this is how the pool is shown on this page and when you make volumes." }),
         field("Format", fs, { help: "How the space is organised. ext4 is the safe default and is what almost everyone should use. XFS is a good choice for servers that hold very large files, but it cannot be made smaller later." }),
-        w.err ? note("bad", w.err) : null, wizNav(() => { w.step = "layout"; drawWizard(); }, toReview, planBusy ? "Checking…" : "Next: review", planBusy || !w.name.trim()));
+        w.err ? note("bad", w.err) : null, (() => { const nav = wizNav(() => { w.step = "layout"; drawWizard(); }, toReview, planBusy ? "Checking…" : "Next: review", planBusy || !w.name.trim()); next = nav.querySelector(".btn.primary"); return nav; })());
       setTimeout(() => nm.focus(), 30);
     } else if (w.step === "review") {
       const p = w.plan, L = p.layout;
@@ -347,7 +348,7 @@ export function mount() {
     const m = machineRows([], null);
     const m2 = modal({ title: "New volume", wide: true, body: [field("Name", name, { help: "Only for you. Inside the machine the volume is found by its serial number, not by this name." }), field("Which pool", pool, { help: "Where the volume is kept. A pool made of several drives with RAID keeps the volume safe if a drive fails; the server's main drive has no extra protection." }),
       field("Size (GB)", h("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } }, size, [10, 50, 100, 500].map((n) => h("button", { class: "btn sm ghost", type: "button", onclick: () => { size.value = n; } }, `${n} GB`))),
-        { help: "How big the machine sees the disk. It only takes real space as the machine writes to it, and it can be made bigger later.", hint: "Sizes of all volumes on a pool may not add up to more than the pool holds." }),
+        { help: "How big the machine sees the disk. It only takes real space as the machine writes to it. Making a volume bigger or smaller later is planned, but is not available yet, so choose a size you will be happy with.", hint: "Sizes of all volumes on a pool may not add up to more than the pool holds." }),
       o.machines.length ? field("Give it to machines now (you can do this later)", m.el, { help: "One machine can read and write. Several machines can only read it, and only while none of them is writing, so nothing gets damaged. A machine must be switched off to change this." }) : null],
     actions: [{ label: "Cancel", kind: "ghost", close: true }, { label: "Create the volume", kind: "primary", close: false, onclick: async () => {
       const attach = m.rows.filter((r) => r.cb.checked).map((r) => ({ vm: r.m.id, ro: r.acc.value === "ro" }));
