@@ -1,12 +1,21 @@
 {
- "id": "c-20261220-132048",
- "title": "Windows pointer: back to the normal arrow",
- "summary": "New Windows machines keep the normal mouse pointer. A Windows machine that was switched to the driver's own pointer, which showed as a dot or a tiny cross, is put back when the improved display is applied again.",
+ "id": "c-20261220-141315",
+ "title": "Security: full patches, new-fix reminders, faster pages",
+ "summary": "Patching now means a full upgrade, so this server's weaknesses clear after the update and a restart. You are told when a fix appears for a weakness that had none. Security pages open faster, and several machines are read at once.",
  "changes": [
-  "The display driver's hardware cursor is left off during Windows setup",
-  "Applying the improved display again turns it off on a machine where it had been switched on"
+  "Patch and update commands are a full upgrade, including kernels, with a restart when one is needed",
+  "A reminder with the fix's details and an Apply the fix button when a weakness that had no fix gets one",
+  "Security and Vulnerabilities pages and machine pages load much faster",
+  "Several machines are read at the same time; a machine asked for during a reading joins it or waits its turn",
+  "Machines read again are matched only for what changed",
+  "AskWoody refusing to be read is shown as a calm note, not an error"
  ],
  "pages": [
+  {
+   "title": "Security and Vulnerabilities",
+   "route": "security",
+   "shot": "deploy/previews/security.png"
+  },
   {
    "title": "Machines",
    "route": "machines",
