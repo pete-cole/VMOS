@@ -1,25 +1,17 @@
 {
- "id": "c-20261220-122318",
- "title": "Every Windows policy in Directory Services, and a working Hot Staging link",
- "summary": "The custom policy studio can now search and set all of Windows' own policy settings once you load your Windows policy template files. The Developers page now opens the Hot Staging Zone from yado.one and says why Push to GitHub is grey.",
+ "id": "c-20261220-123645",
+ "title": "A name of its own for the Hot Staging Zone",
+ "summary": "The Developers page can now keep the Hot Staging Zone's own public name (for example staging.yado.one), check that it works, and open the preview through it. Nothing else about how you publish changes.",
  "changes": [
-  "New All Windows policies tab in the custom policy studio, next to Recommended settings",
-  "Import policy templates: choose a zip of C:\\Windows\\PolicyDefinitions once; Office, Edge and Chrome templates can be added later",
-  "Search by word, name or registry value, or browse the categories; each setting shows Microsoft's explanation and its Enabled, Disabled and Not configured choices",
-  "These settings go into the same policy as the recommended ones, can be saved for later and edited, and show on each computer's effective policy",
-  "Open the Hot Staging Zone now works when you are on yado.one: the link uses the server's address on your network, and says so",
-  "Push to GitHub shows the reason next to it when machines are awake, and the note at the top has a Shut down button for them (it asks first)"
+  "New Hot Staging address box on the Developers page: type the name, Save, and press Check it to see in plain words whether it reaches the preview",
+  "Open the Hot Staging Zone uses that name, with no port, so it works from outside the network",
+  "The guide and the update steps explain how to set the name up in Cloudflare once"
  ],
  "pages": [
   {
-   "title": "Directory Services: Policy",
-   "route": "directory-policy",
-   "shot": "deploy/previews/directory-policy.png"
-  },
-  {
-   "title": "Directory Services: All Windows policies",
-   "route": "directory-policy-windows",
-   "shot": "deploy/previews/directory-policy-windows.png"
+   "title": "Developers page",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
