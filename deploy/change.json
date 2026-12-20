@@ -1,16 +1,24 @@
 {
- "id": "c-20261220-142603",
- "title": "Publish Live button, and a one-click name for the Hot Staging Zone",
- "summary": "The button that puts the waiting changes on the live site now says Publish Live. If the Hot Staging link was opening this server's network address, a new button under it saves staging.yado.one, checks it, and the link uses it.",
+ "id": "c-20261220-151129",
+ "title": "Security: scans finish in seconds, old kernel files no longer count",
+ "summary": "A check or a reading no longer waits for the long download of advisory details: it finishes in about a minute and the rest comes in on its own in the background, so you can read or check other machines at the same time. The leftover files of the old 5.15 kernel are set aside, so the host stops listing fixes that no update can install.",
  "changes": [
-  "Push to GitHub is now called Publish Live, on the button, in its confirmation window and in the guide",
-  "A Use staging.yado.one button under Open the Hot Staging Zone saves the name and checks it in one click"
+  "Reading a machine or checking all of them takes about a minute, not ten: the advisory details download carries on in the background and the page says how many are left",
+  "Machines can be read while that download goes on, or while another machine is being read",
+  "Weaknesses that are being exploited are downloaded first",
+  "Files of a kernel that is not running (such as the old 5.15 tools and headers) are set aside, so Updating this server stops asking for an update that can never work",
+  "Updating this server offers an optional clean-up command for those old kernel files"
  ],
  "pages": [
   {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "Security and Vulnerabilities",
+   "route": "security",
+   "shot": "deploy/previews/security.png"
+  },
+  {
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
