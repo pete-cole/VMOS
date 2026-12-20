@@ -174,7 +174,7 @@ def test_this_server_is_read_and_given_commands_to_copy_never_patched(lab):
     j = lab.run(lambda: lab.svc.check("awake"))
     assert j["state"] == "done"
     h = lab.svc.host_commands()
-    assert h["commands"] == ["sudo apt-get update", "sudo apt-get install --only-upgrade libssl3 openssl"] and h["packages"] == 2 and h["other"] == 1
+    assert h["commands"][:2] == ["sudo apt-get update", "sudo apt-get dist-upgrade"] and h["packages"] == 2 and h["other"] == 1
     assert HOST not in {r["vid"] for r in lab.svc.plan_preview()["machines"]}
     with pytest.raises(VulnError, match="nothing to patch"):
         lab.svc.patch(ADM)

@@ -177,6 +177,8 @@ class SimLinux(SimBase):
         for c in cmds:
             if "apt-get update" in c:
                 argv = ["apt-get", "update", "-q"]
+            elif "apt-get dist-upgrade" in c:
+                argv = ["apt-get", "dist-upgrade"]
             elif "apt-get install" in c:
                 argv = ["apt-get", "install", "--"] + c.split(" -- ", 1)[1].split()
             else:
@@ -195,12 +197,12 @@ class SimLinux(SimBase):
             return 0, "\n".join(f"{n}\t{p['v']}\t{p['a']}\t{p['s'] or n}\t{p['sv']}\tii " for n, p in sorted(self.pkgs.items()))
         if argv[:2] == ["apt-get", "update"]:
             return (100, "Err:1 http://archive.ubuntu.com jammy InRelease\n  Temporary failure resolving 'archive.ubuntu.com'") if self.offline else (0, "Hit:1 http://archive.ubuntu.com jammy InRelease")
-        if argv[:2] == ["apt-get", "install"]:
+        if argv[:2] in (["apt-get", "install"], ["apt-get", "dist-upgrade"]):
             if self.offline:
                 return 100, "E: Failed to fetch http://archive.ubuntu.com/x  Temporary failure resolving 'archive.ubuntu.com'"
             if self.fail_install:
                 return 100, "E: dpkg was interrupted, you must manually run 'dpkg --configure -a'"
-            names, out = argv[argv.index("--") + 1:], []
+            names, out = (argv[argv.index("--") + 1:] if "--" in argv else sorted(n for n in self.pkgs if n in self.repo)), []         # a full upgrade takes everything the repository has newer
             for n in names:
                 if n in self.pkgs and n in self.repo:
                     new = dict(self.repo[n])

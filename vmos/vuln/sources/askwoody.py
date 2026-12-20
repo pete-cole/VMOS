@@ -93,6 +93,11 @@ def update(db, http, now=None, **_) -> dict:
         if cands:
             break
     if not cands:
+        if re.search(r"answered 40[13]\b", err):
+            # 401/403 is the site saying "not for programs", which a retry will not change. It is told plainly and is not an error: the list is only advice about Windows updates
+            # that other people reported problems with, and nothing in the weakness counts depends on it. The request is not disguised to get past the refusal.
+            return {"ok": True, "n": 0, "note": "AskWoody's website refuses to be read by programs (it answered 403, “not allowed”), so its list of reported update problems is not used. "
+                                                "Nothing else depends on it; Microsoft's own release notes are still read."}
         if err:
             return {"ok": False, "error": err}
         return {"ok": True, "n": 0, "warn": "No patch-list article was found on AskWoody. The site may have changed; nothing was flagged from it."}

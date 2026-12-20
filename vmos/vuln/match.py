@@ -40,6 +40,9 @@ def cpe_hit(spec: dict, ver: str):
     return None
 
 
+CACHE_MAX = 200000                                                 # how many (package, version) results are kept
+
+
 def _add(out, cve, item, src, fixed="", kb="", how="manual", pkgs=None):
     key = (cve, I.item_key(item))
     f = out.get(key)
@@ -59,8 +62,10 @@ def _add(out, cve, item, src, fixed="", kb="", how="manual", pkgs=None):
         f["how"] = how
 
 
-def findings_for(db, report: dict, extra=()) -> list[dict]:
-    """Raw findings for one machine: {cve, item, ikey, fixed, kb, how, srcs, pkgs}. Nothing here needs the machine to be awake."""
+def findings_for(db, report: dict, extra=(), cache=None) -> list[dict]:
+    """Raw findings for one machine: {cve, item, ikey, fixed, kb, how, srcs, pkgs}. Nothing here needs the machine to be awake.
+    cache: where what was worked out for one package at one version is kept (with the revision of its rules), so that a machine read again is only matched for the packages that
+    changed or that got new advisories, and two machines with the same package at the same version share the work."""
     os_, out = report["os"], {}
     eco = I.osv_ecosystem(os_)
     groups: dict[tuple, dict] = {}
@@ -85,10 +90,23 @@ def findings_for(db, report: dict, extra=()) -> list[dict]:
                         if spec.get("fixed") and V.generic(it["v"], spec["fixed"]) < 0:
                             _add(out, cve, it, src, fixed=spec["fixed"], how="manual")
     for (name, ver), g in groups.items():
-        for cve, src, spec in db.rules("pkg", f"{eco}|{name}"):
-            fixed = pkg_hit(spec, ver)
-            if fixed is not None:
-                _add(out, cve, g, src, fixed=fixed, how="apt" if fixed else "none", pkgs=sorted(g["pkgs"]))
+        key = f"{eco}|{name}"
+        rev = db.key_rev("pkg", key) if cache is not None else None
+        hit = cache.get((key, ver)) if cache is not None else None
+        if hit is not None and hit[0] == rev:
+            found = hit[1]
+        else:
+            found = []
+            for cve, src, spec in db.rules("pkg", key):
+                fixed = pkg_hit(spec, ver)
+                if fixed is not None:
+                    found.append((cve, src, fixed))
+            if cache is not None:
+                if len(cache) > CACHE_MAX:
+                    cache.clear()
+                cache[(key, ver)] = (rev, found)
+        for cve, src, fixed in found:
+            _add(out, cve, g, src, fixed=fixed, how="apt" if fixed else "none", pkgs=sorted(g["pkgs"]))
     if os_["family"] == "windows" and os_["build"]:
         osit = I.os_item(os_)
         for cve, src, spec in db.rules("win", f"{os_['build']}|{'server' if os_['server'] else 'client'}"):
@@ -111,9 +129,12 @@ def findings_for(db, report: dict, extra=()) -> list[dict]:
     return sorted(out.values(), key=lambda f: (f["cve"], f["ikey"]))
 
 
-def tag_components(findings: list[dict], cves: dict, report: dict):
-    """Say which part of Windows a finding is about when the advisory says so (IIS, for example) and the machine has that part installed."""
+def tag_components(findings: list[dict], cves, report: dict):
+    """Say which part of Windows a finding is about when the advisory says so (IIS, for example) and the machine has that part installed.
+    cves is the advisories' descriptions, or a function that fetches them: it is only called for a machine that has such a part."""
     has_iis = any(i["k"] == "feature" and IIS_RE.search(i["n"]) for i in report["items"])
+    if callable(cves):
+        cves = cves() if has_iis else {}
     for f in findings:
         f["component"] = ""
         c = cves.get(f["cve"]) or {}

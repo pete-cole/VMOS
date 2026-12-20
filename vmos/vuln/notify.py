@@ -72,6 +72,35 @@ def compose(groups: list[dict], first_run: bool, machine_count: int) -> dict | N
     return {"title": title, "body": "\n".join(lines), "sev": top["sev"], "cves": [g["cve"] for g in groups[:50]], "machines": sorted(names)[:50]}
 
 
+def describe_fix(g: dict, limit_machines=4) -> str:
+    """One CVE that had no fix and now has one: where it is, what the fix is, and whether Yado One can install it."""
+    parts = []
+    for m in g["machines"][:limit_machines]:
+        how = ("Yado One can install it" if m.get("auto") else "use the update commands shown for this server" if m.get("host") else "it has to be installed by hand")
+        what = f"update {m['software']} to {m['fixed']}" if m.get("fixed") else f"install KB{m['kb']}" if m.get("kb") else "install the update"
+        parts.append(f"{m['name']} has {m['software']} {m['have']}: {what} ({how})")
+    more = f" and {len(g['machines']) - limit_machines} more" if len(g["machines"]) > limit_machines else ""
+    flag = " Attackers are already exploiting it." if g.get("kev") else ""
+    head = f"{g['cve']}" + (f" — {g['title']}" if g.get("title") and g["title"] != g["cve"] else "")
+    return f"{head}: a fix is now published.{flag} " + "; ".join(parts) + more + "."
+
+
+def compose_fixes(groups: list[dict]) -> dict | None:
+    """The reminder for weaknesses that had no fix and now have one. groups: [{cve, title, sev, kev, machines: [{vid, name, software, have, fixed, how, kb, auto}]}]."""
+    if not groups:
+        return None
+    names = {m["name"] for g in groups for m in g["machines"]}
+    vids = sorted({m["vid"] for g in groups for m in g["machines"] if m.get("auto")})
+    n = len(groups)
+    title = f"A fix is now available for {n} weakness{'es' if n != 1 else ''} on {len(names)} machine{'s' if len(names) != 1 else ''}"
+    lines = [describe_fix(g) for g in groups[:6]]
+    if n > 6:
+        lines.append(f"…and {n - 6} more.")
+    lines.append("Open Security and Vulnerabilities and choose “Apply the fix” to install it." if vids else "These fixes have to be installed by hand; the details are under each machine.")
+    top = "critical" if any(g.get("kev") or g["sev"] == "critical" for g in groups) else groups[0]["sev"]
+    return {"title": title, "body": "\n".join(lines), "sev": top, "cves": [g["cve"] for g in groups[:50]], "machines": sorted(names)[:50], "vids": vids[:50]}
+
+
 # ------------------------------------------------------------------------------------------------------------ settings
 def clean_email(raw: dict, old: dict | None = None) -> dict:
     old = old or {}
@@ -180,4 +209,4 @@ class Notifier:
         return out
 
 
-__all__ = ["compose", "describe", "Notifier", "clean_email", "clean_hook", "public_email", "join_names", "P"]
+__all__ = ["compose", "compose_fixes", "describe", "describe_fix", "Notifier", "clean_email", "clean_hook", "public_email", "join_names", "P"]

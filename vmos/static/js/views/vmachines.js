@@ -7,7 +7,12 @@ import { input } from "./netkit.js";
 import { openTab } from "./network.js";
 
 async function scanNow(app, m) {
-  try { await api("/api/vuln/scan", { vid: m.vid }); app.watch(); } catch (e) { toast(e.message, "error"); }               // read from its disk: no password and nothing is started
+  try {                                                                                                                        // read from its disk: no password and nothing is started
+    const r = await api("/api/vuln/scan", { vid: m.vid });
+    if (r.joined) toast(`“${m.name}” will be read together with the others.`);
+    else if (r.queued) toast(`“${m.name}” will be read as soon as the current reading has finished.`);
+    app.watch();
+  } catch (e) { toast(e.message, "error"); }
 }
 
 async function software(m) {
@@ -36,7 +41,9 @@ async function hostCommands() {
   const text = c.commands.join("\n");
   modal({ title: "Updating this server", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "10px" } }, "Yado One does not patch the computer it runs on, because changing the system underneath a running control program is a job to do deliberately. Run these in a terminal on the server."),
     c.commands.length ? h("div", { class: "codebox" }, h("pre", { class: "mono", style: { margin: 0, whiteSpace: "pre-wrap" } }, text)) : h("p", { class: "hint" }, "There is nothing to install right now."),
-    c.other ? h("p", { class: "hint", style: { marginTop: "10px" } }, `${plural(c.other, "other weakness", "other weaknesses")} ha${c.other === 1 ? "s" : "ve"} no packaged fix yet.`) : null,
+    c.packages ? h("p", { class: "hint", style: { marginTop: "10px" } }, "This brings every package up to date, not only the ones named in a weakness: a kernel, for one, is replaced by a newer package rather than upgraded, so naming it would never work.") : null,
+    c.restart ? h("div", { class: "note warn", style: { marginTop: "10px" } }, icon("refresh", 18), h("div", {}, h("b", {}, "A restart is needed. "), "A newer kernel is already installed, or an update asked for a restart. Until the server has restarted, it still runs the old one and the weaknesses stay on the list.")) : null,
+    c.other ? h("p", { class: "hint", style: { marginTop: "10px" } }, `${plural(c.other, "other weakness", "other weaknesses")} ha${c.other === 1 ? "s" : "ve"} no fix published yet (or only for Ubuntu Pro). They will be listed as fixable, and you will be told, as soon as one is published.`) : null,
     h("p", { class: "hint", style: { marginTop: "10px" } }, "Afterwards choose “Check now” on this card. Yado One reads the server again and tells you what is left.")],
   actions: [{ label: "Close", kind: "ghost" }, c.commands.length ? { label: "Copy the commands", kind: "primary", close: false, onclick: () => copyText(text) } : null].filter(Boolean) });
 }

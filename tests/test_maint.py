@@ -166,10 +166,10 @@ def test_the_machines_own_package_manager_runs_inside_its_file_system_and_the_re
     cmds = world.m.apt_commands(["openssl"])
     rc, out = world.m.run_commands("lin", cmds, on_line=lines.append, network=False)
     assert rc == 0, out
-    assert any("Running:" in l and "apt-get update" in l for l in lines) and any("Running:" in l and "apt-get install -y -q --only-upgrade" in l for l in lines), out   # progress comes through line by line
+    assert any("Running:" in l and "apt-get update" in l for l in lines) and any("Running:" in l and "apt-get dist-upgrade -y -q" in l for l in lines), out   # progress comes through line by line
     after = I.clean_report(offline.read_machine(world.core.stores["lin"]), now=2.0)
     assert {i["n"]: i["v"] for i in after["items"]}["openssl"] == "3.0.2-0ubuntu1.18"
-    assert b"apt-get install -y -q --only-upgrade" in read(world, "/var/log/fake-apt.log")                           # exactly the flags the helper used
+    assert b"apt-get dist-upgrade -y -q" in read(world, "/var/log/fake-apt.log")                           # exactly the flags the helper used
 
 
 def test_a_failing_command_inside_the_machine_is_reported_with_what_the_machine_said(world):

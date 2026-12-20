@@ -177,13 +177,20 @@ class Maintenance:
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
 
-    def apt_commands(self, debs: list[str], refresh=True) -> list[str]:
-        """What the machine's package manager is asked to do: the same two steps a person would run, with names that were checked first."""
+    def apt_commands(self, debs: list[str], refresh=True, full=True) -> list[str]:
+        """What the machine's package manager is asked to do: the same two steps a person would run, with names that were checked first.
+        `full` (the default) brings everything installed up to what the machine's package sources offer, the way `apt-get dist-upgrade` does. Naming only the
+        packages that carry a weakness cannot work for a kernel (its packages carry the version in their name, so there is never a newer one of the same
+        name) and leaves libraries that the named ones need behind. `full=False` is the narrow form, kept for a caller that asks for exactly these names."""
         bad = [d for d in debs if not DEB_NAME.match(d)]
         if bad or not debs:
             raise MaintError("The list of packages to update was not in the expected form.")
         cmds = [f"{APT_ENV} apt-get update -q"] if refresh else []
-        cmds.append(f"{APT_ENV} apt-get install -y -q --only-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- " + " ".join(debs))
+        keep = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+        if full:
+            cmds.append(f"{APT_ENV} apt-get dist-upgrade -y -q {keep}")
+        else:
+            cmds.append(f"{APT_ENV} apt-get install -y -q --only-upgrade {keep} -- " + " ".join(debs))
         return cmds
 
     # ------------------------------------------------------------------------------------------------ write files into the machine

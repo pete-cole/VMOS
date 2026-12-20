@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 
+from . import collect
 from . import plan as P
 
 WINDOWS_NOTE = ("Windows installs its own updates (Windows Update). The tools Yado One uses to arrange that from outside are not available on this server, so open the machine and let Windows Update run; "
@@ -80,12 +81,18 @@ class PatchMixin:
         rules = self._ignores()
         pk = sorted({p for f in d.get("findings", []) if f["how"] == "apt" and not self._ignored(rules, f["cve"], HOST) for p in f["pkgs"]})
         none = sum(1 for f in d.get("findings", []) if f["how"] != "apt" and not self._ignored(rules, f["cve"], HOST))
+        rep = d.get("report") or {}
+        k = rep.get("kernel") or {}
+        restart = bool(rep.get("reboot_required")) or bool(k.get("newest") and k.get("running") and not collect.kernel_active(k["newest"], k["running"]))   # a newer kernel is installed than the one running
+        kernel = any(re.match(r"^linux-", f["item"]["n"]) for f in d.get("findings", []) if f["how"] == "apt" and not self._ignored(rules, f["cve"], HOST))
         cmds = []
         if pk:
-            cmds = ["sudo apt-get update", "sudo apt-get install --only-upgrade " + " ".join(pk[:80])]
-            if any(re.match(r"^linux-", f["item"]["n"]) for f in d.get("findings", [])):
-                cmds.append("sudo reboot        # only if a new kernel was installed; save work in your machines first")
-        return {"commands": cmds, "packages": len(pk), "other": none}
+            # Not "--only-upgrade <names>": a kernel's packages carry their version in the name (linux-azure-tools-5.15.0-1005), so apt answers "already the newest
+            # version" for them for ever. A full upgrade moves the kernel's own package (linux-image-azure and friends) on to the newest one.
+            cmds = ["sudo apt-get update", "sudo apt-get dist-upgrade"]
+        if kernel or restart:
+            cmds.append("sudo reboot        # a new kernel only takes over after a restart; save work in your machines first")
+        return {"commands": cmds, "packages": len(pk), "other": none, "restart": restart, "kernel": kernel}
 
     # ------------------------------------------------------------------------------------------------ patching
     def patch(self, admin_pw, vids=None, cves=None, restart=None, restore_point=None, dry_run=False, kb_choices=None):
@@ -228,22 +235,17 @@ class PatchMixin:
     def _install_from_outside(self, t, plan, rep0, opts, rec, job, step, was_awake):
         """Update a switched-off Linux from outside: its own package manager runs on its own disk. Returns (patch_ok, patch_error, report read afterwards)."""
         from .service import VulnError
-        from . import collect
         vid, name, c = t["vid"], t["name"], self.c
         try:
             self._switch_off(t, job, step)
             self._make_restore_point(t, opts, rec, job, step)
-            debs = list(plan["debs"])
-            try:
-                debs = collect.with_kernel_meta(debs, rep0["items"], (rep0.get("kernel") or {}).get("running", ""))                  # a kernel update arrives as a NEW package
-            except Exception:
-                pass
-            self._say(job, step, f"Installing {len(debs)} package update{'s' if len(debs) != 1 else ''} on the disk of “{name}”…", 15)
+            debs = list(plan["debs"])                                                            # what is wrong; the install itself brings every package up to date (a kernel arrives as a NEW package)
+            self._say(job, step, f"Installing every available update on the disk of “{name}” ({len(debs)} of them fix a known weakness)…", 15)
 
             def line(s):
                 if "apt-get update" in s:
                     self._say(job, step, "Getting the list of available updates…", 25)
-                elif "apt-get install" in s:
+                elif "apt-get install" in s or "dist-upgrade" in s:
                     self._say(job, step, f"Installing the updates inside “{name}” (this can take several minutes)…", 35)
                 elif "Examining the guest" in s:
                     self._say(job, step, f"Opening the disk of “{name}”…", 18)

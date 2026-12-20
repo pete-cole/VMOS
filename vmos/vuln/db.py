@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS probe(kind TEXT, key TEXT, at REAL, PRIMARY KEY(kind,
 # Which source to believe first when several describe the same CVE.
 PRIORITY = {"nvd": 4, "msrc": 3, "osv": 2, "wu": 1}
 TEXT_PRIORITY = {"msrc": 4, "nvd": 3, "osv": 2, "wu": 1}
+MC_MAX = 50000                                 # how many CVE pictures are kept in memory (about 1.5 KB each)
 
 
 class VulnDB:
@@ -36,6 +37,9 @@ class VulnDB:
         self.mu = threading.RLock()
         self.rev = 0                                  # goes up whenever a description of a vulnerability changes (what the Security page shows)
         self.wrev = 0                                 # goes up on every write at all (the counts under "db" change with it)
+        self._krev: dict = {}                         # how often the rules for one piece of software have changed, so a machine is only matched again for what changed (see key_rev)
+        self._grev = 0                                # the same for changes that cannot say which software they touch
+        self._mc: dict = {}                           # the merged picture of each CVE already looked up, so a page refresh asks the database only about what changed (see get)
         self._stats = (-1, {})
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -72,6 +76,7 @@ class VulnDB:
         with self.mu:
             self._x("INSERT OR REPLACE INTO cve_src(cve,src,title,summary,sev,score,vector,published,modified,refs) VALUES(?,?,?,?,?,?,?,?,?,?)",
                     cve, src, str(title)[:300], str(summary)[:2000], sev, score, str(vector)[:120], str(published)[:32], str(modified)[:32], json.dumps(list(refs)[:12]))
+            self._mc.pop(cve, None)
             self.rev += 1
 
     def put_flags(self, cve, **f):
@@ -81,6 +86,7 @@ class VulnDB:
         with self.mu:
             self.db.execute("INSERT OR REPLACE INTO cve_flags(cve,kev,kev_added,kev_due,ransom,epss,epss_pct) VALUES(:cve,:kev,:kev_added,:kev_due,:ransom,:epss,:epss_pct)", row)
             self.db.commit()
+            self._mc.pop(cve, None)
             self.rev += 1
             self.wrev += 1
 
@@ -90,38 +96,58 @@ class VulnDB:
             marks = ",".join("?" * len(keep)) or "''"
             self.db.execute(f"UPDATE cve_flags SET kev=0, kev_added='', kev_due='', ransom=0 WHERE kev=1 AND cve NOT IN ({marks})", list(keep))
             self.db.commit()
+            self._mc.clear()
             self.rev += 1
             self.wrev += 1
 
     def get(self, cves) -> dict:
-        """The merged picture of each CVE: {cve: {title, summary, sev, score, vector, published, modified, refs, srcs, kev, kev_due, ransom, epss}}."""
+        """The merged picture of each CVE: {cve: {title, summary, sev, score, vector, published, modified, refs, srcs, kev, kev_due, ransom, epss}}.
+        What was looked up once is kept until that CVE is written again, so a page that is drawn every few seconds while advisories are still arriving only asks about the new ones.
+        The records are shared: nobody may change them."""
         cves = list(dict.fromkeys(cves))
+        mc = self._mc
         out = {}
-        for i in range(0, len(cves), 500):
-            chunk = cves[i:i + 500]
+        miss = []
+        for c in cves:
+            r = mc.get(c, 0)
+            if r == 0:
+                miss.append(c)
+            elif r is not None:
+                out[c] = r
+        for i in range(0, len(miss), 500):
+            chunk = miss[i:i + 500]
             marks = ",".join("?" * len(chunk))
-            rows = self._q(f"SELECT * FROM cve_src WHERE cve IN ({marks})", *chunk)
-            flags = {r["cve"]: dict(r) for r in self._q(f"SELECT * FROM cve_flags WHERE cve IN ({marks})", *chunk)}
-            by = {}
-            for r in rows:
-                by.setdefault(r["cve"], []).append(dict(r))
-            for c in chunk:
-                srcs = sorted(by.get(c, []), key=lambda r: -PRIORITY.get(r["src"], 0))
-                tsrcs = sorted(by.get(c, []), key=lambda r: -TEXT_PRIORITY.get(r["src"], 0))
-                f = flags.get(c, {})
-                if not srcs and not f:
-                    continue
-                score = next((r["score"] for r in srcs if r["score"] is not None), None)
-                sev = cvss.severity(score) if score is not None else next((cvss.word(r["sev"]) for r in srcs if cvss.word(r["sev"]) != "unknown"), "unknown")
-                refs = []
-                for r in srcs:
-                    refs += [u for u in json.loads(r["refs"] or "[]") if u not in refs]
-                pubs = [r["published"] for r in srcs if r["published"]]
-                out[c] = {"cve": c, "title": next((r["title"] for r in tsrcs if r["title"]), ""), "summary": next((r["summary"] for r in tsrcs if r["summary"]), ""), "sev": sev, "score": score,
-                          "vector": next((r["vector"] for r in srcs if r["vector"]), ""), "published": min(pubs) if pubs else "", "modified": max([r["modified"] for r in srcs if r["modified"]] or [""]),
-                          "refs": refs[:12], "srcs": sorted({r["src"] for r in srcs}), "kev": bool(f.get("kev")), "kev_added": f.get("kev_added", ""), "kev_due": f.get("kev_due", ""),
-                          "ransom": bool(f.get("ransom")), "epss": f.get("epss"), "epss_pct": f.get("epss_pct")}
-        return out
+            with self.mu:                                          # a write cannot land between the lookup and the keeping of it, so a kept record is never older than the database
+                rows = self._q(f"SELECT * FROM cve_src WHERE cve IN ({marks})", *chunk)
+                flags = {r["cve"]: dict(r) for r in self._q(f"SELECT * FROM cve_flags WHERE cve IN ({marks})", *chunk)}
+                self._merge(chunk, rows, flags, out, mc)
+        return {c: out[c] for c in cves if c in out}
+
+    def _merge(self, chunk, rows, flags, out, mc):
+        by = {}
+        for r in rows:
+            by.setdefault(r["cve"], []).append(dict(r))
+        for c in chunk:
+            srcs = sorted(by.get(c, []), key=lambda r: -PRIORITY.get(r["src"], 0))
+            tsrcs = sorted(by.get(c, []), key=lambda r: -TEXT_PRIORITY.get(r["src"], 0))
+            f = flags.get(c, {})
+            if not srcs and not f:
+                if len(mc) < MC_MAX:
+                    mc[c] = None
+                continue
+            score = next((r["score"] for r in srcs if r["score"] is not None), None)
+            sev = cvss.severity(score) if score is not None else next((cvss.word(r["sev"]) for r in srcs if cvss.word(r["sev"]) != "unknown"), "unknown")
+            refs = []
+            for r in srcs:
+                refs += [u for u in json.loads(r["refs"] or "[]") if u not in refs]
+            pubs = [r["published"] for r in srcs if r["published"]]
+            rec = {"cve": c, "title": next((r["title"] for r in tsrcs if r["title"]), ""), "summary": next((r["summary"] for r in tsrcs if r["summary"]), ""), "sev": sev, "score": score,
+                   "vector": next((r["vector"] for r in srcs if r["vector"]), ""), "published": min(pubs) if pubs else "", "modified": max([r["modified"] for r in srcs if r["modified"]] or [""]),
+                   "refs": refs[:12], "srcs": sorted({r["src"] for r in srcs}), "kev": bool(f.get("kev")), "kev_added": f.get("kev_added", ""), "kev_due": f.get("kev_due", ""),
+                   "ransom": bool(f.get("ransom")), "epss": f.get("epss"), "epss_pct": f.get("epss_pct")}
+            out[c] = rec
+            if len(mc) < MC_MAX:
+                mc[c] = rec
 
     # ---- which software a vulnerability touches
     def put_rules(self, src, kind, key, cve, specs):
@@ -131,18 +157,25 @@ class VulnDB:
             for s in specs:
                 self.db.execute("INSERT OR IGNORE INTO rule(cve,src,kind,key,spec) VALUES(?,?,?,?,?)", (cve, src, kind, key, json.dumps(s, sort_keys=True, separators=(",", ":"))))
             self.db.commit()
+            self._krev[(kind, key)] = self._krev.get((kind, key), 0) + 1
             self.wrev += 1
 
     def drop(self, src, cve):
         with self.mu:
             self.db.execute("DELETE FROM rule WHERE src=? AND cve=?", (src, cve))
+            self._grev += 1
             self.db.execute("DELETE FROM cve_src WHERE src=? AND cve=?", (src, cve))
             self.db.commit()
+            self._mc.pop(cve, None)
             self.rev += 1
             self.wrev += 1
 
     def rules(self, kind, key) -> list[tuple[str, str, dict]]:
         return [(r["cve"], r["src"], json.loads(r["spec"])) for r in self._q("SELECT cve,src,spec FROM rule WHERE kind=? AND key=?", kind, key)]
+
+    def key_rev(self, kind, key) -> tuple:
+        """Changes whenever the rules for this one piece of software change. The same value as last time means a result worked out from the rules is still right."""
+        return (self._krev.get((kind, key), 0), self._grev)
 
     def rule_keys(self, kind) -> set[str]:
         return {r["key"] for r in self._q("SELECT DISTINCT key FROM rule WHERE kind=?", kind)}

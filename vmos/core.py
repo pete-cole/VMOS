@@ -431,7 +431,7 @@ class VMOS:
             raise VMOSError("Shut the machine down first. It must be switched off to be copied: a frozen machine keeps its memory, which must not be copied to anyone.")
         if self.domacc and self.domacc.is_bound(vid):
             raise VMOSError("This machine is a computer of the domain. Every copy would claim the same place in the domain. Copy a machine that has not joined it, and join each new machine after it is made.")
-        if vm["name"] == SELFTEST_NAME or (self.bay_hold or {}).get("vid") == vid:
+        if vm["name"] == SELFTEST_NAME or vid in ((self.bay_hold or {}).get("vids") or ()) or (self.bay_hold or {}).get("vid") == vid:
             raise VMOSError("This machine is in use by Yado One right now. Try again in a moment.")
 
     def _register_template(self, vid, src_vid, src_name, label, note):
@@ -843,7 +843,7 @@ class VMOS:
                 raise VMOSError("This machine is a template for new people. Take it off the template list first (a template is shared by design).")
             if self.is_running(vid) or vm["state"] == "suspended" or (self._vmdir(vid) / "ram.state.enc").exists():
                 raise VMOSError("Switch the machine off completely first. A frozen machine keeps its memory, which the operator could still read.")
-            if vm["name"] == SELFTEST_NAME or self.maint.busy_with(vid) or vid in self._cloning or (self.bay_hold or {}).get("vid") == vid:
+            if vm["name"] == SELFTEST_NAME or self.maint.busy_with(vid) or vid in self._cloning or vid in ((self.bay_hold or {}).get("vids") or ()) or (self.bay_hold or {}).get("vid") == vid:
                 raise VMOSError("This machine is in use by Yado One right now. Try again in a moment.")
             if self.vuln and self.vuln.patching():
                 raise VMOSError("Patches are being installed right now. Wait for them to finish, then hand the machine over.")

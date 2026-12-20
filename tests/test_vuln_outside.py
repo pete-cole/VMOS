@@ -41,7 +41,7 @@ if [ -e /etc/fake-apt-fail ]; then
 fi
 case "$*" in
   *update*) echo "Hit:1 http://archive.example jammy InRelease" ;;
-  *) for p in "$@"; do case "$p" in openssl|libssl3) sed -i 's/3.0.2-0ubuntu1.10/3.0.2-0ubuntu1.18/g' /var/lib/dpkg/status; echo "Setting up $p (3.0.2-0ubuntu1.18) ...";; esac; done ;;
+  *) sed -i 's/3.0.2-0ubuntu1.10/3.0.2-0ubuntu1.18/g' /var/lib/dpkg/status; echo "Setting up openssl (3.0.2-0ubuntu1.18) ..." ;;
 esac
 """
 
@@ -108,7 +108,7 @@ def test_a_switched_off_linux_is_read_patched_from_outside_and_proved_fixed_with
     assert [x["n"] for x in r["installed"]] == ["libssl3", "openssl"] and "Install the updates" in r["steps"][0]["name"]
     assert versions(box, a)["openssl"] == "3.0.2-0ubuntu1.18" and versions(box, a)["curl"] == "7.81.0-1ubuntu1.10"
     assert box.rt.starts == [] and box.state(a) == "dormant" and box.core.runtime.active is None and box.core.bay_hold is None    # no machine was ever started
-    assert b"apt-get update -q" in box.disk(a, "/var/log/fake-apt.log") and b"--only-upgrade" in box.disk(a, "/var/log/fake-apt.log")
+    assert b"apt-get update -q" in box.disk(a, "/var/log/fake-apt.log") and b"dist-upgrade" in box.disk(a, "/var/log/fake-apt.log")
     assert any(s["kind"] == "pre-patch" for s in box.core.snapshots(a))
     assert {g["cve"] for g in box.svc.groups() if any(m["vid"] == a for m in g["machines"])} == {"CVE-2024-0002"}     # the stored picture came from reading the disk again
     ev = [e for e in box.core.audit.read(120) if e["event"] == "vuln.patch"]

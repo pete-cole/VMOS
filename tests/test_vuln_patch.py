@@ -126,7 +126,7 @@ def test_a_new_kernel_arrives_with_the_package_that_brings_it_and_the_open_machi
     j = lab.run(lambda: lab.svc.patch(ADM, [a], restore_point=False), timeout=40)
     r = j["result"]["machines"][0]
     assert j["state"] == "done" and r["ok"] and r["restarted"] and nz(r["tally"]) == {"fixed": 2} and not r["restart_needed"], r
-    assert any(c[:2] == ["apt-get", "install"] and "linux-image-generic" in c for c in sim.log)                 # the new kernel is a NEW package: its meta-package was asked for too
+    assert any(c[:2] == ["apt-get", "dist-upgrade"] for c in sim.log) and not any("--only-upgrade" in " ".join(c) for c in sim.log)      # a full upgrade: the new kernel is a NEW package, which only that brings in
     assert sim.kernel == "5.15.0-92-generic" and lab.core.runtime.active == a                                    # started again by VMOS after the update
     assert not any(g["cve"] == "CVE-2024-9100" for g in lab.svc.groups())                                       # now it really is fixed
 

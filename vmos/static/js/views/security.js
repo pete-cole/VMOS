@@ -49,6 +49,10 @@ export function mount() {
   }
 
   /* ---------------- the status band ---------------- */
+  function fixNote(d) {                                          // a weakness that had no fix until now has one: say so, with the way to apply it
+    const n = (d.notes || []).find((x) => x.kind === "fix" && !x.read && x.vids && x.vids.length);
+    return n ? note("info", h("b", {}, "A fix is now available. "), `${n.title}. `, h("button", { class: "linkbtn", onclick: () => patchDialog(app, { vids: n.vids, cves: n.cves, title: "Apply the fix" }) }, "See the fix and apply it…")) : null;
+  }
   function paintBanner() {
     const d = app.d; if (!d) return;
     const s = d.summary, bad = d.machines.filter((m) => m.open).length, ready = s.level !== "none";
@@ -66,6 +70,7 @@ export function mount() {
           s.fixable ? h("button", { class: "btn primary", id: "v-patch-all", onclick: () => patchDialog(app, { title: "Patch everything" }) }, icon("bolt", 17), `Patch everything (${s.fixable})`) : null,
           h("button", { class: `btn ${s.fixable ? "" : "primary"}`, id: "v-check", onclick: checkNow }, icon("search", 17), "Check now"))),
       ready ? h("div", { class: "vtiles" }, tile(s.cves, "known weaknesses", s.cves ? "warn" : "ok"), tile(s.exploited, "being exploited", s.exploited ? "bad" : "ok"), tile(s.fixable, "can be patched now", s.fixable ? "lit" : ""), tile(`${s.scanned}/${s.machines}`, "machines read", s.uncovered ? "warn" : "")) : null,
+      fixNote(d),
       s.restart ? note("warn", h("b", {}, `${plural(s.restart, "machine")} ${s.restart === 1 ? "needs" : "need"} a restart. `), "Updates are installed but only protect the machine once it has restarted. ", h("button", { class: "linkbtn", onclick: () => show("machines") }, "Restart from Machines")) : null,
       s.uncovered || s.private || s.stale ? note("info", h("b", {}, "Not everything is covered. "), [s.uncovered ? `${plural(s.uncovered, "machine")} could not be read or have not been read yet.` : "", s.stale ? `${plural(s.stale, "reading")} older than a day and a half.` : "", s.private ? `${plural(s.private, "machine")} belong${s.private === 1 ? "s" : ""} to one person and cannot be read from here (patch their template instead).` : ""].filter(Boolean).join(" "), " ", h("button", { class: "linkbtn", onclick: () => show("machines") }, "See machines")) : null,
       s.data_age_h != null && s.data_age_h > 48 ? note("warn", h("b", {}, "The vulnerability sources have not been reachable for two days. "), "Known weaknesses are still matched from what was stored, but nothing new can be learned. Check Sources & alerts and the server's Internet access.") : null);

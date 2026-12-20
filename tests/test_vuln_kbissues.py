@@ -115,6 +115,9 @@ def test_askwoody_reads_the_newest_articles_and_ignores_old_ones_and_says_when_i
     r = askwoody.update(VulnDB(":memory:"), Web({"askwoody.com/category": K.ASKWOODY_LIST, "askwoody.com/2026/": FeedError("x"), "askwoody.com/2023/": FeedError("x")}), now=NOON)
     assert not r["ok"]
     assert not askwoody.update(VulnDB(":memory:"), Web({"askwoody.com": FeedError("Could not reach the source (no answer).")}), now=NOON)["ok"]
+    refused = askwoody.update(VulnDB(":memory:"), Web({"askwoody.com": FeedError("The server answered 403.")}), now=NOON)                # the site refuses programs: said calmly, not an error
+    assert refused["ok"] and refused["n"] == 0 and "refuses to be read by programs" in refused["note"] and "Microsoft" in refused["note"] and not refused.get("error")
+    assert not askwoody.update(VulnDB(":memory:"), Web({"askwoody.com": FeedError("The server answered 503.")}), now=NOON)["ok"]            # a site that is merely down still is
     later = askwoody.update(VulnDB(":memory:"), Web({"askwoody.com/category": K.ASKWOODY_LIST, "askwoody.com/2026/": K.ASKWOODY_POST}), now=NOON + 200 * 86400)
     assert later["ok"] and later["n"] == 0 and "older than four months" in later["warn"]
 
