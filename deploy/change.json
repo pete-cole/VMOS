@@ -1,17 +1,34 @@
 {
- "id": "c-20261220-181930",
- "title": "Storage: fix for the server's main drive",
- "summary": "The Storage page said the server's main drive was not available because its folder was missing. Yado One now makes that folder itself the first time it is needed, so volumes can be made on the main drive and machines with them start.",
+ "id": "c-20261220-190050",
+ "title": "Storage: shared folders, NAS and cloud storage",
+ "summary": "Storage can now share folders over the network (SMB for Windows and macOS, NFS for Linux), connect to a NAS, and connect to cloud storage through a wizard with its own steps for about fifty services. A cloud or NAS folder can be shared again, given to a machine, or opened inside a machine.",
  "changes": [
-  "The server's main drive is ready to hold volumes without any set-up",
-  "If its folder can't be made, the page now says why instead of just 'missing'",
-  "The warning about an unavailable pool reads cleanly"
+  "New Shares tab: make a shared folder on a pool or the server's drive, choose who may open it (chosen people with their own passwords, or anyone on the network), and see exactly what to type on Windows, macOS, Linux and FreeBSD",
+  "New Network and cloud tab: connect a NAS by SMB, NFS or iSCSI, find NAS devices on the network, reconnect, and keep machines' volumes on a NAS",
+  "New Add storage drop-down with a Cloud storage wizard: pick from 50 services (Amazon, Azure, Google, Oracle, Backblaze, Wasabi, Cloudflare, Dropbox, SFTP and more); each shows what to make in the cloud, what to type in Yado One, a Test button, and how to use it afterwards",
+  "Give a connected NAS or cloud folder to a machine with a sign-in made just for that machine, and the steps to type inside it",
+  "A machine's volumes are now always listed in the order they were made"
  ],
  "pages": [
   {
-   "title": "Pools",
-   "route": "storage-pools",
-   "shot": "deploy/previews/storage-pools.png"
+   "title": "Shares",
+   "route": "storage-shares",
+   "shot": "deploy/previews/storage-shares.png"
+  },
+  {
+   "title": "Network and cloud",
+   "route": "storage-network",
+   "shot": "deploy/previews/storage-network.png"
+  },
+  {
+   "title": "Cloud storage wizard",
+   "route": "storage-cloud",
+   "shot": "deploy/previews/storage-cloud.png"
+  },
+  {
+   "title": "One service: Azure",
+   "route": "storage-azure",
+   "shot": "deploy/previews/storage-azure.png"
   }
  ]
 }
