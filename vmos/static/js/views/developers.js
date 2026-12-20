@@ -8,13 +8,20 @@ const fmtStamp = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyl
 const KIND = { publish: "Published", rollback: "Went back", update: "Updated by hand", install: "Installed", pull: "Updated from this page" };
 const when = (e) => fmtDate(e.at);
 
-/** Which computer name the Hot Staging Zone link should use. The zone listens on its own port, and a public name (yado.one through a tunnel) carries only the main one:
- *  there the server's own address on the local network is used instead. An address, "localhost", a one-word name and a .local or .lan name already reach the port. */
-export function stagingHost(hostname, lanAddresses) {
+/** True for a name on the internet (yado.one), false for an address, "localhost", a one-word name or a .local / .lan name: those already reach the Hot Staging Zone's own port. */
+export function isPublicName(hostname) {
   const direct = /^[\d.]+$/.test(hostname) || hostname.includes(":") || hostname === "localhost" || !hostname.includes(".") || /\.(local|lan|home|internal|localdomain)$/.test(hostname);
-  if (direct) return { host: hostname, viaLan: false };
+  return !direct;
+}
+
+/** Which computer name the Hot Staging Zone link should use. The zone listens on its own port, and a public name (yado.one through a tunnel) carries only the main one. So, through a public name:
+ *  the Hot Staging address saved on this page (staging.yado.one, a second route of the same tunnel: no port) when there is one, otherwise the server's own address on the local network.
+ *  via: "public" | "lan" | "" (the name this page was opened with, plus the port). */
+export function stagingHost(hostname, lanAddresses, publicHost) {
+  if (!isPublicName(hostname)) return { host: hostname, via: "" };
+  if (publicHost) return { host: publicHost, via: "public" };
   const ip = (lanAddresses || [])[0];
-  return ip ? { host: ip, viaLan: true } : { host: hostname, viaLan: false };
+  return ip ? { host: ip, via: "lan" } : { host: hostname, via: "" };
 }
 
 /** A small list of what changed: the first few lines, the rest behind a button. */
@@ -51,13 +58,14 @@ function loadXterm() {
 export function mount() {
   const el = h("div", { class: "stack dv", style: { gap: "22px" } });
   let st = null, timer = null, watch = null, dead = false, refreshing = false, testResult = null;
+  let addr = null;                                                            // the Hot Staging address box: its text and the last check
   let stopping = false;                                                       // the awake machines are being shut down from the note at the top
   let term = null, termForm = null, termResult = null;                       // the open terminal (kept across redraws), the login boxes' text, and the last connection check
   const termHost = h("div", { class: "dv-term", role: "region", "aria-label": "Terminal on this server" });
 
-  const stagingAt = () => stagingHost(location.hostname, st && st.staging.addresses);
-  const stagingUrl = () => `${location.protocol}//${stagingAt().host}:${(st && st.staging.port) || 8444}/admin`;                 // the administrator's door: the main address goes to the sign-in page
-  const stagingWhy = () => (stagingAt().viaLan ? h("span", { class: "hint", style: { alignSelf: "center" } }, `You opened this page through ${location.hostname}, which does not carry the Hot Staging Zone's own port. The link goes to this server's address on your network (${stagingAt().host}), so it works from your home network.`) : null);
+  const stagingAt = () => stagingHost(location.hostname, st && st.staging.addresses, st && st.staging.host);
+  const stagingUrl = () => (stagingAt().via === "public" ? `https://${stagingAt().host}/admin` : `${location.protocol}//${stagingAt().host}:${(st && st.staging.port) || 8444}/admin`);      // the administrator's door: the main address goes to the sign-in page
+  const stagingWhy = () => (stagingAt().via === "lan" ? h("span", { class: "hint", style: { alignSelf: "center" } }, `You opened this page through ${location.hostname}, which does not carry the Hot Staging Zone's own port. The link goes to this server's address on your network (${stagingAt().host}), so it works from your home network. Give the Hot Staging Zone a name of its own below to open it from anywhere.`) : null);
 
   /** Switch off the machines that are awake, one after the other, the way the Machines page does, so that publishing can go ahead. */
   async function stopRunning() {
@@ -137,7 +145,47 @@ export function mount() {
         h("button", { class: "btn", onclick: cloneDialog }, icon("copy", 17), s.cloned_at ? "Copy the live site into it again" : "Copy the live site into it"),
         s.running ? h("button", { class: "btn ghost", onclick: async () => { try { const r = await api("/api/dev/staging/restart", {}); follow("", r.job, "restart-staging"); } catch (e) { err(e); } } }, icon("refresh", 17), "Restart it") : null,
         stagingWhy(),
-        h("span", { class: "hint", style: { alignSelf: "center" } }, "The first time, your browser warns about the certificate for this address, as it did for the live one. Choose Advanced, then Continue.")) : null);
+        h("span", { class: "hint", style: { alignSelf: "center" } }, "The first time, your browser warns about the certificate for this address, as it did for the live one. Choose Advanced, then Continue.")) : null,
+      !ro ? addressBox() : null);
+  }
+
+  /** A name of its own for the Hot Staging Zone (staging.yado.one): saved here, checked from the server, and used for every "open it in the Hot Staging Zone" link on this page. */
+  function addressBox() {
+    const s = st.staging;
+    const suggest = isPublicName(location.hostname) ? `staging.${location.hostname.replace(/^www\./, "")}` : "";
+    addr = addr || { text: s.host || suggest, result: null, busy: "" };
+    const clean = () => (addr.text || "").trim().toLowerCase().replace(/^https:\/\//, "").replace(/\/+$/, "");
+    const saved = () => clean() === (s.host || "");
+    const input = h("input", { class: "input", id: "dv-stg-host", value: addr.text, autocomplete: "off", spellcheck: "false", "aria-label": "Hot Staging address", placeholder: "staging.yado.one", style: { maxWidth: "320px" }, oninput: (e) => { addr.text = e.target.value; sync(); } });
+    const saveBtn = h("button", { class: "btn", id: "dv-stg-save", onclick: save }, icon("check", 17), "Save");
+    const checkBtn = h("button", { class: "btn", id: "dv-stg-check", onclick: check }, icon("refresh", 17), "Check it");
+    const clearBtn = s.host ? h("button", { class: "btn ghost", id: "dv-stg-clear", onclick: clearIt }, "Remove") : null;
+    function sync() { saveBtn.disabled = saved() || !!addr.busy; checkBtn.disabled = !s.host || !saved() || !!addr.busy; }
+    async function save() {
+      addr.busy = "save"; sync();
+      try { await api("/api/dev/staging/address", { host: clean() }); addr.result = null; await load(false, true); toast(clean() ? "The Hot Staging address is saved. The links on this page use it now." : "The Hot Staging address is removed.", "ok"); } catch (e) { err(e); } finally { addr.busy = ""; draw(); }
+    }
+    async function clearIt() { addr.text = ""; await save(); }
+    async function check() {
+      addr.busy = "check"; addr.result = { level: "warn", message: "Asking the address…" }; draw();
+      try { addr.result = await api("/api/dev/staging/address/check", {}); } catch (e) { addr.result = { level: "bad", message: e.message }; } finally { addr.busy = ""; draw(); }
+    }
+    sync();
+    const r = addr.result;
+    return h("div", { class: "dv-addr", style: { marginTop: "18px", paddingTop: "14px", borderTop: "1px solid var(--line)" } },
+      h("div", { class: "lbl" }, "Hot Staging address (optional)"),
+      h("p", { class: "muted", style: { margin: "4px 0 10px" } }, `A name of its own for the Hot Staging Zone, for example ${suggest || "staging.yado.one"}. It opens from anywhere you can open the live site: no port number, and Cloudflare shows its normal certificate. Every “open it in the Hot Staging Zone” link on this page then uses it.`),
+      h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap", alignItems: "center" } }, input, saveBtn, checkBtn, clearBtn),
+      r ? h("div", { class: `dv-note ${r.level === "bad" ? "bad" : r.level === "ok" ? "ok" : ""}`, role: "status", style: { marginTop: "10px" } }, icon(r.level === "ok" ? "check" : r.level === "bad" ? "alert" : "info", 16), h("div", {}, r.message)) : null,
+      h("details", { class: "dv-more", style: { marginTop: "10px" } }, h("summary", {}, "How to make the name work in Cloudflare (once)"),
+        h("ol", { class: "dv-steps" },
+          h("li", {}, "Open Cloudflare, then Networking → Tunnels, and choose the tunnel that serves this site."),
+          h("li", {}, "Routes → Add route → Published application."),
+          h("li", {}, `Subdomain: staging (or any name you like). Domain: the one this site uses. Service URL: https://localhost:${s.port || 8444}`),
+          h("li", {}, "Open Additional application settings → TLS and switch on Disable TLS certificate verification (the Hot Staging Zone uses Yado One's own certificate, the same as the live route). Then Add route."),
+          h("li", {}, "Cloudflare makes the DNS entry by itself. Type the name above, press Save, then Check it.")),
+        h("p", { class: "hint" }, "The Hot Staging Zone starts with a copy of your live people and settings, and anyone who knows the name can reach its sign-in page, as with the live site. Its vault is sealed until it is unlocked with the volume password. For one more lock, put Cloudflare Access (an email code, for example) in front of the name."))
+    );
   }
 
   /** The "Update the Hot Staging Zone" button: the helper gets GitHub's branches, builds the waiting preview into the Hot Staging Zone and restarts it (the same thing the update command does for the zone, without touching the live site). */

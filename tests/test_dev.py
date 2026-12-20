@@ -779,3 +779,65 @@ def test_the_staging_zone_shows_the_page_but_cannot_publish(world, cfg, tmp_path
             assert r.status_code == 400 and "Hot Staging Zone" in r.json()["error"], u
     finally:
         core.lock()
+
+
+# ---- the Hot Staging Zone's own name (staging.yado.one: a second route of the same tunnel) ---------------------------------------------------------------------
+def test_the_staging_name_is_cleaned_saved_and_refuses_what_cannot_be_a_name(world):
+    d = world.dev
+    assert d.staging_host() == ""
+    assert d.set_staging_host("  HTTPS://Staging.Yado.One/ ") == {"host": "staging.yado.one"}
+    assert d.staging_host() == "staging.yado.one" and d.state()["staging"]["host"] == "staging.yado.one"
+    for bad in ("staging.yado.one:8444", "staging.yado.one/admin", "192.168.1.5", "ubuntu", "box.local", "a b.example", "-x.example", "x..example", "1.2.3.456"):
+        with pytest.raises(DevError):
+            d.set_staging_host(bad)
+    assert d.staging_host() == "staging.yado.one"                                                          # a refused name changes nothing
+    world.core.phone = type("P", (), {"st": {"public_host": "yado.one"}})()                                   # the live site's own name is not the zone's
+    with pytest.raises(DevError, match="live site"):
+        d.set_staging_host("yado.one")
+    assert d.set_staging_host("") == {"host": ""} and d.staging_host() == "" and d.state()["staging"]["host"] == ""
+
+
+def test_the_staging_check_says_what_is_wrong_in_plain_words(world, monkeypatch):
+    import socket as _socket
+    d = world.dev
+    with pytest.raises(DevError, match="Save the address"):
+        d.check_staging_host()
+    d.set_staging_host("staging.example.org")
+    ok = json.dumps({"staging": True, "build": {"short": "abc1234"}}).encode()
+    live = json.dumps({"staging": False}).encode()
+
+    def resolves(*ips):
+        monkeypatch.setattr("vmos.dev.socket.getaddrinfo", lambda *a, **k: [(2, 1, 6, "", (ip, 443)) for ip in ips])
+
+    def answers(status, body=b"", headers=None):
+        monkeypatch.setattr(Dev, "_get_info", staticmethod(lambda host, ips: (status, headers or {}, body)))
+
+    def no_name(*a, **k):
+        raise _socket.gaierror("no such name")
+    monkeypatch.setattr("vmos.dev.socket.getaddrinfo", no_name)
+    r = d.check_staging_host()
+    assert r["code"] == "dns" and not r["ok"] and "does not exist yet" in r["message"] and "published application route" in r["message"]
+    resolves("192.168.1.9")
+    assert d.check_staging_host()["code"] == "private"                                                     # only names on the internet are asked: nothing is sent into a private network
+    resolves("104.21.1.1", "2606:4700::1")
+    answers(200, ok)
+    r = d.check_staging_host()
+    assert r["ok"] and r["code"] == "ok" and "abc1234" in r["message"]
+    answers(200, live)
+    r = d.check_staging_host()
+    assert r["code"] == "live" and f"https://localhost:{world.cfg.staging_port}" in r["message"]
+    answers(530)
+    r = d.check_staging_host()
+    assert r["code"] == "tunnel" and "530" in r["message"] and "cloudflared" in r["message"]
+    answers(302, headers={"location": "https://x.cloudflareaccess.com/cdn-cgi/access/login/staging.example.org"})
+    assert d.check_staging_host()["code"] == "access"
+    answers(200, b"<html>hello</html>")
+    assert d.check_staging_host()["code"] == "other"
+    import ssl as _ssl
+
+    def tls(host, ips):
+        raise _ssl.SSLError("bad certificate")
+    monkeypatch.setattr(Dev, "_get_info", staticmethod(tls))
+    assert d.check_staging_host()["code"] == "tls"
+    monkeypatch.setattr(Dev, "_get_info", staticmethod(lambda host, ips: (_ for _ in ()).throw(TimeoutError("slow"))))
+    assert d.check_staging_host()["code"] == "connect"

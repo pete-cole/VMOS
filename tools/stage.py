@@ -242,7 +242,8 @@ def main() -> int:
     print(f"Preview pushed to the {BRANCH} branch ({head[:7]}): {manifest['title']}")
     print("Tell the administrator to press Refresh and then Update the Hot Staging Zone on the Developers page")
     print("(or, if the live site does not have that button yet, or the progress card says the preview needs more, to run:  cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan)")
-    print("then look at the Hot Staging Zone, and press Push to GitHub when happy.")
+    print("then look at the Hot Staging Zone (Open the Hot Staging Zone; from anywhere: https://staging.yado.one/admin), and press Push to GitHub when happy.")
+    print("Publishing waits while any machine is awake (the Public Preview's too): the Developers page lists them and has a Shut down button.")
     return 0
 
 

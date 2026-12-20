@@ -121,7 +121,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <h3>The Hot Staging Zone</h3>
 <ol>
 <li>The first time, press <strong>Copy the live site into it</strong>. This gives the preview a copy of your people, roles, settings and the list of machines, so the screens look like yours. It takes a few seconds.</li>
-<li>Press <strong>Open the Hot Staging Zone</strong>. It opens in a new tab on its own address (port 8444 on the same computer). If you opened this page through a public name such as <code>yado.one</code>, that name does not carry port 8444, so the link goes to the server's address on your home network instead, and works from there. Your browser warns about the certificate, exactly as it does for the live site: choose <strong>Advanced</strong>, then <strong>Continue</strong>.</li>
+<li>Press <strong>Open the Hot Staging Zone</strong>. It opens in a new tab on its own address (port 8444 on the same computer). If you opened this page through a public name such as <code>yado.one</code>, that name does not carry port 8444: give the Hot Staging Zone a name of its own (next section), or the link goes to the server's address on your home network instead, which works from there. Your browser warns about the certificate, exactly as it does for the live site: choose <strong>Advanced</strong>, then <strong>Continue</strong>.</li>
 <li>Unlock it with the <strong>same volume password</strong> as the live site.</li>
 <li>Use it. <strong>PREVIEW</strong> is written diagonally over every page in a see-through red, so you can read everything underneath, and a small label in the corner says <em>Hot Staging Zone · Preview</em>. Clicks go straight through it.</li>
 </ol>
@@ -133,6 +133,19 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <li><strong>It has no GitHub key</strong> and cannot publish. Publishing only works from the live site.</li>
 <li>Press <strong>Copy the live site into it again</strong> whenever you want a fresh copy.</li>
 </ul>
+</div>
+<h3>A name of its own for the Hot Staging Zone (for example staging.yado.one)</h3>
+<p>If you reach Yado One through a Cloudflare tunnel, give the Hot Staging Zone a second route of the same tunnel. It then opens from anywhere you can open the live site, with no port number and no certificate warning.</p>
+<ol>
+<li>In Cloudflare open <strong>Networking → Tunnels</strong>, choose your tunnel, then <strong>Routes → Add route → Published application</strong>.</li>
+<li><strong>Subdomain</strong> <code>staging</code>, <strong>Domain</strong> your domain, <strong>Service URL</strong> <code>https://localhost:8444</code>.</li>
+<li>Under <strong>Additional application settings → TLS</strong> switch on <strong>Disable TLS certificate verification</strong> (the Hot Staging Zone uses Yado One's own certificate, exactly like the route of the live site), then <strong>Add route</strong>. Cloudflare makes the DNS entry by itself.</li>
+<li>On the <strong>Developers</strong> page, in the <strong>Hot Staging Zone</strong> card, type the name under <strong>Hot Staging address</strong>, press <strong>Save</strong>, then <strong>Check it</strong>. The check asks the name from this server and says in plain words what is wrong: the name does not exist yet, it reaches the live site by mistake, Cloudflare cannot reach the zone, or the certificate is not ready yet.</li>
+</ol>
+<p>From then on <strong>Open the Hot Staging Zone</strong> and every <em>Open this page in the Hot Staging Zone</em> link use that name. The zone starts sealed: unlock it with the volume password, as you do for the live site.</p>
+<div class="admonition note">
+<p class="admonition-title">Who can reach it</p>
+<p>The Hot Staging Zone starts with a copy of your live people and settings, and anyone who knows its name can reach its sign-in page, as with the live site. Its vault stays sealed until it is unlocked with the volume password. For one more lock, put <strong>Cloudflare Access</strong> (an email code, for example) in front of the name; the check then says the name is behind Access.</p>
 </div>
 <h2>Publish</h2>
 <ol>
@@ -329,7 +342,7 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 </tr>
 <tr>
 <td>The Hot Staging Zone does not open from <code>yado.one</code></td>
-<td>The public name only carries the main port. Use the link on the page (it switches to the server's address on your network), or open <code>https://&lt;the server's address&gt;:8444/admin</code> from a computer on that network.</td>
+<td>The public name only carries the main port. Give the zone a name of its own (see <em>A name of its own for the Hot Staging Zone</em>), or use the link on the page, which then goes to the server's address on your network, or open <code>https://&lt;the server's address&gt;:8444/admin</code> from a computer on that network.</td>
 </tr>
 <tr>
 <td><strong>Push to GitHub</strong> is grey</td>

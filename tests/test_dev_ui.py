@@ -179,16 +179,43 @@ def test_what_is_waiting_is_shown_with_its_description_pictures_and_the_zone(bro
     pg.click("dialog[open] button:has-text('Close')")
 
 
-def test_the_hot_staging_link_uses_the_servers_own_address_when_the_page_was_opened_through_a_public_name(browser, world):
+def test_the_hot_staging_link_uses_its_own_name_or_the_servers_address_when_the_page_was_opened_through_a_public_name(browser, world):
     pg = open_console(browser, world)
     enter(pg)
     pg.wait_for_selector("text=Waiting for your approval")
-    host = lambda name, ips: pg.evaluate("async ([n, a]) => (await import('/static/js/views/developers.js')).stagingHost(n, a)", [name, ips])    # noqa: E731
+    host = lambda name, ips, pub="": pg.evaluate("async ([n, a, p]) => (await import('/static/js/views/developers.js')).stagingHost(n, a, p)", [name, ips, pub])    # noqa: E731
     lan = ["192.168.192.7"]
-    assert host("yado.one", lan) == {"host": "192.168.192.7", "viaLan": True}                              # a public name carries only the main port
-    assert host("yado.one", []) == {"host": "yado.one", "viaLan": False}                                   # nothing better known: the name as before
+    assert host("yado.one", lan) == {"host": "192.168.192.7", "via": "lan"}                                # a public name carries only the main port
+    assert host("yado.one", []) == {"host": "yado.one", "via": ""}                                         # nothing better known: the name as before
+    assert host("yado.one", lan, "staging.yado.one") == {"host": "staging.yado.one", "via": "public"}      # the zone's own name wins: no port
     for same in ("192.168.192.7", "10.0.0.5", "localhost", "ubuntu", "ubuntu.local", "nas.lan", "::1"):
-        assert host(same, lan) == {"host": same, "viaLan": False}, same                                   # an address or a local name already reaches the port
+        assert host(same, lan, "staging.yado.one") == {"host": same, "via": ""}, same                      # an address or a local name already reaches the port
+
+
+def test_the_hot_staging_address_is_saved_checked_and_removed_from_the_page(browser, world, monkeypatch):
+    from vmos.dev import Dev
+    monkeypatch.setattr(Dev, "_probe_staging", lambda self, host: {"level": "ok", "code": "ok", "ok": True, "message": f"“{host}” reaches the Hot Staging Zone, showing abc1234."})
+    pg = open_console(browser, world)
+    enter(pg)
+    pg.wait_for_selector("#dv-stg-host")
+    assert pg.is_disabled("#dv-stg-save") and pg.is_disabled("#dv-stg-check")                              # nothing typed and nothing saved: nothing to do
+    pg.fill("#dv-stg-host", "staging.example.org")
+    pg.wait_for_function("() => !document.getElementById('dv-stg-save').disabled")
+    pg.click("#dv-stg-save")
+    pg.wait_for_selector(".toast:has-text('The Hot Staging address is saved')")
+    pg.wait_for_function("() => !document.getElementById('dv-stg-check').disabled")
+    pg.click("#dv-stg-check")
+    pg.wait_for_selector("[role=status]:has-text('reaches the Hot Staging Zone')")
+    assert world.app.state.dev.staging_host() == "staging.example.org"
+    pg.fill("#dv-stg-host", "staging.example.org:8444")                                                     # what cannot be a name is refused with a sentence
+    pg.wait_for_function("() => !document.getElementById('dv-stg-save').disabled")
+    pg.click("#dv-stg-save")
+    pg.wait_for_selector(".toast.error:has-text('no port')")
+    pg.fill("#dv-stg-host", "staging.example.org")
+    pg.click("#dv-stg-clear")
+    pg.wait_for_selector(".toast:has-text('removed')")
+    assert world.app.state.dev.staging_host() == ""
+    assert pg.errors == []
 
 
 def test_publishing_needs_the_tick_then_pushes_exactly_what_was_reviewed_and_follows_the_update(browser, world):

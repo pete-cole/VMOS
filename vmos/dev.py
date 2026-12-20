@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 import re
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -43,6 +46,8 @@ SHOT_RE = re.compile(r"^deploy/previews/[A-Za-z0-9._-]{1,80}\.png\Z")
 ROUTE_RE = re.compile(r"^[a-z0-9/_-]{0,40}\Z")
 PNG = b"\x89PNG\r\n\x1a\n"
 SHOT_MAX = 900 * 1024
+STAGING_HOST_KEY = "dev:staging_host"                                       # the name the Hot Staging Zone is reachable by from the internet (a second Cloudflare route), kept in the vault index
+HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 NOT_INSTALLED = ("The update helper is not installed on this server yet. Run this once, and then come back:  " + UPDATE_COMMAND)
 
 
@@ -596,6 +601,127 @@ class Dev:
         except (OSError, ValueError):
             return {}
 
+    # ---- the Hot Staging Zone's own name ----------------------------------------------------------------------------------------------
+    @staticmethod
+    def staging_name(host: str) -> str:
+        """The name typed for the Hot Staging Zone (for example staging.yado.one), cleaned: lower case, no https:// and no trailing slash. "" for none. Raises DevError with a sentence when it cannot be a name."""
+        h = (host or "").strip().lower()
+        if h.startswith("https://"):
+            h = h[8:]
+        h = h.rstrip("/")
+        if not h:
+            return ""
+        if "/" in h or ":" in h or "?" in h or "#" in h or " " in h:
+            raise DevError("Type only the name, for example staging.yado.one: no port and nothing after it. Cloudflare serves it on the normal secure port.")
+        try:
+            ipaddress.ip_address(h)
+        except ValueError:
+            pass
+        else:
+            raise DevError("That is an IP address. It has to be a name, such as staging.yado.one.")
+        parts = h.split(".")
+        if len(h) > 253 or len(parts) < 2 or not all(HOST_LABEL.match(p) for p in parts) or parts[-1].isdigit() or h.endswith((".local", ".lan", ".internal", ".home.arpa", ".mshome.net")):
+            raise DevError("That is not a name on the internet. Use the one you gave the Hot Staging Zone in Cloudflare, for example staging.yado.one.")
+        return h
+
+    def staging_host(self) -> str:
+        """The saved name of the Hot Staging Zone, or ""."""
+        try:
+            return self.staging_name(self.c.index.kv_get(STAGING_HOST_KEY, "") if self.c.index else "")
+        except DevError:
+            return ""
+
+    def set_staging_host(self, host: str) -> dict:
+        self.need_live("Setting the Hot Staging Zone's address")
+        name = self.staging_name(host)
+        if name and name == self.own_name():
+            raise DevError("That is the name of the live site. The Hot Staging Zone needs a name of its own, for example staging.yado.one.")
+        with self.mu:
+            if name:
+                self.c.index.kv_set(STAGING_HOST_KEY, name)
+            else:
+                self.c.index.kv_del(STAGING_HOST_KEY)
+        self.c.audit.log("dev.staging.address", host=name)
+        return {"host": name}
+
+    def own_name(self) -> str:
+        """The public name the phone app was given for the live site (for example yado.one), if there is one."""
+        try:
+            ph = getattr(self.c, "phone", None)
+            return (ph.st.get("public_host") or "") if ph else ""
+        except Exception:                                                                    # noqa: BLE001
+            return ""
+
+    @staticmethod
+    def _get_info(host: str, ips: list[str]) -> tuple[int, dict, bytes]:
+        """GET /api/system/info from https://host, connecting to one of the addresses already checked (so the name cannot change under us). Returns (status, lower-case headers, up to 64 KB of body)."""
+        ctx = ssl.create_default_context()
+        last: Exception = OSError("no address answered")
+        for ip in ips[:3]:
+            try:
+                raw = socket.create_connection((ip, 443), timeout=8)
+            except OSError as e:
+                last = e
+                continue
+            try:
+                sock = ctx.wrap_socket(raw, server_hostname=host)
+            except Exception:
+                raw.close()
+                raise
+            conn = http.client.HTTPSConnection(host, 443, timeout=8, context=ctx)
+            conn.sock = sock
+            try:
+                conn.request("GET", "/api/system/info", headers={"Host": host, "Accept": "application/json", "User-Agent": "YadoOne-DevCheck", "Connection": "close"})
+                r = conn.getresponse()
+                return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read(65536)
+            finally:
+                conn.close()
+        raise last
+
+    def check_staging_host(self) -> dict:
+        """Does the saved name reach the Hot Staging Zone? Asks it, from here, the way anyone on the internet would, and says in plain words what is wrong when it does not."""
+        self.need_live("Checking the Hot Staging Zone's address")
+        host = self.staging_host()
+        if not host:
+            raise DevError("Save the address first.")
+        out = self._probe_staging(host)
+        self.c.audit.log("dev.staging.check", host=host, result=out["code"])
+        return {"host": host, **out}
+
+    def _probe_staging(self, host: str) -> dict:
+        def res(level, code, message):
+            return {"level": level, "code": code, "ok": level == "ok", "message": message}
+        try:
+            infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            return res("bad", "dns", f"The name “{host}” does not exist yet. In Cloudflare, add it as a published application route of your tunnel (the steps are below), wait a minute, then check again.")
+        ips = sorted({i[4][0] for i in infos}, key=lambda a: (":" in a, a))
+        private = [a for a in ips if not ipaddress.ip_address(a).is_global]
+        if not ips or private:
+            return res("warn", "private", f"“{host}” points to an address on a private network ({(private or ['nothing'])[0]}). This check only works for names on the internet, so it cannot tell. The link on this page still works if the name reaches this server.")
+        try:
+            status, headers, body = self._get_info(host, ips)
+        except ssl.SSLError:
+            return res("bad", "tls", f"The secure certificate shown for “{host}” is not valid for that name. Cloudflare makes it by itself for names of your own domain, a minute or so after the route is added: check the spelling, wait, and try again.")
+        except (OSError, http.client.HTTPException):
+            return res("bad", "connect", f"“{host}” did not answer within 8 seconds. Check that the tunnel is running on this server (the cloudflared service) and that the route exists.")
+        if status in (301, 302, 303, 307, 308) and "cloudflareaccess.com" in headers.get("location", ""):
+            return res("ok", "access", f"“{host}” is behind Cloudflare Access (it asks you to sign in first). That is a good gate. This check cannot sign in, so it cannot look further; open the link to see.")
+        if status in (502, 503, 504, 520, 521, 522, 523, 524, 530):
+            run = "it is running" if self.staging_running() else "it is NOT running: press “Copy the live site into it” first"
+            return res("bad", "tunnel", f"Cloudflare answered with {status} but could not pass the request on. Check that the route's service is https://localhost:{self.cfg.staging_port} with certificate verification switched off, that cloudflared is running, and that the Hot Staging Zone is up ({run}).")
+        try:
+            info = json.loads(body.decode("utf-8", "replace"))
+            staging = isinstance(info, dict) and info.get("staging")
+        except ValueError:
+            info, staging = None, None
+        if status == 200 and info is not None:
+            if staging:
+                b = (info.get("build") or {}).get("short") or ""
+                return res("ok", "ok", f"“{host}” reaches the Hot Staging Zone" + (f", showing {b}." if b else "."))
+            return res("bad", "live", f"“{host}” reaches the live site, not the Hot Staging Zone. In Cloudflare the route's service for this name must be https://localhost:{self.cfg.staging_port} (the live site's is port {self.cfg.port}).")
+        return res("bad", "other", f"“{host}” answered with {status}, which is not Yado One. Check the name and the route in Cloudflare.")
+
     @staticmethod
     def _lan_addresses() -> list[str]:
         """This server's own addresses on the local network (not tunnels or machine bridges), for a link to the Hot Staging Zone when the page was opened through a public name."""
@@ -644,7 +770,7 @@ class Dev:
         sj = self._staging_json()
         out = {"staging_mode": bool(cfg.staging), "command": UPDATE_COMMAND, "helper": self.helper_ready(), "repo": {"slug": rm["slug"], "ssh": rm["ssh"], "key": self.key_info() if self.c.index else None,
                "tools": {"git": bool(shutil.which("git")), "ssh": bool(shutil.which("ssh"))}},
-               "live": live, "staging": {"installed": stg, "running": self.staging_running() if not cfg.staging else True, "port": cfg.staging_port, "addresses": [] if cfg.staging else self._lan_addresses(), "cloned_at": sj.get("cloned_at"), "cloned_from": sj.get("from_commit")},
+               "live": live, "staging": {"installed": stg, "running": self.staging_running() if not cfg.staging else True, "port": cfg.staging_port, "addresses": [] if cfg.staging else self._lan_addresses(), "host": "" if cfg.staging else self.staging_host(), "cloned_at": sj.get("cloned_at"), "cloned_from": sj.get("from_commit")},
                "history": hist, "deploy": self.deploy_status(), "blockers": [] if cfg.staging else self.blockers(), "running": [] if cfg.staging else self.running_machines(), "frozen": 0 if cfg.staging else self.frozen(),
                "github": {**self.last_sync, "main": "", "staging": ""}, "pending": {"state": "none"}, "can_publish": False, "why_not": "", "can_reject": False, "why_not_reject": "",
                "update": {"can": False, "why": ""}, "term": self.term.info() if self.term else None,

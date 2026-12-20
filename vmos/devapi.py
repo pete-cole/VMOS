@@ -68,6 +68,10 @@ class ConfigRestoreIn(BaseModel):
     approved: bool = False
 
 
+class StagingHostIn(BaseModel):
+    host: str = Field(default="", max_length=300)
+
+
 class TermLoginIn(BaseModel):
     user: str = Field(min_length=1, max_length=40)
     port: int = Field(default=22, ge=1, le=65535)
@@ -282,6 +286,14 @@ def register(app, core, S, CK, ws=None):
     @app.post("/api/dev/staging/restart", dependencies=G)
     def dev_staging_restart():
         return dev.restart_staging()
+
+    @app.post("/api/dev/staging/address", dependencies=G)
+    def dev_staging_address(b: StagingHostIn):
+        return dev.set_staging_host(b.host)
+
+    @app.post("/api/dev/staging/address/check", dependencies=G)
+    def dev_staging_address_check():
+        return dev.check_staging_host()
 
     @app.post("/api/dev/staging/update", dependencies=G)
     def dev_staging_update():
