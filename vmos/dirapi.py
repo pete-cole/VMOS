@@ -55,6 +55,50 @@ class PolicyIn(AdminIn):
     policy: dict
 
 
+class PolicySpec(BaseModel):
+    guid: str = Field("", max_length=60)
+    name: str = Field("", max_length=100)
+    description: str = Field("", max_length=500)
+    template: str = Field("", max_length=60)
+    custom: bool = False
+    settings: dict = Field(default_factory=dict)
+    raw: list[dict] = Field(default_factory=list, max_length=200)
+    target: dict = Field(default_factory=dict)
+    account: dict | None = None
+
+
+class PolicyPlanIn(BaseModel):
+    spec: PolicySpec
+
+
+class PolicyApplyIn(AdminIn):
+    spec: PolicySpec
+
+
+class PolicyGuidIn(AdminIn):
+    guid: str = Field(min_length=1, max_length=60)
+
+
+class PolicyStateIn(PolicyGuidIn):
+    enabled: bool
+
+
+class PolicyOrderIn(AdminIn):
+    guids: list[str] = Field(default_factory=list, max_length=500)
+
+
+class LibSaveIn(BaseModel):
+    name: str = Field("", max_length=100)
+    description: str = Field("", max_length=500)
+    settings: dict = Field(default_factory=dict)
+    raw: list[dict] = Field(default_factory=list, max_length=200)
+    id: str = Field("", max_length=40)
+
+
+class LibDeleteIn(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+
+
 class AckIn(BaseModel):
     id: str = Field(min_length=1, max_length=120)
 
@@ -257,6 +301,47 @@ def register(app, core, S):
     @app.post("/api/directory/computers/delete", dependencies=S)
     def dir_computer_del(b: NameIn):
         return svc().computer_delete(b.admin_password, b.name)
+
+    # ---- Directory Services Policy: Group Policy objects for the domain's Windows (and Linux) computers
+    @app.get("/api/directory/policies/catalog", dependencies=S)
+    def pol_catalog():
+        return svc().policy_catalog()
+
+    @app.get("/api/directory/policies", dependencies=S)
+    def pol_overview():
+        return svc().policy_overview()
+
+    @app.get("/api/directory/policies/effective", dependencies=S)
+    def pol_effective(computer: str = ""):
+        return svc().policy_effective(computer)
+
+    @app.post("/api/directory/policies/plan", dependencies=S)
+    def pol_plan(b: PolicyPlanIn):
+        return svc().policy_plan(b.spec.model_dump())
+
+    @app.post("/api/directory/policies/apply", dependencies=S)
+    def pol_apply(b: PolicyApplyIn):
+        return svc().policy_apply(b.admin_password, b.spec.model_dump())
+
+    @app.post("/api/directory/policies/state", dependencies=S)
+    def pol_state(b: PolicyStateIn):
+        return svc().policy_state(b.admin_password, b.guid, b.enabled)
+
+    @app.post("/api/directory/policies/delete", dependencies=S)
+    def pol_delete(b: PolicyGuidIn):
+        return svc().policy_delete(b.admin_password, b.guid)
+
+    @app.post("/api/directory/policies/order", dependencies=S)
+    def pol_order(b: PolicyOrderIn):
+        return svc().policy_order(b.admin_password, b.guids)
+
+    @app.post("/api/directory/policies/library", dependencies=S)
+    def pol_lib_save(b: LibSaveIn):
+        return {"library": svc().policy_library_save(b.name, b.description, b.settings, b.raw, b.id)}
+
+    @app.post("/api/directory/policies/library/delete", dependencies=S)
+    def pol_lib_del(b: LibDeleteIn):
+        return {"library": svc().policy_library_delete(b.id)}
 
     @app.post("/api/directory/administrator", dependencies=S)
     def dir_admin_pw(b: NewPwIn):

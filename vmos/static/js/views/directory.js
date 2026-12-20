@@ -2,7 +2,7 @@
 // Windows, Linux and Mac computers (and an animated tour of all of it); afterwards this page is the dashboard: health, security alerts, people, computers, updates and restore points.
 // Every field has a "?" bubble (mouse over it, tab to it, or tap it) that says in plain words what the field is and what a good answer looks like.
 import { h, icon, clear, toast, copyText, modal, confirmDialog, askAdmin } from "../dom.js";
-import { api } from "../api.js";
+import { api, mode } from "../api.js";
 import { setHowto } from "../guide.js";
 
 const FLOW = [["check", "Check", "Is this server ready?"], ["name", "Name", "Name your domain"], ["network", "Network", "Who may use it"], ["security", "Security", "Review the safety settings"],
@@ -63,7 +63,7 @@ export function mount() {
   const keep = () => { try { sessionStorage.setItem(STORE, JSON.stringify(form)); } catch { /* private window */ } };
   const err = (e) => toast(e.message, "error");
   let tab = "windows", open = {}, dash = null, refreshPeople = () => {};
-  let section = (() => { try { const v = sessionStorage.getItem("vmos.dir.section"); sessionStorage.removeItem("vmos.dir.section"); return v === "people" ? "people" : "dir"; } catch { return "dir"; } })(), pp = null, ppKey = "", localApi = null;                 // "dir": the directory itself; "people": Users and groups (domain users, their computers, local accounts)
+  let section = (() => { try { const v = sessionStorage.getItem("vmos.dir.section"); sessionStorage.removeItem("vmos.dir.section"); return v === "people" ? "people" : v === "policy" && !mode.preview ? "policy" : "dir"; } catch { return "dir"; } })(), pp = null, ppKey = "", localApi = null, pol = null, polKey = "";                 // "dir": the directory itself; "people": Users and groups (domain users, their computers, local accounts)
 
   const load = async () => {
     if (busy || dead) return;
@@ -86,8 +86,9 @@ export function mount() {
   // ---------------------------------------------------------------------------------------------------------------------------------------------------
   function draw() {
     if (!st) return;
-    setHowto(section === "people" ? "people" : "directory", section === "people" ? "users and groups" : "the directory");
+    setHowto(section === "people" ? "people" : "directory", section === "people" ? "users and groups" : section === "policy" ? "directory policy" : "the directory");
     if (section === "people") return paintPeople();
+    if (section === "policy") return paintPolicy();
     const ph = st.phase;
     if (ph !== "ready" && ph !== "paused" && ph !== "starting" && ph !== "down") dash = null;
     if (ph === "off" || ph === "kept") return paint(ph === "kept" ? [keptCard(), wizard()] : [wizard()]);
@@ -121,7 +122,7 @@ export function mount() {
     tourBox.append(tourHost);
     if (!tourApi && !tourHost.dataset.vtMounted) import("../dirtour.js").then((m) => { if (!dead && tourHost && tourHost.isConnected && !tourApi) tourApi = m.mountTour(tourHost, { autoplay: tourWanted !== null || fresh }); }).catch(() => { tourHost.append(h("p", { class: "muted" }, "The tour could not be loaded. The How-To Guide has the same steps in writing.")); });
   }
-  const tabsBar = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Directory sections" }, [["dir", "Directory"], ["people", "Users and groups"]].map(([k, t]) =>
+  const tabsBar = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Directory sections" }, [["dir", "Directory"], ["people", "Users and groups"], ...(mode.preview ? [] : [["policy", "Policy"]])].map(([k, t]) =>
     h("button", { class: `dir-tab ${section === k ? "on" : ""}`, type: "button", role: "tab", "aria-selected": String(section === k), onclick: () => { section = k; draw(); scrollTo(0, 0); } }, t)));
   function head() {
     return h("div", {}, headTop(), tabsBar());
@@ -560,6 +561,19 @@ export function mount() {
     const p = peoplePanel();
     if (el.childNodes.length !== 2 || el.childNodes[0] !== top || el.childNodes[1] !== p) el.replaceChildren(top, p);       // not touched when it is already in place: a field being typed in keeps its cursor
   }
+  /** The Policy tab: Group Policy for the domain's computers. It needs the running directory; before that there is only a pointer back to the set-up. */
+  function paintPolicy() {
+    clear(top).append(head());
+    const live = st.phase === "ready" || st.phase === "paused";
+    if ((live ? "live" : "none") !== polKey || !pol) {
+      polKey = live ? "live" : "none";
+      if (pol && pol.api) pol.api.destroy();
+      pol = { el: h("div", { class: "stack", style: { gap: "20px" } }), api: null };
+      if (live) import("./dirpolicy.js").then((m) => { if (!dead && pol && pol && !pol.api) pol.api = m.mountPolicy(pol.el, { goDirectory: () => { section = "dir"; draw(); scrollTo(0, 0); } }); }).catch((e) => pol.el.append(note("bad", e.message)));
+      else pol.el.append(h("div", { class: "card" }, h("h2", {}, "Directory Services Policy"), note("info", "Policies are rules for the computers of the domain. They can be made here once your directory is running. ", h("button", { class: "btn sm", type: "button", onclick: () => { section = "dir"; draw(); } }, "Set up the directory"))));
+    }
+    if (el.childNodes.length !== 2 || el.childNodes[0] !== top || el.childNodes[1] !== pol.el) el.replaceChildren(top, pol.el);
+  }
   function dashboard() {
     if (!dash) {
       const slots = {};
@@ -581,5 +595,5 @@ export function mount() {
   }
 
   load();
-  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); clearTimeout(nameTimer); if (tourApi) tourApi.destroy(); if (localApi) localApi.destroy(); } };
+  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); clearTimeout(nameTimer); if (tourApi) tourApi.destroy(); if (localApi) localApi.destroy(); if (pol && pol.api) pol.api.destroy(); } };
 }

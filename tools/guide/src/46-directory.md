@@ -34,6 +34,29 @@ The **Users and groups** tab, next to **Directory** at the top of the page, is w
 !!! note "If domain users cannot sign in to the portal yet"
     A directory server built before domain sign-in was added cannot check a password for the portal. The **Security alerts** card on this page then says **Domain users cannot sign in to the portal yet**. Press **Build a newer system disc** (10 to 25 minutes, nothing is interrupted), then **Switch to the newer system** (it restarts for a minute or two). After that, domain users can sign in at the portal. They can type their plain name (for example `Pete`), `CORP\Pete` or `pete@corp.local`. If a local Yado One account has the same plain name, that account is used, so the domain's own spelling (`CORP\Pete`) is the one to type.
 
+## Policy: rules for every computer
+
+The **Policy** tab (next to **Users and groups**) is **Directory Services Policy**: rules that every computer of the domain follows by itself, with nothing to set up on each computer. Behind the scenes these are real **Group Policy** objects kept in your directory, so Windows PCs and Windows servers that have joined the domain read them natively, and you can also see them in Windows' own Group Policy tools. It needs the directory to be running.
+
+The tab has five parts, top to bottom (the bar at the top jumps to each):
+
+1. **Directory Services Policy** is a three-step wizard for the **whole domain**. Choose a recommended policy from the drop-down (a complete baseline, strong passwords, a safer sign-in screen, Windows Firewall, malware protection, automatic updates at night, event logging, USB drives read-only or blocked, safer Remote Desktop, privacy, clock sync, Microsoft Edge, and two Linux ones). A description appears under the drop-down: what it does, **why it is recommended** and where it comes from (Microsoft's security baselines, the CIS Benchmarks, NIST and the Australian Essential Eight), **which computers it works on and which it cannot be applied to**, and a list of what exactly it changes. Step 2 lets you rename it, change any setting or take it out, and add more. Step 3 shows what will happen, including anything that needs a restart, and **Apply** asks for your admin password.
+2. **Individual Machine Policy** does the same for single computers: kiosk or shared PC, public or guest PC, privileged admin workstation, hardened Windows server, a Linux server, and more. After the description comes a **drop-down of the computers of the domain**. Computers the policy cannot go to are listed greyed out with the reason, for example *Windows-only policy — it cannot be applied to a Linux computer*.
+3. **Custom policy studio** is the do-it-yourself way, in place of Windows' Group Policy editor. Search the settings by word or by area, switch each one on or off (or choose its value), give the policy a **name**, and send it to the **whole domain** or to **chosen computers**. **Save for later** keeps it in your library to use again, and you can start any new policy from a saved or ready-made one. **Add a registry value** is there for the rare setting that has no card.
+4. **Computers and their effective policy** lists the computers. Choose one to see what it ends up with: which policies reach it (weakest first), each setting with the policy that wins, which ones were overridden, and what **cannot be applied** to it, such as Windows-only settings on a Linux computer.
+5. **Policies in force** lists every policy, strongest first. A policy higher in the list wins when two set the same thing. You can move policies up or down, switch them off and on, open the details, edit the ones made here, and delete them. The two built-in Windows policies are shown but not changed. Policies made with other tools are shown and can be switched off or deleted, but not edited here.
+
+The password and lock-out rules are the domain's own (the same as on the **Directory** tab): they apply to every account and cannot be limited to some computers.
+
+!!! note "What to expect on the computers"
+    A Windows computer reads new policies when it starts, when someone signs in, and about every 90 minutes; `gpupdate /force` does it at once. A few settings need a restart (the page says which). Some Windows settings are not "policy" settings and **stay on a computer after the policy is removed**: to undo them, set the opposite choice instead of deleting the policy. Settings that follow the person (the *Per person* label) apply to the whole domain only.
+
+!!! note "Linux computers"
+    Windows-only settings are never sent to a Linux computer, and the page says so. A few Linux policies (the login warning, the welcome message, which domain group may use `sudo`) are read by Samba's policy client (`samba-gpupdate`); a computer joined with SSSD and realmd does not read them. Yado One cannot check from here which kind a Linux computer is.
+
+!!! note "A newer system disc is needed once"
+    A directory server built before policies were added cannot manage them. The tab then says so and still lets you look around. Open the **Directory** tab, press **Build a newer system disc** (10 to 25 minutes, nothing is interrupted), then **Switch to the newer system**.
+
 ## Connecting a computer
 
 **Windows PC or Windows Server.** The computer must be in a zone you allowed and get its settings from Yado One. Open PowerShell as Administrator and run the two commands the page shows: the first checks that the computer can find the domain, the second joins it (`Add-Computer`) and restarts. Sign in afterwards with `SHORTNAME\username`. Windows Server works in exactly the same way. To use the Windows administration tools (Active Directory Users and Computers, Group Policy) install **RSAT** on a joined Windows PC.

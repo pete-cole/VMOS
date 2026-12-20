@@ -79,14 +79,22 @@ def _shoot(pages, out_dir, shots, previewer=False):
             raise SystemExit("the demo site would not unlock")
         ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'later'); } catch (e) {}")        # no "Welcome to VMOS" question over the picture
         pg = ctx.new_page()
-        dbsite = dbctx = None
+        dbsite = dbctx = polsite = polctx = None
         for route, title in pages:
             where, page = site, pg
             if route == "databases":                                                      # behind the admin password, and only worth a picture once the database server and a sample database exist: made in preview mode
                 if dbsite is None:
                     dbsite, dbctx = _databases_site(b, tempfile.mkdtemp(prefix="vmos-demo-db-"))
                 where, page = dbsite, dbctx.new_page()
-            page.goto(where.url + (route if route.startswith("/") else f"/#/{route}"))
+            if route == "directory-policy":                                               # the Policy tab of Directory Services: needs a running (made-up) directory, so it has its own copy in preview mode
+                if polsite is None:
+                    polsite, polctx = _policy_site(b, tempfile.mkdtemp(prefix="vmos-demo-pol-"))
+                where, page = polsite, polctx.new_page()
+            page.goto(where.url + ("/#/directory" if route == "directory-policy" else route if route.startswith("/") else f"/#/{route}"))
+            if route == "directory-policy":
+                page.wait_for_selector("#pol-dom-select", timeout=15000)
+                page.select_option("#pol-dom-select", index=1)                            # the first recommended policy, so the description under the drop-down is in the picture
+                page.wait_for_selector("#pol-domain .pol-desc", timeout=5000)
             page.wait_for_load_state("networkidle")
             page.wait_for_timeout(900)
             try:                                                                              # pages that read the server first (Performance) are shown with their numbers in
@@ -112,8 +120,23 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 page.close()
         if dbsite is not None:
             dbsite.stop()
+        if polsite is not None:
+            polsite.stop()
         b.close()
     return shots
+
+
+def _policy_site(b, tmp):
+    """A throw-away copy in the Hot Staging Zone's preview mode, signed in, whose made-up directory is running, with the Policy tab of Directory Services open."""
+    from demosite import VOL, Site
+    site = Site(Path(tmp) / "polsite", staging=True)
+    site.start()
+    site.core.directory.update_conf(enabled=True, ready=True, demo=True, domain="corp.local", netbios="CORP", host="dc1", ip="10.247.0.2", created=int(time.time()))
+    ctx = b.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True, device_scale_factor=1)
+    ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'later'); sessionStorage.setItem('vmos.dir.section', 'policy'); } catch (e) {}")
+    if ctx.request.post(site.url + "/api/unlock", data=json.dumps({"volume_password": VOL}), headers={"X-VMOS": "1", "Content-Type": "application/json"}).status != 200:
+        raise SystemExit("the demo site would not unlock for the Policy tab")
+    return site, ctx
 
 
 def _databases_site(b, tmp):

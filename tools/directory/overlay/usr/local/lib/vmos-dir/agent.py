@@ -18,6 +18,7 @@ Rules this program keeps:
 
 Environment (tests only): VMOS_DIR_ROOT (prefix for every path), VMOS_DIR_PORT, VMOS_DIR_NOSYSTEMD=1 (start Samba directly, no systemctl).
 """
+import base64
 import json
 import os
 import re
@@ -30,7 +31,7 @@ import sys
 import threading
 import time
 
-VERSION = 2
+VERSION = 3                                  # 3: group policy objects (gpo.*) and the security id of each group
 ROOT = os.environ.get("VMOS_DIR_ROOT", "")
 NOSYSTEMD = os.environ.get("VMOS_DIR_NOSYSTEMD") == "1"
 MAX_LINE = 1 << 20
@@ -44,8 +45,8 @@ def P(path):
 PORT = os.environ.get("VMOS_DIR_PORT") or P("/dev/virtio-ports/org.vmos.directory")
 STATE_DIR = P("/persist/state")
 DC_JSON = STATE_DIR + "/dc.json"
-SMB_CONF = P("/etc/samba/smb.conf")
-SAM = P("/var/lib/samba/private/sam.ldb")
+SMB_CONF = os.environ.get("VMOS_DIR_SMB_CONF") or P("/etc/samba/smb.conf")
+SAM = os.environ.get("VMOS_DIR_SAM") or P("/var/lib/samba/private/sam.ldb")                     # the two environment names are for tests only
 LOGS = [P("/var/log/samba/log.samba"), P("/var/log/samba/log.samba.old")]
 RELEASE = P("/etc/vmos-dir-release")
 PRIV_GROUPS = ["Domain Admins", "Enterprise Admins", "Schema Admins", "Administrators", "Account Operators", "Backup Operators", "Server Operators",
@@ -657,11 +658,20 @@ def cmd_users_delete(a, ev):
 
 def cmd_groups_list(a, ev):
     need_running()
-    db, res = _search("(objectClass=group)", ["sAMAccountName", "description", "member", "groupType"])
+    db, res = _search("(objectClass=group)", ["sAMAccountName", "description", "member", "groupType", "objectSid"])
     out = []
     for m in res:
-        out.append({"name": _s(m, "sAMAccountName"), "description": _s(m, "description")[:100], "members": len(m.get("member") or []), "builtin": int(_s(m, "groupType") or 0) & 1 == 1})
-    return {"groups": sorted(out, key=lambda g: g["name"].lower())}
+        out.append({"name": _s(m, "sAMAccountName"), "description": _s(m, "description")[:100], "members": len(m.get("member") or []), "builtin": int(_s(m, "groupType") or 0) & 1 == 1, "sid": _sid_text(m)})
+    return {"groups": sorted(out, key=lambda g: g["name"].lower()), "domain_sid": domain_sid(db)}
+
+
+def _sid_text(m):
+    try:
+        from samba.dcerpc import security
+        from samba.ndr import ndr_unpack
+        return str(ndr_unpack(security.dom_sid, m["objectSid"][0]))
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _group_members(db, name, effective=False):
@@ -1016,6 +1026,476 @@ def cmd_logs(a, ev):
     return {"events": read_events(kind, n)}
 
 
+# ---- group policy objects -------------------------------------------------------------------------------------------------------
+# A policy is an object in the directory (its name, version, links and who it applies to) plus a folder in SYSVOL (the files Windows reads). The host sends the finished files;
+# this program only writes the four file names it knows, into the policy's own folder, and keeps the object, the version numbers and the file permissions in step.
+RE_GUID = re.compile(r"^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$")
+RE_EXT = re.compile(r"^(\[\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\}(\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\})+\])*$")
+RE_GPONAME = re.compile(r"^[^\x00-\x1f\x7f\s](?:[^\x00-\x1f\x7f]{0,62}[^\x00-\x1f\x7f\s])?$")
+APPLY_RIGHT = "edacfd8f-ffb3-11d1-b41d-00a0c968f939"                      # "Apply group policy": who holds it on a policy is who the policy applies to
+BUILTIN_GPOS = {"{31B2F340-016D-11D2-945F-00C04FB984F9}": "Default Domain Policy", "{6AC1786C-016F-11D2-945F-00C04FB984F9}": "Default Domain Controllers Policy"}
+GPO_FILES = {"machine_pol": ("Machine", "Registry.pol"), "user_pol": ("User", "Registry.pol"), "inf": ("Machine", "Microsoft", "Windows NT", "SecEdit", "GptTmpl.inf"),
+             "audit": ("Machine", "Microsoft", "Windows NT", "Audit", "audit.csv"),
+             "meta": ("yado.json",)}                                     # Yado One's own note about the policy (what it was made from); Windows ignores it and it does not count as a change
+GPO_MAX_FILE = 600 * 1024
+SECINFO_ALL = 0x1 | 0x2 | 0x4                                             # owner, group, DACL
+GPLINK_DISABLED, GPLINK_ENFORCED = 1, 2
+
+
+def _ci(folder, name):
+    """The path of `name` inside `folder`, whatever capital letters the folder already uses for it (the built-in policies say MACHINE, a policy made by Windows says Machine)."""
+    try:
+        for n in os.listdir(folder):
+            if n.lower() == name.lower():
+                return os.path.join(folder, n)
+    except OSError:
+        pass
+    return os.path.join(folder, name)
+
+
+def _gpo_path(root, parts, make=False):
+    path = root
+    for i, part in enumerate(parts):
+        path = _ci(path, part)
+        if make and i < len(parts) - 1:
+            os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _policies_dir(db):
+    from samba.param import LoadParm
+    lp = LoadParm()
+    lp.load(SMB_CONF)
+    sysvol = lp.get("path", "sysvol") or P("/var/lib/samba/sysvol")
+    return os.path.join(sysvol, db.domain_dns_name().lower(), "Policies")
+
+
+def _gpo_dn(db, guid):
+    import ldb
+    return ldb.Dn(db, f"CN={guid},CN=Policies,CN=System,{db.get_default_basedn()}")
+
+
+def _need_guid(a, key="guid"):
+    g = str(a.get(key) or "").upper()
+    if not RE_GUID.match(g):
+        raise Bad("That policy is not valid.")
+    return g
+
+
+def _parse_gplink(text):
+    out = []
+    for part in (text or "").split("]"):
+        if not part:
+            continue
+        d = part.split(";")
+        if len(d) != 2 or not d[0].startswith("[LDAP://"):
+            continue                                                         # a link this program cannot read is dropped from the view, never rewritten from it (see _set_links)
+        try:
+            out.append({"dn": d[0][8:], "options": int(d[1])})
+        except ValueError:
+            continue
+    return out
+
+
+def _encode_gplink(items):
+    return "".join("[LDAP://%s;%d]" % (i["dn"], i["options"]) for i in items)
+
+
+def _get_links(db, dn):
+    import ldb
+    rs = db.search(base=dn, scope=ldb.SCOPE_BASE, attrs=["gPLink"])
+    return _parse_gplink(_s(rs[0], "gPLink")) if rs else []
+
+
+def _set_links(db, dn, items):
+    """Writes the whole link list of one container (the domain). Links to other policies keep their place and options exactly as they were."""
+    import ldb
+    m = ldb.Message()
+    m.dn = ldb.Dn(db, str(dn)) if not isinstance(dn, ldb.Dn) else dn
+    rs = db.search(base=m.dn, scope=ldb.SCOPE_BASE, attrs=["gPLink"])
+    had = bool(rs and rs[0].get("gPLink"))
+    if items:
+        m["gPLink"] = ldb.MessageElement(_encode_gplink(items), ldb.FLAG_MOD_REPLACE if had else ldb.FLAG_MOD_ADD, "gPLink")
+    elif had:
+        m["gPLink"] = ldb.MessageElement([], ldb.FLAG_MOD_DELETE, "gPLink")
+    else:
+        return
+    db.modify(m)
+
+
+def _computer_sid(db, name):
+    import ldb
+    rs = db.search(base=db.get_default_basedn(), scope=ldb.SCOPE_SUBTREE, expression=f"(&(objectClass=computer)(sAMAccountName={ldap_escape(name)}$))", attrs=["objectSid"])
+    if not rs:
+        raise Bad(f"The computer {name} is not in the domain.")
+    return _sid_text(rs[0])
+
+
+def _sd_of(db, dn):
+    import ldb
+    from samba.dcerpc import security
+    from samba.ndr import ndr_unpack
+    rs = db.search(base=dn, scope=ldb.SCOPE_BASE, attrs=["nTSecurityDescriptor"], controls=[f"sd_flags:1:{SECINFO_ALL}"])
+    sd = ndr_unpack(security.descriptor, rs[0]["nTSecurityDescriptor"][0])
+    return sd, security.dom_sid(db.get_domain_sid())
+
+
+APPLY_ACE = re.compile(r"\(OA;[A-Z]*;CR;" + APPLY_RIGHT + r";;([^)]*)\)", re.I)
+
+
+def _name_of_sid(db, sid):
+    import ldb
+    alias = {"AU": "Authenticated Users", "WD": "Everyone", "DC": "Domain Computers", "DA": "Domain Admins", "SY": "System", "ED": "Enterprise Domain Controllers", "DU": "Domain Users"}
+    if sid in alias:
+        return alias[sid]
+    try:
+        rs = db.search(base=f"<SID={sid}>", scope=ldb.SCOPE_BASE, attrs=["sAMAccountName"])
+        return _s(rs[0], "sAMAccountName").rstrip("$") if rs else sid
+    except Exception:  # noqa: BLE001
+        return sid
+
+
+def _who_applies(db, dn):
+    """Who holds the right to apply this policy: everybody (Authenticated Users, Everyone, Domain Computers) or named computers and groups."""
+    sd, dom = _sd_of(db, dn)
+    sddl = sd.as_sddl(dom)
+    names, everyone = [], False
+    for m in APPLY_ACE.finditer(sddl):
+        t = m.group(1)
+        if t in ("AU", "WD", "DC"):
+            everyone = True
+        else:
+            names.append(_name_of_sid(db, t))
+    return {"all": everyone, "names": sorted(set(names), key=str.lower)}
+
+
+def _set_filter(db, dn, sids):
+    """None: everybody (the Authenticated Users). A list of security ids: only those hold the right to apply. Reading stays with Authenticated Users either way."""
+    from samba.dcerpc import security
+    from samba.ndr import ndr_pack
+    import ldb
+    sd, dom = _sd_of(db, dn)
+    sddl = APPLY_ACE.sub("", sd.as_sddl(dom))
+    ace = "".join(f"(OA;CI;CR;{APPLY_RIGHT};;{t})" for t in (["AU"] if sids is None else sids))
+    at = sddl.find("S:")
+    sddl = (sddl + ace) if at < 0 else (sddl[:at] + ace + sddl[at:])
+    new = security.descriptor.from_sddl(sddl, dom)
+    m = ldb.Message()
+    m.dn = dn
+    m["nTSecurityDescriptor"] = ldb.MessageElement(ndr_pack(new), ldb.FLAG_MOD_REPLACE, "nTSecurityDescriptor")
+    db.modify(m, controls=[f"sd_flags:1:{security.SECINFO_DACL}"])
+
+
+def _read_file(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _gpt_ini(version):
+    return f"[General]\r\nVersion={version}\r\n".encode()
+
+
+def _sysvol_reset():
+    rc, _, e = run(["samba-tool", "ntacl", "sysvolreset", f"--configfile={SMB_CONF}"], 600)
+    if rc != 0:
+        raise Failed("The policy was saved, but its file permissions could not be set: " + clean_err(e, 160))
+
+
+def _link_view(db, domain_dn, guid):
+    """Every place a policy is linked: container name, whether the link is off, enforced, and its place among the others."""
+    import ldb
+    gdn = str(_gpo_dn(db, guid)).lower()
+    out = []
+    for m in db.search(base=db.get_default_basedn(), scope=ldb.SCOPE_SUBTREE, expression="(gPLink=*)", attrs=["gPLink", "name"]):
+        items = _parse_gplink(_s(m, "gPLink"))
+        for i, it in enumerate(items):
+            if it["dn"].lower() == gdn:
+                out.append({"container": str(m.dn), "name": "the whole domain" if str(m.dn).lower() == str(domain_dn).lower() else _s(m, "name"), "domain": str(m.dn).lower() == str(domain_dn).lower(),
+                            "off": bool(it["options"] & GPLINK_DISABLED), "enforced": bool(it["options"] & GPLINK_ENFORCED), "place": i + 1, "of": len(items)})
+    return out
+
+
+def _gpo_summary(db, m, domain_dn):
+    guid = _s(m, "cn").upper()
+    flags = int(_s(m, "flags") or 0)
+    ver = int(_s(m, "versionNumber") or 0)
+    return {"guid": guid, "name": _s(m, "displayName"), "builtin": guid in BUILTIN_GPOS, "version": ver, "machine_version": ver & 0xFFFF, "user_version": ver >> 16,
+            "flags": flags, "created": _s(m, "whenCreated")[:14], "changed": _s(m, "whenChanged")[:14], "machine_ext": _s(m, "gPCMachineExtensionNames"), "user_ext": _s(m, "gPCUserExtensionNames"),
+            "links": _link_view(db, domain_dn, guid), "applies": _who_applies(db, m.dn)}
+
+
+def cmd_gpo_list(a, ev):
+    need_running()
+    import ldb
+    db = samdb()
+    base = db.get_default_basedn()
+    pol = ldb.Dn(db, f"CN=Policies,CN=System,{base}")
+    res = db.search(base=pol, scope=ldb.SCOPE_ONELEVEL, expression="(objectClass=groupPolicyContainer)",
+                    attrs=["cn", "displayName", "flags", "versionNumber", "whenCreated", "whenChanged", "gPCMachineExtensionNames", "gPCUserExtensionNames"])
+    out = [_gpo_summary(db, m, base) for m in res]
+    order = [i["dn"].split(",")[0][3:].upper() for i in _get_links(db, base)]
+    return {"policies": sorted(out, key=lambda g: g["name"].lower()), "domain_order": order}
+
+
+def cmd_gpo_read(a, ev):
+    need_running()
+    guid = _need_guid(a)
+    import ldb
+    db = samdb()
+    dn = _gpo_dn(db, guid)
+    rs = db.search(base=dn, scope=ldb.SCOPE_BASE, attrs=["cn", "displayName", "flags", "versionNumber", "whenCreated", "whenChanged", "gPCMachineExtensionNames", "gPCUserExtensionNames"])
+    if not rs:
+        raise Bad("That policy does not exist.")
+    folder = os.path.join(_policies_dir(db), guid)
+    files = {}
+    for key, parts in GPO_FILES.items():
+        raw = _read_file(_gpo_path(folder, parts))
+        files[key] = base64.b64encode(raw).decode() if raw is not None and len(raw) <= GPO_MAX_FILE else None
+    return {**_gpo_summary(db, rs[0], db.get_default_basedn()), "files": files}
+
+
+def cmd_gpo_write(a, ev):
+    """Make a policy, or change one: its files, its name, who it applies to and whether it is linked to the domain. The version goes up only for the part (computer or user) that really changed."""
+    need_running()
+    import ldb
+    import uuid
+    db = samdb()
+    base = db.get_default_basedn()
+    guid = a.get("guid")
+    creating = not guid
+    if creating:
+        name = str(a.get("name") or "")
+        if not RE_GPONAME.match(name):
+            raise Bad("The policy needs a name of 1 to 64 characters.")
+        if db.search(base=base, scope=ldb.SCOPE_SUBTREE, expression=f"(&(objectClass=groupPolicyContainer)(displayName={ldap_escape(name)}))", attrs=["cn"]):
+            raise Bad("A policy with that name already exists. Pick another name.")
+        guid = "{%s}" % str(uuid.uuid4()).upper()
+    else:
+        guid = _need_guid(a)
+        name = a.get("name")
+        if name is not None and not RE_GPONAME.match(str(name)):
+            raise Bad("The policy needs a name of 1 to 64 characters.")
+    if guid in BUILTIN_GPOS:
+        raise Bad("The built-in policies are not changed from here.")
+    files = a.get("files") or {}
+    if not isinstance(files, dict) or set(files) - set(GPO_FILES):
+        raise Bad("Unknown policy file.")
+    data = {}
+    for k, v in files.items():
+        if v is None:
+            data[k] = None
+            continue
+        try:
+            raw = base64.b64decode(str(v), validate=True)
+        except ValueError:
+            raise Bad("A policy file is not valid.") from None
+        if len(raw) > GPO_MAX_FILE:
+            raise Bad("A policy file is too large.")
+        data[k] = raw
+    ext = {}
+    for k in ("machine", "user"):
+        if a.get(k + "_ext") is not None:
+            e = str(a.get(k + "_ext"))
+            if not RE_EXT.match(e) or len(e) > 2000:
+                raise Bad("The policy's list of settings types is not valid.")
+            ext[k] = e
+    filt = a.get("filter", "keep")
+    if filt not in ("keep", "all") and not (isinstance(filt, list) and all(isinstance(x, str) and RE_COMP.match(x) for x in filt) and 1 <= len(filt) <= 200):
+        raise Bad("The list of computers is not valid.")
+    link, off = a.get("link"), a.get("off")
+    if (link is not None and not isinstance(link, bool)) or (off is not None and not isinstance(off, bool)):
+        raise Bad("The link setting must be yes or no.")
+
+    dn = _gpo_dn(db, guid)
+    pdir = _policies_dir(db)
+    folder = os.path.join(pdir, guid)
+    cur_ver, cur_machine_ext, cur_user_ext = 0, "", ""
+    if not creating:
+        rs = db.search(base=dn, scope=ldb.SCOPE_BASE, attrs=["versionNumber", "gPCMachineExtensionNames", "gPCUserExtensionNames", "displayName"])
+        if not rs:
+            raise Bad("That policy does not exist.")
+        cur_ver, cur_machine_ext, cur_user_ext = int(_s(rs[0], "versionNumber") or 0), _s(rs[0], "gPCMachineExtensionNames"), _s(rs[0], "gPCUserExtensionNames")
+        if name is not None and name != _s(rs[0], "displayName") and db.search(base=base, scope=ldb.SCOPE_SUBTREE, expression=f"(&(objectClass=groupPolicyContainer)(displayName={ldap_escape(str(name))}))", attrs=["cn"]):
+            raise Bad("A policy with that name already exists. Pick another name.")
+    sids = None
+    if isinstance(filt, list):
+        sids = [_computer_sid(db, n.rstrip("$")) for n in filt]
+
+    # the files
+    machine_changed = user_changed = False
+    try:
+        os.makedirs(os.path.join(folder), exist_ok=True)
+        for sub in ("Machine", "User"):
+            os.makedirs(_ci(folder, sub), exist_ok=True)
+        for k, raw in data.items():
+            path = _gpo_path(folder, GPO_FILES[k], make=raw is not None)
+            old = _read_file(path)
+            if old == raw:
+                continue
+            if raw is None:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            else:
+                tmp = path + ".vmos-new"
+                with open(tmp, "wb") as f:
+                    f.write(raw)
+                os.replace(tmp, path)
+            if k == "user_pol":
+                user_changed = True
+            elif k != "meta":
+                machine_changed = True
+        if "machine" in ext and ext["machine"] != cur_machine_ext:
+            machine_changed = True
+        if "user" in ext and ext["user"] != cur_user_ext:
+            user_changed = True
+        ver = cur_ver
+        if creating or machine_changed:
+            ver = (ver & ~0xFFFF) | (((ver & 0xFFFF) + 1) & 0xFFFF)
+        if user_changed:
+            ver = (ver & 0xFFFF) | ((((ver >> 16) + 1) & 0xFFFF) << 16)
+        with open(_ci(folder, "GPT.INI"), "wb") as f:
+            f.write(_gpt_ini(ver))
+
+        db.transaction_start()
+        try:
+            if creating:
+                for obj, cls in ((dn, "groupPolicyContainer"), (ldb.Dn(db, f"CN=User,{dn}"), "container"), (ldb.Dn(db, f"CN=Machine,{dn}"), "container")):
+                    m = ldb.Message()
+                    m.dn = obj
+                    m["objectClass"] = ldb.MessageElement(cls, ldb.FLAG_MOD_ADD, "objectClass")
+                    db.add(m)
+            m = ldb.Message()
+            m.dn = dn
+            n = 0
+
+            def put(attr, val):
+                nonlocal n
+                n += 1
+                m[f"a{n:02d}"] = ldb.MessageElement(str(val), ldb.FLAG_MOD_REPLACE, attr)
+
+            if name is not None:
+                put("displayName", name)
+            if creating:
+                realm = db.domain_dns_name().lower()
+                put("gPCFileSysPath", f"\\\\{realm}\\sysvol\\{realm}\\Policies\\{guid}")
+                put("gpcFunctionalityVersion", 2)
+                put("flags", 0)
+            put("versionNumber", ver)
+            if "machine" in ext:
+                put("gPCMachineExtensionNames", ext["machine"]) if ext["machine"] else None
+            if "user" in ext:
+                put("gPCUserExtensionNames", ext["user"]) if ext["user"] else None
+            db.modify(m, controls=["permissive_modify:0"])
+            if not creating:
+                for attr, key in (("gPCMachineExtensionNames", "machine"), ("gPCUserExtensionNames", "user")):
+                    if key in ext and not ext[key]:
+                        r = ldb.Message()
+                        r.dn = dn
+                        r["x"] = ldb.MessageElement([], ldb.FLAG_MOD_DELETE, attr)
+                        try:
+                            db.modify(r)
+                        except ldb.LdbError:
+                            pass                                          # it was not there
+            if filt != "keep":
+                _set_filter(db, dn, None if filt == "all" else sids)
+            if link is not None or off is not None:
+                items = _get_links(db, base)
+                mine = next((i for i in items if i["dn"].lower() == str(dn).lower()), None)
+                if link is False and mine:
+                    items.remove(mine)
+                elif link or (link is None and mine):
+                    if not mine:
+                        mine = {"dn": str(dn), "options": 0}
+                        items.append(mine)                                # the newest link is the last one: the last policy that is applied wins
+                    if off is not None:
+                        mine["options"] = (mine["options"] | GPLINK_DISABLED) if off else (mine["options"] & ~GPLINK_DISABLED)
+                _set_links(db, base, items)
+        except Exception:
+            db.transaction_cancel()
+            raise
+        db.transaction_commit()
+    except Bad:
+        if creating:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
+    except Exception as e:  # noqa: BLE001
+        if creating:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise Failed("The policy could not be saved: " + clean_err(str(e), 160)) from None
+    _sysvol_reset()
+    return {"guid": guid, "version": ver, "created": creating}
+
+
+def cmd_gpo_link(a, ev):
+    """Switch a policy's link to the domain on or off, or move policies in the order they are applied (the last one wins)."""
+    need_running()
+    db = samdb()
+    base = db.get_default_basedn()
+    items = _get_links(db, base)
+    order = a.get("order")
+    if order is not None:
+        if not isinstance(order, list) or not all(isinstance(g, str) and RE_GUID.match(g.upper()) for g in order) or len(order) > 500:
+            raise Bad("The order is not valid.")
+        want = [str(_gpo_dn(db, g.upper())).lower() for g in order]
+        keep = [i for i in items if i["dn"].lower() not in want]
+        rank = {d: n for n, d in enumerate(want)}
+        listed = sorted([i for i in items if i["dn"].lower() in want], key=lambda i: rank[i["dn"].lower()])
+        items = keep + listed
+    guid = a.get("guid")
+    if guid:
+        guid = _need_guid(a)
+        if guid in BUILTIN_GPOS:
+            raise Bad("The built-in policies are not changed from here.")
+        dn = str(_gpo_dn(db, guid))
+        mine = next((i for i in items if i["dn"].lower() == dn.lower()), None)
+        if mine is None:
+            raise Bad("That policy is not linked to the domain.")
+        if a.get("off") is not None:
+            if not isinstance(a["off"], bool):
+                raise Bad("The setting must be yes or no.")
+            mine["options"] = (mine["options"] | GPLINK_DISABLED) if a["off"] else (mine["options"] & ~GPLINK_DISABLED)
+    try:
+        _set_links(db, base, items)
+    except Exception as e:  # noqa: BLE001
+        raise Failed("The links could not be changed: " + clean_err(str(e), 160)) from None
+    return {"order": [i["dn"].split(",")[0][3:].upper() for i in items]}
+
+
+def cmd_gpo_delete(a, ev):
+    need_running()
+    import ldb
+    guid = _need_guid(a)
+    if guid in BUILTIN_GPOS:
+        raise Bad("The built-in policies cannot be deleted.")
+    db = samdb()
+    dn = _gpo_dn(db, guid)
+    if not db.search(base=dn, scope=ldb.SCOPE_BASE, attrs=["cn"]):
+        raise Bad("That policy does not exist.")
+    base = db.get_default_basedn()
+    try:
+        db.transaction_start()
+        try:
+            for m in db.search(base=base, scope=ldb.SCOPE_SUBTREE, expression="(gPLink=*)", attrs=["gPLink"]):          # a link left behind would point at nothing
+                items = _parse_gplink(_s(m, "gPLink"))
+                keep = [i for i in items if i["dn"].lower() != str(dn).lower()]
+                if len(keep) != len(items):
+                    _set_links(db, m.dn, keep)
+            db.delete(dn, ["tree_delete:1"])
+        except Exception:
+            db.transaction_cancel()
+            raise
+        db.transaction_commit()
+    except Exception as e:  # noqa: BLE001
+        raise Failed("The policy could not be deleted: " + clean_err(str(e), 160)) from None
+    shutil.rmtree(os.path.join(_policies_dir(db), guid), ignore_errors=True)
+    return {"deleted": guid}
+
+
 def cmd_shutdown(a, ev):
     reboot = bool(a.get("reboot"))
     STATE.update(phase="stopping", detail="Shutting down.")
@@ -1030,7 +1510,8 @@ FAST = {"hello": cmd_hello, "time.set": cmd_time_set}
 COMMANDS = {"status": cmd_status, "provision": cmd_provision, "selftest": cmd_selftest, "integrity": cmd_integrity, "logs": cmd_logs, "policy.set": cmd_policy_set,
             "users.list": cmd_users_list, "users.verify": cmd_users_verify, "users.create": cmd_users_create, "users.setpassword": cmd_users_setpassword, "users.state": cmd_users_state, "users.delete": cmd_users_delete,
             "groups.list": cmd_groups_list, "groups.members": cmd_groups_members, "groups.change": cmd_groups_change, "groups.create": cmd_groups_create,
-            "computers.list": cmd_computers_list, "computers.delete": cmd_computers_delete, "krbtgt.renew": cmd_krbtgt_renew, "shutdown": cmd_shutdown}
+            "computers.list": cmd_computers_list, "computers.delete": cmd_computers_delete, "krbtgt.renew": cmd_krbtgt_renew, "shutdown": cmd_shutdown,
+            "gpo.list": cmd_gpo_list, "gpo.read": cmd_gpo_read, "gpo.write": cmd_gpo_write, "gpo.link": cmd_gpo_link, "gpo.delete": cmd_gpo_delete}
 
 
 # ---- the conversation with the host ----------------------------------------------------------------------------------------------
