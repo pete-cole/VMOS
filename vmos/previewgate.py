@@ -21,7 +21,7 @@ from .previewer import NOT_ALLOWED  # noqa: F401  (the one message, also used by
 OPEN_GET = (
     "/api/system/info", "/api/status", "/api/window", "/api/overview", "/api/journey", "/api/pending", "/api/images", "/api/catalog", "/api/downloads", "/api/drivers", "/api/multi",
     "/api/performance", "/api/storage", "/api/selftest", "/api/system/check", "/api/roles", "/api/templates", "/api/vms", "/api/search", "/api/favorites", "/api/vuln",
-    "/api/vuln/summary", "/api/vuln/job", "/api/fw", "/api/fw/stats", "/api/fw/filter", "/api/fw/hub", "/api/fw/threat", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/app",
+    "/api/vuln/summary", "/api/vuln/job", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/app",
 )
 # the few things that are done with no machine in them
 OPEN_POST = ("/api/logout", "/api/portal/active", "/api/portal/logout", "/api/preview/comments", "/api/vms", "/api/fw/wizard/plan", "/api/fw/test")

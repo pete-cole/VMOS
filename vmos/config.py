@@ -70,6 +70,7 @@ class Config:
     backup_retry_s: int = int(os.environ.get("VMOS_BACKUP_RETRY_S", 6 * 3600))          # after a backup that did not finish (or was skipped for lack of room), the next try waits this long
     session_idle_s: int = int(os.environ.get("VMOS_SESSION_IDLE_S", 900))
     portal_idle_s: int = int(os.environ.get("VMOS_PORTAL_IDLE_S", 600))        # no input for this long: a user's session locks and their machine freezes
+    portal_default_open: bool = os.environ.get("VMOS_PORTAL_DEFAULT_OPEN", "0") == "1"       # the portal sign-in page when the Developers page has never been used to switch it: off (the Public Preview page is the front door)
     portal_max_s: int = int(os.environ.get("VMOS_PORTAL_MAX_S", 43200))        # a user's session ends after this long, whatever they are doing
     host: str = os.environ.get("VMOS_HOST", "127.0.0.1")
     port: int = int(os.environ.get("VMOS_PORT", 8443))

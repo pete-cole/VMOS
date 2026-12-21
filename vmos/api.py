@@ -21,7 +21,9 @@ from .core import VMOS, VMOSError
 from .crypto import PolicyError
 from .phoneapp.service import OPEN_PATHS, VPN_OPEN_PATHS, is_phone_net, is_vpn
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
+from .limits import Limiter
 from .previewer import NOT_ALLOWED, PREVIEW_CTX
+from .signup import Signup, SignupError
 from .rfbpump import RfbPump
 from . import previewgate, visitor
 from . import approveapi, selftest, syscheck, trust
@@ -50,13 +52,13 @@ class CleanIn(BaseModel):
 
 
 class InitIn(BaseModel):
-    volume_password: str
-    admin_password: str
-    setup_code: str = ""
+    volume_password: str = Field(max_length=200)
+    admin_password: str = Field(max_length=200)
+    setup_code: str = Field("", max_length=40)
 
 
 class UnlockIn(BaseModel):
-    volume_password: str
+    volume_password: str = Field(max_length=200)
 
 
 class CreateIn(BaseModel):
@@ -166,8 +168,18 @@ class AssignIn(Pw):
     recovery: bool = False
 
 
+class SignupIn(BaseModel):
+    email: str = Field(max_length=200)
+    website: str = Field("", max_length=200)             # a hidden box: people leave it empty, bots fill it in
+
+
+class ClaimIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    password: str = Field(min_length=1, max_length=200)
+
+
 class LoginIn(BaseModel):
-    name: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=1, max_length=200)
 
 
@@ -269,6 +281,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     sessions: dict[str, float] = {}
     linked: dict[str, str] = {}              # operator cookie -> the portal session that earned it (an administrator who signed in at the portal)
     portal = Portal(core)
+    core.signup = Signup(core)                        # joining the Public Preview by e-mail, and the portal sign-in switch (vmos/signup.py)
+    login_lim = Limiter()                             # failed portal sign-ins, counted per network address
     core.portal = portal                              # so that a change in the directory can sign a domain user out of it
 
     @app.exception_handler(LoginError)
@@ -378,7 +392,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.method not in ("GET", "HEAD") and request.headers.get("x-vmos") != "1":
-            return JSONResponse({"error": "missing X-VMOS header"}, 403)     # CSRF: cross-site forms cannot set it
+            return JSONResponse({"error": "missing X-VMOS header"}, 403, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})     # CSRF: cross-site forms cannot set it
         why = tailnet_refusal(request.client.host if request.client else "", request.cookies.get("vmos_dev"), request.url.path)
         if why:
             return JSONResponse({"error": why, "code": "no-pass"}, 403)
@@ -405,6 +419,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if took >= core.cfg.slow_request_s:
             note_slow(request.url.path, took)
         r.headers.update({"Cache-Control": "no-cache" if request.url.path.startswith(PUBLIC_FILES) else "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+                          "X-Content-Type-Options": "nosniff", "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+                          **({"Strict-Transport-Security": "max-age=31536000"} if request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https" else {}),
                           "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
         return r
 
@@ -461,7 +477,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         # and an administrator who is already signed in. /admin below always opens them.
         # A paired phone's app opens the console at this address with its own pass (vmos_dev): it is not sent to the portal, whose pages the phone gate does not allow.
         if core.initialised() and core.vault.unlocked and not alive(request.cookies.get(CK)) and not request.cookies.get("vmos_dev"):
-            return RedirectResponse("/portal", status_code=302, headers={"Cache-Control": "no-store"})
+            return RedirectResponse("/preview" if (core.previewer.enabled() or not core.signup.portal_open()) else "/portal", status_code=302, headers={"Cache-Control": "no-store"})
         return FileResponse(STATIC / "index.html")
 
     @app.get("/admin")
@@ -681,9 +697,12 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 "preview_person": {"exists": bool(core.previewer.uid()), "on": core.previewer.enabled()}}
 
     @app.post("/api/vms", dependencies=S)
-    def create(b: CreateIn):
+    def create(b: CreateIn, request: Request):
         iso = str(core.image_path(b.iso_image)) if b.iso_image else None
         if PREVIEW_CTX.get():                                          # the Public Preview: a small machine, for itself only, and only three at a time
+            ls = portal.sessions.get(linked.get(request.cookies.get(CK) or "") or "")
+            if ls is not None and core.previewer.members().get(ls.uid):                  # visitors who joined by e-mail look at the demo machine; only the shared Preview makes its own
+                raise HTTPException(403, NOT_ALLOWED)
             size, mem, cpus, owner = core.previewer.limit_new(b.size_gb, b.mem_mb, b.cpus, b.owner, b.recovery, iso)
             r = core.create_vm(b.name, size, mem, cpus, iso, b.profile, owner=owner, recovery=False, internet=b.internet)
             if not owner:
@@ -1258,8 +1277,40 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return portal.session(request.cookies.get(CKU), live=False)
 
     @app.get("/portal")
-    def portal_page():
+    def portal_page(request: Request):
+        # While the portal sign-in page is switched off (Developers page) it is not shown: the visitor goes to the Public Preview page. Someone already signed in as a Preview visitor still gets
+        # the page (that is where their machine is), and /admin is always the administrator's door.
+        if core.vault.unlocked and core.index and not core.signup.portal_open():
+            try:
+                ps = portal.session(request.cookies.get(CKU), live=False)
+            except (PortalAuth, PortalLocked, PortalMustChange):
+                ps = None
+            if not ps or not core.previewer.is_preview(ps.uid):
+                return RedirectResponse("/preview", status_code=302, headers={"Cache-Control": "no-store"})
         return FileResponse(STATIC / "portal.html")
+
+    @app.get("/preview")
+    def preview_page():
+        return FileResponse(STATIC / "preview.html")
+
+    @app.get("/api/preview/page")
+    def preview_page_info():
+        return core.signup.page()
+
+    @app.post("/api/preview/signup")
+    def preview_signup(b: SignupIn, request: Request):
+        """A visitor asks for a one-time link by e-mail. The answer is the same whatever the address (see vmos/signup.py)."""
+        try:
+            return core.signup.request_link(b.email, visitor.who(request)[0], b.website)
+        except SignupError as e:
+            raise HTTPException(429, str(e)) from None
+
+    @app.post("/api/preview/claim")
+    def preview_claim(b: ClaimIn, request: Request):
+        try:
+            return core.signup.claim(b.token, b.password, visitor.who(request)[0])
+        except SignupError as e:
+            raise HTTPException(400, str(e)) from None
 
     @app.get("/manifest.webmanifest")
     def web_manifest():
@@ -1276,7 +1327,20 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/portal/login")
     def portal_login(b: LoginIn, request: Request, response: Response):
-        s = portal.login(b.name, b.password)
+        ip = visitor.who(request)[0]
+        if not login_lim.allow(f"f:{ip}", 15, 600, record=False):               # one network address that keeps failing is held back, whichever names it tries
+            raise Throttled("Too many failed attempts from your network. Try again in a few minutes.")
+        try:
+            name = core.signup.login_name(b.name) if core.vault.unlocked and core.accounts is not None else b.name
+            s = portal.login(name, b.password)
+            pvw = core.previewer.is_preview(s.uid)
+            if (pvw and not core.previewer.enabled()) or (not pvw and not core.signup.portal_open()):     # a closed Preview, or the portal page is switched off: the same answer as a wrong password
+                portal.logout(s.token)
+                core.audit.log("portal.login_refused", why="closed")
+                raise LoginError("Wrong user name or password.")
+        except (LoginError, Throttled):
+            login_lim.allow(f"f:{ip}", 15, 600)
+            raise
         if core.previewer.is_preview(s.uid) and s.kind != "user":              # never: whatever its role has become, the Preview sign-in does not get to be an administrator or an auditor
             portal.logout(s.token)
             raise HTTPException(403, NOT_ALLOWED)
@@ -1482,7 +1546,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if tailnet_refusal(sock.client.host if sock.client else "", sock.cookies.get("vmos_dev"), sock.url.path):
             return None
         tok = sock.cookies.get(CK)
-        if not valid_token(tok):
+        if not valid_token(tok) or pv_console(tok):                  # the Public Preview's console never gets the Developers page, even if a check further in were missed
             return None
         origin = sock.headers.get("origin")
         if origin and urlparse(origin).netloc != sock.headers.get("host"):

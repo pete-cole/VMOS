@@ -462,6 +462,61 @@ export function mount() {
         pv.total ? h("button", { class: "btn sm ghost", type: "button", disabled: ro, onclick: pvDeleteAll }, icon("trash", 15), "Delete all") : null), notes));
   }
 
+  // ---- joining the Public Preview by e-mail, the mail account that sends the links, and the portal sign-in page switch ----------------------------------------------
+  let su = null, suLoading = false;
+  const suHost = h("div", {});
+  const fld = (label, el, hint) => h("div", { class: "field", style: { textAlign: "left", maxWidth: "420px" } }, h("label", {}, label), el, hint ? h("small", { class: "hint" }, hint) : null);
+  const suInput = (label, type, value, ac) => h("input", { class: "input", type, value: value || "", autocomplete: ac || "off", "aria-label": label });
+  async function suLoad() {
+    if (dead || suLoading) return;
+    suLoading = true;
+    const before = su ? JSON.stringify(su) : "";
+    try { su = await api("/api/dev/signup"); } catch (e) { suLoading = false; if (e.code !== "dev-locked") err(e); return; }
+    suLoading = false;
+    if (!dead && JSON.stringify(su) !== before && !suHost.contains(document.activeElement && document.activeElement.tagName === "INPUT" ? document.activeElement : null)) suPaint();     // not while someone is typing in it
+  }
+  const suSave = async (path, body, said) => { try { su = await api(path, body); toast(said, "ok", 4000); suPaint(); } catch (e) { err(e); } };
+  async function portalSwitch(open) {
+    if (!open) {
+      const ok = await confirmDialog({ title: "Turn the portal sign-in page off?", confirm: "Turn it off", danger: true,
+        message: "Everyone who signs in at the portal with an ordinary account is signed out, and the main address and /portal go to the Public Preview page instead. Only Public Preview visitors can sign in there. Your own sign-in at /admin is not affected. You can turn it back on here at any time." });
+      if (!ok) return;
+    }
+    await suSave("/api/dev/portal", { open }, open ? "The portal sign-in page is on." : "The portal sign-in page is off.");
+  }
+  function suPaint() {
+    if (!su) return;
+    const ro = !!su.staging, m = su.mail || {};
+    const host = suInput("Mail server", "text", m.host), port = suInput("Port", "number", m.port || 587), user = suInput("Mail user name", "text", m.user, "off");
+    const pw = suInput("Mail password", "password", "", "new-password"); pw.placeholder = m.has_password ? "Saved. Leave empty to keep it." : "The mail account's password";
+    const from = suInput("Sender address", "email", m.from_addr), fromName = suInput("Sender name", "text", m.from_name || "Yado One");
+    const sec = h("select", { class: "input", "aria-label": "Connection" }, h("option", { value: "starttls" }, "STARTTLS (port 587)"), h("option", { value: "ssl" }, "SSL (port 465)")); sec.value = m.security || "starttls";
+    const base = suInput("Public address", "text", su.base); base.placeholder = "https://yado.one";
+    const to = suInput("Send a test to", "email", ""); to.placeholder = "you@example.com";
+    const members = su.members || [];
+    clear(suHost).append(h("div", { class: "card", id: "su-card" },
+      h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Portal sign-in page"), h("span", { class: `chip ${su.portal_open ? "ok" : "warn"}`, id: "su-portal-chip" }, su.portal_open ? "On" : "Off")),
+      h("p", { class: "muted" }, su.portal_open ? "The portal sign-in page at /portal is open to everyone with an account." : "The portal sign-in page is off: /portal and the main address go to the Public Preview page, and only Public Preview visitors can sign in there. Your own sign-in at /admin is not affected."),
+      h("div", { class: "pv-row" }, h("button", { class: su.portal_open ? "btn danger" : "btn primary", id: "su-portal-btn", type: "button", disabled: ro, onclick: () => portalSwitch(!su.portal_open) }, icon("power", 17), su.portal_open ? "Turn the portal sign-in page off" : "Turn the portal sign-in page on")),
+      h("div", { class: "dv-head", style: { marginTop: "22px" } }, h("h3", { style: { margin: 0, flex: 1 } }, "Join the Public Preview by e-mail"), h("span", { class: `chip ${su.available ? "ok" : "warn"}`, id: "su-chip" }, su.available ? "Working" : "Not working yet")),
+      h("p", { class: "muted" }, "A visitor types their e-mail address on the Public Preview page and is sent a link that works once for 15 minutes. They choose their own password there. Nothing secret is ever e-mailed. Each address is limited (one link every two minutes, three a day), each network address is limited, and the whole page is limited to 40 e-mails an hour."),
+      !su.available ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, "It needs: the Public Preview turned on, this switch on, the public address below, and a mail account below.")) : null,
+      h("div", { class: "pv-row" }, h("label", { class: "dv-approve" }, h("input", { type: "checkbox", id: "su-on", checked: su.on, disabled: ro, onchange: (e) => suSave("/api/dev/signup/settings", { on: e.target.checked, base: null }, e.target.checked ? "Sign-up by e-mail is on." : "Sign-up by e-mail is off.") }), h("span", {}, "Let visitors join by e-mail"))),
+      fld("This site's public address", base, "Used in the e-mailed link. It is never taken from a visitor's request."),
+      h("div", { class: "pv-row" }, h("button", { class: "btn", id: "su-base-save", type: "button", disabled: ro, onclick: () => suSave("/api/dev/signup/settings", { on: su.on, base: base.value }, "The public address was saved.") }, "Save the address")),
+      h("h4", { style: { margin: "18px 0 6px" } }, "Mail account"),
+      h("p", { class: "hint" }, "Any mail account that can send, for example yado@yado.one. The password is kept encrypted in your vault and is never shown again."),
+      fld("Mail server", host), fld("Port", port), fld("Connection", sec), fld("User name", user), fld("Password", pw), fld("Sender address", from, "Use an address on yado.one, so SPF, DKIM and DMARC match."), fld("Sender name", fromName),
+      h("div", { class: "pv-row" }, h("button", { class: "btn primary", id: "su-mail-save", type: "button", disabled: ro, onclick: () => suSave("/api/dev/signup/mail", { host: host.value, port: Number(port.value) || 0, security: sec.value, user: user.value, password: pw.value, from_addr: from.value, from_name: fromName.value }, "The mail settings were saved.") }, icon("check", 17), "Save the mail settings")),
+      h("div", { class: "pv-row", style: { marginTop: "10px" } }, to, h("button", { class: "btn", id: "su-test", type: "button", disabled: ro || !m.ready, onclick: async (e) => { e.currentTarget.disabled = true; try { await api("/api/dev/signup/test", { to: to.value }); toast("The test message was sent. Check the inbox (and spam).", "ok", 5000); } catch (er) { err(er); } e.currentTarget.disabled = false; } }, "Send a test message")),
+      h("div", { class: "dv-head", style: { marginTop: "22px" } }, h("h3", { style: { margin: 0, flex: 1 } }, "Visitors who joined"), h("span", { class: "chip" }, String(su.count || 0))),
+      members.length ? h("div", { class: "pv-visits" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "E-mail"), h("th", {}, "Joined"), h("th", { "aria-label": "Remove" }))),
+        h("tbody", {}, members.map((x) => h("tr", {}, h("td", {}, x.email), h("td", {}, fmtStamp(x.at)),
+          h("td", { class: "x" }, h("button", { class: "btn sm ghost", type: "button", disabled: ro, "aria-label": `Remove ${x.email}`, title: "Remove this visitor", onclick: async () => { try { await api("/api/dev/signup/remove", { id: x.id }); toast("The visitor was removed.", "ok"); await suLoad(); } catch (er) { err(er); } } }, icon("trash", 15))))))))
+        : h("p", { class: "muted", style: { margin: "8px 0 0" } }, "Nobody has joined by e-mail yet."),
+      h("p", { class: "hint", style: { margin: "6px 0 0" } }, "Removing a visitor deletes their account; they can join again with a new link.")));
+  }
+
   function keyCard() {
     const r = st.repo, k = r.key, ro = st.staging_mode;
     if (ro) return null;
@@ -721,8 +776,9 @@ export function mount() {
         (st.running || []).length ? h("div", { style: { marginTop: "10px" } }, h("button", { class: "btn", disabled: stopping, onclick: stopRunning }, icon("power", 17), stopping ? "Shutting down…" : `Shut down ${st.running.length === 1 ? "this machine" : `these ${st.running.length} machines`}`)) : null)) : null,
       h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
         st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
-      progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, configCard(), termCard(), historyCard(), keyCard());
+      progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), termCard(), historyCard(), keyCard());
     if (!pv && !pvLoading) pvLoad();
+    if (!su && !suLoading) suLoad();
     if (term && term.state !== "closed") requestAnimationFrame(() => { try { term.fit.fit(); } catch { /* hidden */ } });
   }
 
@@ -779,6 +835,6 @@ export function mount() {
   // ---- start ---------------------------------------------------------------------------------------------------------------------------------------------
   clear(el).append(h("div", { class: "row muted" }, h("span", { class: "spin" }), "Opening…"));
   api("/api/dev/gate").then((g) => (g.open ? load() : gate())).catch(err);
-  const poll = setInterval(() => { if (!dead && st && !watch && !term && !document.hidden && !document.querySelector("dialog[open]") && !editing(el)) { load(false, true); pvLoad(true); } }, 30000);
+  const poll = setInterval(() => { if (!dead && st && !watch && !term && !document.hidden && !document.querySelector("dialog[open]") && !editing(el)) { load(false, true); pvLoad(true); suLoad(); } }, 30000);
   return { el, destroy() { dead = true; clearInterval(timer); clearInterval(poll); clearTimeout(pvTimer); closeTerm(); } };
 }

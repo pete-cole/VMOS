@@ -9,7 +9,9 @@ from fastapi import Depends, Request, Response, WebSocket
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from .crypto import PolicyError
 from .dev import Dev, DevError
+from .mailer import MailError
 from .devterm import DevTerm
 from .stagemode import build_info
 
@@ -52,6 +54,33 @@ class NoteDelIn(BaseModel):
     id: str = Field(default="", max_length=40)
     all: bool = False
     approved: bool = False
+
+
+class SignupSettingsIn(BaseModel):
+    on: bool
+    base: str | None = Field(default=None, max_length=200)
+
+
+class MailIn(BaseModel):
+    host: str = Field(max_length=253)
+    port: int = Field(587, ge=1, le=65535)
+    security: str = Field("starttls", max_length=10)
+    user: str = Field("", max_length=200)
+    password: str = Field("", max_length=300)             # empty keeps the saved one
+    from_addr: str = Field(max_length=200)
+    from_name: str = Field("Yado One", max_length=60)
+
+
+class MailTestIn(BaseModel):
+    to: str = Field(max_length=200)
+
+
+class MemberIn(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+
+
+class PortalSwitchIn(BaseModel):
+    open: bool
 
 
 class UpdateIn(BaseModel):
@@ -266,6 +295,49 @@ def register(app, core, S, CK, ws=None):
                 raise DevError("Tick the box to say you understand the whole visitor log will be deleted.")
             return {"deleted": pv.delete_all_visits()}
         return {"deleted": pv.delete_visit(b.id)}
+
+    # ---- joining by e-mail, the mail account that sends the links, and the portal sign-in switch (vmos/signup.py) ---------------------------------------------------
+    su = core.signup
+
+    @app.get("/api/dev/signup", dependencies=G)
+    def dev_signup():
+        return {**su.status(), "staging": bool(core.cfg.staging)}
+
+    @app.post("/api/dev/signup/settings", dependencies=G)
+    def dev_signup_settings(b: SignupSettingsIn):
+        live("Changing the sign-up settings")
+        su.set_settings(b.on, b.base)
+        return su.status()
+
+    @app.post("/api/dev/signup/mail", dependencies=G)
+    def dev_signup_mail(b: MailIn):
+        live("Saving the mail settings")
+        try:
+            su.mail.save(b.host, b.port, b.security, b.user, b.password, b.from_addr, b.from_name)
+        except MailError as e:
+            raise DevError(str(e)) from None
+        core.audit.log("preview.mail_saved")
+        return su.status()
+
+    @app.post("/api/dev/signup/test", dependencies=G)
+    def dev_signup_test(b: MailTestIn):
+        live("Sending a test message")
+        try:
+            su.test_mail(b.to)
+            return {"sent": True}
+        except (MailError, PolicyError) as e:
+            raise DevError(str(e)) from None
+
+    @app.post("/api/dev/signup/remove", dependencies=G)
+    def dev_signup_remove(b: MemberIn):
+        live("Removing a visitor")
+        return {"removed": su.remove(b.id)}
+
+    @app.post("/api/dev/portal", dependencies=G)
+    def dev_portal_switch(b: PortalSwitchIn):
+        live("Switching the portal sign-in page")
+        su.set_portal_open(b.open)
+        return su.status()
 
     def _csv(data_name):
         data, name = data_name
