@@ -77,7 +77,7 @@ def test_helper_builds_the_network_and_machines_get_their_reserved_addresses(lab
     res = run_helper(lab, tmp_path)
     assert res["ok"], res
     out = lab.sh("ip", "-br", "addr", ns="fw").stdout
-    assert "vmz-machines" in out and "10.77.0.1/24" in out and "vmz-dmz" in out and "10.78.0.1/24" in out
+    assert "vmz-machines" in out and "10.77.0.1/24" in out and "vmz-dmz" in out and "10.50.0.1/24" in out
     assert "vmosfw" in lab.sh("nft", "list", "tables", ns="fw").stdout
     for m in st["machines"]:
         z = m["zone"]

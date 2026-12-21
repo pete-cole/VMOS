@@ -33,12 +33,12 @@ def test_a_fresh_install_has_one_zone_with_internet_and_nothing_else(site):
 
 def test_changes_need_the_admin_password_and_bad_ones_change_nothing(site):
     app, op, core, g = site
-    r = post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.78.0.0/24", admin_password="wrong-password")
+    r = post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.50.0.0/24", admin_password="wrong-password")
     assert r.status_code == 401
     assert len(get(op, "/api/fw")["policy"]["zones"]) == 1
     r = post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.77.0.128/25", admin_password=ADM)
     assert r.status_code == 400 and "overlaps" in r.json()["error"]
-    r = post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.78.0.0/24", intra="deny", admin_password=ADM)
+    r = post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.50.0.0/24", intra="deny", admin_password=ADM)
     assert r.status_code == 200, r.text
     pol = get(op, "/api/fw")["policy"]
     assert [z["id"] for z in pol["zones"]] == ["machines", "dmz"]
@@ -69,7 +69,7 @@ def test_rules_objects_and_the_reasons_things_cannot_be_removed(site):
 
 def test_history_and_rollback(site):
     app, op, core, g = site
-    post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.78.0.0/24", admin_password=ADM)
+    post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.50.0.0/24", admin_password=ADM)
     post(op, "/api/fw/objects/address", name="X", type="host", value="10.1.1.1", admin_password=ADM)
     h = get(op, "/api/fw/history")["history"]
     assert [x["action"] for x in h] == ["address.create", "zone.create"]
@@ -168,7 +168,7 @@ def live(site, tmp_path):
 
 def test_a_change_is_sent_to_the_helper_and_kept_only_when_it_works(live):
     op, core, helper = live
-    assert post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.78.0.0/24", admin_password=ADM).status_code == 200
+    assert post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.50.0.0/24", admin_password=ADM).status_code == 200
     assert [z["id"] for z in helper.seen[-1]["state"]["policy"]["zones"]] == ["machines", "dmz"]
     helper.ok, helper.error = False, "nft: syntax error somewhere"
     r = post(op, "/api/fw/objects/address", name="Y", type="host", value="10.1.1.2", admin_password=ADM)

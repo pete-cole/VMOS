@@ -25,7 +25,7 @@ from . import model as M
 
 TABLE = "vmos_phonevpn"
 IFNAME = "vmoshub0"
-SUBNET = ipaddress.ip_network("10.78.0.0/24")
+SUBNET = M.PHONEVPN_SUBNET                                       # kept here under its old name; model.py now holds the one definition, so a new zone can never be handed it
 VMOS_IP = ipaddress.ip_address("10.78.0.1")
 LISTEN = 51890
 MTU = 1380                                                           # smaller than WireGuard's usual 1420: the packets also cross a cloud relay, and the phone's tunnel uses 1280 inside

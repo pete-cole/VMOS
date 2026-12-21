@@ -85,7 +85,7 @@ def lab(tmp_path_factory):
         for ip in (BAD, BAD2, NZ, DNS):
             lb.sh("ip", "addr", "add", f"{ip}/32", "dev", "lo", ns="net")
         lb.serve("net", tcp=(22, 80, 443, 445, 8080), udp=(123,), ips=(PUB, netlab.LAN_IP, netlab.INTRANET_IP, netlab.UP_NET_IP, BAD, BAD2, NZ, DNS))
-        lb.serve("fw", tcp=(443, 8080), udp=(53,), ips=("10.77.0.1", "10.78.0.1", netlab.UP_FW))
+        lb.serve("fw", tcp=(443, 8080), udp=(53,), ips=("10.77.0.1", "10.50.0.1", netlab.UP_FW))
         lb.serve("d1", tcp=(22, 80, 443, 8443))
         hold = subprocess.Popen(["ip", "netns", "exec", lb.ns["net"], sys.executable, "-I", "-c", HOLD_SERVER, PUB, "9000"], stdout=subprocess.PIPE, text=True)
         lb.procs.append(hold)

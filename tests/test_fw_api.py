@@ -41,8 +41,8 @@ def test_zone_rule_edit_move_delete(web):
     c, _ = web
     ov = overview(c)
     assert [z["id"] for z in ov["policy"]["zones"]] == ["machines"] and ov["overview"]["live"] is False
-    ok(call(c, "POST", "/api/fw/zones", id="finance", name="Finance", subnet="10.78.0.0/24", intra="allow", internet=True, dhcp=True, lock=True, host={"dhcp": True, "dns": True, "ping": True}, note=""))
-    ok(call(c, "PATCH", "/api/fw/zones/finance", name="Finance team", subnet="10.78.0.0/24", intra="deny", dhcp=True, lock=True, host={"dhcp": True, "dns": False, "ping": True}, note="x"))
+    ok(call(c, "POST", "/api/fw/zones", id="finance", name="Finance", subnet="10.50.0.0/24", intra="allow", internet=True, dhcp=True, lock=True, host={"dhcp": True, "dns": True, "ping": True}, note=""))
+    ok(call(c, "PATCH", "/api/fw/zones/finance", name="Finance team", subnet="10.50.0.0/24", intra="deny", dhcp=True, lock=True, host={"dhcp": True, "dns": False, "ping": True}, note="x"))
     z = next(z for z in overview(c)["policy"]["zones"] if z["id"] == "finance")
     assert z["name"] == "Finance team" and z["intra"] == "deny" and z["host"]["dns"] is False
     # a rule: create, switch off and on (a partial PATCH, as the switch sends it), edit, reorder, remove
@@ -61,7 +61,7 @@ def test_zone_rule_edit_move_delete(web):
     ok(call(c, "POST", f"/api/fw/rules/{top}/delete"))
     assert top not in [r["id"] for r in overview(c)["policy"]["rules"]]
     # the tester agrees with the rules
-    t = ok(c.post("/api/fw/test", json={"src": "10.77.0.20", "dst": "10.78.0.9", "proto": "tcp", "port": 443}, headers=H))
+    t = ok(c.post("/api/fw/test", json={"src": "10.77.0.20", "dst": "10.50.0.9", "proto": "tcp", "port": 443}, headers=H))
     assert t["allowed"] is False and t["rule"]["name"] == "SSH only"
     # a zone still used by a rule cannot go
     r = call(c, "POST", "/api/fw/zones/finance/delete")
@@ -131,7 +131,7 @@ def test_mistakes_are_refused_with_a_sentence(web):
 
 def test_role_profile_over_http_shows_up_as_locked_rules(web):
     c, core = web
-    ok(call(c, "POST", "/api/fw/zones", id="finance", name="Finance", subnet="10.78.0.0/24", intra="allow", internet=False, dhcp=True, lock=True, host={"dhcp": True, "dns": True, "ping": True}, note=""))
+    ok(call(c, "POST", "/api/fw/zones", id="finance", name="Finance", subnet="10.50.0.0/24", intra="allow", internet=False, dhcp=True, lock=True, host={"dhcp": True, "dns": True, "ping": True}, note=""))
     a = ok(call(c, "POST", "/api/fw/objects/address", name="Intranet", type="host", value="192.168.1.20", members=[], note=""))["id"]
     ok(call(c, "POST", "/api/roles", name="accounts", label="Accounts", kind="user", machine="none", template="", sites=[], restrict=True, allow=[], mem_mb=0, cpus=0, software=[], folders=[], idle_s=0, max_s=0,
             net={"zone": "finance", "internet": "web", "peers": "role", "local": [{"dst": a, "service": "smb", "zone": "lan"}]}, admin_password=ADM))

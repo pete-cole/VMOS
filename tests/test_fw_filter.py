@@ -198,7 +198,7 @@ def test_profiles_are_checked_with_sentences(web):
 def test_a_schedule_or_zone_a_profile_uses_cannot_be_removed(web):
     c, core = web
     sid = ok(call(c, "POST", "/api/fw/objects/schedule", name="School hours", windows=[{"days": [0, 1, 2, 3, 4], "start": "08:00", "end": "15:00"}]))["id"]
-    ok(call(c, "POST", "/api/fw/zones", id="kids", name="Kids", subnet="10.78.0.0/24", intra="allow", internet=True))
+    ok(call(c, "POST", "/api/fw/zones", id="kids", name="Kids", subnet="10.50.0.0/24", intra="allow", internet=True))
     pid = ok(call(c, "POST", "/api/fw/items/webprofile", name="School", cats=[], who=["zone:kids"], schedule=sid))["id"]
     r = call(c, "POST", f"/api/fw/objects/schedule/{sid}/delete")
     assert r.status_code == 400 and "web-filter profile “School”" in r.json()["error"]
@@ -242,14 +242,14 @@ def test_the_filter_screen_data_and_the_website_checker(web, source):
 
 def base_state(profiles, machines=None, safe=None, now="2026-12-10T10:00:00", edit=None):
     pol = M.default_policy()
-    pol["zones"].append({"id": "dmz", "name": "DMZ", "subnet": "10.78.0.0/24", "intra": "allow"})
+    pol["zones"].append({"id": "dmz", "name": "DMZ", "subnet": "10.50.0.0/24", "intra": "allow"})
     pol["schedules"] = [{"id": "office", "name": "Office", "windows": [{"days": [0, 1, 2, 3, 4], "start": "08:00", "end": "17:00"}]}]
     pol["web_profiles"] = profiles
     if edit:
         edit(pol)
     pol = M.clean(pol)
     ms = machines or [{"vid": "a1a1a1a1a1", "name": "m1", "zone": "machines", "ip": "10.77.0.11", "role": "staff"}, {"vid": "b2b2b2b2b2", "name": "m2", "zone": "machines", "ip": "10.77.0.12", "role": ""},
-                      {"vid": "c3c3c3c3c3", "name": "d1", "zone": "dmz", "ip": "10.78.0.11", "role": ""}]
+                      {"vid": "c3c3c3c3c3", "name": "d1", "zone": "dmz", "ip": "10.50.0.11", "role": ""}]
     for m in ms:
         m["mac"] = C.mac_for(m["vid"])
     return {"policy": pol, "machines": ms, "roles": [], "fqdn": {}, "safe": safe or {}, "uplink": {}, "now": now}
@@ -264,7 +264,7 @@ def test_each_machine_uses_its_most_specific_profile():
     plan = C.filter_plan(st["policy"], C.check_state(st)["machines"], {}, C.dt.datetime.fromisoformat(st["now"]))
     assert plan["slot_of"] == {"a1a1a1a1a1": 3, "b2b2b2b2b2": 4, "c3c3c3c3c3": 2}                  # role beats zone beats everyone; a machine's own beats all
     assert {p["slot"]: p["machines"] for p in plan["profiles"]} == {2: ["c3c3c3c3c3"], 3: ["a1a1a1a1a1"], 4: ["b2b2b2b2b2"]}      # a profile nobody uses gets no name server
-    assert plan["zone_res"]["machines"] == {3: "10.77.0.253", 4: "10.77.0.254"} and plan["zone_res"]["dmz"] == {2: "10.78.0.252"}
+    assert plan["zone_res"]["machines"] == {3: "10.77.0.253", 4: "10.77.0.254"} and plan["zone_res"]["dmz"] == {2: "10.50.0.252"}
 
 
 def test_a_profile_only_filters_while_its_schedule_is_on_and_only_where_the_server_answers_names():
@@ -310,7 +310,7 @@ def test_forcing_profiles_redirect_name_lookups_and_stop_encrypted_dns_and_other
 def test_main_name_service_listens_on_the_server_address_only_and_tells_each_machine_its_resolver():
     b = C.build(base_state([prof("p1", "Strict", ["role:staff"])]))
     conf = A.dnsmasq_conf(b, "/h", "/p", "/l", ["9.9.9.9"]).splitlines()
-    assert "listen-address=10.77.0.1" in conf and "listen-address=10.78.0.1" in conf and not any(ln.startswith("interface=") for ln in conf)
+    assert "listen-address=10.77.0.1" in conf and "listen-address=10.50.0.1" in conf and not any(ln.startswith("interface=") for ln in conf)
     assert "dhcp-option=tag:zmachines,tag:f0,option:dns-server,10.77.0.1" in conf and "dhcp-option=tag:zmachines,tag:f1,option:dns-server,10.77.0.251" in conf
     assert not any("10.77.0.251" in ln and "listen-address" in ln for ln in conf)                  # the filter's own address belongs to its own instance
     hosts = A.dnsmasq_hosts(b).splitlines()
@@ -323,7 +323,7 @@ def test_a_profile_name_service_blocks_allows_and_forwards():
                     edit=lambda p: (p["names_local"].append({"id": "n1", "name": "files", "ip": "192.168.1.20"}), p["names_forward"].append({"id": "f1", "domain": "corp.example", "server": "192.168.1.2"})))
     b = C.build(st)
     conf = A.filter_conf(b["filter"][0], b, "/run/f1.hosts", "/run/f1.pid", ["9.9.9.9"]).splitlines()
-    assert "listen-address=10.77.0.251" in conf and "listen-address=10.78.0.251" in conf and "addn-hosts=/run/f1.hosts" in conf
+    assert "listen-address=10.77.0.251" in conf and "listen-address=10.50.0.251" in conf and "addn-hosts=/run/f1.hosts" in conf
     assert "address=/games.example.com/0.0.0.0" in conf and "address=/tube.example/0.0.0.0" in conf
     assert "server=/ok.games.example.com/#" in conf and "server=/elsewhere.example.org/#" not in conf                   # carved out of a blocked parent only
     assert "host-record=forcesafesearch.google.com,216.239.38.120" in conf and any(ln.startswith("cname=www.google.com,") and ln.endswith(",forcesafesearch.google.com") for ln in conf)

@@ -488,7 +488,7 @@ class Build:
         return s
 
     def free_subnet(self) -> str:
-        taken = [M.zone_net(z) for z in M.bridge_zones(self.p)] + [ipaddress.ip_network(self.p["vpn"]["subnet"])]
+        taken = [M.zone_net(z) for z in M.bridge_zones(self.p)] + [ipaddress.ip_network(self.p["vpn"]["subnet"]), M.PHONEVPN_SUBNET]
         for s in self.p["vpn"]["sites"]:
             taken += [ipaddress.ip_network(n) for n in s["nets"]]
         for i in range(78, 250):
