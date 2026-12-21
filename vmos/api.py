@@ -1334,7 +1334,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             name = core.signup.login_name(b.name) if core.vault.unlocked and core.accounts is not None else b.name
             s = portal.login(name, b.password)
             pvw = core.previewer.is_preview(s.uid)
-            if (pvw and not core.previewer.enabled()) or (not pvw and not core.signup.portal_open()):     # a closed Preview, or the portal page is switched off: the same answer as a wrong password
+            shared_off = pvw and s.uid == core.previewer.uid() and not core.signup.shared_on()           # the one shared password has been switched off: only visitors with their own e-mail address get in
+            if (pvw and not core.previewer.enabled()) or (not pvw and not core.signup.portal_open()) or shared_off:     # a closed Preview, or the portal page is switched off: the same answer as a wrong password
                 portal.logout(s.token)
                 core.audit.log("portal.login_refused", why="closed")
                 raise LoginError("Wrong user name or password.")

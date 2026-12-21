@@ -366,3 +366,21 @@ def test_share_paths_with_line_breaks_or_option_characters_are_refused():
     for bad in ("/srv/yado/a\tb", "/srv/yado/a\rb", "/srv/yado/a;b", "/srv/yado/a\x00b", "/srv/yado/a{b}", "/srv/yado/a\"b"):
         assert netcmds.allowed_share_path(bad) is False, repr(bad)
     assert netcmds.allowed_share_path("/srv/yado/photos") is True
+
+
+def test_the_shared_preview_password_can_be_switched_off_leaving_only_visitors_with_their_own_address(su):
+    c, app, core, s = su
+    own = join(app, s)
+    assert own.post("/api/portal/login", json={"name": "visitor@example.com", "password": MINE}).status_code == 200
+    shared = visitor(app)
+    assert shared.post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200
+    r = c.post("/api/dev/signup/settings", json={"on": True, "base": None, "shared": False})
+    assert r.status_code == 200 and r.json()["shared"] is False
+    assert shared.get("/api/portal/me").status_code == 401                                   # signed out at once
+    bad = visitor(app).post("/api/portal/login", json={"name": "Preview", "password": "Wrong-Pass-2026!xyz"})
+    refused = visitor(app).post("/api/portal/login", json={"name": "Preview", "password": PW})
+    assert refused.status_code == bad.status_code == 401 and refused.json() == bad.json()      # the same words as a wrong password
+    assert own.get("/api/portal/me").status_code == 200                                      # visitors with their own address are untouched
+    assert visitor(app).get("/api/preview/page").json()["shared"] is False
+    assert c.post("/api/dev/signup/settings", json={"on": True, "base": None, "shared": True}).json()["shared"] is True
+    assert visitor(app).post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200

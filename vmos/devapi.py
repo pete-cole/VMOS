@@ -59,6 +59,7 @@ class NoteDelIn(BaseModel):
 class SignupSettingsIn(BaseModel):
     on: bool
     base: str | None = Field(default=None, max_length=200)
+    shared: bool | None = None                           # may people still sign in as the shared "Preview"?
 
 
 class MailIn(BaseModel):
@@ -306,7 +307,7 @@ def register(app, core, S, CK, ws=None):
     @app.post("/api/dev/signup/settings", dependencies=G)
     def dev_signup_settings(b: SignupSettingsIn):
         live("Changing the sign-up settings")
-        su.set_settings(b.on, b.base)
+        su.set_settings(b.on, b.base, b.shared)
         return su.status()
 
     @app.post("/api/dev/signup/mail", dependencies=G)
