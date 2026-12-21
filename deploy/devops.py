@@ -499,7 +499,12 @@ def do_deploy(req, st: Status, log: Log, conf):
         raise Failure("The installer stopped with an error: " + " ".join(x.strip() for x in tail[-3:] if x.strip())[:300])
     st.step(5, "Checking the site is back")
     port = int(E("VMOS_PORT", "8443"))
-    for _ in range(40):
+    # install.sh's own health check only warns on failure -- it never makes the script exit non-zero -- so this loop,
+    # not that one, is what actually decides whether the deploy is marked as succeeding. It needs to be at least as
+    # patient as a restart can legitimately be: up to 180s for the old process to stop (TimeoutStopSec), plus however
+    # long the new one takes to start. 40 tries at 1.5s (60s total) was shorter than that, so a deploy could finish a
+    # clean restart and still be reported as failed here, with nothing ever written to the rollback list.
+    for _ in range(120):
         if answers(port, head):
             break
         time.sleep(1.5)
@@ -851,7 +856,8 @@ def do_config_write(req, st: Status, log: Log, conf):
     systemctl("restart", LIVE_UNIT, check=True, log=log)
     st.step(2, "Checking the site is back")
     port = int(E("VMOS_PORT", "8443"))
-    for _ in range(40):
+    # Same restart, same reasoning as do_deploy's own check above: give it as long as a restart can legitimately take.
+    for _ in range(120):
         if answers(port, ""):
             break
         time.sleep(1.5)
