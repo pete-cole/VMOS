@@ -127,8 +127,8 @@ def allowed_share_path(path: str, pools_root: str | None = None, netdir: str | N
     """A shared folder must be inside a pool's mount, the folder for the server's own drive, or a connection's mount: nowhere else on the server, and never by a detour (..)."""
     pools_root = pools_root or C.POOLS
     netdir = netdir or NETDIR
-    if not path.startswith("/") or ".." in path.split("/") or "\n" in path or "\\" in path:
-        return False
+    if not path.startswith("/") or ".." in path.split("/") or "\\" in path or any(c in path for c in "\n\r\t\x00\"'#;{}") or any(ord(c) < 32 or ord(c) == 127 for c in path):
+        return False                                           # nothing that could end a line or add an option in smb.conf or /etc/exports
     if under(path, SYSTEM_SHARES) and path != SYSTEM_SHARES:
         return True
     for root, deep in ((pools_root, 2), (netdir, 1)):

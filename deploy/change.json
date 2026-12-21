@@ -1,18 +1,16 @@
 {
- "id": "c-20261220-214038",
- "title": "Storage how-to guide",
- "summary": "Storage now has its own how-to guide: step-by-step pages for drives and pools, RAID layouts, volumes, shared folders, a NAS and cloud storage, with pictures. The How to use this page link on Storage opens it. Two small fixes on Storage: the pool wizard's Next button now switches on when you type a pool name, and the New volume box no longer says a volume can be made bigger later (that is not available yet).",
+ "id": "c-20261221-094724",
+ "title": "Switch off the shared Preview password",
+ "summary": "A new checkbox on the Developers page turns off the old shared Preview sign-in, so only visitors who joined with their own e-mail address can get in.",
  "changes": [
-  "New Storage how-to guide, with pictures, linked from How to use this page and the Guide menu",
-  "The test plan and the Limits page now cover Storage",
-  "Fixed: typing a pool name in Add storage now enables Next: review",
-  "Fixed: the New volume box no longer promises that a volume can be made bigger later"
+  "Developers page: Allow the shared Preview password checkbox",
+  "More automated attack tests for the Public Preview and the sign-up page"
  ],
  "pages": [
   {
-   "title": "Storage",
-   "route": "storage",
-   "shot": "deploy/previews/storage.png"
+   "title": "Developers page",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }

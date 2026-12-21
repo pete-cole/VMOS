@@ -343,13 +343,16 @@ class Accounts:
     def _throttle(self, name: str):
         now = time.time()
         k = name.lower()
+        if len(self._fails) > 5000:                                 # names come from strangers: forget the ones whose window has passed, so the table cannot grow without end
+            for n in [n for n, v in self._fails.items() if not v or now - v[-1] > self.WINDOW]:
+                self._fails.pop(n, None)
         f = self._fails[k] = [t for t in self._fails.get(k, []) if now - t < self.WINDOW]
         if len(f) >= self.MAX_FAILS:
             raise Throttled(f"Too many failed attempts. Try again in {int(self.WINDOW - (now - f[0]))} seconds.")
 
     def authenticate(self, name: str, password: str):
         """Returns (user, private_key). Unknown user and wrong password look identical, and both cost the same time."""
-        name = (name or "").strip()
+        name = (name or "").strip()[:120]
         with self._mu:
             self._throttle(name)
         r = self.ix.q("SELECT * FROM users WHERE name=? COLLATE NOCASE", name)

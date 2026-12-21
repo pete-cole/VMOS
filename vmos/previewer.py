@@ -94,7 +94,37 @@ class Previewer:
             return ""
 
     def is_preview(self, uid) -> bool:
-        return bool(uid) and uid == self.uid()
+        """The Preview sign-in itself, and the visitors who joined by e-mail (members): all of them get the same limited console and nothing else."""
+        if not uid or self.c.index is None:
+            return False
+        return uid == self.uid() or uid in self.members()
+
+    # ---- members: visitors who joined with their own e-mail address (vmos/signup.py) ------------------------------------------------------
+    def members(self) -> dict:
+        """{person id: {"email", "at"}}. Read often (every request), so it is parsed only when the stored text changes."""
+        raw = self._kv("members", "") if self.c.index is not None else ""
+        if raw != getattr(self, "_mraw", None):
+            try:
+                d = json.loads(raw or "{}")
+            except ValueError:
+                d = {}
+            self._mraw, self._mval = raw, d if isinstance(d, dict) else {}
+        return self._mval
+
+    def add_member(self, uid: str, email: str):
+        with self.mu:
+            d = dict(self.members())
+            d[uid] = {"email": email, "at": self.now()}
+            self._set("members", json.dumps(d))
+
+    def drop_member(self, uid: str):
+        with self.mu:
+            d = dict(self.members())
+            d.pop(uid, None)
+            self._set("members", json.dumps(d))
+
+    def end_member_sessions(self) -> int:
+        return sum(self.end_sessions(u) for u in list(self.members()))
 
     def _need_open(self):
         if not self.c.vault.unlocked or self.c.accounts is None or self.c.index is None:
@@ -267,7 +297,7 @@ class Previewer:
                 self.c.accounts.set_disabled(uid, True)
             self._set("on", "0")
             self.c.index.save()
-        n = self.end_sessions(uid) if uid else 0                      # the portal's lock is never taken while holding the core's (the portal takes them the other way round)
+        n = (self.end_sessions(uid) if uid else 0) + self.end_member_sessions()      # the portal's lock is never taken while holding the core's (the portal takes them the other way round)
         self.c.audit.log("preview.off", user=NAME, signed_out=n)
         return {"signed_out": n}
 
@@ -299,6 +329,7 @@ class Previewer:
         if not uid:
             raise PreviewError("The Preview person has not been made yet.")
         self.end_sessions(uid)
+        self.end_member_sessions()
         with self.mu, self.c.mu:
             gone = self._wipe(uid)
             ac, on = self.c.accounts, self._kv("on") == "1"

@@ -1,0 +1,83 @@
+import { $, h, icon, mark, clear, BRAND_NOTE, HERO_MARK } from "./dom.js";
+import { api } from "./api.js";
+
+/* The public front door: join the Public Preview with an e-mail address (a one-time link is e-mailed, and you choose your own password on the page it opens), or sign in. */
+const root = $("#root");
+const POLICY = "At least 12 characters, with upper and lower case letters, a digit and a symbol.";
+let info = { open: false, signup: false, portal: false };
+
+function card(...kids) {
+  clear(root).append(h("div", { class: "lockcard" }, h("div", { title: BRAND_NOTE, style: { display: "grid", placeItems: "center", marginBottom: "18px" } }, mark(HERO_MARK)), ...kids));
+}
+const field = (label, input) => h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, label), input);
+const shake = (form) => { form.classList.remove("shake"); void form.offsetWidth; form.classList.add("shake"); };
+const input = (label, type, ac, extra) => h("input", { class: "input", type, autocomplete: ac, "aria-label": label, style: { height: "48px" }, ...(extra || {}) });
+
+async function enter(email, password, err, btn, form) {
+  try { await api("/api/portal/login", { name: email, password }); location.replace("/portal"); }
+  catch (er) { err.textContent = er.message; shake(form); btn.disabled = false; }
+}
+
+function home() {
+  const err = h("div", { class: "err", role: "alert" });
+  const email = input("E-mail address", "email", "username", { autofocus: true });
+  const pw = input("Password", "password", "current-password");
+  const btn = h("button", { class: "btn primary block", type: "submit" }, icon("arrow", 18), "Sign in");
+  const form = h("form", { onsubmit: (e) => { e.preventDefault(); if (!email.value || !pw.value) return; btn.disabled = true; err.textContent = ""; enter(email.value.trim(), pw.value, err, btn, form); } },
+    field("E-mail address", email), field("Password", pw), btn, err);
+  const links = h("p", { class: "hint", style: { marginTop: "16px" } }, h("a", { href: "#", onclick: (e) => { e.preventDefault(); join(); } }, "New here? Get a link by e-mail"), " · ", h("a", { href: "#", onclick: (e) => { e.preventDefault(); join(true); } }, "Forgot your password?"));
+  card(h("h1", {}, "Yado One Public Preview"), h("p", { class: "muted", style: { margin: "6px 0 22px" } }, "Try Yado One in your browser. Sign in with your e-mail address."),
+    info.open ? form : h("p", { class: "muted" }, "The Public Preview is closed right now. Please come back later."), info.open ? links : null,
+    info.portal ? h("p", { class: "hint", style: { marginTop: "14px" } }, h("a", { href: "/portal" }, "Sign in to your own machine")) : null);
+  setTimeout(() => email.focus(), 30);
+}
+
+function join(again) {
+  const err = h("div", { class: "err", role: "alert" });
+  const email = input("E-mail address", "email", "email", { autofocus: true });
+  const trap = h("input", { type: "text", name: "website", tabindex: "-1", autocomplete: "off", "aria-hidden": "true", style: { position: "absolute", left: "-9999px", width: "1px", height: "1px", opacity: "0" } });
+  const btn = h("button", { class: "btn primary block", type: "submit" }, icon("arrow", 18), again ? "E-mail me a link" : "E-mail me a link");
+  const form = h("form", { onsubmit: async (e) => {
+    e.preventDefault(); if (!email.value) return; btn.disabled = true; err.textContent = "";
+    try { const r = await api("/api/preview/signup", { email: email.value.trim(), website: trap.value }); sent(r.message); }
+    catch (er) { err.textContent = er.message; shake(form); btn.disabled = false; }
+  } }, field("Your e-mail address", email), trap, btn, err);
+  card(h("h1", {}, again ? "Choose a new password" : "Join the Public Preview"), h("p", { class: "muted", style: { margin: "6px 0 22px" } }, "Type your e-mail address. We will send you a link that works once, for 15 minutes. You choose your own password on the page it opens."),
+    info.signup ? form : h("p", { class: "muted" }, "Sign-up is closed right now. Please come back later."), h("p", { class: "hint", style: { marginTop: "16px" } }, h("a", { href: "#", onclick: (e) => { e.preventDefault(); home(); } }, "Back to sign in")));
+  setTimeout(() => email.focus(), 30);
+}
+
+function sent(msg) {
+  card(h("h1", {}, "Check your e-mail"), h("p", { class: "muted", style: { margin: "10px 0 20px" } }, msg), h("button", { class: "btn", onclick: home }, "Back to sign in"));
+}
+
+function choose(token, email0) {
+  const err = h("div", { class: "err", role: "alert" });
+  const email = input("Your e-mail address", "email", "username");
+  const n1 = input("Choose your password", "password", "new-password", { autofocus: true }), n2 = input("Type it again", "password", "new-password");
+  const btn = h("button", { class: "btn primary block", type: "submit" }, icon("key", 18), "Set my password and sign in");
+  const form = h("form", { onsubmit: async (e) => {
+    e.preventDefault(); err.textContent = "";
+    if (n1.value !== n2.value) { err.textContent = "The two passwords are not the same."; return n2.select(); }
+    if (!email.value) { err.textContent = "Type the e-mail address the link was sent to."; return email.focus(); }
+    btn.disabled = true;
+    try { const r = await api("/api/preview/claim", { token, password: n1.value }); await enter(r.email, n1.value, err, btn, form); }
+    catch (er) { err.textContent = er.message; shake(form); btn.disabled = false; }
+  } }, field("Your e-mail address", email), field("Choose your password", n1), field("Type it again", n2), btn, err);
+  card(h("h1", {}, "Choose your password"), h("p", { class: "muted", style: { margin: "6px 0 18px" } }, "This password is yours. It is never e-mailed and nobody, including the administrator, can read it."), form,
+    h("p", { class: "hint", style: { marginTop: "16px", textAlign: "left" } }, POLICY));
+  setTimeout(() => n1.focus(), 30);
+}
+
+function fromLink() {
+  const m = /^#t=([A-Za-z0-9_-]{10,200})$/.exec(location.hash || "");
+  if (!m) return false;
+  history.replaceState(null, "", location.pathname);                                       // the link's secret leaves the address bar at once
+  choose(m[1]);
+  return true;
+}
+window.addEventListener("hashchange", fromLink);                                           // a link opened in a tab that already shows this page
+(async function boot() {
+  try { info = await api("/api/preview/page"); } catch { /* the page still draws; the server says why when something is tried */ }
+  if (!fromLink()) home();
+})();
