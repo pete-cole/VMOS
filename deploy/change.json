@@ -1,20 +1,10 @@
 {
- "id": "c-20261221-143554",
- "title": "Fix: system-info leak",
- "summary": "Anonymous visitors to yado.one could read the exact software version and full git commit off a page-load endpoint; that is now restricted to signed-in sessions.",
+ "id": "c-20261221-232241",
+ "title": "Steadier screen on jittery connections",
+ "summary": "Dragging windows and opening apps on a machine's screen holds up better when your own connection's round trip varies, instead of catching up in bursts.",
  "changes": [
-  "Stopped /api/system/info from handing out the version and git build details to anyone who is not signed in"
+  "The screen stream now paces itself off a typically-slow recent moment instead of only the fastest one",
+  "Fixes the cursor duplication and partial window-drags seen on a jittery link; a steady fast link is unaffected"
  ],
- "pages": [
-  {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
-  },
-  {
-   "title": "System",
-   "route": "system",
-   "shot": "deploy/previews/system.png"
-  }
- ]
+ "pages": []
 }
