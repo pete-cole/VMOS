@@ -1,11 +1,20 @@
 {
- "id": "c-20261222-005436",
- "title": "Roll back tonight's screen work",
- "summary": "Everything changed since 7pm tonight on the screen/VNC side has been undone. The server is back to exactly how it was before tonight's session.",
+ "id": "c-20261222-014126",
+ "title": "Fix the real cause of the restart hang",
+ "summary": "Last update's fix wasn't wrong, just incomplete -- a live stack trace during an actual hang found the real culprit, and this closes it.",
  "changes": [
-  "Undoes the picture-quality change that made the screen much worse and broke full screen and window resizing",
-  "Also undoes the screen-relay fix from earlier tonight (it tested fine on its own, but is reverted along with everything else as instructed), the hardware-cursor fix, and three smaller screen-stream tuning changes from earlier tonight",
-  "Nothing from before 7pm tonight is touched: the phone-VPN firewall fixes and the Preview sign-in changes from this afternoon stay exactly as they are"
+  "uvicorn now gives up waiting on a stuck request after 20s during shutdown, instead of waiting forever"
  ],
- "pages": []
+ "pages": [
+  {
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
+  }
+ ]
 }
