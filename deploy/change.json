@@ -1,9 +1,9 @@
 {
- "id": "c-20261222-014126",
- "title": "Fix the real cause of the restart hang",
- "summary": "Last update's fix wasn't wrong, just incomplete -- a live stack trace during an actual hang found the real culprit, and this closes it.",
+ "id": "c-20261222-015355",
+ "title": "Fix the deploy's own 'is it back' check, not just install.sh",
+ "summary": "The site you have now (8cd38a0) is fine -- it's specifically the Developers page's own pass/fail check for a deploy that was too impatient, which is also why nothing from tonight has been written to the rollback list yet.",
  "changes": [
-  "uvicorn now gives up waiting on a stuck request after 20s during shutdown, instead of waiting forever"
+  "The deploy process now waits as long for the site to answer as a restart can legitimately take, instead of giving up after 60 seconds"
  ],
  "pages": [
   {
