@@ -63,7 +63,12 @@ def main():
             core.directory_boot()                        # an Active Directory that is already running is picked up where it is, locked or not
             core.database_boot()                         # so is a database server
         try:
-            uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="warning", ws_per_message_deflate=False, **kw)     # the screen is already compressed: deflating it again only costs the server time on every frame
+            # timeout_graceful_shutdown bounds uvicorn's own wait for in-flight requests/connections to finish on
+            # stop -- left at its default (None = unbounded), a single slow request (observed live, 2026-12-22: the
+            # periodic directory/database exposure check, which can block on a slow or unresponsive CVE-feed fetch)
+            # can hold the whole shutdown open indefinitely, with nothing to end it but systemd's SIGKILL. 20s lets
+            # an ordinary request finish, then uvicorn cancels whatever is left and moves on regardless.
+            uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="warning", ws_per_message_deflate=False, timeout_graceful_shutdown=20, **kw)     # the screen is already compressed: deflating it again only costs the server time on every frame
         finally:
             # Each of these can wait up to 30s for its own watch thread (directory.py/database.py _loop) to notice the
             # stop flag, if that thread happens to be in the middle of a slow _tick() right when stop() is called.
