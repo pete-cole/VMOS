@@ -213,7 +213,7 @@ def test_sites_cannot_share_addresses_a_zone_name_or_a_port():
     assert pol_with(enabled=False, port=51821, sites=[site_in()])["vpn"]["sites"]                       # remote access is off: its port is free
     assert pol_with(sites=[site_in(), site_in(id="b", pub=K4, enabled=False, nets=["192.168.51.0/24"])])["vpn"]["sites"][1]["enabled"] is False     # a tunnel that is off does not hold its port
     p = M.default_policy("10.77.0.0/24")
-    p["zones"].append({"id": "hq", "name": "x", "subnet": "10.50.0.0/24"})
+    p["zones"].append({"id": "hq", "name": "x", "subnet": "10.78.0.0/24"})
     p["vpn"] = dict(M.default_vpn(), sites=[site_in()])
     with pytest.raises(PolicyError, match="invalid short name"):
         M.clean(p)                                                                                       # the site's name is already a zone's

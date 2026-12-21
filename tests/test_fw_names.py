@@ -65,11 +65,11 @@ def test_an_awake_machine_keeps_its_address(web):
 def test_moving_a_machine_to_another_zone_drops_a_chosen_address(web):
     c, core = web
     vid = first_vm(core)
-    ok(call(c, "POST", "/api/fw/zones", id="dmz", name="DMZ", subnet="10.50.0.0/24", intra="allow", internet=True))
+    ok(call(c, "POST", "/api/fw/zones", id="dmz", name="DMZ", subnet="10.78.0.0/24", intra="allow", internet=True))
     ok(call(c, "POST", f"/api/fw/machines/{vid}/address", ip="10.77.0.50"))
     ok(call(c, "POST", f"/api/fw/machines/{vid}/zone", zone="dmz"))
     m = machine(c, vid)
-    assert m["ip"].startswith("10.50.0.") and m["fixed"] is False
+    assert m["ip"].startswith("10.78.0.") and m["fixed"] is False
 
 
 def test_the_last_addresses_of_every_zone_are_kept_for_name_filter_servers():

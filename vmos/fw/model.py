@@ -22,7 +22,6 @@ PRIVATE_NETS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16
 FIXED_ZONES = {"wan": "Internet", "lan": "Local network", "host": "Yado One server"}
 VPN_ZONE = "vpn"                                                 # the zone of people connecting from outside with WireGuard
 VPN_IF = "vmos-wg"
-PHONEVPN_SUBNET = ipaddress.ip_network("10.78.0.0/24")           # vmoshub0, the phone-VPN hub (fw/phonevpn.py): always reserved, never free for a zone
 RESERVED = set(FIXED_ZONES) | {"any", "none", VPN_ZONE}
 ACTIONS = ("allow", "deny", "discard")
 NAT_KINDS = ("masquerade", "snat", "dnat")
@@ -254,7 +253,7 @@ def clean(pol: dict) -> dict:
         raise PolicyError("The policy is not valid.")
     out = {"version": 1, "dns": [], "schedules": []}
     # zones
-    zones, nets, seen = [], [PHONEVPN_SUBNET], set()             # the phone-VPN hub's own range is never free for a zone, even though it isn't a zone itself
+    zones, nets, seen = [], [], set()
     for z in pol.get("zones") or []:
         if z.get("kind") not in (None, "bridge"):
             continue

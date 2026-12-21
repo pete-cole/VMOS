@@ -102,11 +102,11 @@ def lab(tmp_path_factory):
             lb.sh("ip", "addr", "add", f"{ip}/24", "dev", "eth0", ns="phone")
         lb.sh("ip", "route", "add", "default", "via", VPN_GW, "dev", "eth0", ns="phone")
         lb.sh("ip", "addr", "add", f"{HQ}/32", "dev", "lo", ns="hq")
-        for net in ("10.77.0.0/24", "10.50.0.0/24", "10.99.0.0/24"):
+        for net in ("10.77.0.0/24", "10.78.0.0/24", "10.99.0.0/24"):
             lb.sh("ip", "route", "add", net, "dev", "eth0", "src", HQ, ns="hq")
         lb.sh("ip", "route", "add", "default", "dev", "eth0", "src", HQ, ns="hq")
         lb.serve("net", tcp=(22, 80, 443, 445, 8080), udp=(123,), ips=(PUB, netlab.LAN_IP, netlab.INTRANET_IP, netlab.UP_NET_IP))
-        lb.serve("fw", tcp=(443, 8080, 8443), udp=(53,), ips=(GW, "10.50.0.1", netlab.UP_FW, VPN_GW))
+        lb.serve("fw", tcp=(443, 8080, 8443), udp=(53,), ips=(GW, "10.78.0.1", netlab.UP_FW, VPN_GW))
         for k in ("m1", "m2", "m3"):
             lb.serve(k, tcp=(22, 80, 8000))
         lb.serve("d1", tcp=(22, 80, 443, 8443))
@@ -195,7 +195,7 @@ def test_each_person_reaches_their_own_machine_by_the_service_their_role_gives_a
     st = vpn_state()
     reapply(lab, st)
     got = agree(lab, st, [("phone", ALICE, M1, 22, "tcp"), ("phone", ALICE, M1, 80, "tcp"), ("phone", ALICE, M2, 22, "tcp"), ("phone", BOB, M2, 22, "tcp"), ("phone", BOB, M1, 22, "tcp"),
-                          ("phone", GUEST, M1, 22, "tcp"), ("phone", GUEST, M2, 22, "tcp"), ("phone", ALICE, "10.77.0.12", 22, "tcp"), ("phone", ALICE, "10.50.0.20", 22, "tcp")])
+                          ("phone", GUEST, M1, 22, "tcp"), ("phone", GUEST, M2, 22, "tcp"), ("phone", ALICE, "10.77.0.12", 22, "tcp"), ("phone", ALICE, "10.78.0.20", 22, "tcp")])
     assert got[("phone", ALICE, M1, 22, "tcp")] == "open" and got[("phone", BOB, M2, 22, "tcp")] == "open"
     assert [got[c] for c in got if c[3] == 80 or c[1] == GUEST] == ["timeout", "timeout", "timeout"]     # not even one door more: dropped, not refused
     assert got[("phone", ALICE, M2, 22, "tcp")] == "timeout" and got[("phone", BOB, M1, 22, "tcp")] == "timeout"
@@ -282,10 +282,10 @@ def test_machines_do_not_reach_vpn_devices_unless_a_rule_says_so(lab):
 def test_the_other_site_reaches_only_what_the_rules_open_and_machines_reach_it_the_same_way(lab):
     st = vpn_state()
     reapply(lab, st)
-    got = agree(lab, st, [("hq", HQ, M1, 22, "tcp"), ("hq", HQ, M1, 80, "tcp"), ("hq", HQ, "10.77.0.12", 22, "tcp"), ("hq", HQ, "10.50.0.20", 22, "tcp"), ("hq", HQ, GW, 8080, "tcp"),
+    got = agree(lab, st, [("hq", HQ, M1, 22, "tcp"), ("hq", HQ, M1, 80, "tcp"), ("hq", HQ, "10.77.0.12", 22, "tcp"), ("hq", HQ, "10.78.0.20", 22, "tcp"), ("hq", HQ, GW, 8080, "tcp"),
                           ("hq", HQ, PUB, 80, "tcp"), ("m1", M1, HQ, 80, "tcp"), ("m1", M1, HQ, 22, "tcp"), ("m1", M1, HQ, 445, "tcp"), ("m2", M2, HQ, 80, "tcp")])
     assert got[("hq", HQ, M1, 22, "tcp")] == "open" and got[("hq", HQ, "10.77.0.12", 22, "tcp")] == "open"
-    assert got[("hq", HQ, M1, 80, "tcp")] == "timeout" and got[("hq", HQ, "10.50.0.20", 22, "tcp")] == "timeout" and got[("hq", HQ, PUB, 80, "tcp")] == "timeout"
+    assert got[("hq", HQ, M1, 80, "tcp")] == "timeout" and got[("hq", HQ, "10.78.0.20", 22, "tcp")] == "timeout" and got[("hq", HQ, PUB, 80, "tcp")] == "timeout"
     assert got[("m1", M1, HQ, 80, "tcp")] == "open" and got[("m2", M2, HQ, 80, "tcp")] == "open" and got[("m1", M1, HQ, 22, "tcp")] == "timeout"
 
 

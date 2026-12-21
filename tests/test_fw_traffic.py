@@ -13,14 +13,14 @@ WHY = netlab.available()
 pytestmark = pytest.mark.skipif(bool(WHY), reason=WHY or "")
 
 PUB, LAN, INTRA = netlab.PUBLIC_IP, netlab.LAN_IP, netlab.INTRANET_IP
-M1, M2, M3, D1 = "10.77.0.10", "10.77.0.11", "10.77.0.12", "10.50.0.20"
+M1, M2, M3, D1 = "10.77.0.10", "10.77.0.11", "10.77.0.12", "10.78.0.20"
 GW = "10.77.0.1"
 EXPECT = {"allow": "open", "deny": "rejected", "discard": "timeout"}
 
 
 def make_state(now="2026-12-10T09:00:00", edit=None):
     pol = M.default_policy()
-    pol["zones"].append({"id": "dmz", "name": "DMZ", "subnet": "10.50.0.0/24", "intra": "deny"})
+    pol["zones"].append({"id": "dmz", "name": "DMZ", "subnet": "10.78.0.0/24", "intra": "deny"})
     pol["addresses"] += [{"id": "web1", "name": "Web 1", "type": "host", "value": D1}, {"id": "intra", "name": "Intranet", "type": "fqdn", "value": "intranet.example.com"}]
     pol["rules"] = [
         {"id": "r3", "name": "Staff never reach the intranet files", "src_zone": "machines", "dst_zone": "lan", "src": "role:staff", "dst": "intra", "service": "smb", "action": "deny"},
@@ -51,7 +51,7 @@ def lab():
         built = C.build(st)
         lb.build(built["zones"], st["machines"])
         lb.serve("net", tcp=(22, 80, 443, 445, 8080), udp=(123,), ips=(PUB, LAN, INTRA, netlab.UP_NET_IP))
-        lb.serve("fw", tcp=(443, 8080), udp=(53,), ips=(GW, "10.50.0.1", netlab.UP_FW))
+        lb.serve("fw", tcp=(443, 8080), udp=(53,), ips=(GW, "10.78.0.1", netlab.UP_FW))
         for k in ("m1", "m2", "m3"):
             lb.serve(k, tcp=(22, 80, 8000))
         lb.serve("d1", tcp=(22, 80, 443, 8443))
@@ -105,7 +105,7 @@ def test_port_forward_reaches_the_machine_and_nothing_else(lab):
     lab.apply(C.build(st)["nft"])
     assert lab.probe("net", netlab.UP_FW, 443, who=True) == "open:d1"        # published: 198.51.100.2:443 -> the web server's port 8443
     r = S.evaluate(st, netlab.UP_NET_IP, netlab.UP_FW, "tcp", 443)
-    assert r["allowed"] and "forwarded to 10.50.0.20:8443" in r["nat"]
+    assert r["allowed"] and "forwarded to 10.78.0.20:8443" in r["nat"]
     assert lab.probe("net", netlab.UP_FW, 8080, who=True) == "open:fw"       # anything else answered here is the server itself, not a machine
     st2 = make_state(edit=lambda p: p["nat"][-1].update(enabled=False))
     lab.apply(C.build(st2)["nft"])
