@@ -35,13 +35,6 @@ from .squeeze import Squeeze
 
 STATIC = Path(__file__).parent / "static"
 PUBLIC_FILES = ("/static/", "/guide/")                                              # the program's own files: kept by the browser, which asks each time whether they changed
-# The screen relay's read size. asyncio's own default (64KB) is also the most it will ever buffer ahead of a read, so a big
-# burst of screen changes (opening, closing, minimizing or dragging a window repaints most of the screen at once) was being cut
-# into dozens of 64KB pieces, each sent on as its own separate WebSocket message over the real link to the viewer. The bytes
-# were never changed by this, only how many separate trips they took; raising both the buffer and the read size lets one
-# burst go out as a few large messages instead of many small ones. (A live check on the Preview machine on 2026-12-22 found
-# minimizing a window took 43 messages, capped at exactly 65536 bytes apiece, for 1.83MB of one burst.)
-RELAY_CHUNK = 1 << 20
 
 
 class Pw(BaseModel):
@@ -876,7 +869,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             return await ws.close(code=4404)
         await ws.accept(subprotocol="binary" if "binary" in (ws.scope.get("subprotocols") or []) else None)
         try:
-            reader, writer = await asyncio.open_connection(info["host"], info["port"], limit=RELAY_CHUNK)
+            reader, writer = await asyncio.open_connection(info["host"], info["port"])
         except OSError:
             return await ws.close(code=1011)
 
@@ -895,7 +888,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
         async def down():
             while True:
-                data = await reader.read(RELAY_CHUNK)
+                data = await reader.read(65536)
                 if not data:
                     return
                 more = pump.server_data(data)
@@ -1501,7 +1494,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             return await ws.close(code=4404)                 # only the screen of the machine this person woke, never anyone else's
         await ws.accept(subprotocol="binary" if "binary" in (ws.scope.get("subprotocols") or []) else None)
         try:
-            reader, writer = await asyncio.open_connection(info["host"], info["port"], limit=RELAY_CHUNK)
+            reader, writer = await asyncio.open_connection(info["host"], info["port"])
         except OSError:
             return await ws.close(code=1011)
 
@@ -1520,7 +1513,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
         async def down():
             while True:
-                data = await reader.read(RELAY_CHUNK)
+                data = await reader.read(65536)
                 if not data:
                     return
                 more = pump.server_data(data)

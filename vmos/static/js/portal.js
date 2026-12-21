@@ -5,14 +5,13 @@ import { loadViewer, stageWriter, watchStall, facts } from "./screenload.js";
 import { fullScreen } from "./fullscreen.js";
 import { attachDrop } from "./drop.js";
 import { attachSoftKeys, wantsSoftKeys } from "./softkeys.js";
-import { attachBurstQuality } from "./burstquality.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guide.js";
 import { getAppCard } from "./getapp.js";
 import { welcomeLine, commentsButton } from "./previewnote.js";
 
 const root = $("#root");
 let view = "", timer = null, tick = null, secure = true;
-let rfb = null, up = false, shown = null, gen = 0, paste = null, burstQ = null;
+let rfb = null, up = false, shown = null, gen = 0, paste = null;
 let last = null, idleLeft = 0, lastPing = 0, ui = null, autoStarted = false;
 
 const fmtMem = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`;
@@ -21,7 +20,7 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 /* ---------- plumbing ---------- */
 function stopAll() { clearInterval(timer); clearInterval(tick); timer = tick = null; teardown(); }
 let stopWatch = null, full = null, soft = null, drop = null;
-function teardown() { gen++; if (drop) { drop.destroy(); drop = null; } if (soft) { soft.destroy(); soft = null; } if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (burstQ) { burstQ(); burstQ = null; } if (rfb) { try { rfb.disconnect(); } catch { /* closed */ } } rfb = null; up = false; shown = null; }
+function teardown() { gen++; if (drop) { drop.destroy(); drop = null; } if (soft) { soft.destroy(); soft = null; } if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* closed */ } } rfb = null; up = false; shown = null; }
 
 async function boot() {
   stopAll(); view = "";
@@ -274,8 +273,7 @@ async function console_(st) {
     say("Opening the link to your machine's display…"); stage = "opening the link to your machine's display";
     stopWatch = watchStall(25000, () => up, () => { if (my === gen) cov("The screen is not answering", `It stopped while ${stage}. (${facts()})`, h("button", { class: "btn primary", onclick: () => { shown = null; poll(); } }, icon("refresh", 16), "Try again")); });
     rfb = new RFB(screen, `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/portal/console/ws`, { credentials: { password: con.password }, wsProtocols: ["binary"] });
-    rfb.scaleViewport = true; rfb.resizeSession = true; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 5; rfb.compressionLevel = 6;    // smaller pictures over the wire, not sharper ones: the server has spare processors to spend compressing, a slow or jittery link does not
-    burstQ = attachBurstQuality(rfb);    // rougher, smaller pictures only while a lot of the screen is changing at once; back to the setting above once it's quiet
+    rfb.scaleViewport = true; rfb.resizeSession = true; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 7; rfb.compressionLevel = 2;
     rfb.addEventListener("connect", () => { up = true; if (stopWatch) stopWatch(); cover.style.display = "none"; rfb.focus(); });
     rfb.addEventListener("credentialsrequired", () => { stage = "signing in to your machine's display"; say("Signing in to your machine's display…"); rfb.sendCredentials({ password: con.password }); });
     rfb.addEventListener("securityfailure", (e) => cov("The screen refused the connection", e.detail.reason || "Authentication failed.", h("button", { class: "btn primary", onclick: () => { shown = null; poll(); } }, "Try again")));

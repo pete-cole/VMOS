@@ -167,16 +167,8 @@ class RfbPump:
         self.template = b"\x03\x01" + d[1:9]
         if self.pending:
             self.delays.append(time.monotonic() - self.pending.popleft())
-            # enough pictures on the way to cover a slow-but-not-worst-case answer lately, and one more.
-            # A link with real variation (a tunnel whose round trip moves around rather than sitting still)
-            # answers quickly most of the time and slowly sometimes; sizing this off the quickest answer
-            # alone keeps the pipe too shallow for the slow moments, so pictures arrive in a late burst
-            # instead of steadily (seen as a stale cursor still on screen when the new one is drawn, or a
-            # drag that only catches a fragment of the motion). The third-quickest-of-four, instead of the
-            # quickest, covers that without ballooning on one freak outlier.
-            d_sorted = sorted(self.delays)
-            typical_slow = d_sorted[(3 * (len(d_sorted) - 1)) // 4]
-            self.ahead = max(AHEAD, min(MOST, int(typical_slow / TICK) + 2))
+            # enough pictures on the way to cover the quickest answer seen lately, and one more
+            self.ahead = max(AHEAD, min(MOST, int(min(self.delays) / TICK) + 2))
 
     # ---- the viewer's side of the conversation
     def _client(self):
