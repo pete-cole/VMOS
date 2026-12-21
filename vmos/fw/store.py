@@ -538,6 +538,8 @@ class Firewall(WizardMixin):
             if not create and not ex:
                 raise PolicyError("That zone does not exist.")
             nz = dict(ex or {}, **{k: v for k, v in z.items() if k in ("name", "subnet", "dhcp", "intra", "lock", "host", "note")}, id=zid, kind="bridge")
+            if ipaddress.ip_network(M.network_ok(nz["subnet"])).overlaps(M.PHONEVPN_SUBNET):
+                raise PolicyError("A zone cannot use 10.78.0.0/24: that range is reserved for the Yado One VPN phone app's tunnel.")
             if ex:
                 p["zones"][p["zones"].index(ex)] = nz
             else:

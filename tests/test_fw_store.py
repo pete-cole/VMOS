@@ -46,6 +46,39 @@ def test_changes_need_the_admin_password_and_bad_ones_change_nothing(site):
     assert any(n["kind"] == "masquerade" and n["src_zone"] == "dmz" for n in pol["nat"])
 
 
+def test_a_zone_cannot_collide_with_the_phone_vpn_hub(site):
+    """The phone-VPN hub (vmoshub0, see phonevpn.py) always owns 10.78.0.0/24. A zone must never be created or edited onto
+    that subnet -- but a policy that already has one (from before this check existed) must still load, and must still be
+    fixable or removable, rather than locking up the whole Share & network page."""
+    app, op, core, g = site
+    r = post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.78.0.0/24", admin_password=ADM)
+    assert r.status_code == 400 and "10.78.0.0/24" in r.json()["error"] and "reserved" in r.json()["error"]
+
+    # simulate a zone that was already stored this way (as could happen before this check existed): a plain write straight
+    # to the vault's key-value store, bypassing save_zone()/clean() entirely, the way the already-broken data really got there
+    pol = core.fw.policy()
+    pol["zones"].append({"id": "dmz", "name": "DMZ", "kind": "bridge", "subnet": "10.78.0.0/24", "dhcp": True, "intra": "allow", "lock": True,
+                          "host": {"dhcp": True, "dns": True, "ping": True}, "note": ""})
+    core.fw.ix.kv_set("fw:policy", json.dumps(pol))
+
+    # reading the policy (every Share & network tab) must still work -- this is the regression the live incident was about
+    d = get(op, "/api/fw")
+    assert [z["id"] for z in d["policy"]["zones"]] == ["machines", "dmz"]
+
+    # editing it to a valid subnet (self-heal) works
+    r = patch(op, "/api/fw/zones/dmz", name="DMZ", subnet="10.60.0.0/24", intra="allow", dhcp=True, lock=True, host={"dhcp": True, "dns": True, "ping": True}, note="", admin_password=ADM)
+    assert r.status_code == 200, r.text
+    assert next(z for z in get(op, "/api/fw")["policy"]["zones"] if z["id"] == "dmz")["subnet"] == "10.60.0.0/24"
+
+    # re-break it the same way, and confirm deleting it (the other remediation path) also works without a subnet re-edit
+    pol = core.fw.policy()
+    pol["zones"][-1]["subnet"] = "10.78.0.0/24"
+    core.fw.ix.kv_set("fw:policy", json.dumps(pol))
+    r = post(op, "/api/fw/zones/dmz/delete", admin_password=ADM)
+    assert r.status_code == 200, r.text
+    assert [z["id"] for z in get(op, "/api/fw")["policy"]["zones"]] == ["machines"]
+
+
 def test_rules_objects_and_the_reasons_things_cannot_be_removed(site):
     app, op, core, g = site
     r = post(op, "/api/fw/objects/address", name="Office printer", type="host", value="192.168.1.50", admin_password=ADM)
