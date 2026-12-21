@@ -1,16 +1,16 @@
 {
- "id": "c-20261221-124759",
- "title": "Firewall: stop a new zone colliding with the phone-VPN hub",
- "summary": "A new zone (made by the set-up wizard, or by hand) can no longer be given the one address range that is permanently reserved for the Yado One VPN phone app's tunnel. Colliding with it silently broke the new zone's own internet access.",
+ "id": "c-20261221-094724",
+ "title": "Switch off the shared Preview password",
+ "summary": "A new checkbox on the Developers page turns off the old shared Preview sign-in, so only visitors who joined with their own e-mail address can get in.",
  "changes": [
-  "The automatic set-up wizard and manual zone creation both now treat 10.78.0.0/24 as already taken, the same as any other zone",
-  "Fixes a real case: a temporary isolated zone was handed that exact range, so two network interfaces ended up sharing one address and its traffic silently failed, even though its own Access Rules correctly allowed it"
+  "Developers page: Allow the shared Preview password checkbox",
+  "More automated attack tests for the Public Preview and the sign-up page"
  ],
  "pages": [
   {
-   "title": "Share & network",
-   "route": "share",
-   "shot": "deploy/previews/share.png"
+   "title": "Developers page",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
