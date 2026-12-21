@@ -2,6 +2,7 @@ import argparse
 import getpass
 import os
 import sys
+import threading
 import time
 
 
@@ -64,8 +65,17 @@ def main():
         try:
             uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="warning", ws_per_message_deflate=False, **kw)     # the screen is already compressed: deflating it again only costs the server time on every frame
         finally:
-            core.directory_end()
+            # Each of these can wait up to 30s for its own watch thread (directory.py/database.py _loop) to notice the
+            # stop flag, if that thread happens to be in the middle of a slow _tick() right when stop() is called.
+            # One after the other that is up to 60s of pure waiting, on top of whatever uvicorn's own shutdown takes --
+            # enough, on a slow night, to run past systemd's TimeoutStopSec and be SIGKILLed before the process had
+            # even finished exiting cleanly (observed live, 2026-12-22: stop logged, then SIGKILLed exactly 90s later,
+            # systemd's default, with nothing else to account for the delay). Doing them at the same time halves the
+            # worst case; see deploy/vmos.service's TimeoutStopSec for the other half of this fix.
+            t = threading.Thread(target=core.directory_end, name="shutdown-directory")
+            t.start()
             core.database_end()
+            t.join()
     elif a.cmd == "bench":
         import tempfile
         from pathlib import Path

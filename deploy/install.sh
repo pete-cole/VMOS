@@ -183,7 +183,11 @@ if [ -d /run/systemd/system ]; then
   systemctl start vmos-directory >/dev/null 2>&1 || warn "The directory service did not start (the Directory page needs it). See: systemctl status vmos-directory"      # start, never restart: a running directory server is not interrupted by an update
   systemctl start vmos-database >/dev/null 2>&1 || warn "The database service did not start (the Databases page needs it). See: systemctl status vmos-database"      # the same: never restarted by an update
   systemctl restart vmos; ok "Services enabled: VMOS starts automatically at boot"
-  for i in $(seq 1 30); do curl -ks --max-time 2 "${SCHEME}://127.0.0.1:${PORT}/api/system/info" >/dev/null 2>&1 && break; sleep 1; done
+  # "restart" waits for the old process to stop before the new one starts. Stopping waits on the directory and
+  # database watch threads (up to 30s each; see vmos.service's TimeoutStopSec and cli.py), so the whole restart can
+  # legitimately take over a minute before the new process even gets a chance to answer. 30 one-second tries was too
+  # impatient and reported a failed update for a site that was about to come up fine; wait up to 150 seconds instead.
+  for i in $(seq 1 150); do curl -ks --max-time 2 "${SCHEME}://127.0.0.1:${PORT}/api/system/info" >/dev/null 2>&1 && break; sleep 1; done
   curl -ks --max-time 3 "${SCHEME}://127.0.0.1:${PORT}/api/system/info" | grep -q version && ok "VMOS is answering" || warn "VMOS did not answer yet. Check: journalctl -u vmos -n 30"
 else
   install -d -o vmos -g vmos -m 0700 /run/vmos

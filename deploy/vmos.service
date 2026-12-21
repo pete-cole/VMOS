@@ -14,6 +14,12 @@ WorkingDirectory=/opt/vmos
 ExecStartPre=+/bin/sh -c 'chgrp kvm /dev/kvm 2>/dev/null; chmod 0660 /dev/kvm 2>/dev/null; true'
 ExecStart=/opt/vmos/venv/bin/python -m vmos serve
 Restart=on-failure
+# Shutting down waits on the directory and database watch threads (up to 30s each, run together -- see cli.py), on top
+# of uvicorn's own shutdown. systemd's default (90s) was twice seen to run out and SIGKILL the process before it had
+# finished exiting on its own, which then made the installer's own health check report a failed update even though the
+# new version would have come up fine moments later. vmos-directory.service and vmos-database.service already use
+# 180s for the same reason; this matches them.
+TimeoutStopSec=180
 # When the kernel runs out of memory it kills the biggest process, usually a machine's QEMU. The default would then stop this whole service, seal the vault and cut off whatever it was doing;
 # with 'continue' only that machine goes down, and VMOS notices and says so.
 OOMPolicy=continue
