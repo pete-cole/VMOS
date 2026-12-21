@@ -1,16 +1,20 @@
 {
- "id": "c-20261221-132014",
- "title": "Firewall: fix the phone-VPN zone collision properly",
- "summary": "The subnet reservation for the phone-VPN hub now only applies when a zone is created or edited, not as a blanket check every time the firewall page loads.",
+ "id": "c-20261221-143554",
+ "title": "Fix: system-info leak",
+ "summary": "Anonymous visitors to yado.one could read the exact software version and full git commit off a page-load endpoint; that is now restricted to signed-in sessions.",
  "changes": [
-  "Reading, editing, or deleting a zone that already sits on the reserved subnet works again",
-  "Creating or editing any zone onto that subnet is still correctly refused"
+  "Stopped /api/system/info from handing out the version and git build details to anyone who is not signed in"
  ],
  "pages": [
   {
-   "title": "Share & network",
-   "route": "share",
-   "shot": "deploy/previews/share.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "System",
+   "route": "system",
+   "shot": "deploy/previews/system.png"
   }
  ]
 }
