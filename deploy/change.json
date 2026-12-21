@@ -1,16 +1,16 @@
 {
- "id": "c-20261221-094724",
- "title": "Switch off the shared Preview password",
- "summary": "A new checkbox on the Developers page turns off the old shared Preview sign-in, so only visitors who joined with their own e-mail address can get in.",
+ "id": "c-20261221-132014",
+ "title": "Firewall: fix the phone-VPN zone collision properly",
+ "summary": "The subnet reservation for the phone-VPN hub now only applies when a zone is created or edited, not as a blanket check every time the firewall page loads.",
  "changes": [
-  "Developers page: Allow the shared Preview password checkbox",
-  "More automated attack tests for the Public Preview and the sign-up page"
+  "Reading, editing, or deleting a zone that already sits on the reserved subnet works again",
+  "Creating or editing any zone onto that subnet is still correctly refused"
  ],
  "pages": [
   {
-   "title": "Developers page",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "Share & network",
+   "route": "share",
+   "shot": "deploy/previews/share.png"
   }
  ]
 }
