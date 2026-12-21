@@ -1,10 +1,11 @@
 {
- "id": "c-20261221-232241",
- "title": "Steadier screen on jittery connections",
- "summary": "Dragging windows and opening apps on a machine's screen holds up better when your own connection's round trip varies, instead of catching up in bursts.",
+ "id": "c-20261222-005436",
+ "title": "Roll back tonight's screen work",
+ "summary": "Everything changed since 7pm tonight on the screen/VNC side has been undone. The server is back to exactly how it was before tonight's session.",
  "changes": [
-  "The screen stream now paces itself off a typically-slow recent moment instead of only the fastest one",
-  "Fixes the cursor duplication and partial window-drags seen on a jittery link; a steady fast link is unaffected"
+  "Undoes the picture-quality change that made the screen much worse and broke full screen and window resizing",
+  "Also undoes the screen-relay fix from earlier tonight (it tested fine on its own, but is reverted along with everything else as instructed), the hardware-cursor fix, and three smaller screen-stream tuning changes from earlier tonight",
+  "Nothing from before 7pm tonight is touched: the phone-VPN firewall fixes and the Preview sign-in changes from this afternoon stay exactly as they are"
  ],
  "pages": []
 }
