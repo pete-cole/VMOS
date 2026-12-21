@@ -1,18 +1,25 @@
 {
- "id": "c-20261220-214038",
- "title": "Storage how-to guide",
- "summary": "Storage now has its own how-to guide: step-by-step pages for drives and pools, RAID layouts, volumes, shared folders, a NAS and cloud storage, with pictures. The How to use this page link on Storage opens it. Two small fixes on Storage: the pool wizard's Next button now switches on when you type a pool name, and the New volume box no longer says a volume can be made bigger later (that is not available yet).",
+ "id": "c-20261221-092622",
+ "title": "E-mail sign-up for the Public Preview, portal switch and security hardening",
+ "summary": "Visitors now join the Public Preview with their e-mail address: they get a one-time link and choose their own password. The old portal sign-in page can be switched off and on from the Developers page, and the main address now opens the Public Preview page. Several security gaps found in a code review are closed.",
  "changes": [
-  "New Storage how-to guide, with pictures, linked from How to use this page and the Guide menu",
-  "The test plan and the Limits page now cover Storage",
-  "Fixed: typing a pool name in Add storage now enables Next: review",
-  "Fixed: the New volume box no longer promises that a volume can be made bigger later"
+  "A new Public Preview front page where a visitor types an e-mail address and receives a link that works once for 15 minutes",
+  "Visitors choose their own password; nothing secret is ever e-mailed",
+  "Limits so the form cannot be used to flood someone's inbox or guess passwords",
+  "Developers page: a switch for the portal sign-in page, the mail account settings, a test message and the list of visitors",
+  "The Public Preview no longer shows the cloud hub address or banned machines",
+  "Stricter sign-in limits and extra security headers"
  ],
  "pages": [
   {
-   "title": "Storage",
-   "route": "storage",
-   "shot": "deploy/previews/storage.png"
+   "title": "Developers page",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
+  },
+  {
+   "title": "Public Preview front page",
+   "route": "preview",
+   "shot": "deploy/previews/preview.png"
   }
  ]
 }
