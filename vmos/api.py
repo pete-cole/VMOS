@@ -537,6 +537,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.get("/api/system/info")
     def sys_info(request: Request):
         tok = request.cookies.get(CK)
+        unlocked = valid_token(tok)
         person, pv = None, None
         try:
             ps = portal.session(request.cookies.get(CKU), live=False)
@@ -545,8 +546,18 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 pv = {"id": ps.uid, "name": ps.name}              # the Public Preview's own console: the page hides what it may not use, and offers only itself as the person to give a machine to
         except (PortalAuth, PortalLocked, PortalMustChange):
             pass
-        return {"preview_self": pv, "version": __import__("vmos").__version__, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
-                "unlocked": valid_token(tok), "secure": _secure(request), "person": person, "preview": core.previewer.enabled(), "phone_approval": bool(getattr(core, "approvals", None) and core.approvals.available()), "staging": bool(core.cfg.staging), "build": build_info()}
+        # Every visitor needs this much to decide what to show (setup, unlock, sign-in, or the console) -
+        # nothing here says more than the page itself already renders for anyone who looks.
+        info = {"preview_self": pv, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
+                "unlocked": unlocked, "secure": _secure(request), "person": person, "preview": core.previewer.enabled(),
+                "phone_approval": bool(getattr(core, "approvals", None) and core.approvals.available()), "staging": bool(core.cfg.staging)}
+        # The exact version and git commit are not needed to render anything (nothing in the front end reads
+        # them from here - the nav rail's "vX.Y.Z" comes from the authenticated /api/overview instead), so they
+        # stay out of the anonymous answer: no reason to hand a precise build fingerprint to every visitor.
+        if unlocked:
+            info["version"] = __import__("vmos").__version__
+            info["build"] = build_info()
+        return info
 
     @app.get("/api/system/check")
     def sys_check(request: Request):
