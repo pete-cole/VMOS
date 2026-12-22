@@ -9,6 +9,7 @@ For a brand-new machine nothing here is used: the small Setup disc (unattend.py)
 This disc is for a Windows that is already installed."""
 import io
 import os
+import resource
 import shutil
 import tempfile
 from pathlib import Path
@@ -95,9 +96,19 @@ def _pack(src_dir: Path, extra: list, dest: Path):
             fp.close()
 
 
+def _room_for_many_open_files():
+    """_pack keeps every driver file open at once -- pycdlib does not read a file's bytes until the whole disc is written at the very end, so every one of them (the real virtio-win
+    disc holds well over a thousand) needs its own open handle until then. A freshly started process' default limit (1024 on most systemd setups) runs out partway through and fails
+    with "Too many open files" -- raise the soft limit to whatever this process' own hard ceiling already allows, which is normally generous enough on its own."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft < hard:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+
+
 def build(src: Path, dest: Path):
     """Build the combined disc from the downloaded virtio-win disc `src`, writing it to `dest` (replacing it if it is already there). Needs roughly three times `src`'s size in free
     space while it runs (the extracted copy, then the new disc); nothing of that is left once it returns."""
+    _room_for_many_open_files()
     work = Path(tempfile.mkdtemp(prefix="vmos-driverdisc-", dir=dest.parent))
     try:
         _extract(src, work)

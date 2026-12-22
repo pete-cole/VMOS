@@ -35,5 +35,8 @@ ReadWritePaths=/var/lib/vmos /dev/shm -/run/vmos-fw/in -/var/lib/vmos-devops/req
 RuntimeDirectory=vmos
 RuntimeDirectoryMode=0700
 LimitMEMLOCK=infinity
+# Building the Windows Drivers Disk (driverdisc.py) opens every one of the real virtio-win disc's thousand-plus driver files at once, which a bare systemd default (often 1024) can run
+# out of partway through. The service also asks to raise this itself at build time, up to whatever ceiling it is given here; this is the floor under that.
+LimitNOFILE=65536
 [Install]
 WantedBy=multi-user.target

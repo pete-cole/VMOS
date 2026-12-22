@@ -448,3 +448,19 @@ def test_the_installer_disc_still_builds_when_a_folder_name_has_a_dot_in_it(cfg)
     names = sorted(n for _, dirs, files in iso.walk(joliet_path="/") for n in (*dirs, *files))
     iso.close()
     assert {"viostor", "w8.1", "viostor.inf"} <= set(names)
+
+
+def test_building_the_installer_disc_first_raises_its_own_open_file_limit(monkeypatch):        # _pack keeps every driver file open until the whole disc is
+    from vmos import driverdisc                                                                 # written at the end, and the real disc holds well over a
+    calls = []                                                                                  # thousand of them -- a bare 1024 limit runs out partway through
+    monkeypatch.setattr(driverdisc.resource, "getrlimit", lambda which: (1024, 65536))
+    monkeypatch.setattr(driverdisc.resource, "setrlimit", lambda which, limits: calls.append(limits))
+    driverdisc._room_for_many_open_files()
+    assert calls == [(65536, 65536)]
+
+
+def test_building_the_installer_disc_leaves_an_already_generous_limit_alone(monkeypatch):
+    from vmos import driverdisc
+    monkeypatch.setattr(driverdisc.resource, "getrlimit", lambda which: (65536, 65536))
+    monkeypatch.setattr(driverdisc.resource, "setrlimit", lambda *a: pytest.fail("should not have needed to raise it"))
+    driverdisc._room_for_many_open_files()          # no exception raised means setrlimit was correctly never called
