@@ -1,10 +1,11 @@
 {
- "id": "c-20261222-181134",
- "title": "Disk: switch to virtio-blk on its own",
- "summary": "A machine's own disk can now move to the faster virtio-blk device independently of its profile, so an existing Windows can keep its network card while its disk gets the speed upgrade.",
+ "id": "c-20261222-201009",
+ "title": "One self-installing Drivers Disk",
+ "summary": "Windows machines now get one disc for every driver, with a one-click installer you run from the machine's own card.",
  "changes": [
-  "New Disk setting in Machine Settings (Compatible (SATA) / Faster (virtio-blk))",
-  "A temporary Volume can now be made virtio-blk too, which is needed to safely pre-stage the driver before switching an already-installed Windows"
+  "Add Drivers Disk: one new button on a Windows machine's card attaches a single disc with every driver (display, storage, network)",
+  "Run Install.bat on that disc and it stages the drivers, tries to make storage load at boot, then ejects itself and restarts Windows",
+  "The old two-step helper (Settings, plus a separate drop-in helper) is gone; Settings still has the same checkbox for setting it up during Windows installation"
  ],
  "pages": [
   {
