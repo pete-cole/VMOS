@@ -166,6 +166,33 @@ class RestoreIn(AdminIn):
     id: str = Field(min_length=1, max_length=40)
 
 
+# ---- Advanced Services ------------------------------------------------------------------------------------------------------------
+class DnsZonesIn(BaseModel):
+    user: str = Field("", max_length=20)
+    password: str = Field("", max_length=130)
+
+
+class DnsRecordsIn(DnsZonesIn):
+    zone: str = Field("", max_length=255)
+
+
+class DnsTestIn(BaseModel):
+    name: str = Field("", max_length=255)
+    type: str = Field("A", max_length=10)
+
+
+class DnsAddPlanIn(BaseModel):
+    zone: str = Field("", max_length=255)
+    type: str = Field("A", max_length=10)
+    label: str = Field("", max_length=255)
+    value: str = Field("", max_length=255)
+
+
+class DnsZonePlanIn(BaseModel):
+    zone: str = Field("", max_length=255)
+    reverse_of: str = Field("", max_length=64)
+
+
 def register(app, core, S):
     def svc():
         if not core.directory:
@@ -404,3 +431,32 @@ def register(app, core, S):
     @app.post("/api/directory/snapshots/restore", dependencies=S)
     def dir_restore(b: RestoreIn):
         return svc().restore_snapshot(b.admin_password, b.id)
+
+    # ---- Advanced Services: the catalog of less-common Active Directory areas, each with its own wizard ---------------------------
+    @app.get("/api/directory/advanced", dependencies=S)
+    def adv_catalog():
+        return svc().advanced_catalog()
+
+    @app.post("/api/directory/advanced/dns/zones", dependencies=S)
+    def adv_dns_zones(b: DnsZonesIn):
+        return svc().dns_zones(b.user, b.password)
+
+    @app.post("/api/directory/advanced/dns/records", dependencies=S)
+    def adv_dns_records(b: DnsRecordsIn):
+        return svc().dns_records(b.zone, b.user, b.password)
+
+    @app.post("/api/directory/advanced/dns/test", dependencies=S)
+    def adv_dns_test(b: DnsTestIn):
+        return svc().dns_test(b.name, b.type)
+
+    @app.post("/api/directory/advanced/dns/add-plan", dependencies=S)
+    def adv_dns_add_plan(b: DnsAddPlanIn):
+        return svc().dns_add_record_plan(b.zone, b.type, b.label, b.value)
+
+    @app.post("/api/directory/advanced/dns/zone-plan", dependencies=S)
+    def adv_dns_zone_plan(b: DnsZonePlanIn):
+        return svc().dns_create_zone_plan(b.zone, b.reverse_of)
+
+    @app.get("/api/directory/advanced/auditing/{kind}", dependencies=S)
+    def adv_auditing(kind: str):
+        return svc().advanced_auditing(kind)

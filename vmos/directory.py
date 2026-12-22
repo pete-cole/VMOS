@@ -22,6 +22,7 @@ from pathlib import Path
 from . import aptnet
 from . import dirmodel as D
 from . import dirstate as S
+from .diradvancedsvc import AdvancedMixin
 from .dirchan import ChanError, Channel
 from .dirmodel import DIR_VID, DIR_ZONE, DirError
 from .dirpolicysvc import PolicyMixin
@@ -88,7 +89,7 @@ def _worst(alerts) -> str:
     return {0: "ok", 1: "warn", 2: "high", 3: "critical"}[top] if top else "ok"
 
 
-class Directory(PolicyMixin):
+class Directory(PolicyMixin, AdvancedMixin):
     def __init__(self, core, spawn=subprocess.Popen, channel=Channel, qmp=Qmp, monitor=None, sleep=time.sleep, now=_now, runner=None):
         self.c = core
         self.mkchan, self.sleep, self.now = channel, sleep, now

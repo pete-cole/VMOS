@@ -1,0 +1,195 @@
+// Directory Services: Advanced Services. A catalog of the less common corners of Active Directory (vmos/diradvanced.py), each its own card: a plain-words
+// explainer, a guided wizard for what Yado One can do for you, and a "Manually configure" section with the exact command for anyone who would rather run it
+// themselves. Only what Samba's own directory can actually do is shown as ready to use; anything that needs more than one domain controller, or simply is not
+// built yet, says so plainly instead of pretending to work.
+import { h, icon, clear, toast, copyText } from "../dom.js";
+import { api } from "../api.js";
+
+const note = (kind, ...kids) => h("div", { class: `dir-note ${kind}`, role: kind === "bad" ? "alert" : "note" }, icon(kind === "bad" || kind === "warn" ? "alert" : kind === "ok" ? "check" : "info", 18), h("div", {}, ...kids));
+const field = (label, input) => h("div", { class: "adv-field" }, h("label", {}, label), input);
+const selectEl = (opts, val, onChange) => h("select", { class: "input", value: val, onchange: (e) => onChange(e.target.value) }, opts.map((o) => h("option", { value: o }, o)));
+const codeBlock = (text) => h("div", { class: "adv-code" }, h("code", {}, text), h("button", { class: "btn sm ghost", type: "button", onclick: () => copyText(text) }, icon("copy", 14), "Copy"));
+const fmtT = (t) => { try { return new Date(t).toLocaleString(); } catch { return t || "–"; } };
+
+const TILE_ICON = { dns: "globe", auditing: "list", recovery: "rewind", delegation: "key", trusts: "share", tiering: "shield", schema: "cube",
+  service_accounts: "user", sites: "net", fsmo: "clock", replication: "refresh", dcpromo: "drive" };
+const RECORD_HELP = { A: "Points a name straight at an IPv4 address — the most common record, for a device that is always at the same address.",
+  CNAME: "An alias: this name is really just another name for a different name (for example, intranet is really dc1.corp.local).",
+  PTR: "A reverse record: given an address, this is the name it belongs to. Needs a reverse lookup zone (below) to already exist.",
+  TXT: "A short line of text attached to a name. Mail and verification systems sometimes ask for one." };
+
+export function mountAdvanced(host, { goDirectory } = {}) {
+  let dead = false, cat = null, open = "";
+  const root = h("div", { class: "stack", style: { gap: "20px" } });
+  host.append(root);
+
+  async function start() {
+    try { cat = await api("/api/directory/advanced"); } catch (e) { clear(root).append(note("bad", e.message)); return; }
+    if (!dead) draw();
+  }
+
+  function draw() {
+    if (!cat) return;
+    const c = open && cat.catalog.find((x) => x.id === open && x.selectable);
+    if (c) return drawService(c);
+    open = "";
+    drawGrid();
+  }
+
+  function tile(c) {
+    const body = [icon(TILE_ICON[c.id] || "info", 22), h("b", {}, c.title), h("small", {}, c.summary)];
+    if (c.selectable) return h("button", { class: "st-opt adv-tile", type: "button", onclick: () => { open = c.id; draw(); scrollTo(0, 0); } }, ...body, h("span", { class: "chip ok" }, "Ready"));
+    return h("div", { class: "st-opt adv-tile off" }, ...body,
+      h("span", { class: `chip ${c.status === "soon" ? "" : "warn"}` }, c.status === "soon" ? "Coming soon" : "Needs more than one domain controller"),
+      c.reason ? h("div", { class: "hint" }, c.reason) : null);
+  }
+
+  function drawGrid() {
+    clear(root).append(
+      h("div", { class: "card" }, h("h2", {}, "Advanced Services"),
+        h("p", { class: "muted" }, "The less common corners of Active Directory. Yado One only shows what Samba's own directory can actually do, with a plain "
+          + "explaner and a guided wizard for each — never a setting that looks real but does nothing. Pick a card to open it.")),
+      cat.demo ? note("info", "This is a preview: what you see here is made-up, so the page has something to show.") : null,
+      cat.needs_update ? note("warn", h("b", {}, "The directory server needs a newer system disc. "),
+        "It was built before it could browse DNS. Open the Directory tab, press “Build a newer system disc” (it takes 10 to 25 minutes and nothing is interrupted), "
+        + "then “Switch to the newer system”.", goDirectory ? h("div", { style: { marginTop: "8px" } }, h("button", { class: "btn sm", type: "button", onclick: goDirectory }, "Go to the Directory tab")) : null) : null,
+      h("div", { class: "st-opts" }, cat.catalog.map(tile)));
+  }
+
+  function drawService(c) {
+    const learn = c.learn ? h("p", {}, h("a", { href: c.learn.url, target: "_blank", rel: "noopener" }, c.learn.label, " ", icon("up", 13))) : null;
+    const headCard = h("div", { class: "card" }, h("button", { class: "btn ghost sm", type: "button", onclick: () => { open = ""; draw(); scrollTo(0, 0); } }, "← Back to Advanced Services"),
+      h("h2", {}, c.title), h("p", {}, c.detail), learn);
+    clear(root).append(headCard, c.id === "dns" ? dnsService() : c.id === "auditing" ? auditService() : h("div"));
+  }
+
+  // ---- DNS ------------------------------------------------------------------------------------------------------------------------
+  function dnsService() {
+    let dnsUser = "administrator", dnsPw = "", zoneSel = "";
+    let testName = "", testType = "A";
+    let addZone = "", addType = "A", addLabel = "", addValue = "";
+    let zoneNewName = "", zoneCidr = "";
+
+    const zoneResult = h("div"), recordsBox = h("div");
+    const browse = h("div", { class: "card" }, h("h3", {}, "Browse your DNS zones and records"),
+      note("info", "Samba's own DNS management always checks the domain Administrator's password, even to look — there is no way around it. It is used once, "
+        + "for this request, and never stored by Yado One."),
+      h("div", { class: "adv-row" },
+        field("Administrator account", h("input", { class: "input", value: dnsUser, autocomplete: "off", spellcheck: "false", oninput: (e) => { dnsUser = e.target.value; } })),
+        field("Administrator password", h("input", { class: "input", type: "password", autocomplete: "off", oninput: (e) => { dnsPw = e.target.value; } })),
+        h("button", { class: "btn", type: "button", onclick: loadZones }, "Show my DNS zones")),
+      zoneResult, recordsBox);
+
+    async function loadZones() {
+      if (!dnsPw) return toast("Type the Administrator password.", "error");
+      clear(zoneResult).append(note("info", "Asking the directory server…")); clear(recordsBox);
+      try { const r = await api("/api/directory/advanced/dns/zones", { user: dnsUser, password: dnsPw }); drawZones(r.zones); } catch (e) { clear(zoneResult).append(note("bad", e.message)); }
+    }
+    function drawZones(zones) {
+      clear(zoneResult).append(zones.length
+        ? h("div", { class: "row", style: { flexWrap: "wrap", gap: "8px" } }, zones.map((z) => h("button", { class: `btn sm ${zoneSel === z ? "primary" : "ghost"}`, type: "button", onclick: () => { zoneSel = z; loadRecords(); } }, z)))
+        : note("info", "No zones were found."));
+    }
+    async function loadRecords() {
+      clear(recordsBox).append(note("info", "Reading " + zoneSel + "…"));
+      try { const r = await api("/api/directory/advanced/dns/records", { zone: zoneSel, user: dnsUser, password: dnsPw }); drawRecords(r.records); } catch (e) { clear(recordsBox).append(note("bad", e.message)); }
+    }
+    function drawRecords(records) {
+      if (!records.length) { clear(recordsBox).append(note("info", "No records were recognised in this zone yet.")); return; }
+      clear(recordsBox).append(h("table", { class: "dir-table" }, h("thead", {}, h("tr", {}, ["Name", "Type", "Value"].map((x) => h("th", {}, x)))),
+        h("tbody", {}, records.map((r) => h("tr", {}, h("td", {}, h("b", {}, r.name)), h("td", {}, r.type), h("td", {}, r.value))))));
+    }
+
+    const testOut = h("div");
+    const test = h("div", { class: "card" }, h("h3", {}, "Test a name"),
+      h("p", { class: "muted" }, "Looks a name up against your own directory server, the same way a computer on your network would."),
+      h("div", { class: "adv-row" },
+        field("Name", h("input", { class: "input", placeholder: "dc1.corp.local", oninput: (e) => { testName = e.target.value; } })),
+        field("Type", selectEl(["A", "AAAA", "CNAME", "PTR", "TXT"], testType, (v) => { testType = v; })),
+        h("button", { class: "btn", type: "button", onclick: runTest }, "Test")),
+      testOut);
+    async function runTest() {
+      if (!testName.trim()) return toast("Type a name to look up.", "error");
+      clear(testOut).append(note("info", "Looking it up…"));
+      try { const r = await api("/api/directory/advanced/dns/test", { name: testName.trim(), type: testType }); clear(testOut).append(r.ok ? note("ok", "Found: " + r.answers.join(", ")) : note("warn", "No answer — nothing is published there yet.")); }
+      catch (e) { clear(testOut).append(note("bad", e.message)); }
+    }
+
+    const addHelp = h("div", { class: "hint" }, RECORD_HELP[addType]), addOut = h("div");
+    const add = h("div", { class: "card" }, h("h3", {}, "Add a record"),
+      h("p", { class: "muted" }, "Most records appear by themselves — a computer adds its own when it joins the domain. This is for the occasional one nothing else will add: an alias, or a device that does not update its own DNS entry."),
+      h("div", { class: "adv-row" },
+        field("Zone", h("input", { class: "input", placeholder: "corp.local", oninput: (e) => { addZone = e.target.value; } })),
+        field("Type", selectEl(["A", "CNAME", "PTR", "TXT"], addType, (v) => { addType = v; clear(addHelp).append(RECORD_HELP[v]); })),
+        field(addType === "CNAME" ? "Alias" : addType === "PTR" ? "Last number of the address" : "Name", h("input", { class: "input", oninput: (e) => { addLabel = e.target.value; } })),
+        field(addType === "A" ? "Address" : addType === "CNAME" || addType === "PTR" ? "Points to" : "Text", h("input", { class: "input", oninput: (e) => { addValue = e.target.value; } })),
+        h("button", { class: "btn", type: "button", onclick: planAdd }, "Get the command")),
+      addHelp, addOut);
+    async function planAdd() {
+      try {
+        const r = await api("/api/directory/advanced/dns/add-plan", { zone: addZone, type: addType, label: addLabel, value: addValue });
+        clear(addOut).append(note("ok", "Run this on the directory server — the Developers page's web terminal works well — and type the real Administrator password when it asks for one:"), codeBlock(r.command));
+      } catch (e) { clear(addOut).append(note("bad", e.message)); }
+    }
+
+    const zoneOut = h("div");
+    const zoneCard = h("div", { class: "card" }, h("h3", {}, "Create a reverse lookup zone"),
+      h("p", { class: "muted" }, "Lets a computer ask “whose address is this?” and get an answer. Not created automatically, so most domains do not have one until they are asked to add it."),
+      h("div", { class: "adv-row" },
+        field("Your network (for example 10.20.30.0/24)", h("input", { class: "input", placeholder: "10.20.30.0/24", oninput: (e) => { zoneCidr = e.target.value; zoneNewName = ""; } })),
+        h("span", { class: "muted" }, "or"),
+        field("A zone name directly", h("input", { class: "input", placeholder: "30.20.10.in-addr.arpa", oninput: (e) => { zoneNewName = e.target.value; zoneCidr = ""; } })),
+        h("button", { class: "btn", type: "button", onclick: planZone }, "Get the command")),
+      zoneOut);
+    async function planZone() {
+      try {
+        const r = await api("/api/directory/advanced/dns/zone-plan", { zone: zoneNewName, reverse_of: zoneCidr });
+        clear(zoneOut).append(note("ok", `This creates ${r.zone}. Run it on the directory server and type the real Administrator password when it asks for one:`), codeBlock(r.command));
+      } catch (e) { clear(zoneOut).append(note("bad", e.message)); }
+    }
+
+    const manual = h("div", { class: "card" }, h("h3", {}, "Manually configure"),
+      h("p", { class: "muted" }, "Prefer to do this yourself, with no wizard at all? These are the commands the wizards above produce, run directly on the directory server (the Developers page's web terminal works well). Each one asks for the domain Administrator's password."),
+      h("ul", {},
+        h("li", {}, codeBlock("samba-tool dns zonelist 127.0.0.1 -U administrator"), h("div", { class: "hint" }, "List the zones.")),
+        h("li", {}, codeBlock("samba-tool dns query 127.0.0.1 <zone> @ ALL -U administrator"), h("div", { class: "hint" }, "List a zone's records.")),
+        h("li", {}, codeBlock("samba-tool dns add 127.0.0.1 <zone> <name> A <address> -U administrator"), h("div", { class: "hint" }, "Add a record (CNAME, PTR and TXT work the same way).")),
+        h("li", {}, codeBlock("samba-tool dns zonecreate 127.0.0.1 <zone> -U administrator"), h("div", { class: "hint" }, "Create a zone, including a reverse lookup zone."))));
+
+    return h("div", { class: "stack", style: { gap: "18px" } }, browse, test, add, zoneCard, manual);
+  }
+
+  // ---- Auditing & Directory Forensics -----------------------------------------------------------------------------------------
+  function auditService() {
+    let kind = "auth";
+    const out = h("div");
+    const pills = h("div", { class: "row", style: { gap: "8px" } });
+    const paintPills = () => clear(pills).append(["auth", "change"].map((k) => h("button", { class: `btn sm ${kind === k ? "primary" : "ghost"}`, type: "button", onclick: () => { kind = k; paintPills(); load(); } }, k === "auth" ? "Sign-in log" : "Change log")));
+    paintPills();
+    async function load() {
+      clear(out).append(note("info", "Reading the log…"));
+      try { const r = await api("/api/directory/advanced/auditing/" + kind); drawEvents(r.events); } catch (e) { clear(out).append(note("bad", e.message)); }
+    }
+    function drawEvents(events) {
+      if (!events.length) { clear(out).append(note("ok", "Working — nothing has been recorded yet.")); return; }
+      const recent = events.slice().reverse();
+      const rows = kind === "auth"
+        ? recent.map((e) => h("tr", {}, h("td", {}, fmtT(e.t)), h("td", {}, h("span", { class: `chip ${e.ok ? "ok" : "bad"}` }, e.ok ? "OK" : "Failed")), h("td", {}, e.user || "–"), h("td", {}, e.remote || "–"), h("td", {}, e.service || "–"), h("td", {}, e.how || "–")))
+        : recent.map((e) => h("tr", {}, h("td", {}, fmtT(e.t)), h("td", {}, h("span", { class: `chip ${e.ok ? "ok" : "bad"}` }, e.ok ? "OK" : "Failed")),
+          h("td", {}, e.group ? `${e.action || e.op || "Changed"}: ${e.group}${e.member ? " — " + e.member : ""}` : (e.op || e.type)), h("td", {}, e.remote || "–")));
+      const heads = kind === "auth" ? ["When", "Result", "Account", "From", "Service", "How"] : ["When", "Result", "What changed", "From"];
+      clear(out).append(note("ok", `Working — showing the last ${events.length} events.`), h("table", { class: "dir-table" }, h("thead", {}, h("tr", {}, heads.map((x) => h("th", {}, x)))), h("tbody", {}, rows)));
+    }
+    load();
+    const manual = h("div", { class: "card" }, h("h3", {}, "Manually configure"),
+      h("p", { class: "muted" }, "This page reads the same audit lines Samba already writes, as JSON, one per line, in /var/log/samba/log.samba on the directory server. "
+        + "Reading that file directly — the Developers page's web terminal works well — shows exactly the same information, just less comfortably."));
+    return h("div", { class: "stack", style: { gap: "18px" } },
+      h("div", { class: "card" }, h("h3", {}, "Sign-ins and changes"),
+        h("p", { class: "muted" }, "Every sign-in attempt, and every change to a user, group or computer, is already written here by your directory server. This page is for reading it comfortably — nothing is added or changed just by looking."),
+        pills, out), manual);
+  }
+
+  start();
+  return { el: root, destroy() { dead = true; } };
+}

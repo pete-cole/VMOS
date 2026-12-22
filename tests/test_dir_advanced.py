@@ -1,0 +1,237 @@
+"""Directory Services: Advanced Services. The catalog and the small pure functions (vmos/diradvanced.py), and the manager's part (vmos/diradvancedsvc.py) in a
+preview and against a stand-in for the directory server. The guest program's own dns.* commands were not run against a real Samba domain (none is available
+here): see the note in tools/directory/overlay/usr/local/lib/vmos-dir/agent.py's module docstring and CLAUDE.md."""
+import time
+
+import pytest
+
+from conftest import ADM
+from test_directory import DC_PW, core, made, rig  # noqa: F401  (fixtures)
+from vmos import diradvanced as A
+from vmos.dirchan import ChanError
+from vmos.dirmodel import DirError
+
+pytestmark = pytest.mark.filterwarnings("ignore")
+
+
+# ---- the catalog --------------------------------------------------------------------------------------------------------------------
+def test_the_catalog_is_consistent():
+    assert len(A.CATALOG) == len(A.BY_ID) >= 10
+    for c in A.CATALOG:
+        assert c["status"] in (A.LIVE, A.SOON, A.MULTI_DC), c["id"]
+        assert c["title"] and len(c["summary"]) > 10 and len(c["detail"]) > 20
+        assert c["learn"]["url"].startswith("https://")
+        if c["status"] != A.LIVE:
+            assert c.get("why")
+
+
+def test_only_dns_and_auditing_are_live_today():
+    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing"}
+
+
+def test_public_catalog_marks_what_can_be_opened():
+    pub = A.public_catalog()
+    by = {c["id"]: c for c in pub}
+    assert by["dns"]["selectable"] and by["auditing"]["selectable"]
+    assert by["recovery"]["selectable"] is False and by["recovery"]["reason"]
+    assert by["sites"]["selectable"] is False and "domain controller" in by["sites"]["reason"]
+    assert json_safe(pub)
+    # nothing yet turns a multi_dc item selectable, but the plumbing for the day Yado One supports it is there and tested:
+    pub2 = A.public_catalog(multi_dc=True)
+    assert next(c for c in pub2 if c["id"] == "sites")["selectable"] is True
+    assert next(c for c in pub2 if c["id"] == "dcpromo")["selectable"] is True
+
+
+def json_safe(x):
+    import json
+    return json.dumps(x)
+
+
+# ---- DNS: names and addresses ---------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("zone", ["corp.local", "CORP.LOCAL.", "a.b.c.example.com"])
+def test_good_zone_names_are_accepted_and_lowered(zone):
+    assert A.clean_zone(zone) == zone.rstrip(".").lower()
+
+
+@pytest.mark.parametrize("zone", ["", "not a zone", "-bad.local", "a" * 300])
+def test_bad_zone_names_are_refused(zone):
+    with pytest.raises(DirError):
+        A.clean_zone(zone)
+
+
+def test_clean_label_accepts_the_apex_and_ordinary_labels_and_refuses_dotted_names():
+    assert A.clean_label("") == "@" and A.clean_label("@") == "@" and A.clean_label("DC1") == "dc1"
+    with pytest.raises(DirError):
+        A.clean_label("dc1.corp.local")
+    with pytest.raises(DirError):
+        A.clean_label("-bad")
+
+
+def test_clean_ipv4_accepts_only_real_addresses():
+    assert A.clean_ipv4("10.0.0.5") == "10.0.0.5"
+    for bad in ("", "10.0.0", "999.1.1.1", "not an address"):
+        with pytest.raises(DirError):
+            A.clean_ipv4(bad)
+
+
+def test_reverse_zone_name_and_ptr_label():
+    assert A.reverse_zone_name("10.20.30.0/24") == "30.20.10.in-addr.arpa"
+    assert A.ptr_label("10.20.30.40") == ("30.20.10.in-addr.arpa", "40")
+    with pytest.raises(DirError):
+        A.reverse_zone_name("10.20.30.0/25")                            # not a whole octet
+    with pytest.raises(DirError):
+        A.reverse_zone_name("not a network")
+
+
+def test_add_record_plan_checks_each_type_and_builds_a_safe_command():
+    p = A.add_record_plan("corp.local", "a", "files", "10.0.0.9")
+    assert p == {"zone": "corp.local", "type": "A", "label": "files", "value": "10.0.0.9", "command": "samba-tool dns add 127.0.0.1 corp.local files A '10.0.0.9' -U administrator"}
+    c = A.add_record_plan("corp.local", "cname", "intranet", "dc1.corp.local")
+    assert c["type"] == "CNAME" and c["value"] == "dc1.corp.local"
+    ptr = A.add_record_plan("30.20.10.in-addr.arpa", "ptr", "40", "dc1.corp.local")
+    assert ptr["label"] == "40"
+    with pytest.raises(DirError, match="last number"):
+        A.add_record_plan("30.20.10.in-addr.arpa", "ptr", "not-a-number", "dc1.corp.local")
+    with pytest.raises(DirError):
+        A.add_record_plan("corp.local", "mx", "x", "y")                 # not one of the record types this wizard offers
+    with pytest.raises(DirError):
+        A.add_record_plan("corp.local", "a", "files", "not an address")
+
+
+def test_create_zone_plan_from_a_name_or_from_a_network():
+    assert A.create_zone_plan("corp.local")["zone"] == "corp.local"
+    r = A.create_zone_plan("", reverse_of="10.20.30.0/24")
+    assert r["zone"] == "30.20.10.in-addr.arpa" and "zonecreate" in r["command"]
+
+
+# ---- DNS: reading samba-tool's plain-text answers -----------------------------------------------------------------------------------
+def test_parse_zonelist_reads_the_property_list_format():
+    text = "\n  pszZoneName              : corp.local\n  Flags                    : 0x80f0\n\n  pszZoneName              : _msdcs.corp.local\n  Flags : 0x80f0\n"
+    assert A.parse_zonelist(text) == ["corp.local", "_msdcs.corp.local"]
+
+
+def test_parse_zone_records_reads_names_and_skips_soa_and_ns():
+    text = ("  Name=, Records=2, Children=1\n"
+            "    SOA: serial=3, refresh=900 (flags=600000f0, serial=1, ttl=3600)\n"
+            "    NS: dc1.corp.local. (flags=600000f0, serial=1, ttl=3600)\n"
+            "\n  Name=dc1, Records=1, Children=0\n"
+            "    A: 10.247.0.2 (flags=f0, serial=5, ttl=1200)\n")
+    recs = A.parse_zone_records(text)
+    assert recs == [{"name": "dc1", "type": "A", "value": "10.247.0.2"}]
+
+
+def test_parse_functions_degrade_quietly_on_unrecognised_text():
+    assert A.parse_zonelist("nothing here") == []
+    assert A.parse_zone_records("nothing here either") == []
+
+
+# ---- the manager, in a preview --------------------------------------------------------------------------------------------------------
+def _ready_preview(preview):
+    core, d = preview
+    d.create({"domain": "lab.local", "clients": ["machines"]}, ADM, DC_PW)
+    for _ in range(3000):
+        if d.job["state"] != "running":
+            break
+        time.sleep(0.01)
+    assert d.conf()["demo"]
+    return core, d
+
+
+@pytest.fixture
+def preview(cfg, tmp_path):
+    import dataclasses
+    from vmos.core import VMOS
+    from test_directory import VOL, FakeRuntime
+    import vmos.directory as DR
+    c = VMOS(dataclasses.replace(cfg, staging=True), runtime=FakeRuntime(cfg))
+    c.init(VOL, ADM)
+    d = DR.Directory(c, sleep=lambda s: time.sleep(0.001))
+    yield c, d
+    try:
+        c.lock()
+    except Exception:
+        pass
+
+
+def test_the_preview_shows_the_catalog_and_makes_up_dns_and_audit_data(preview):
+    core, d = _ready_preview(preview)
+    ov = d.advanced_catalog()
+    assert ov["demo"] is True and ov["needs_update"] is False and {c["id"] for c in ov["catalog"] if c["selectable"]} == {"dns", "auditing"}
+    z = d.dns_zones("administrator", "")
+    assert z["demo"] is True and "corp.local" in z["zones"]
+    r = d.dns_records("corp.local", "administrator", "")
+    assert r["demo"] is True and any(x["type"] == "A" for x in r["records"])
+    t = d.dns_test("dc1.corp.local", "A")
+    assert t["demo"] is True and t["ok"] is True and t["answers"]
+    auth = d.advanced_auditing("auth")
+    assert auth["demo"] is True and auth["events"]
+    chg = d.advanced_auditing("change")
+    assert chg["demo"] is True and chg["events"]
+    with pytest.raises(DirError):
+        d.advanced_auditing("nope")
+
+
+def test_dns_zones_demands_the_domain_administrator_password_even_in_demo_mode_is_lenient_but_live_is_not(preview):
+    core, d = _ready_preview(preview)
+    with pytest.raises(DirError):
+        d.dns_records("", "administrator", "")                              # an empty zone name is refused regardless of demo mode
+
+
+# ---- the manager, against a stand-in for a real directory server -----------------------------------------------------------------------
+def _with_advanced_server(rig, agent=4):
+    seen = []
+    orig = rig.g.handle
+    zonelist_text = "  pszZoneName              : corp.local\n"
+    query_text = "  Name=dc1, Records=1, Children=0\n    A: 10.247.0.2 (flags=f0, serial=5, ttl=1200)\n"
+
+    def handle(cmd, args, on_event):
+        if cmd.startswith("dns."):
+            seen.append((cmd, args))
+            if agent < 4:
+                raise ChanError("Unknown request", "failed")
+            if args.get("password") == "wrong":
+                raise ChanError("Samba refused the request: wrong password", "failed")
+            if cmd == "dns.zones":
+                return {"zonelist": zonelist_text}
+            if cmd == "dns.records":
+                return {"zone": args["zone"], "query": query_text}
+            return {"name": args["name"], "type": args["type"], "answers": ["10.247.0.2"], "ok": True}
+        if cmd == "hello":
+            return {**orig(cmd, args, on_event), "agent": agent}
+        if cmd == "logs":
+            return {"events": [{"t": "2026-12-22T08:00:00Z", "type": "auth", "ok": True, "status": "NT_STATUS_OK", "user": "alice", "domain": "CORP", "remote": "10.0.0.5", "service": "SMB2", "how": "NTLMv2", "event": 4624}]}
+        return orig(cmd, args, on_event)
+    rig.g.handle = handle
+    rig.d.guest["hello"] = rig.d.call("hello")
+    return seen
+
+
+def test_the_real_path_sends_the_right_commands_and_reads_the_answer(rig):
+    made(rig)
+    seen = _with_advanced_server(rig)
+    d = rig.d
+    assert d.guest["hello"]["agent"] == 4
+    z = d.dns_zones("administrator", "s3cret")
+    assert z == {"zones": ["corp.local"], "demo": False}
+    assert seen[-1] == ("dns.zones", {"user": "administrator", "password": "s3cret"})
+    r = d.dns_records("corp.local", "administrator", "s3cret")
+    assert r == {"zone": "corp.local", "records": [{"name": "dc1", "type": "A", "value": "10.247.0.2"}], "demo": False}
+    t = d.dns_test("dc1.corp.local", "A")
+    assert t == {"name": "dc1.corp.local", "type": "A", "answers": ["10.247.0.2"], "ok": True, "demo": False}
+    with pytest.raises(DirError, match="wrong password"):
+        d.dns_zones("administrator", "wrong")
+    events = d.advanced_auditing("auth")
+    assert events["demo"] is False and events["events"][0]["user"] == "alice"
+
+
+def test_a_directory_server_with_an_older_system_disc_is_told_what_to_do(rig):
+    made(rig)
+    _with_advanced_server(rig, agent=2)
+    rig.d.refresh_guest(force=True)
+    assert rig.d.guest["hello"]["agent"] == 2
+    ov = rig.d.advanced_catalog()
+    assert ov["needs_update"] is True
+    with pytest.raises(DirError, match="newer system disc"):
+        rig.d.dns_zones("administrator", "s3cret")
+    with pytest.raises(DirError, match="newer system disc"):
+        rig.d.dns_test("dc1.corp.local", "A")

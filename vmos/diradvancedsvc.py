@@ -1,0 +1,101 @@
+"""Directory Services: Advanced Services, the part of the Directory manager that talks to the directory server (or, in a preview, makes up something to show).
+The catalog, the plain-words copy and the small pure functions (checking a record, building a samba-tool command, reading its answer) are in diradvanced.py."""
+from __future__ import annotations
+
+from . import diradvanced as A
+from .dirmodel import AGENT_ADVANCED, DirError
+
+NEEDS_UPDATE = ("The directory server needs a newer system disc before it can do this. On the Directory page, press “Build a newer system disc”, "
+                "then “Switch to the newer system”.")
+
+
+class AdvancedMixin:
+    # ---- the server's answers -------------------------------------------------------------------------------------------------------
+    def _adv_old(self) -> bool:
+        if self._demo():
+            return False
+        hl = self.guest.get("hello") or {}
+        v = hl.get("agent")
+        return hl.get("phase") == "running" and isinstance(v, int) and not isinstance(v, bool) and v < AGENT_ADVANCED
+
+    def _adv(self, cmd: str, args=None, timeout=40):
+        self._live()
+        try:
+            return self.call(cmd, args or {}, timeout=timeout)
+        except DirError as e:
+            if "Unknown request" in str(e):
+                raise DirError(NEEDS_UPDATE) from None
+            raise
+
+    def advanced_catalog(self) -> dict:
+        return {"catalog": A.public_catalog(multi_dc=False), "needs_update": self._adv_old(), "demo": self._demo()}
+
+    # ---- DNS --------------------------------------------------------------------------------------------------------------------
+    DEMO_ZONES = ["corp.local", "_msdcs.corp.local"]
+    DEMO_RECORDS = {
+        "corp.local": [{"name": "@", "type": "NS", "value": "dc1.corp.local."}, {"name": "dc1", "type": "A", "value": "10.247.0.2"},
+                       {"name": "accounts-pc", "type": "A", "value": "10.247.0.21"}, {"name": "intranet", "type": "CNAME", "value": "dc1.corp.local."}],
+        "_msdcs.corp.local": [{"name": "dc1", "type": "A", "value": "10.247.0.2"}],
+    }
+
+    def dns_zones(self, admin_user: str, admin_password: str) -> dict:
+        """The zones your directory server already keeps. Needs the domain Administrator's password: Samba's own DNS management always checks one, there is no
+        way around it, and it is used for this one request only."""
+        if self._demo():
+            return {"zones": list(self.DEMO_ZONES), "demo": True}
+        if not admin_password:
+            raise DirError("Give the domain Administrator's password to look at DNS.")
+        r = self._adv("dns.zones", {"user": admin_user or "administrator", "password": admin_password})
+        return {"zones": A.parse_zonelist(r.get("zonelist", "")), "demo": False}
+
+    def dns_records(self, zone: str, admin_user: str, admin_password: str) -> dict:
+        zone = A.clean_zone(zone)
+        if self._demo():
+            return {"zone": zone, "records": list(self.DEMO_RECORDS.get(zone, [])), "demo": True}
+        if not admin_password:
+            raise DirError("Give the domain Administrator's password to look at DNS.")
+        r = self._adv("dns.records", {"zone": zone, "user": admin_user or "administrator", "password": admin_password})
+        return {"zone": zone, "records": A.parse_zone_records(r.get("query", "")), "demo": False}
+
+    def dns_test(self, name: str, rtype: str) -> dict:
+        name = str(name or "").strip()
+        if not name:
+            raise DirError("Type a name to look up.")
+        rtype = (rtype or "A").upper()
+        if self._demo():
+            made_up = {"A": ["10.247.0.2"], "CNAME": ["dc1.corp.local."], "PTR": ["dc1.corp.local."], "AAAA": [], "TXT": []}
+            return {"name": name, "type": rtype, "answers": made_up.get(rtype, []), "ok": bool(made_up.get(rtype)), "demo": True}
+        r = self._adv("dns.test", {"name": name, "type": rtype})
+        return {**r, "demo": False}
+
+    def dns_add_record_plan(self, zone: str, rtype: str, label: str, value: str) -> dict:
+        """Checks an "add a record" wizard's answers and returns the exact command to run. Nothing is written here: see diradvanced.py."""
+        return A.add_record_plan(zone, rtype, label, value)
+
+    def dns_create_zone_plan(self, zone: str, reverse_of: str = "") -> dict:
+        return A.create_zone_plan(zone, reverse_of)
+
+    # ---- Auditing & Directory Forensics -------------------------------------------------------------------------------------------
+    DEMO_EVENTS = {
+        "auth": [
+            {"t": "2026-12-22T08:01:03Z", "type": "auth", "ok": True, "status": "NT_STATUS_OK", "user": "alice", "domain": "CORP", "remote": "10.247.0.21",
+             "service": "SMB2", "how": "NTLMv2", "event": 4624},
+            {"t": "2026-12-22T07:58:41Z", "type": "auth", "ok": False, "status": "NT_STATUS_WRONG_PASSWORD", "user": "bob", "domain": "CORP", "remote": "10.247.0.45",
+             "service": "SMB2", "how": "NTLMv2", "event": 4625},
+            {"t": "2026-12-22T07:40:02Z", "type": "auth", "ok": True, "status": "NT_STATUS_OK", "user": "DC1$", "domain": "CORP", "remote": "127.0.0.1",
+             "service": "LDAP", "how": "Kerberos", "event": 4624},
+        ],
+        "change": [
+            {"t": "2026-12-22T08:00:12Z", "type": "groupChange", "ok": True, "op": "Add", "dn": "", "remote": "10.247.0.2", "sid": "", "attrs": [],
+             "group": "Domain Admins", "member": "alice", "action": "Add"},
+            {"t": "2026-12-21T16:12:55Z", "type": "passwordChange", "ok": True, "op": "Modify", "dn": "CN=bob,CN=Users,DC=corp,DC=local", "remote": "10.247.0.2",
+             "sid": "", "attrs": ["unicodePwd"]},
+        ],
+    }
+
+    def advanced_auditing(self, kind: str) -> dict:
+        if kind not in ("auth", "change"):
+            raise DirError("Pick the sign-in log or the change log.")
+        if self._demo():
+            return {"kind": kind, "events": list(self.DEMO_EVENTS[kind]), "demo": True}
+        return {"kind": kind, "events": self.logs(kind), "demo": False}

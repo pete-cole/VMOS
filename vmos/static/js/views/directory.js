@@ -63,7 +63,7 @@ export function mount() {
   const keep = () => { try { sessionStorage.setItem(STORE, JSON.stringify(form)); } catch { /* private window */ } };
   const err = (e) => toast(e.message, "error");
   let tab = "windows", open = {}, dash = null, refreshPeople = () => {};
-  let section = (() => { try { const v = sessionStorage.getItem("vmos.dir.section"); sessionStorage.removeItem("vmos.dir.section"); return v === "people" ? "people" : v === "policy" && !mode.preview ? "policy" : "dir"; } catch { return "dir"; } })(), pp = null, ppKey = "", localApi = null, pol = null, polKey = "";                 // "dir": the directory itself; "people": Users and groups (domain users, their computers, local accounts)
+  let section = (() => { try { const v = sessionStorage.getItem("vmos.dir.section"); sessionStorage.removeItem("vmos.dir.section"); return v === "people" ? "people" : (v === "policy" || v === "advanced") && !mode.preview ? v : "dir"; } catch { return "dir"; } })(), pp = null, ppKey = "", localApi = null, pol = null, polKey = "", adv = null, advKey = "";                 // "dir": the directory itself; "people": Users and groups (domain users, their computers, local accounts)
 
   const load = async () => {
     if (busy || dead) return;
@@ -89,6 +89,7 @@ export function mount() {
     setHowto(section === "people" ? "people" : "directory", section === "people" ? "users and groups" : section === "policy" ? "directory policy" : "the directory");
     if (section === "people") return paintPeople();
     if (section === "policy") return paintPolicy();
+    if (section === "advanced") return paintAdvanced();
     const ph = st.phase;
     if (ph !== "ready" && ph !== "paused" && ph !== "starting" && ph !== "down") dash = null;
     if (ph === "off" || ph === "kept") return paint(ph === "kept" ? [keptCard(), wizard()] : [wizard()]);
@@ -122,7 +123,7 @@ export function mount() {
     tourBox.append(tourHost);
     if (!tourApi && !tourHost.dataset.vtMounted) import("../dirtour.js").then((m) => { if (!dead && tourHost && tourHost.isConnected && !tourApi) tourApi = m.mountTour(tourHost, { autoplay: tourWanted !== null || fresh }); }).catch(() => { tourHost.append(h("p", { class: "muted" }, "The tour could not be loaded. The How-To Guide has the same steps in writing.")); });
   }
-  const tabsBar = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Directory sections" }, [["dir", "Directory"], ["people", "Users and groups"], ...(mode.preview ? [] : [["policy", "Policy"]])].map(([k, t]) =>
+  const tabsBar = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Directory sections" }, [["dir", "Directory"], ["people", "Users and groups"], ...(mode.preview ? [] : [["policy", "Policy"], ["advanced", "Advanced Services"]])].map(([k, t]) =>
     h("button", { class: `dir-tab ${section === k ? "on" : ""}`, type: "button", role: "tab", "aria-selected": String(section === k), onclick: () => { section = k; draw(); scrollTo(0, 0); } }, t)));
   function head() {
     return h("div", {}, headTop(), tabsBar());
@@ -574,6 +575,19 @@ export function mount() {
     }
     if (el.childNodes.length !== 2 || el.childNodes[0] !== top || el.childNodes[1] !== pol.el) el.replaceChildren(top, pol.el);
   }
+  /** Advanced Services: DNS, auditing and the other less-common corners of Active Directory, each its own wizard. Needs the running directory first. */
+  function paintAdvanced() {
+    clear(top).append(head());
+    const live = st.phase === "ready" || st.phase === "paused";
+    if ((live ? "live" : "none") !== advKey || !adv) {
+      advKey = live ? "live" : "none";
+      if (adv && adv.api) adv.api.destroy();
+      adv = { el: h("div", { class: "stack", style: { gap: "20px" } }), api: null };
+      if (live) import("./diradvanced.js").then((m) => { if (!dead && adv && !adv.api) adv.api = m.mountAdvanced(adv.el, { goDirectory: () => { section = "dir"; draw(); scrollTo(0, 0); } }); }).catch((e) => adv.el.append(note("bad", e.message)));
+      else adv.el.append(h("div", { class: "card" }, h("h2", {}, "Advanced Services"), note("info", "These are the more specialised corners of Active Directory — DNS, auditing and more. They can be used here once your directory is running. ", h("button", { class: "btn sm", type: "button", onclick: () => { section = "dir"; draw(); } }, "Set up the directory"))));
+    }
+    if (el.childNodes.length !== 2 || el.childNodes[0] !== top || el.childNodes[1] !== adv.el) el.replaceChildren(top, adv.el);
+  }
   function dashboard() {
     if (!dash) {
       const slots = {};
@@ -595,5 +609,5 @@ export function mount() {
   }
 
   load();
-  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); clearTimeout(nameTimer); if (tourApi) tourApi.destroy(); if (localApi) localApi.destroy(); if (pol && pol.api) pol.api.destroy(); } };
+  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); clearTimeout(nameTimer); if (tourApi) tourApi.destroy(); if (localApi) localApi.destroy(); if (pol && pol.api) pol.api.destroy(); if (adv && adv.api) adv.api.destroy(); } };
 }

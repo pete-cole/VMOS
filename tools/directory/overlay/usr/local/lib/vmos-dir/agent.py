@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 
-VERSION = 3                                  # 3: group policy objects (gpo.*) and the security id of each group
+VERSION = 4                                  # 4: browsing DNS zones and records, and testing a DNS name (dns.*); 3: group policy objects (gpo.*) and the security id of each group
 ROOT = os.environ.get("VMOS_DIR_ROOT", "")
 NOSYSTEMD = os.environ.get("VMOS_DIR_NOSYSTEMD") == "1"
 MAX_LINE = 1 << 20
@@ -1026,6 +1026,52 @@ def cmd_logs(a, ev):
     return {"events": read_events(kind, n)}
 
 
+# ---- Advanced Services: DNS ------------------------------------------------------------------------------------------------------
+# Samba manages its own DNS through "samba-tool dns", which always checks a real domain administrator's password (there is no local,
+# password-free shortcut, the way there is for the LDAP-based commands above). The password is read from the PASSWD environment
+# variable, which samba-tool itself supports, rather than put on the command line (where it would be visible to anything that can
+# list processes) or written to a log. It is never kept after this one request.
+def _dns_user(a):
+    user = str(a.get("user") or "administrator")
+    if not RE_USER.match(user):
+        raise Bad("The administrator name is not valid.")
+    return user
+
+
+def cmd_dns_zones(a, ev):
+    need_running()
+    user = _dns_user(a)
+    pw = clean_password(a.get("password"), "The domain Administrator password")
+    rc, o, e = run(["samba-tool", "dns", "zonelist", "127.0.0.1", "-U", user], 30, env={"PASSWD": pw})
+    if rc != 0:
+        raise Failed("Samba refused the request: " + clean_err(e or o, 200))
+    return {"zonelist": o}
+
+
+def cmd_dns_records(a, ev):
+    need_running()
+    zone = need(a, "zone", RE_DNS, what="The zone name")
+    user = _dns_user(a)
+    pw = clean_password(a.get("password"), "The domain Administrator password")
+    rc, o, e = run(["samba-tool", "dns", "query", "127.0.0.1", zone, "@", "ALL", "-U", user], 30, env={"PASSWD": pw})
+    if rc != 0:
+        raise Failed("Samba refused the request: " + clean_err(e or o, 200))
+    return {"zone": zone, "query": o}
+
+
+def cmd_dns_test(a, ev):
+    need_running()
+    name = str(need(a, "name", what="The name to look up")).strip().rstrip(".")
+    rtype = str(a.get("type") or "A").upper()
+    if rtype not in ("A", "AAAA", "CNAME", "PTR", "TXT"):
+        raise Bad("Choose a record type to test.")
+    if not name or len(name) > 255 or not re.match(r"^[A-Za-z0-9.-]+$", name):
+        raise Bad("That does not look like a name to look up.")
+    rc, o, _ = run(["dig", "+short", "+time=3", "+tries=1", "@127.0.0.1", name, rtype], 15)
+    answers = [x.strip() for x in o.splitlines() if x.strip()]
+    return {"name": name, "type": rtype, "answers": answers, "ok": rc == 0 and bool(answers)}
+
+
 # ---- group policy objects -------------------------------------------------------------------------------------------------------
 # A policy is an object in the directory (its name, version, links and who it applies to) plus a folder in SYSVOL (the files Windows reads). The host sends the finished files;
 # this program only writes the four file names it knows, into the policy's own folder, and keeps the object, the version numbers and the file permissions in step.
@@ -1511,7 +1557,8 @@ COMMANDS = {"status": cmd_status, "provision": cmd_provision, "selftest": cmd_se
             "users.list": cmd_users_list, "users.verify": cmd_users_verify, "users.create": cmd_users_create, "users.setpassword": cmd_users_setpassword, "users.state": cmd_users_state, "users.delete": cmd_users_delete,
             "groups.list": cmd_groups_list, "groups.members": cmd_groups_members, "groups.change": cmd_groups_change, "groups.create": cmd_groups_create,
             "computers.list": cmd_computers_list, "computers.delete": cmd_computers_delete, "krbtgt.renew": cmd_krbtgt_renew, "shutdown": cmd_shutdown,
-            "gpo.list": cmd_gpo_list, "gpo.read": cmd_gpo_read, "gpo.write": cmd_gpo_write, "gpo.link": cmd_gpo_link, "gpo.delete": cmd_gpo_delete}
+            "gpo.list": cmd_gpo_list, "gpo.read": cmd_gpo_read, "gpo.write": cmd_gpo_write, "gpo.link": cmd_gpo_link, "gpo.delete": cmd_gpo_delete,
+            "dns.zones": cmd_dns_zones, "dns.records": cmd_dns_records, "dns.test": cmd_dns_test}
 
 
 # ---- the conversation with the host ----------------------------------------------------------------------------------------------

@@ -1,0 +1,240 @@
+"""Directory Services: Advanced Services. A catalog of the more specialised corners of Active Directory, each shown as its own card with a plain-words explainer,
+a guided wizard where Yado One can do the work itself, and a "Manually configure" fallback that gives the exact command for the administrator to run themselves.
+
+Scope is deliberately narrow: only what Samba's own Active Directory actually does, and only what makes sense with Yado One's current design (one domain controller
+per domain). Areas that only matter with more than one domain controller are shown, disabled, with a plain reason; areas Samba's AD does not implement at all
+(a Windows Certificate Authority, Azure AD-style hybrid identity) are left out entirely rather than shown as something that can never work.
+
+Nothing here talks to the directory server: it is the catalog, the plain-words copy, and the small, pure functions (building a samba-tool command, reading its
+answer, computing a reverse-DNS zone name) that are tested without a virtual machine. The part that calls the directory server is diradvancedsvc.py."""
+from __future__ import annotations
+
+import ipaddress
+import re
+
+from .dirmodel import DirError
+
+# ---- the catalog -----------------------------------------------------------------------------------------------------------------
+LIVE, SOON, MULTI_DC = "live", "soon", "multi_dc"
+
+CATALOG: list[dict] = [
+    {"id": "dns", "title": "DNS (Active Directory-Integrated Zones)", "status": LIVE,
+     "summary": "See the DNS zones and records your domain already keeps, check that names resolve, and get the exact command for a new one.",
+     "detail": "Your directory server is also your domain's DNS server. Most of what is in it appears by itself — when a computer joins the domain, it adds its own "
+               "name; Yado One never has to be told. This page is for seeing what is already there, checking that look-ups actually work, and the occasional record "
+               "nothing else will add for you: an alias for a web address, or a device that does not update its own DNS entry (a printer, a NAS, a smart display).",
+     "learn": {"label": "How Active Directory uses DNS", "url": "https://wiki.samba.org/index.php/Active_Directory_DNS"}},
+    {"id": "auditing", "title": "Auditing & Directory Forensics", "status": LIVE,
+     "summary": "Browse who signed in, from where, and what changed in the directory — the record you would want after something goes wrong.",
+     "detail": "Your directory server already keeps two logs: every sign-in attempt (who, from where, and whether it worked), and every change to a user, group or "
+               "computer. This page gives both a friendly page with plain-words explanations, so a string of failed sign-ins for one account from an address you "
+               "do not recognise, or a change nobody remembers making, stands out rather than scrolling past in a technical log file.",
+     "learn": {"label": "What Windows auditing records, and why", "url": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor"}},
+    {"id": "recovery", "title": "Object Recovery", "status": SOON,
+     "summary": "Bring back a user, group or computer that was deleted by mistake, while it is still recoverable.",
+     "detail": "Windows Server calls this the “Active Directory Recycle Bin”. Samba's own version of that specific feature does not yet work reliably, so this needs "
+               "its own careful wizard built around what does work: restoring a deleted object directly, within its recovery window, rather than flipping a switch "
+               "that does not do what it says.",
+     "learn": {"label": "How deleted objects can be restored", "url": "https://wiki.samba.org/index.php/Recycle_Bin"},
+     "why": "This needs its own careful wizard to do correctly. It is coming in a future update, not left out for good."},
+    {"id": "delegation", "title": "ACLs, Delegation & Attack Surface", "status": SOON,
+     "summary": "See who can do what in the directory, and hand out a narrow admin job (like resetting passwords in one department) without making someone a full administrator.",
+     "detail": "Active Directory can give a person or a group just one administrative job — resetting passwords for one department, say — instead of full control "
+               "of the domain. Done well this shrinks how much damage a single stolen password can do; done carelessly it can quietly open a back door. It deserves "
+               "a wizard of its own rather than a quick setting, so it is coming in a future update.",
+     "learn": {"label": "How delegation works in Active Directory", "url": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/delegating-administration"},
+     "why": "Coming in a future update."},
+    {"id": "trusts", "title": "Trust Relationships & Boundaries", "status": SOON,
+     "summary": "Connect this domain to another domain or forest, so people from one can be given access in the other.",
+     "detail": "A trust lets people in one Active Directory domain sign in to resources in another, without duplicating every account. Samba supports the common, "
+               "simpler kind (an external trust to one other domain) well; the more elaborate kind (a full forest trust) is less reliable. Coming in a future update.",
+     "learn": {"label": "Trust relationships in Active Directory", "url": "https://wiki.samba.org/index.php/Setting_up_a_Domain_Trust"},
+     "why": "Coming in a future update."},
+    {"id": "tiering", "title": "Privileged Access & Tiering", "status": SOON,
+     "summary": "Keep your most powerful accounts away from everyday computers, following Microsoft's own advice for protecting administrators.",
+     "detail": "The single biggest reason a domain gets fully taken over is an administrator's account being used, even once, on an everyday computer that later gets "
+               "infected. Tiering keeps domain-wide administrator accounts off everyday machines entirely. Coming in a future update.",
+     "learn": {"label": "Microsoft's privileged access model", "url": "https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model"},
+     "why": "Coming in a future update."},
+    {"id": "schema", "title": "Schema Management", "status": SOON,
+     "summary": "See the building blocks Active Directory is made from, and add a custom one if an application needs it.",
+     "detail": "The schema is the list of every kind of information Active Directory can hold. Almost nobody needs to change it, and a mistake here affects the "
+               "whole domain for good: a schema change cannot be undone. This will get an especially cautious, slow-down-and-read-this wizard. Coming in a future update.",
+     "learn": {"label": "The Active Directory schema", "url": "https://learn.microsoft.com/en-us/windows/win32/ad/the-active-directory-schema"},
+     "why": "Coming in a future update, and it will stay a deliberately slow, cautious wizard even then."},
+    {"id": "service_accounts", "title": "Service Accounts", "status": SOON,
+     "summary": "Give an application or a scheduled task its own account with a password Windows changes automatically, instead of a shared password nobody rotates.",
+     "detail": "A service account lets a program sign in to the domain on its own. The modern kind (a “group managed service account”) never needs a person to set "
+               "or remember its password — Windows changes it automatically. Samba only started supporting this recently, so it is coming in a future update once "
+               "it has been given a proper wizard and tested.",
+     "learn": {"label": "Group Managed Service Accounts", "url": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts-overview"},
+     "why": "Samba added support for this recently. Coming in a future update."},
+    {"id": "sites", "title": "Sites, Subnets & Replication Topology", "status": MULTI_DC,
+     "summary": "Tell the directory which computers are on which office network, so they always talk to the nearest domain controller.",
+     "detail": "Sites matter once a domain has domain controllers in more than one place — a computer in a branch office should sign in against the nearby server, "
+               "not one on the other side of a slow link. With a single domain controller, every computer already talks to the only one there is.",
+     "learn": {"label": "Active Directory sites and subnets", "url": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/planning-a-site-topology"},
+     "why": "Needs more than one domain controller. Yado One currently runs a single directory server for each domain."},
+    {"id": "fsmo", "title": "FSMO Roles & Time Sync", "status": MULTI_DC,
+     "summary": "See which domain controller holds each of the five jobs only one DC can do at a time, and move them if you ever need to.",
+     "detail": "Five specific jobs (such as issuing new security identifiers, and acting as the master clock) can only be done by one domain controller at a time. "
+               "With a single domain controller, this one server already holds every one of them — there is nothing to see or move. Windows computers already "
+               "follow this server's clock by themselves; the “Keep the clock in step with the domain” setting on the Policy tab makes that explicit if you want it.",
+     "learn": {"label": "FSMO roles explained", "url": "https://learn.microsoft.com/en-us/troubleshoot/windows-server/identity/fsmo-roles"},
+     "why": "Needs more than one domain controller to mean anything. Yado One currently runs a single directory server for each domain."},
+    {"id": "replication", "title": "Replication Health & SYSVOL/DFSR Monitoring", "status": MULTI_DC,
+     "summary": "Watch domain controllers compare notes with each other, and catch the policy files on one falling out of step with the others.",
+     "detail": "This watches domain controllers stay in agreement with each other, which only matters once there is more than one. It is also worth knowing that "
+               "Samba does not implement Windows' usual way of keeping policy files in step between domain controllers (DFS Replication) at all — a future "
+               "multi-domain-controller version of Yado One would need its own way to do that.",
+     "learn": {"label": "Monitoring Active Directory replication", "url": "https://learn.microsoft.com/en-us/troubleshoot/windows-server/identity/monitor-ad-replication-status"},
+     "why": "Needs more than one domain controller. Yado One currently runs a single directory server for each domain."},
+    {"id": "dcpromo", "title": "DC Deployment, Demotion & Metadata Cleanup", "status": MULTI_DC,
+     "summary": "Add a second domain controller for redundancy, retire one gracefully, or clean up after one disappears without warning.",
+     "detail": "This is how a domain would gain (or lose) a second domain controller. Yado One does not yet support running more than one domain controller for a "
+               "domain, so there is nothing yet to add or retire.",
+     "learn": {"label": "Removing a domain controller", "url": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/deploy/ad-ds-metadata-cleanup"},
+     "why": "Yado One does not yet support more than one domain controller per domain. This is how you would manage extra ones once it does."},
+]
+BY_ID: dict[str, dict] = {c["id"]: c for c in CATALOG}
+assert len(BY_ID) == len(CATALOG)
+
+
+def public_catalog(multi_dc: bool = False) -> list[dict]:
+    """The catalog as the page shows it: every entry gets `selectable` and, when it is not, `reason`."""
+    out = []
+    for c in CATALOG:
+        status = c["status"]
+        selectable = status == LIVE or (status == MULTI_DC and multi_dc)
+        reason = "" if selectable else (c.get("why") or "")
+        out.append({"id": c["id"], "title": c["title"], "summary": c["summary"], "detail": c["detail"], "learn": c["learn"], "status": status,
+                    "selectable": selectable, "reason": reason})
+    return out
+
+
+# ---- DNS: names and addresses ----------------------------------------------------------------------------------------------------
+RE_LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+RECORD_TYPES = ("A", "CNAME", "PTR", "TXT")
+RECORD_HELP = {"A": "Points a name straight at an IPv4 address — the most common record, for a device that is always at the same address.",
+               "CNAME": "An alias: this name is really just another name for a different name (for example, intranet is really dc1.corp.local).",
+               "PTR": "A reverse record: given an address, this is the name it belongs to. Needs a reverse lookup zone (below) to already exist.",
+               "TXT": "A short line of text attached to a name. Mail and verification systems sometimes ask for one."}
+
+
+def clean_zone(zone: str, what: str = "The zone name") -> str:
+    zone = str(zone or "").strip().rstrip(".").lower()
+    labels = zone.split(".")
+    if len(zone) > 255 or len(labels) < 1 or any(not RE_LABEL.match(x) or len(x) > 63 for x in labels):
+        raise DirError(f"{what} does not look like a domain name, for example corp.local.")
+    return zone
+
+
+def clean_label(name: str, what: str = "The name") -> str:
+    """A single DNS label (one part of a name, not the whole thing). "@" means the zone itself."""
+    name = str(name or "").strip().rstrip(".")
+    if name in ("", "@"):
+        return "@"
+    if "." in name:
+        raise DirError(f"{what} is one part of a name, without dots — for example “intranet”, not “intranet.corp.local”.")
+    if not RE_LABEL.match(name) or len(name) > 63:
+        raise DirError(f"{what} must be 1 to 63 letters, digits or dashes, and start and end with a letter or digit.")
+    return name.lower()
+
+
+def clean_fqdn(name: str, what: str = "The name") -> str:
+    name = str(name or "").strip().rstrip(".").lower()
+    labels = name.split(".")
+    if not name or len(name) > 255 or len(labels) < 2 or any(not RE_LABEL.match(x) or len(x) > 63 for x in labels):
+        raise DirError(f"{what} must be a full name, like files.corp.local.")
+    return name
+
+
+def clean_ipv4(addr: str, what: str = "The address") -> str:
+    try:
+        ip = ipaddress.IPv4Address(str(addr or "").strip())
+    except ValueError:
+        raise DirError(f"{what} must be an IPv4 address, like 10.0.0.12.") from None
+    return str(ip)
+
+
+def clean_text_value(value: str, what: str = "The text") -> str:
+    value = str(value or "")
+    if not value.strip() or len(value) > 255 or "\x00" in value:
+        raise DirError(f"{what} must be 1 to 255 characters.")
+    return value
+
+
+def reverse_zone_name(cidr: str) -> str:
+    """The reverse-lookup zone name for a /8, /16 or /24 IPv4 network, e.g. 10.20.30.0/24 -> 30.20.10.in-addr.arpa."""
+    try:
+        net = ipaddress.IPv4Network(str(cidr or "").strip(), strict=True)
+    except ValueError:
+        raise DirError("Give the network as an address and prefix, like 10.20.30.0/24.") from None
+    if net.prefixlen not in (8, 16, 24):
+        raise DirError("Samba's reverse lookup zones work on whole octets: use a /8, /16 or /24 network.")
+    octets = str(net.network_address).split(".")[: net.prefixlen // 8]
+    return ".".join(reversed(octets)) + ".in-addr.arpa"
+
+
+def ptr_label(ip: str) -> tuple[str, str]:
+    """(reverse zone name, record label) for an address, assuming a /24 reverse zone — the common case."""
+    addr = clean_ipv4(ip)
+    octets = addr.split(".")
+    return ".".join(reversed(octets[:3])) + ".in-addr.arpa", octets[3]
+
+
+# ---- DNS: commands the admin can run, and the server's answers ------------------------------------------------------------------
+def add_record_plan(zone: str, rtype: str, label: str, value: str) -> dict:
+    """Checks an "add a record" wizard's answers and returns {zone, type, label, value, command}. Raises DirError for anything that does not check out."""
+    zone = clean_zone(zone)
+    rtype = str(rtype or "").upper()
+    if rtype not in RECORD_TYPES:
+        raise DirError("Choose a record type.")
+    if rtype == "A":
+        label, value = clean_label(label, "The name"), clean_ipv4(value, "The address")
+    elif rtype == "CNAME":
+        label, value = clean_label(label, "The alias"), clean_fqdn(value, "The real name it points to")
+    elif rtype == "PTR":
+        label, value = clean_label(label, "The last part of the address"), clean_fqdn(value, "The name it belongs to")
+        if not re.match(r"^\d{1,3}$", label) or not 0 <= int(label) <= 255:
+            raise DirError("In a reverse lookup zone, the name is the last number of the address, from 0 to 255.")
+    else:
+        label, value = clean_label(label, "The name"), clean_text_value(value, "The text")
+    command = f"samba-tool dns add 127.0.0.1 {zone} {label} {rtype} {value!r} -U administrator"
+    return {"zone": zone, "type": rtype, "label": label, "value": value, "command": command}
+
+
+def create_zone_plan(zone: str, reverse_of: str = "") -> dict:
+    """Checks a "create a zone" wizard's answers. `reverse_of` is a CIDR network when this is a reverse lookup zone."""
+    if reverse_of:
+        zone = reverse_zone_name(reverse_of)
+    else:
+        zone = clean_zone(zone)
+    command = f"samba-tool dns zonecreate 127.0.0.1 {zone} -U administrator"
+    return {"zone": zone, "command": command}
+
+
+_ZONE_LINE = re.compile(r"(?im)^\s*pszZoneName\s*:\s*(\S+)\s*$")
+_RECORD_LINE = re.compile(r"(?im)^\s*(A|AAAA|CNAME|PTR|MX|TXT|SRV|NS|SOA)\s*:\s*(.+?)\s*$")
+_NAME_LINE = re.compile(r"(?im)^\s*Name=([^,]*),")
+
+
+def parse_zonelist(text: str) -> list[str]:
+    """The zone names from `samba-tool dns zonelist`'s plain-text answer."""
+    return [m.group(1).rstrip(".") for m in _ZONE_LINE.finditer(text or "")]
+
+
+def parse_zone_records(text: str) -> list[dict]:
+    """The records from `samba-tool dns query <zone> @ ALL`'s plain-text answer, one entry per record found. Falls back to nothing
+    structured (an empty list) rather than guessing when the text does not look like this tool's usual output — the raw text is
+    always kept by the caller alongside this, so nothing is ever hidden, only possibly left unstructured."""
+    out, node = [], "@"
+    for line in (text or "").splitlines():
+        nm = _NAME_LINE.match(line)
+        if nm:
+            node = nm.group(1).strip() or "@"
+            continue
+        rm = _RECORD_LINE.match(line)
+        if rm and rm.group(1) not in ("SOA", "NS"):
+            out.append({"name": node, "type": rm.group(1), "value": rm.group(2).split(" (")[0].strip()})
+    return out
