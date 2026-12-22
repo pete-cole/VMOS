@@ -9,6 +9,7 @@ import { GB, fmt, pct, field, note, code, chip, bar, OSES, jobBody } from "./sto
 import { sharesTab, shareDialog } from "./storshare.js";
 import { netTab, nasDialog } from "./stornet.js";
 import { cloudWizard } from "./storcloud.js";
+import { vmBackupTab } from "./storvmbk.js";
 
 const STATE = { system: ["System", "info"], pool: ["In a pool", "ok"], raid: ["Part of a RAID", "warn"], busy: ["In use", "warn"], data: ["Holds data", "warn"], free: ["Free", "ok"] };
 const POOLST = { ok: "ok", offline: "bad", degraded: "bad", rebuilding: "warn", checking: "warn", inactive: "bad" };
@@ -31,7 +32,7 @@ function flow(at) {
 
 export function mount() {
   const el = h("div", { class: "stack dir stp", style: { gap: "20px" } });
-  let o = null, tab = "overview", wiz = null, cw = null, timer = null, dead = false, busy = false, again = false, sig = "", dismissed = "", planBusy = false;
+  let o = null, vmbk = null, tab = "overview", wiz = null, cw = null, timer = null, dead = false, busy = false, again = false, sig = "", dismissed = "", planBusy = false;
 
   const changing = async (why, fn) => {
     const pw = await askAdmin(why);
@@ -45,9 +46,9 @@ export function mount() {
     if (busy) { again = again || !!force; return; }                          // a change made while the last answer was on its way: ask once more when it arrives
     busy = true;
     try {
-      const s = await api("/api/stor");
-      const k = JSON.stringify({ ...s, at: 0 });
-      o = s;
+      const [s, vb] = await Promise.all([api("/api/stor"), api("/api/vmbackup").catch(() => null)]);   // VM Backups is its own subsystem; a failure there should not take the whole Storage page down
+      const k = JSON.stringify({ ...s, at: 0, vb });
+      o = s; vmbk = vb;
       if (force || k !== sig) { sig = k; if (!cw && (!wiz || wiz.step === "make")) draw(); }            // a wizard that is being filled in is left alone (a redraw would take the cursor out of a field)
     } catch (e) { if (!o) clear(el).append(note("bad", e.message)); } finally { busy = false; }
     clearTimeout(timer);
@@ -77,7 +78,7 @@ export function mount() {
     await load(true);
     return !!j && j.state === "done";
   }
-  const ctx = { get o() { return o; }, changing, reload, refresh: () => load(true), install, waitJob, setTab: (t) => { tab = t; }, openCloud: (pre) => openCloud(pre), openNas: () => nasDialog(ctx) };
+  const ctx = { get o() { return o; }, get vmbk() { return vmbk; }, changing, reload, refresh: () => load(true), install, waitJob, setTab: (t) => { tab = t; }, openCloud: (pre) => openCloud(pre), openNas: () => nasDialog(ctx) };
   function openCloud(pre = {}) {
     if (!o) return;
     if (!o.helper.ok && !o.demo) return toast("The storage helper is not installed yet. See the note at the top of the page.", "error", 8000);
@@ -96,7 +97,7 @@ export function mount() {
       !o.helper.ok ? note("warn", h("b", {}, "The storage helper is not installed yet. "), `${o.helper.why} You can look at your drives, but not change them. On the server, run this once:`, code(o.helper.fix, "the update command")) : null,
       o.missing.length ? note("warn", h("b", {}, "Some storage tools are missing. "), "Run this on the server, then press “Search for new drives”:", code(`sudo apt install ${o.missing.join(" ")}`, "the install command")) : null,
       jobOn ? jobCard() : null, ...o.alerts.map((a) => note(a.level === "bad" ? "bad" : a.level === "warn" ? "warn" : "info", a.text)), tabs(),
-      tab === "overview" ? overview() : tab === "drives" ? drives() : tab === "pools" ? pools() : tab === "volumes" ? volumes() : tab === "shares" ? sharesTab(ctx) : netTab(ctx));
+      tab === "overview" ? overview() : tab === "drives" ? drives() : tab === "pools" ? pools() : tab === "volumes" ? volumes() : tab === "shares" ? sharesTab(ctx) : tab === "net" ? netTab(ctx) : vmBackupTab(ctx));
   }
 
   const addMenu = menuButton([
@@ -107,7 +108,8 @@ export function mount() {
     { icon: "globe", label: "Cloud storage", desc: "A wizard for Azure, Amazon, Google and about fifty more.", onclick: () => openCloud() }], "Add storage", { text: "Add storage", icon: "plus", cls: "btn primary" });
   const head = () => h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "Storage"), h("p", { class: "muted" }, "Add drives, join them into a pool (with RAID if you want protection), make volumes your machines can use, share folders over the network, and connect a NAS or cloud storage. Each step says what it does in plain words, and shows the exact commands before anything is changed.")),
     h("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } }, h("button", { class: "btn", type: "button", onclick: rescan }, icon("refresh", 16), "Search for new drives"), addMenu));
-  const tabs = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Storage sections" }, [["overview", "Start here"], ["drives", `Drives (${o.disks.length})`], ["pools", `Pools (${o.pools.filter((p) => p.id !== "system").length})`], ["volumes", `Volumes (${o.volumes.length})`], ["shares", `Shares (${o.shares.length})`], ["net", `Network and cloud (${o.conns.length})`]].map(([k, t]) =>
+  const tabs = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Storage sections" }, [["overview", "Start here"], ["drives", `Drives (${o.disks.length})`], ["pools", `Pools (${o.pools.filter((p) => p.id !== "system").length})`], ["volumes", `Volumes (${o.volumes.length})`], ["shares", `Shares (${o.shares.length})`], ["net", `Network and cloud (${o.conns.length})`],
+    ["vmbk", `VM Backups${vmbk && vmbk.plan.machines.length ? ` (${vmbk.plan.machines.length})` : ""}`]].map(([k, t]) =>
     h("button", { class: `dir-tab ${tab === k ? "on" : ""}`, type: "button", role: "tab", "aria-selected": String(tab === k), onclick: () => { tab = k; draw(); } }, t)));
 
   async function rescan() {

@@ -393,6 +393,14 @@ class DiskStore:
             self.flush()
             return n_done
 
+    def reset_dirty(self):
+        """Mark every sector as unchanged since the last export, without reading or writing any sector data. Used after an export that already covered every sector (a VM
+        Backup "full" backup, vmbackup.py), so the very next incremental export is relative to this point, the same way export_diff resets it after an ordinary export."""
+        with self.lock:
+            self.dirty = bytearray(len(self.dirty))
+            self._dpages.update(range((len(self.dirty) + DPAGE - 1) // DPAGE))
+            self.flush()
+
     def import_diff(self, path):
         with self.lock, open(path, "rb") as f:
             assert f.readline() == b"VMOSBK1\n"
@@ -403,3 +411,50 @@ class DiskStore:
                     raise IntegrityError("backup record failed authentication")
                 self._put(struct.unpack("<Q", rec[:8])[0], rec[8:])
             self.flush()
+
+    # ---- plaintext export for VM Backups (vmbackup.py) --------------------------------------------------------------
+    # Same record shape as export_diff/import_diff (MAGIC, REC = 8-byte sector + SECTOR bytes + 32-byte MAC), but each record's SECTOR bytes
+    # are this disk's PLAINTEXT, not its own ciphertext: plaintext compresses, ciphertext (being indistinguishable from random) does not. A VM
+    # Backup compresses and then encrypts the finished, merged file as one piece, under its own key, so a backup is not tied to this disk's keys
+    # and can be restored into a different machine, or on a different server, as long as the backup's own key can be found again (vmbackup.py).
+    def export_diff_plain(self, out):
+        """Like export_diff: every sector changed since the last export (full or incremental), and resets the dirty map. Held sectors that became
+        all zero are still written (a sector the guest explicitly zeroed is still a change), exactly as export_diff already does."""
+        with self.lock:
+            self.flush()
+            n_done = 0
+            with open(out, "wb") as f:
+                f.write(b"VMOSBK1\n" + json.dumps({"size": self.size}).encode() + b"\n")
+                for n in range(self.size // SECTOR):
+                    if self.dirty[n >> 3] >> (n & 7) & 1:
+                        rec = struct.pack("<Q", n) + self._get(n)
+                        f.write(rec + mac(self.mk, b"bk", rec))
+                        n_done += 1
+            self.reset_dirty()
+            return n_done
+
+    def export_full_plain(self, out):
+        """Every sector this disk holds (its data extents), skipping any that are in fact all zero -- a VM Backup's "full" baseline. Resets the
+        dirty map too, so the very next export_diff_plain is a true incremental from this point. Reads in large batches, like rekey_into, not a
+        sector at a time, since a full backup walks the whole disk rather than just what changed."""
+        with self.lock:
+            self.flush()
+            n_done = 0
+            with open(out, "wb") as f:
+                f.write(b"VMOSBK1\n" + json.dumps({"size": self.size}).encode() + b"\n")
+                for a, end in self.data_extents():
+                    off, end = a, min(end, self.size)
+                    while off < end:
+                        take = min(1 << 20, end - off)
+                        blob = os.pread(self.fd, take, off)
+                        for i in range(0, len(blob) - SECTOR + 1, SECTOR):
+                            n = (off + i) // SECTOR
+                            ct = blob[i:i + SECTOR]
+                            plain = ZERO if ct == ZERO else xts(self.dk, n, ct, False)
+                            if plain != ZERO:
+                                rec = struct.pack("<Q", n) + plain
+                                f.write(rec + mac(self.mk, b"bk", rec))
+                                n_done += 1
+                        off += take
+            self.reset_dirty()
+            return n_done

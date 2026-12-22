@@ -48,7 +48,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Pool(self.cfg)           # a Pool: several machines may be awake at once (a single Runtime, as some tests give, keeps the older one-at-a-time way)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.stor = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.stor = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = self.vmbk = None
         self.previewer = Previewer(self)               # the Public Preview person and its comments (vmos/previewer.py)
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
@@ -164,6 +164,8 @@ class VMOS:
         self.stores = {}
         from .stor.manager import StorageManager
         self.stor = StorageManager(self)                   # drives, pools and the volumes machines can be given (vmos/stor/); the Hot Staging Zone gets made-up drives
+        from .vmbackupsvc import VMBackupManager
+        self.vmbk = VMBackupManager(self)                   # VM Backup & Disaster Recovery: full/incremental/differential backups of machines to Storage (vmos/vmbackup.py)
         self._assigning = {}
         self._finish_handovers()
         if c.staging:
@@ -243,7 +245,7 @@ class VMOS:
                 self.index.save()
             self.windows.clear("locked")                   # windows end with the lock, and their key is forgotten
             self.vault.lock()
-            self.stores = self.index = self.nbd = self.accounts = self.stor = None
+            self.stores = self.index = self.nbd = self.accounts = self.stor = self.vmbk = None
 
     # ---- helpers ----------------------------------------------------------------------------------------------------
     def _vmdir(self, vid):

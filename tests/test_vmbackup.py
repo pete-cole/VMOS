@@ -1,0 +1,240 @@
+"""VM Backup & Disaster Recovery: full/incremental/differential/new-full, and restoring a point onto a different disk (a different machine, or a
+different server) under different keys -- that is the whole point of a VM Backup over an ordinary restore point."""
+import json
+import time
+
+import pytest
+
+from vmos.blockstore import SECTOR, DiskStore
+from vmos.vmbackup import (VMBackupError, any_allowed, apply_restore, apply_retention, chains, clean_keep_days,
+                            destination_list, eligible_destination, list_points, restore_plan, run_backup, vm_meta_snapshot)
+
+
+def make(tmp_path, vault, name, sectors=16):
+    d = tmp_path / name
+    return DiskStore.create(d, name, sectors * SECTOR, vault.subkey(f"disk:{name}", 64), vault.subkey(f"mac:{name}"), vault.subkey(f"meta:{name}"), vault.admin_pub)
+
+
+def sec(tag):
+    return bytes([tag]) * SECTOR
+
+
+VM_META = {"name": "vm1", "mem_mb": 2048, "cpus": 2, "profile": "virtio", "net": "nat", "size": 16 * SECTOR}
+
+
+def test_full_backup_restores_onto_a_disk_with_different_keys(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    src.write(0, sec(1)); src.write(3 * SECTOR, sec(2))
+    key = vault.subkey("vmbk:vm1", 32)
+    run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "full", "vm1")
+
+    tgt = make(tmp_path, vault, "vm2")            # a different machine: different disk/mac/meta keys entirely
+    points = list_points(tmp_path / "dest")
+    apply_restore(tmp_path / "dest", {"disk0": tgt}, points[-1]["id"], key, "vm1", tmp_path / "scratch")
+    assert tgt.read(0, SECTOR) == sec(1)
+    assert tgt.read(3 * SECTOR, SECTOR) == sec(2)
+    assert tgt.read(SECTOR, SECTOR) == bytes(SECTOR)          # never written: stays zero
+
+
+def test_full_backup_skips_zero_sectors_but_restore_still_zero_fills(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    src.write(5 * SECTOR, sec(9))
+    key = vault.subkey("vmbk:vm1", 32)
+    p = run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "full", "vm1")
+    assert p["disks"]["disk0"]["records"] == 1                # only the one non-zero sector was recorded
+    tgt = make(tmp_path, vault, "vm2")
+    apply_restore(tmp_path / "dest", {"disk0": tgt}, p["id"], key, "vm1", tmp_path / "scratch")
+    assert tgt.read(5 * SECTOR, SECTOR) == sec(9)
+    assert tgt.read(0, SECTOR) == bytes(SECTOR)
+
+
+def test_incremental_chain_restores_to_any_point_in_its_history(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    src.write(0, sec(1))
+    full = run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    src.write(0, sec(2)); src.write(SECTOR, sec(2))
+    inc1 = run_backup(dest, {"disk0": src}, key, VM_META, "incremental", "vm1")
+    src.write(0, sec(3)); src.write(2 * SECTOR, sec(3))
+    inc2 = run_backup(dest, {"disk0": src}, key, VM_META, "incremental", "vm1")
+
+    for point, want in ((full, {0: 1}), (inc1, {0: 2, 1: 2}), (inc2, {0: 3, 1: 2, 2: 3})):
+        tgt = make(tmp_path, vault, f"restore-{point['id']}")
+        apply_restore(dest, {"disk0": tgt}, point["id"], key, "vm1", tmp_path / "scratch")
+        for n, tag in want.items():
+            assert tgt.read(n * SECTOR, SECTOR) == sec(tag), f"point {point['id']} sector {n}"
+
+
+def test_an_explicitly_zeroed_sector_is_still_a_change_in_an_incremental(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    src.write(0, sec(7))
+    run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    src.write(0, bytes(SECTOR))                               # the guest zeroed it again
+    inc = run_backup(dest, {"disk0": src}, key, VM_META, "incremental", "vm1")
+    assert inc["disks"]["disk0"]["records"] == 1               # the zero-write is still recorded, not skipped
+    tgt = make(tmp_path, vault, "vm2")
+    apply_restore(dest, {"disk0": tgt}, inc["id"], key, "vm1", tmp_path / "scratch")
+    assert tgt.read(0, SECTOR) == bytes(SECTOR)
+
+
+def test_differential_chain_needs_only_the_full_and_the_latest_differential(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    src.write(0, sec(1))
+    full = run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    src.write(0, sec(2))
+    diff1 = run_backup(dest, {"disk0": src}, key, VM_META, "differential", "vm1")
+    src.write(1 * SECTOR, sec(5))
+    diff2 = run_backup(dest, {"disk0": src}, key, VM_META, "differential", "vm1")
+
+    points = list_points(dest)
+    row = lambda want: next(p for p in points if p["id"] == want["id"])   # noqa: E731
+    assert [p["id"] for p in restore_plan(points, diff2["id"])] == [full["id"], diff2["id"]]
+    assert [p["id"] for p in restore_plan(points, diff1["id"])] == [full["id"], diff1["id"]]
+    assert row(diff1) and row(diff2)                                      # (sanity: both are real points)
+
+    tgt = make(tmp_path, vault, "vm2")
+    apply_restore(dest, {"disk0": tgt}, diff2["id"], key, "vm1", tmp_path / "scratch")
+    assert tgt.read(0, SECTOR) == sec(2) and tgt.read(SECTOR, SECTOR) == sec(5)
+
+
+def test_mixing_incremental_and_differential_in_one_chain_is_rejected(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    run_backup(dest, {"disk0": src}, key, VM_META, "incremental", "vm1")
+    with pytest.raises(VMBackupError):
+        run_backup(dest, {"disk0": src}, key, VM_META, "differential", "vm1")
+
+
+def test_incremental_or_differential_before_any_full_is_rejected(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    with pytest.raises(VMBackupError):
+        run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "incremental", "vm1")
+
+
+def test_new_full_destroys_earlier_points(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    src.write(0, sec(1))
+    run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    src.write(0, sec(2))
+    run_backup(dest, {"disk0": src}, key, VM_META, "incremental", "vm1")
+    src.write(0, sec(3))
+    fresh = run_backup(dest, {"disk0": src}, key, VM_META, "new_full", "vm1")
+    points = list_points(dest)
+    assert len(points) == 1 and points[0]["id"] == fresh["id"] and points[0]["type"] == "full"
+    tgt = make(tmp_path, vault, "vm2")
+    apply_restore(dest, {"disk0": tgt}, fresh["id"], key, "vm1", tmp_path / "scratch")
+    assert tgt.read(0, SECTOR) == sec(3)
+
+
+def test_restoring_with_the_wrong_key_fails_clearly(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    wrong_key = vault.subkey("vmbk:someone-else", 32)
+    dest = tmp_path / "dest"
+    src.write(0, sec(1))
+    p = run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    tgt = make(tmp_path, vault, "vm2")
+    with pytest.raises(VMBackupError):
+        apply_restore(dest, {"disk0": tgt}, p["id"], wrong_key, "vm1", tmp_path / "scratch")
+
+
+def test_restore_plan_rejects_an_unknown_point(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    with pytest.raises(VMBackupError):
+        restore_plan(list_points(dest), "20260101-000000-000")
+
+
+def test_vm_meta_snapshot_carries_what_a_restore_needs_to_recreate_a_machine():
+    row = {"name": "Web Server", "mem": 4096, "cpus": 4, "profile": "compat", "net": "nat", "size": 1 << 30}
+    assert vm_meta_snapshot(row) == {"name": "Web Server", "mem_mb": 4096, "cpus": 4, "profile": "compat", "net": "nat", "size": 1 << 30}
+
+
+def age_chain(points, chain_id, new_time):
+    """Test helper: every real chain is made within milliseconds in these tests, so to exercise retention at all, back-date a chain's own
+    point.json files the way they would read after that much real time had actually passed."""
+    for c in chains(points):
+        if c[0]["id"] == chain_id:
+            for p in c:
+                row = json.loads((p["path"] / "point.json").read_text())
+                row["time"] = new_time
+                (p["path"] / "point.json").write_text(json.dumps(row))
+
+
+def test_retention_removes_only_whole_expired_chains_and_always_keeps_the_newest(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    old_full = run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    run_backup(dest, {"disk0": src}, key, VM_META, "incremental", "vm1")
+    mid_full = run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    recent_full = run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+
+    now = time.time()
+    points = list_points(dest)
+    assert len(chains(points)) == 3
+    age_chain(points, old_full["id"], now - 45 * 86400)     # the oldest chain: 45 days old
+    age_chain(points, mid_full["id"], now - 20 * 86400)     # the middle chain: 20 days old
+    age_chain(points, recent_full["id"], now)               # the newest chain: just made
+
+    result = apply_retention(dest, keep_days=30, now=now)
+    assert result["removed"] == [old_full["id"]]
+    remaining = {p["id"] for p in list_points(dest)}
+    assert old_full["id"] not in remaining
+    assert mid_full["id"] in remaining and recent_full["id"] in remaining
+
+
+def test_retention_never_deletes_the_only_chain_even_if_very_old(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    only = run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    result = apply_retention(dest, keep_days=1, now=only["time"] + 365 * 86400)
+    assert result["removed"] == [] and result["kept"] == 1
+    assert [p["id"] for p in list_points(dest)] == [only["id"]]
+
+
+def test_clean_keep_days_validates_range():
+    assert clean_keep_days("30") == 30
+    assert clean_keep_days(7) == 7
+    with pytest.raises(VMBackupError):
+        clean_keep_days(0)
+    with pytest.raises(VMBackupError):
+        clean_keep_days("not a number")
+    with pytest.raises(VMBackupError):
+        clean_keep_days(999999)
+
+
+def test_destination_eligibility_excludes_read_only_and_iscsi():
+    ok, why = eligible_destination({"ro": True})
+    assert not ok and "read-only" in why
+    ok, why = eligible_destination({"kind": "iscsi"})
+    assert not ok and "iSCSI" in why
+    ok, why = eligible_destination({"kind": "smb"})
+    assert ok and why == ""
+
+
+def test_destination_list_marks_allowed_from_the_opt_in_set():
+    pools = [{"id": "system", "name": "This server's main drive"}, {"id": "p1", "name": "Pool 1"}]
+    conns = [{"id": "c1", "name": "NAS", "kind": "smb"}, {"id": "c2", "name": "Old iSCSI target", "kind": "iscsi"}, {"id": "c3", "name": "RO share", "kind": "nfs", "ro": True}]
+    rows = destination_list(pools, conns, allowed={"p1", "c1"})
+    by_id = {r["id"]: r for r in rows}
+    assert by_id["system"]["allowed"] is False and by_id["system"]["eligible"] is True
+    assert by_id["p1"]["allowed"] is True
+    assert by_id["c1"]["allowed"] is True
+    assert by_id["c2"]["eligible"] is False and by_id["c2"]["allowed"] is False
+    assert by_id["c3"]["eligible"] is False and by_id["c3"]["allowed"] is False
+    assert any_allowed(rows) is True
+    assert any_allowed(destination_list(pools, conns, allowed=set())) is False

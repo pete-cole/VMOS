@@ -1,0 +1,353 @@
+"""VM Backup & Disaster Recovery: full/incremental/differential/new-full backups of a machine's disks, to any Storage destination the administrator has
+opted in to (a pool, a NAS connection or a cloud connection) -- off this server entirely is the point of disaster recovery, not an afterthought.
+
+The building blocks are the ones Yado One already uses for its own restore points and its weekly whole-vault backup: DiskStore's own changed-sector
+tracking (export_diff_plain/export_full_plain in blockstore.py), and backups.py's record format and its merge_diffs, which knows nothing about keys and
+can merge any file in that shape (see backups.py's own module docstring) -- reused here unchanged. Here, each record holds a sector's PLAINTEXT rather
+than this disk's own ciphertext: plaintext compresses, ciphertext (indistinguishable from random) does not. The finished, merged record file is then
+gzip-compressed and AES-GCM encrypted, in fixed-size chunks so nothing is ever held in memory at more than a few megabytes at a time, before it ever
+reaches the destination. The key comes from this server's own vault (vault.subkey), one fixed key per machine, every time -- so decrypting a backup
+later needs only the volume password, on this server or on a server that has had this one's Backup/Restore Config restored onto it first, exactly like
+every other encrypted thing in Yado One. A VM Backup does not carry its own copy of the vault's key material the way the whole-vault backup does: it
+relies on that existing, already-tested path for moving to a different server.
+
+A "full" backup holds every sector the disk has; an "incremental" holds only what changed since the point before it; a "differential" is kept up to
+date on every run by merging the newest incremental-since-the-full into the running differential (merge_diffs, newest first), so restoring it needs only
+the full plus that one file. "New full (destroy dataset)" makes a fresh full backup and removes every earlier point for that machine at that
+destination, so a chain that has grown long can be started over on purpose. A chain does not mix incremental and differential points between one full
+and the next: the plan picks one, and switching requires a new full, which keeps "which points do I need to restore point X" unambiguous.
+
+Nothing here talks to QEMU, core.py's machine list, or the vault directly: vmbackupsvc.py does that, passing in already-opened DiskStore objects and an
+already-derived key, so this module stays plain data and file I/O and is easy to test on its own."""
+from __future__ import annotations
+
+import gzip
+import json
+import os
+import re
+import shutil
+import struct
+import time
+from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+
+from . import backups as B
+from .blockstore import REC, SECTOR
+from .crypto import PolicyError, unwrap, wrap
+
+PACK_MAGIC = b"VMOSVMBK1\n"              # the file actually written to a destination: gzip-then-AEAD chunks of a VMOSBK1-format plaintext record stream
+CHUNK_PLAIN = 16 << 20                   # 16 MiB of plaintext per compressed-and-encrypted chunk, so a multi-GB disk is never held whole in memory
+POINT_MARKER = "point.json"              # written last, after every disk's .pack file -- a point without one was interrupted and is not a restore point
+DISKS = ("disk0", "cdrom", "unattend", "nvram")          # the disk names a machine can have (core.py's own whole-vault backup copies the same set)
+TYPES = ("full", "incremental", "differential")
+NAME_RE = re.compile(r"^[^\s/\\][^/\\]{0,59}$")          # a reasonable machine name: 1-60 characters, not starting with whitespace, no path separators
+
+
+class VMBackupError(PolicyError):
+    """Something to say to the administrator as it stands. A PolicyError, like Storage's own errors, so the API layer's existing handler turns it
+    into a plain 400 with this message, with nothing extra to wire up."""
+
+
+# ---- destinations -----------------------------------------------------------------------------------------------------------------------------------
+def eligible_destination(d: dict) -> tuple[bool, str]:
+    """Whether a Storage destination (as core.stor describes a pool or a connection) could ever hold VM backups -- before the administrator's own
+    opt-in is considered. A read-only connection cannot be written to; an iSCSI connection is a drive, not a folder."""
+    if d.get("ro"):
+        return False, "It is connected read-only."
+    if d.get("kind") == "iscsi":
+        return False, "An iSCSI connection is a drive, not a folder. Make a pool from it on the Drives tab first."
+    return True, ""
+
+
+def destination_list(pools: list[dict], conns: list[dict], allowed: set[str]) -> list[dict]:
+    """One row per pool and per NAS/cloud connection: id, name, kind, whether it can ever hold VM backups, why not when it cannot, and whether the
+    administrator has opted it in. `allowed` is the administrator's own opt-in set; nothing here stores anything."""
+    out = []
+    for p in pools:
+        ok, why = eligible_destination(p)
+        out.append({"id": p["id"], "name": p["name"], "kind": "pool", "mount": p.get("mount", ""), "eligible": ok, "why_not": why,
+                    "allowed": ok and p["id"] in allowed})
+    for c in conns:
+        ok, why = eligible_destination(c)
+        out.append({"id": c["id"], "name": c["name"], "kind": c["kind"], "mount": c.get("mount", ""), "eligible": ok, "why_not": why,
+                    "allowed": ok and c["id"] in allowed})
+    return out
+
+
+def any_allowed(destinations: list[dict]) -> bool:
+    return any(d["allowed"] for d in destinations)
+
+
+# ---- the compressed, encrypted container ------------------------------------------------------------------------------------------------------------
+def pack_encrypted(src_path: Path, dst_path: Path, key: bytes, aad: bytes) -> int:
+    """Compress src_path (a plain file) and encrypt it under key, in CHUNK_PLAIN-sized pieces so a large disk is never held whole in memory, writing
+    dst_path. Returns the number of bytes written. A chunk's own gzip header costs a little ratio at the boundary; for 16 MiB chunks that is negligible."""
+    n = 0
+    with open(src_path, "rb") as f, open(dst_path, "wb") as out:
+        out.write(PACK_MAGIC)
+        n += len(PACK_MAGIC)
+        while True:
+            chunk = f.read(CHUNK_PLAIN)
+            if not chunk:
+                break
+            blob = wrap(key, gzip.compress(chunk, compresslevel=6), aad)
+            out.write(struct.pack(">I", len(blob)))
+            out.write(blob)
+            n += 4 + len(blob)
+    return n
+
+
+def unpack_encrypted(src_path: Path, dst_path: Path, key: bytes, aad: bytes) -> None:
+    """Reverse of pack_encrypted. Raises VMBackupError if the file is not one of ours, is cut short, or does not decrypt under key -- a wrong volume
+    password, a backup made for a different machine, or a damaged file all look the same here: wrong key or damaged data."""
+    with open(src_path, "rb") as f, open(dst_path, "wb") as out:
+        if f.read(len(PACK_MAGIC)) != PACK_MAGIC:
+            raise VMBackupError(f"{Path(src_path).name} is not a VM Backup file")
+        while True:
+            lenb = f.read(4)
+            if not lenb:
+                break
+            if len(lenb) != 4:
+                raise VMBackupError(f"{Path(src_path).name} is damaged (cut short)")
+            n = struct.unpack(">I", lenb)[0]
+            blob = f.read(n)
+            if len(blob) != n:
+                raise VMBackupError(f"{Path(src_path).name} is damaged (cut short)")
+            try:
+                out.write(gzip.decompress(unwrap(key, blob, aad)))
+            except InvalidTag:
+                raise VMBackupError(f"{Path(src_path).name} could not be opened: the wrong volume password, or a backup made for a different machine") from None
+            except OSError:
+                raise VMBackupError(f"{Path(src_path).name} is damaged (it did not decompress)") from None
+
+
+def merge_plain(newest_first_paths: list[Path], out_path: Path) -> int:
+    """The running differential: every sector any of the given plain, VMOSBK1-format files has, the newest's copy where more than one does. This is
+    backups.py's own merge_diffs, unchanged -- it was written to need no key at all, so it works just as well on plaintext records as on ciphertext ones."""
+    return B.merge_diffs(newest_first_paths, out_path)
+
+
+# ---- points (one machine's backups at one destination) -----------------------------------------------------------------------------------------------
+def new_point_name() -> str:
+    """Like backups.py's own set names: the moment this point was started, to the microsecond, so points sort by name. run_backup still retries on
+    a collision (two points asked for within the same microsecond), belt and braces."""
+    ns = time.time_ns()
+    return time.strftime("%Y%m%d-%H%M%S", time.localtime(ns / 1e9)) + f"-{(ns // 1000) % 1000000:06d}"
+
+
+def is_complete(p: Path) -> bool:
+    """point.json is written last, after every disk's .pack file, so a point that has it was finished."""
+    return (p / POINT_MARKER).is_file()
+
+
+def list_points(root: Path) -> list[dict]:
+    """Every point under root (a machine's backup folder at one destination), oldest first: id, path, complete, and -- for a complete point -- its
+    point.json contents merged in (time, type, vm_meta, disks)."""
+    out = []
+    try:
+        names = sorted(e.name for e in os.scandir(root) if e.is_dir(follow_symlinks=False))
+    except OSError:
+        return out
+    for name in names:
+        p = root / name
+        row = {"id": name, "path": p, "complete": is_complete(p)}
+        if row["complete"]:
+            try:
+                row.update(json.loads((p / POINT_MARKER).read_text()))
+            except (OSError, ValueError):
+                row["complete"] = False
+        out.append(row)
+    return out
+
+
+def latest_point(points: list[dict]) -> dict | None:
+    done = [p for p in points if p["complete"]]
+    return done[-1] if done else None
+
+
+def restore_plan(points: list[dict], target_id: str) -> list[dict]:
+    """The points to apply, oldest first, to bring a disk to the state of `target_id`: the most recent full at or before it, then -- for an incremental
+    chain -- every incremental after that full up to and including the target, or -- for a differential chain -- just the target itself (a differential
+    point already holds everything since its full, by construction). Raises VMBackupError if target_id is not a complete point, or no full precedes it."""
+    done = [p for p in points if p["complete"]]
+    try:
+        i = next(k for k, p in enumerate(done) if p["id"] == target_id)
+    except StopIteration:
+        raise VMBackupError(f"{target_id} is not a finished backup point here") from None
+    target = done[i]
+    j = next((k for k in range(i, -1, -1) if done[k]["type"] == "full"), None)
+    if j is None:
+        raise VMBackupError(f"{target_id} has no full backup before it to restore from")
+    if target["type"] == "full":
+        return [done[j]]
+    if target["type"] == "differential":
+        return [done[j], target]
+    return done[j:i + 1]                 # incremental: the full, then every point up to and including the target (skips nothing in between)
+
+
+def chains(points: list[dict]) -> list[list[dict]]:
+    """Complete points grouped into chains, oldest first: a "full" point and every point after it up to (not including) the next "full". A disaster
+    recovery restore of any point in a chain needs nothing from an earlier chain, which is what makes it safe for a retention policy to remove a
+    whole expired chain at once rather than folding old points forward the way the whole-vault backup (backups.py) has to."""
+    out = []
+    for p in points:
+        if not p["complete"]:
+            continue
+        if p["type"] == "full" or not out:
+            out.append([p])
+        else:
+            out[-1].append(p)
+    return out
+
+
+DEFAULT_KEEP_DAYS = 30
+
+
+def apply_retention(root: Path, keep_days: float, now: float | None = None) -> dict:
+    """Delete whole chains (a full backup and everything after it, up to the next full) that are entirely older than keep_days -- except the most
+    recent chain, which is kept no matter its age, so there is always at least one backup to fall back on. Returns {"removed": [chain id, ...],
+    "kept": the number of chains left}. A chain still being written (its newest point is not yet complete) is never the one counted as "most recent"
+    for this purpose, since it has no finished point to judge the age of or restore from yet."""
+    now = time.time() if now is None else now
+    cs = chains(list_points(root))
+    if not cs:
+        return {"removed": [], "kept": 0}
+    removed = []
+    for c in cs[:-1]:
+        if now - max(p["time"] for p in c) > keep_days * 86400:
+            for p in c:
+                shutil.rmtree(p["path"], ignore_errors=True)
+            removed.append(c[0]["id"])
+    return {"removed": removed, "kept": len(cs) - len(removed)}
+
+
+def clean_keep_days(value) -> float:
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        raise VMBackupError("The number of days to keep backups must be a number.") from None
+    if not (1 <= n <= 3650):
+        raise VMBackupError("Keep backups for between 1 day and 10 years.")
+    return n
+
+
+def vm_meta_snapshot(vm_row: dict) -> dict:
+    """What a restore needs to recreate an equivalent machine: not the live disk itself, just its shape."""
+    return {"name": vm_row["name"], "mem_mb": vm_row["mem"], "cpus": vm_row["cpus"], "profile": vm_row.get("profile") or "virtio",
+            "net": vm_row.get("net") or "nat", "size": vm_row["size"]}
+
+
+def clean_machine_name(name) -> str:
+    name = (name or "").strip()
+    if not NAME_RE.match(name):
+        raise VMBackupError("Give the new machine a name (up to 60 characters, no / or \\).")
+    return name
+
+
+# ---- running a backup ----------------------------------------------------------------------------------------------------------------------------
+def run_backup(root: Path, disks: dict, key: bytes, vm_meta: dict, requested_type: str, source_vm_id: str) -> dict:
+    """Make one backup point of `disks` (name -> an already-open DiskStore for this machine) under `root` (this machine's own folder at one
+    destination), of `requested_type` ("full", "incremental", "differential", or "new_full" to discard every earlier point first and start a fresh
+    chain). Returns the finished point's own record (as list_points would show it). Raises VMBackupError if the requested type does not fit the
+    existing chain (an incremental or differential with no full yet, or a steady-state type that does not match the chain's own)."""
+    if requested_type not in (*TYPES, "new_full"):
+        raise VMBackupError(f"Unknown backup type: {requested_type}")
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    if requested_type == "new_full":
+        for p in list_points(root):
+            shutil.rmtree(p["path"], ignore_errors=True)
+        requested_type = "full"
+    points = list_points(root)
+    last = latest_point(points)
+    if requested_type == "full":
+        pass
+    elif last is None:
+        raise VMBackupError(f"There is no backup here yet to make a{'n' if requested_type == 'incremental' else ''} {requested_type} from. Run a full backup first.")
+    elif last["type"] not in ("full", requested_type):
+        raise VMBackupError(f"The backups here so far are {last['type']}; a {requested_type} cannot follow that without a new full backup first.")
+
+    for _ in range(5):
+        point_dir = root / new_point_name()
+        try:
+            point_dir.mkdir()
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise VMBackupError("Could not start a new backup point (names collided repeatedly); try again.")
+    try:
+        disk_info = {}
+        for name, store in disks.items():
+            aad = f"vmbk:{source_vm_id}:{name}".encode()
+            if requested_type == "full":
+                tmp = point_dir / f".{name}.plain"
+                n = store.export_full_plain(tmp)
+                disk_info[name] = {"records": n}
+                pack_encrypted(tmp, point_dir / f"{name}.pack", key, aad)
+                tmp.unlink()
+            elif requested_type == "incremental":
+                tmp = point_dir / f".{name}.plain"
+                n = store.export_diff_plain(tmp)
+                disk_info[name] = {"records": n}
+                pack_encrypted(tmp, point_dir / f"{name}.pack", key, aad)
+                tmp.unlink()
+            else:                                                     # differential: merge this run's changes into the running differential
+                tmp_new = point_dir / f".{name}.new"
+                n_new = store.export_diff_plain(tmp_new)
+                prev = next((p for p in reversed(points) if p["complete"] and (p["path"] / f"{name}.pack").exists()), None)
+                if prev is None or prev["type"] == "full":
+                    tmp_new.rename(point_dir / f".{name}.plain")
+                    disk_info[name] = {"records": n_new}
+                else:
+                    tmp_prev = point_dir / f".{name}.prev"
+                    unpack_encrypted(prev["path"] / f"{name}.pack", tmp_prev, key, aad)
+                    tmp_merged = point_dir / f".{name}.plain"
+                    n = merge_plain([tmp_new, tmp_prev], tmp_merged)
+                    disk_info[name] = {"records": n}
+                    tmp_new.unlink()
+                    tmp_prev.unlink()
+                pack_encrypted(point_dir / f".{name}.plain", point_dir / f"{name}.pack", key, aad)
+                (point_dir / f".{name}.plain").unlink()
+        record = {"id": point_dir.name, "time": time.time(), "type": requested_type, "vm_meta": vm_meta, "disks": disk_info}
+        (point_dir / POINT_MARKER).write_text(json.dumps(record))
+    except BaseException:
+        shutil.rmtree(point_dir, ignore_errors=True)
+        raise
+    record["complete"], record["path"] = True, point_dir
+    return record
+
+
+def apply_restore(root: Path, disks: dict, target_id: str, key: bytes, source_vm_id: str, tmp_dir: Path) -> None:
+    """Bring `disks` (name -> an already-open DiskStore for the RESTORE TARGET -- an existing machine about to be overwritten, or a freshly created
+    blank one) to the state recorded as `target_id` under `root`. Every disk the target has is restored from whichever of the backup's own disks share
+    its name; a disk the backup does not have (e.g. the target has no CD-ROM) is left untouched. tmp_dir is scratch space for the decrypted records,
+    on the destination's own storage if possible, removed again as each disk finishes."""
+    points = list_points(root)
+    plan = restore_plan(points, target_id)
+    tmp_dir = Path(tmp_dir)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    for name, store in disks.items():
+        applied_any = False
+        for point in plan:
+            pack = point["path"] / f"{name}.pack"
+            if not pack.exists():
+                continue
+            applied_any = True
+            plain = tmp_dir / f"restore-{name}.plain"
+            unpack_encrypted(pack, plain, key, f"vmbk:{source_vm_id}:{name}".encode())
+            try:
+                with open(plain, "rb") as f:
+                    assert f.readline() == b"VMOSBK1\n"
+                    f.readline()
+                    # REC-sized records (8-byte sector + SECTOR bytes + a 32-byte MAC under the SOURCE disk's own mac key, which a restore onto a
+                    # different machine or server has no way to re-derive); the MAC is for the merge step on the server that made the backup, not
+                    # verified again here -- the outer AEAD (unpack_encrypted) already authenticates the whole file.
+                    while len(b := f.read(REC)) == REC:
+                        n = int.from_bytes(b[:8], "little")
+                        store.write(n * SECTOR, b[8:8 + SECTOR])
+            finally:
+                plain.unlink(missing_ok=True)
+        if not applied_any:
+            pass            # this disk was not part of the backup (e.g. no CD-ROM then); leave the target's own disk as created
