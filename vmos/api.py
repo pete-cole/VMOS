@@ -957,12 +957,14 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         tmp, h, size = d / f".{n}.part", hashlib.sha256(), 0
         try:
             with open(tmp, "wb") as f:
+                def write_chunk(data):                             # off the event loop: a multi-GB upload must not block other machines' screens or other requests while it writes and hashes
+                    f.write(data)
+                    h.update(data)
                 async for chunk in request.stream():
                     size += len(chunk)
                     if size > cap:
                         raise VMOSError("Upload exceeded the size limit")
-                    f.write(chunk)
-                    h.update(chunk)
+                    await asyncio.to_thread(write_chunk, chunk)
             if not size:
                 raise VMOSError("The uploaded file was empty")
             os.replace(tmp, d / n)

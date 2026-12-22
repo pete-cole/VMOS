@@ -54,6 +54,17 @@ def test_image_library_upload_list_delete(ready):
     assert cl.delete("/api/images/ubuntu-24.04.iso", headers=H).status_code == 200 and cl.get("/api/images").json()["images"] == []
 
 
+def test_the_upload_writes_and_hashes_off_the_event_loop_without_corrupting_the_bytes(ready):               # the write+hash per chunk moved to a worker thread so a big upload cannot stall other machines' screens
+    import hashlib
+    cl, core = ready
+    data = os.urandom(3_000_000)                                                          # several times a typical ASGI read size, so this exercises more than one threaded chunk
+    r = cl.put("/api/images/big-check.iso", content=data, headers=H)
+    assert r.status_code == 200
+    j = r.json()
+    assert j["size"] == len(data) and j["sha256"] == hashlib.sha256(data).hexdigest()
+    assert (core.cfg.images_dir / "big-check.iso").read_bytes() == data
+
+
 @pytest.mark.parametrize("name", ["evil.sh", "..%2F..%2Fetc%2Fpasswd.iso", ".hidden.iso", "a b/c.iso", "x" * 200 + ".iso"])
 def test_upload_rejects_bad_names(ready, name):
     cl, _ = ready; r = cl.put(f"/api/images/{name}", content=b"data", headers=H); assert r.status_code in (400, 404) and not list(cl.app.state.core.cfg.images_dir.glob("*"))
