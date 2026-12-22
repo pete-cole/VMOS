@@ -1,10 +1,10 @@
 {
- "id": "c-20261222-100156",
- "title": "Directory Services: Trust Relationships (Phase 2)",
- "summary": "The Advanced Services tab can now show the trusts your domain already has, and build the exact command to set up a new one.",
+ "id": "c-20261222-101340",
+ "title": "Directory Services: Privileged Access & Tiering (Phase 2)",
+ "summary": "The Advanced Services tab can now show exactly who is in your most powerful groups, and flag a couple of well-known risky account settings.",
  "changes": [
-  "Trust Relationships & Boundaries: list existing trusts and get the exact samba-tool command for a new external trust",
-  "Direction is explained in Microsoft's own terms, with a warning and a link, rather than a risky paraphrase"
+  "Privileged Access & Tiering: lists real membership of built-in admin groups, since Samba doesn't keep the usual adminCount shortcut reliable",
+  "Flags accounts with a password that never expires, or with Kerberos pre-authentication turned off"
  ],
  "pages": [
   {
