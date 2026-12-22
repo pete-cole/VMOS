@@ -1,5 +1,5 @@
-title: Share & network: Zones
-group: Share & network
+title: Firewall: Zones
+group: Firewall
 lead: A zone is a separate network, like a VLAN. Create one, edit it, or remove it.
 
 ![Zones](shot:32-zones)

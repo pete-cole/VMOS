@@ -1,4 +1,4 @@
-// Share & network, "My set-ups": everything the Start here wizard made, with a friendly way to change, test, switch off or remove it,
+// Firewall, "My set-ups": everything the Start here wizard made, with a friendly way to change, test, switch off or remove it,
 // and the ways to change a firewall or VPN that already exists.
 import { h, icon, toast, clear, confirmDialog } from "../dom.js";
 import { api } from "../api.js";

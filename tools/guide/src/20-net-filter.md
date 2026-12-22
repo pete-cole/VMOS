@@ -1,5 +1,5 @@
-title: Share & network: Web filtering
-group: Share & network
+title: Firewall: Web filtering
+group: Firewall
 lead: Block whole categories of websites (adult, malware, gambling and more) for chosen machines, roles or zones.
 
 ![Web filtering](shot:40-filter)

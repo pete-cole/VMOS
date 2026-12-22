@@ -1,7 +1,7 @@
-# The VMOS firewall (Share & network)
+# The VMOS firewall (the Firewall page)
 
 VMOS machines live in **zones**, which are separate networks, and **rules** decide who may talk to whom. Everything is on one screen,
-*Share & network*, and every change needs your admin password.
+*Firewall*, and every change needs your admin password.
 
 A three-minute tour of the screen is behind the ✦ button at the top.
 
@@ -49,13 +49,13 @@ A machine belongs to its person's role; *Overview → Move* pins one machine to 
 
 ## Network services (Round 2)
 
-*Share & network → Addresses & names*
+*Firewall → Addresses & names*
 
 * **Choose a machine's address.** The machine must be asleep; the address must be inside the machine's zone, free, and outside the last four addresses of the zone (those belong to the web filter, below).
 * **Local names.** A name you choose can point at an address (`nas.home` → 192.168.1.20). Machines ask the server for it; the names of VMOS machines themselves are **not** published, so one zone cannot learn what is in another.
 * **Forward a domain.** Questions about one domain (`corp.example`) go to the DNS server you name instead of the usual one.
 
-*Share & network → Speed limits*
+*Firewall → Speed limits*
 
 * A **speed class** has a download speed, an upload speed, or both. Assign it to one machine, a role, a zone or everyone; the most specific assignment wins (machine, then role, then zone, then everyone).
 * Download is shaped on the machine's port (a token-bucket filter); upload is **policed**: traffic above the limit is dropped, and the sender's own slowdown does the rest. Policing allows about a second of burst, so measure after the first couple of seconds.
@@ -63,7 +63,7 @@ A machine belongs to its person's role; *Overview → Move* pins one machine to 
 
 ## Web filtering: what it does and does not do
 
-*Share & network → Web filtering.* A **profile** says who is filtered (machines, roles, zones or everyone; each machine is in at most one profile, at most 4 profiles), which categories are blocked, plus your own allow and block lists, optional safe search, and an optional schedule.
+*Firewall → Web filtering.* A **profile** says who is filtered (machines, roles, zones or everyone; each machine is in at most one profile, at most 4 profiles), which categories are blocked, plus your own allow and block lists, optional safe search, and an optional schedule.
 
 How it works: each profile has its own small DNS server (dnsmasq) listening on a reserved address in every zone (the last four addresses of the zone). Machines in a profile are told to use it through DHCP.
 *Force* makes it mandatory: other DNS (port 53) from those machines is redirected to the profile's server and DNS-over-TLS (port 853) is dropped. A blocked name is answered with `0.0.0.0`.
@@ -82,7 +82,7 @@ What it cannot do, so you are not surprised:
 
 ## Threat blocking: what it does and does not do
 
-*Share & network → Threat blocking.* Three protections, each with its own switch, and one list of addresses that are never blocked.
+*Firewall → Threat blocking.* Three protections, each with its own switch, and one list of addresses that are never blocked.
 
 * **Known attackers.** Public lists of addresses that scan, attack or run botnets, downloaded by the VMOS service and refreshed on their own (attackers every 6 hours, anonymizers every 12). *Stop machines reaching them* protects against an infected machine calling home; *Stop them reaching your published services* keeps them away from whatever you publish.
 * **Countries.** Block chosen countries, or allow *only* chosen countries, in either direction. Each country's address blocks are downloaded once and refreshed weekly.
@@ -114,7 +114,7 @@ What it cannot do, so you are not surprised:
 
 ## VPN: what it does and does not do
 
-*Share & network → VPN.* WireGuard, in two forms. Both are ordinary **zones** to the access rules, so the same grid, sentences, test page and history apply.
+*Firewall → VPN.* WireGuard, in two forms. Both are ordinary **zones** to the access rules, so the same grid, sentences, test page and history apply.
 
 * **Remote access.** The zone *VPN users*. Switch it on, say which name or address people connect to (for example `vpn.example.com`) and press *Add a device*: VMOS makes a key pair for that device, gives it an address, and shows a **QR code** (phone) and a downloadable file (laptop) **once**. Nothing else keeps the device's private key: it is not in the policy, the history, the audit log or the stored index, and the answer that carries it is marked `no-store`. *New key* replaces a lost phone's key; the old file stops working at once.
 * **What a person may reach follows their role.** *Roles → Network → Remote access (VPN)* says, per role: nothing, their own machine only, or every machine in the role's zone; which service (for example only remote desktop); and how much of the Internet they get through the VPN (none, web only, everything). The firewall makes the rules for each person who has a device: *Role staff: alice reaches their own machine by VPN*. A device is switched off automatically the moment its person is disabled or removed, without the device being forgotten. A device that belongs to nobody gets nothing from roles; add an access rule if it should reach something. A rule can also name one person's devices (*A person's VPN devices* in the address list).
@@ -137,7 +137,7 @@ What it cannot do, so you are not surprised:
 
 ## The phone app's door (APP page)
 
-Separate from the zones and rules above, `vmos-fw` also keeps one small table, `vmos_phone`, for the VMOS phone app. It touches only TCP traffic to and from the VMOS web port on the Tailscale interface (`tailscale0`): a connection is accepted only from the Tailscale address of a paired phone, in both directions, IPv6 on that port is closed, and with the switch on the APP page off (or no phone paired) the port is closed to everything on Tailscale. One exception, which exists only while a QR code is waiting to be scanned (15 minutes at most, closed again when the code is used or cancelled): the Tailscale addresses of the administrator's own Android phones (same Tailscale account as the server, not yet paired) may also reach that one port, so that an unpaired phone can download the app and pair; the control service still refuses everything there except the install page, the app file and the pairing call. It is built from checked data (an interface name, a port, a list of `100.64.0.0/10` addresses for paired phones and a list of the same kind for the install window), never from text. It is not part of the rule list, cannot be edited from Share & network, and is applied with every other firewall change so that none can undo it. Details are in [`DEPLOY.md`](DEPLOY.md), section 13.
+Separate from the zones and rules above, `vmos-fw` also keeps one small table, `vmos_phone`, for the VMOS phone app. It touches only TCP traffic to and from the VMOS web port on the Tailscale interface (`tailscale0`): a connection is accepted only from the Tailscale address of a paired phone, in both directions, IPv6 on that port is closed, and with the switch on the APP page off (or no phone paired) the port is closed to everything on Tailscale. One exception, which exists only while a QR code is waiting to be scanned (15 minutes at most, closed again when the code is used or cancelled): the Tailscale addresses of the administrator's own Android phones (same Tailscale account as the server, not yet paired) may also reach that one port, so that an unpaired phone can download the app and pair; the control service still refuses everything there except the install page, the app file and the pairing call. It is built from checked data (an interface name, a port, a list of `100.64.0.0/10` addresses for paired phones and a list of the same kind for the install window), never from text. It is not part of the rule list, cannot be edited from Firewall, and is applied with every other firewall change so that none can undo it. Details are in [`DEPLOY.md`](DEPLOY.md), section 13.
 
 ## How it is enforced (so you can trust it)
 

@@ -1,4 +1,4 @@
-"""Share & network, Start here, in a real browser against the real program: the landing page asks what you are trying to do, a scenario is walked step by step (with help bubbles), the
+"""Firewall, Start here, in a real browser against the real program: the landing page asks what you are trying to do, a scenario is walked step by step (with help bubbles), the
 review says in words what will happen and checks it, the real change needs the admin password, and the result, My set-ups and Outside computers show it."""
 import json
 import shutil

@@ -1132,7 +1132,7 @@ class Database:
         warn = []
         if vm:
             steps.append(f"Let only “{vm['name']}” ({ip}) connect to it, over an encrypted connection.")
-            steps.append(f"Add a firewall rule on Share & network: “{vm['name']}” may reach the database server on port {eng['port']}. Nothing else gets through.")
+            steps.append(f"Add a firewall rule on Firewall: “{vm['name']}” may reach the database server on port {eng['port']}. Nothing else gets through.")
             steps.append("Show the exact settings to type on the machine" + (f" for {app['name']}" if app else "") + ".")
             if vm["private"]:
                 warn.append("This machine belongs to one person, so Yado One cannot look inside it. The instructions are written for you to pass on to them.")

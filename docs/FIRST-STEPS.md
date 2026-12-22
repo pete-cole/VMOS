@@ -84,7 +84,7 @@ The hub is the relay on your Oracle machine. The phone and VMOS both reach out t
 
 **If your Oracle machine from before is still there** (the usual case), you do not make a new one. Its network rules (TCP 22, UDP 51800 to 51899) are already open.
 
-1. In the console go to **Share & network**, then the **VPN** tab. The **Cloud hub** card is at the bottom.
+1. In the console go to **Firewall**, then the **VPN** tab. The **Cloud hub** card is at the bottom.
 2. Press **Show the install command**. VMOS makes its own key for the hub and shows one command that begins `git clone …`.
 3. Log in to the Oracle machine (the card has a *Log in to the cloud machine (SSH)* helper that builds the `ssh` command). The program is already there from last time, so a plain `git clone` would stop with "already exists". Update it and give it the new key instead, copying the `ssh-ed25519 …` text from the command VMOS showed:
 
@@ -145,7 +145,7 @@ All VMOS data is on the server's one disk. A full disk stops VMOS from writing i
 ## A quick check that everything works
 
 * The unlock page shows **Unlock with my phone**, and the phone approves it.
-* **Share & network → VPN → Cloud hub** says **The last test passed**.
+* **Firewall → VPN → Cloud hub** says **The last test passed**.
 * The phone's row under **APP** says **Yado One VPN app** and **Fingerprint approval: On**.
 * **System** shows **Fast virtualization (KVM)** in green.
 * Restart the server once on purpose, unlock VMOS, and sign in at `/portal`.

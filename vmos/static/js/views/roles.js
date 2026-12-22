@@ -14,7 +14,7 @@ const VPN_TEXT = { own: "their own machine", zone: "every machine in the zone" }
 const netText = (n) => (n && n.zone ? `zone ${n.zone} · Internet: ${INTERNET_TEXT[n.internet || "inherit"]} · other machines: ${PEERS_TEXT[n.peers || "inherit"]}${n.local && n.local.length ? ` · ${n.local.length} extra grant${n.local.length === 1 ? "" : "s"}` : ""}${n.vpn && (n.vpn.mode !== "none" || n.vpn.internet !== "none") ? ` · by VPN: ${[VPN_TEXT[n.vpn.mode], n.vpn.internet === "all" ? "the Internet" : n.vpn.internet === "web" ? "the web" : ""].filter(Boolean).join(" and ")}` : ""}` : "the default zone and its settings");
 const showFolders = (list) => list.map((f) => `${f.name}: ${f.access}`).join("\n");
 
-/** The role's network profile. It becomes ordinary firewall rules (Share & network, Access rules, From roles). */
+/** The role's network profile. It becomes ordinary firewall rules (Firewall, Access rules, From roles). */
 function networkSection(cx, r) {
   const pol = cx.pol, n = (r && r.net) || {}, on = check("Set this role's network access", !!n.zone, "Off: the role's machines follow their zone's settings and nothing else.");
   const zone = sel(pol.zones.map((z) => [z.id, z.name]), n.zone || (pol.zones[0] && pol.zones[0].id), { "aria-label": "Zone" });
@@ -34,11 +34,11 @@ function networkSection(cx, r) {
   (n.local || []).forEach(add);
   const inner = h("div", { class: "stack", style: { gap: "4px" } }, field("Zone its machines live in", zone), field("Internet", internet.el, "Web only allows ordinary web browsing (ports 80 and 443) and blocks the rest."),
     field("Talking to other machines in the zone", peers.el, "“Own role only” lets people in this role reach each other and nobody else."),
-    h("div", { class: "field" }, h("label", {}, "Remote access (VPN)"), vmode.el, h("span", { class: "hint" }, "When the administrator gives a person in this role a VPN device (Share & network, VPN), this decides what the device may reach. “Their own machine” is the machine assigned to that person.")),
+    h("div", { class: "field" }, h("label", {}, "Remote access (VPN)"), vmode.el, h("span", { class: "hint" }, "When the administrator gives a person in this role a VPN device (Firewall, VPN), this decides what the device may reach. “Their own machine” is the machine assigned to that person.")),
     field("Which service over the VPN", vsvc, "For example only remote desktop. “Any service” opens every port of the machines above."),
     field("Internet through the VPN", vnet.el, "Only used when the VPN sends everything through this server (VPN settings). “Web only” allows ports 80 and 443."),
     h("div", { class: "field" }, h("label", {}, "Also allow reaching (address, service, where)"), grants, h("div", {}, h("button", { class: "btn sm", type: "button", style: { marginTop: "8px" }, onclick: () => add() }, icon("plus", 14), "Add")),
-      h("span", { class: "hint" }, "For example the company intranet or a file server on your own network. Make addresses on Share & network, Objects.")));
+      h("span", { class: "hint" }, "For example the company intranet or a file server on your own network. Make addresses on Firewall, Objects.")));
   const paint = () => (inner.style.display = on.i.checked ? "" : "none"); on.i.addEventListener("change", paint); paint();
   return { el: h("div", { class: "card flat", style: { marginBottom: "14px", padding: "16px" } }, h("div", { class: "row", style: { marginBottom: "8px" } }, icon("net", 18, "faint"), h("b", {}, "Network")), on.el, h("div", { style: { marginTop: "12px" } }, inner)),
     value: () => (on.i.checked ? { zone: zone.value, internet: internet.value, peers: peers.value, local: rows.map((o) => ({ dst: o.a.value, service: o.v.value, zone: o.z.value })), vpn: { mode: vmode.value, service: vsvc.value, internet: vnet.value } } : {}) };

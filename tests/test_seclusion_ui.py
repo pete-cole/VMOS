@@ -1,4 +1,4 @@
-"""Share & network, Seclusion, in a real browser against the real program: the computers watched by the check-in program, why one is cut off, enrolling with a one-time code and the commands to type,
+"""Firewall, Seclusion, in a real browser against the real program: the computers watched by the check-in program, why one is cut off, enrolling with a one-time code and the commands to type,
 Begin Remediation, letting one back in and cutting one off by hand. Each change needs the admin password."""
 import shutil
 import subprocess

@@ -1,10 +1,10 @@
-title: Share & network: Start here
-group: Share & network
+title: Firewall: Start here
+group: Firewall
 lead: Say what you are trying to do. Yado One asks a few plain questions, shows what it will change, checks that it works, and only then changes anything.
 
 ![Start here: what are you trying to do?](shot:57-net-start)
 
-**Start here** is the first tab of Share & network. You do not need to know what a zone, a rule or a port forward is. You pick the thing closest to what you want, answer a few questions, and Yado One builds the zones, rules, port forwards and VPN settings for you, from the same parts the other tabs use. Everything it makes can be seen on those tabs, and all of it can be undone.
+**Start here** is the first tab of Firewall. You do not need to know what a zone, a rule or a port forward is. You pick the thing closest to what you want, answer a few questions, and Yado One builds the zones, rules, port forwards and VPN settings for you, from the same parts the other tabs use. Everything it makes can be seen on those tabs, and all of it can be undone.
 
 ## How it works
 

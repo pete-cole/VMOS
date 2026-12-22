@@ -1,4 +1,4 @@
-// Share & network, "Outside computers": computers that are not inside Yado One but need to sign in to Active Directory, which lives in a Yado One zone.
+// Firewall, "Outside computers": computers that are not inside Yado One but need to sign in to Active Directory, which lives in a Yado One zone.
 import { h, icon, toast, clear, copyText } from "../dom.js";
 import { api } from "../api.js";
 import { change, send, note, sel, input, seg } from "./netkit.js";

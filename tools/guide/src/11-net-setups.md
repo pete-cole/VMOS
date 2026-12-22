@@ -1,5 +1,5 @@
-title: Share & network: My set-ups
-group: Share & network
+title: Firewall: My set-ups
+group: Firewall
 lead: Everything Start here made, with a friendly way to change it, test it again, switch it off or remove it, and the ways to change a firewall or VPN that already exists.
 
 ![My set-ups](shot:60-net-setups)

@@ -1,5 +1,5 @@
-title: Share & network: Outside computers
-group: Share & network
+title: Firewall: Outside computers
+group: Firewall
 lead: Computers that are not inside Yado One but need to sign in to your Active Directory: which ones may, and exactly what to type on each.
 
 ![Outside computers: who can reach the directory, and what to type](shot:59-net-outside)

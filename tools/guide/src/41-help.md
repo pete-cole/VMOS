@@ -31,4 +31,4 @@ Some answers have a button that takes you straight to the page that does it.
 
 ## Take a tour
 
-Press **Take a tour** (or the **✦** button in the top bar) to choose *Welcome* (2 minutes), *Share & network* (3 minutes) or *Security and Vulnerabilities* (3 minutes).
+Press **Take a tour** (or the **✦** button in the top bar) to choose *Welcome* (2 minutes), *Firewall* (3 minutes) or *Security and Vulnerabilities* (3 minutes).

@@ -164,7 +164,7 @@ def run(cfg, secure=None):
         elif not dhcp:
             out.append(item("net", "Machine network and firewall", "warn", "The network is up but its address service (DHCP) is not running, so machines won't get an address automatically.", "Restart it:", "sudo systemctl restart vmos-fw"))
         else:
-            out.append(item("net", "Machine network and firewall", "ok", f"{len(zones)} zone{'s' if len(zones) != 1 else ''} running. Machines are kept apart by the rules under Share & network; by default they reach the internet, not Yado One or your LAN."))
+            out.append(item("net", "Machine network and firewall", "ok", f"{len(zones)} zone{'s' if len(zones) != 1 else ''} running. Machines are kept apart by the rules under Firewall; by default they reach the internet, not Yado One or your LAN."))
     else:
         out.append(item("net", "Machine network and firewall", "ok", "Machines are started with no network (VMOS_NET=none)."))
 

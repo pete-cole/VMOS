@@ -91,7 +91,7 @@ What each kind of person sees after signing in at `/portal`:
 - **An administrator** lands on a card, **Open the admin console**, plus their own machine if they have one. Sensitive actions still ask for the admin password.
 - **An auditor** lands on the **audit log** (read-only, with an "is the chain intact" check). They can never open a machine.
 
-**The How-To Guide** is built in. At the top right of every screen (the console, the portal, and the sign-in and unlock pages) there are two links: **How to use this page** opens the matching page of the guide in a new tab (on *Share & network* and *Security and Vulnerabilities* it follows the tab, so Firewall, VPN, Web filtering and so on each have their own page), and **Guide** downloads the whole guide as one PDF. The guide is also readable without signing in at `/guide/` (for example `https://192.168.x.y:8443/guide/`). It ships with the program, so updating VMOS (`git pull`, then `sudo ./deploy/install.sh`) updates the guide too.
+**The How-To Guide** is built in. At the top right of every screen (the console, the portal, and the sign-in and unlock pages) there are two links: **How to use this page** opens the matching page of the guide in a new tab (on *Firewall* and *Security and Vulnerabilities* it follows the tab, so VPN, Web filtering and so on each have their own page), and **Guide** downloads the whole guide as one PDF. The guide is also readable without signing in at `/guide/` (for example `https://192.168.x.y:8443/guide/`). It ships with the program, so updating VMOS (`git pull`, then `sudo ./deploy/install.sh`) updates the guide too.
 
 If `/portal` says **"The system is sealed"**, the server was restarted: open `/` once and type the volume password.
 
@@ -151,7 +151,7 @@ Then:
    With "Only these sites" on, such a hop is refused and the screen says *That site isn't available here* and names the address. Add that address
    under **Also allow these addresses**; it takes effect the next time each person opens their machine. An address also covers its sub-domains.
    To reach an **internal site** (an intranet on a private address such as 192.168.1.20), give the role a network grant: *Roles → Edit → Network → Also allow reaching*,
-   pick the saved address of that server (make it first on *Share & network → Objects*) and the service (for example HTTPS). Without a grant, machines reach the Internet but not your own network.
+   pick the saved address of that server (make it first on *Firewall → Objects*) and the service (for example HTTPS). Without a grant, machines reach the Internet but not your own network.
 2. *People → Add a person*, choose that role. The pool appears as tick-boxes: tick the ones this person needs and add more just for them.
    Each person ends up with **their own list**; later changes to the pool don't move anyone already added.
 3. Change a person's sites any time with **Sites** on their card (needs your admin password). It takes effect the next time they open their machine;
@@ -162,12 +162,12 @@ Nothing is kept between sessions inside the browser (no cookies, history or down
 
 Rebuilding the disc (for example for newer security updates) is the same command; machines already created keep the copy they were built with.
 
-## 9. The firewall: who may talk to whom (*Share & network*)
+## 9. The firewall: who may talk to whom (*Firewall*)
 
 Machines live in **zones**, separate networks with their own address range. Out of the box there is one zone, *Machines*: its machines can talk to each other and reach the Internet, and nothing else
 (not VMOS, not your own network). Everything below is optional, and nothing changes until you change it.
 
-1. **Open *Share & network*.** *Overview* shows each zone, its machines (a lit dot is the awake one) and what the zone may reach. The first time you change something it asks for your **admin password**;
+1. **Open *Firewall*.** *Overview* shows each zone, its machines (a lit dot is the awake one) and what the zone may reach. The first time you change something it asks for your **admin password**;
    choose *After this, stop asking for* (15 minutes, 30 minutes, 1 hour or 24 hours) if you are making several changes. That opens an **admin window**: the key button at the top counts it down and *Back to normal* ends it. The same button can keep the console unlocked longer than its usual 15 minutes (a **lock window**). Both are explained in the guide page *Admin and lock windows*.
 2. **Make a zone** (*Zones → New zone*) for a team that should be kept apart, such as *Finance*. Pick a name; VMOS suggests a free address range. Leave *Machines in this zone may talk to each other* on, or turn it off for strict separation.
 3. **Choose a zone per role** (*Roles → Edit → Network*): the zone its machines live in, whether they get the Internet (everything, **web only**, none), and whether they talk to their own role only, everyone, or nobody.

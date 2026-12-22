@@ -1,5 +1,5 @@
-title: Share & network: Files & windows
-group: Share & network
+title: Firewall: Files & windows
+group: Firewall
 lead: Send a file from the awake machine to a sealed one, or open a short network window for a one-off job.
 
 ![Files & windows](shot:46-sharefiles)

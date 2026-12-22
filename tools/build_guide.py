@@ -21,7 +21,7 @@ Playwright; everything else needs only the "markdown" package (and Pillow for --
 Source file format: a small header, a blank line, then Markdown.
 
     title: Zones
-    group: Share & network
+    group: Firewall
     lead: One sentence under the title.
 
     ## Heading ...
@@ -52,7 +52,7 @@ try:
 except Exception:  # pragma: no cover
     VERSION = ""
 
-GROUPS = ["Start", "Everyday", "People and access", "Share & network", "Security and Vulnerabilities", "System and help", "Testing"]
+GROUPS = ["Start", "Everyday", "People and access", "Firewall", "Security and Vulnerabilities", "System and help", "Testing"]
 
 
 # ----------------------------------------------------------------------------------------------- sources
@@ -240,8 +240,8 @@ PRINT_CSS = """
 
 
 def nav_label(t: Topic) -> str:
-    """The short name shown in the contents ("Zones" rather than "Share & network: Zones"): the group heading already says where it belongs."""
-    return re.sub(r"^(Share & network|Security): ", "", t.title)
+    """The short name shown in the contents ("Zones" rather than "Firewall: Zones"): the group heading already says where it belongs."""
+    return re.sub(r"^(Firewall|Security): ", "", t.title)
 
 
 def nav_html(topics: list[Topic], current: str | None) -> str:

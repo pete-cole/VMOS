@@ -1,5 +1,5 @@
-title: Share & network: Connections
-group: Share & network
+title: Firewall: Connections
+group: Firewall
 lead: See what your machines are talking to right now.
 
 ![Connections](shot:44-connections)

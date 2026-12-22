@@ -31,7 +31,7 @@ Each card is one machine. A green dot means it is **awake**. A snowflake or "Fro
    | Heavy | 4 | 8 GB | 120 GB |
 
    Disk space is only used as the machine fills it.
-5. **Does this machine need internet access?** Leave **Yes** for most machines: it goes in the Machines zone, which may use the internet. Choose **No, keep it offline** for a machine that must stay isolated: it is made with no network at all (it cannot reach the internet, this server or other machines). You can change it later in the machine's **Settings**, or give it a zone with limited access under **Share & network**.
+5. **Does this machine need internet access?** Leave **Yes** for most machines: it goes in the Machines zone, which may use the internet. Choose **No, keep it offline** for a machine that must stay isolated: it is made with no network at all (it cannot reach the internet, this server or other machines). You can change it later in the machine's **Settings**, or give it a zone with limited access under **Firewall**.
 6. Under **Who is it for?** choose **Shared** (opened from this console) or a person. A person's machine is **private**: it has its own key that only their password opens. If you tick **Also make a one-time recovery code**, it is shown once; keep it offline.
 7. Press **Continue** through the pages, then **Create machine** (or **Download and install** when Yado One is fetching the system for you). For an installer, the machine starts and the installer appears on the [Screen](topic:screen).
 

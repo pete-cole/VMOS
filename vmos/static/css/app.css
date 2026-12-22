@@ -195,7 +195,7 @@ kbd{font:500 12px var(--mono);background:var(--surface2);border:1px solid var(--
 textarea.input{height:auto;padding:10px 12px;line-height:1.45;resize:vertical}
 @media (max-width:640px){.given .kv{grid-template-columns:1fr auto}.given .kv b{grid-column:1/-1}}
 
-/* ---------- firewall (Share & network) ---------- */
+/* ---------- Firewall ---------- */
 .ntabs{display:flex;gap:2px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:20px}
 .ntabs button{border:0;background:none;color:var(--muted);padding:10px 14px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;border-radius:8px 8px 0 0;white-space:nowrap}
 .ntabs button:hover{color:var(--text)}.ntabs button[aria-selected=true]{color:var(--text);border-bottom-color:var(--ice)}
@@ -426,7 +426,7 @@ textarea.input{height:auto;padding:10px 12px;line-height:1.45;resize:vertical}
 .dir-lazy>summary,.dir-test>summary{display:flex;gap:10px;align-items:center;list-style:none}.dir-lazy>summary::-webkit-details-marker,.dir-test>summary::-webkit-details-marker{display:none}.dir-lazy[open]>summary,.dir-test[open]>summary{margin-bottom:12px}.dir-lazy.danger{border-color:color-mix(in srgb,var(--bad) 35%,var(--line))}
 .dir-kept{border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}.dir-kept p{margin:6px 0 12px}
 @media (max-width:760px){.dir-flow{grid-template-columns:1fr;gap:6px}.dir-flow li{flex-direction:row;text-align:left;gap:12px}.dir-flow li:not(:last-child)::after{display:none}.dir-flow small{display:none}.dir-what,.dir-two{grid-template-columns:1fr}.dir-step{padding:18px}.dir-review th{width:120px}.dir-done{flex-direction:column;align-items:flex-start}}
-/* Share & network: Start here, My set-ups, Outside computers */
+/* Firewall: Start here, My set-ups, Outside computers */
 .nw-hero{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap;padding:22px 24px}.nw-hero>div:first-child{flex:2 1 380px}.nw-hero h2{font-size:22px;margin-bottom:6px}.nw-hero p{color:var(--muted);max-width:62ch}.nw-find{flex:1 1 280px;min-width:240px;align-self:center}
 .nw-gh{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:0 0 10px;font-size:17px}.nw-gh small{font-size:13.5px;color:var(--faint);font-weight:400}
 .nw-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px}

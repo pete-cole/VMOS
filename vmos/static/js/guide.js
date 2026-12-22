@@ -7,13 +7,13 @@ import { h, icon } from "./dom.js";
 export const GUIDE_PDF = "/guide/Yado-One-How-To-Guide.pdf";
 export const guideUrl = (slug) => (slug && slug !== "index" ? `/guide/${slug}.html` : "/guide/");
 
-/** The guide page for each screen of the console. Share & network and Security and Vulnerabilities are further split by tab (see tabGuide). */
+/** The guide page for each screen of the console. Firewall and Security and Vulnerabilities are further split by tab (see tabGuide). */
 export const ROUTE_GUIDE = {
   home: "home", machines: "machines", templates: "templates", console: "screen", files: "find-files",
   restore: "restore-points", share: "net-overview", security: "sec-vulns", performance: "performance", system: "system", help: "help", app: "phone-app", transfer: "file-transfer", developers: "developers", directory: "directory", databases: "databases", storage: "storage",
   vmbackup: "vmbackup",
 };
-/** Tabs of Share & network (ids as in views/network.js) and of Security and Vulnerabilities (ids as in views/security.js). */
+/** Tabs of Firewall (ids as in views/network.js) and of Security and Vulnerabilities (ids as in views/security.js). */
 export const NET_TABS = ["start", "setups", "outside", "seclusion", "overview", "zones", "rules", "publish", "objects", "names", "limits", "filter", "threat", "vpn", "test", "connections", "history", "files"];
 export const SEC_TABS = ["vulns", "machines", "history", "sources", "account", "log"];
 /** Pages outside the console: the portal for a person, the unlock and set-up pages. */
@@ -41,7 +41,7 @@ export function setHowto(slug, name) {
 /** A tabbed screen (area "net" or "sec"): point the link at the guide page for the tab being shown. `tabs` is the screen's own [id, label] list. */
 export function setTabHowto(area, tab, tabs) {
   const t = tabs.find((x) => x[0] === tab);
-  setHowto(tabGuide(area, tab), t ? `${t[1]} (${area === "net" ? "Share & network" : "Security and Vulnerabilities"})` : "this page");
+  setHowto(tabGuide(area, tab), t ? `${t[1]} (${area === "net" ? "Firewall" : "Security and Vulnerabilities"})` : "this page");
 }
 
 /** The "How to use this page" link. Opens in a new tab. */

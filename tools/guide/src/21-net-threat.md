@@ -1,5 +1,5 @@
-title: Share & network: Threat blocking
-group: Share & network
+title: Firewall: Threat blocking
+group: Firewall
 lead: Keep known attackers out, cut off whole countries if you need to, and stop floods and scans.
 
 ![Threat blocking](shot:41-threat)

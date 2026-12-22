@@ -49,7 +49,7 @@ def test_changes_need_the_admin_password_and_bad_ones_change_nothing(site):
 def test_a_zone_cannot_collide_with_the_phone_vpn_hub(site):
     """The phone-VPN hub (vmoshub0, see phonevpn.py) always owns 10.78.0.0/24. A zone must never be created or edited onto
     that subnet -- but a policy that already has one (from before this check existed) must still load, and must still be
-    fixable or removable, rather than locking up the whole Share & network page."""
+    fixable or removable, rather than locking up the whole Firewall page."""
     app, op, core, g = site
     r = post(op, "/api/fw/zones", id="dmz", name="DMZ", subnet="10.78.0.0/24", admin_password=ADM)
     assert r.status_code == 400 and "10.78.0.0/24" in r.json()["error"] and "reserved" in r.json()["error"]
@@ -61,7 +61,7 @@ def test_a_zone_cannot_collide_with_the_phone_vpn_hub(site):
                           "host": {"dhcp": True, "dns": True, "ping": True}, "note": ""})
     core.fw.ix.kv_set("fw:policy", json.dumps(pol))
 
-    # reading the policy (every Share & network tab) must still work -- this is the regression the live incident was about
+    # reading the policy (every Firewall tab) must still work -- this is the regression the live incident was about
     d = get(op, "/api/fw")
     assert [z["id"] for z in d["policy"]["zones"]] == ["machines", "dmz"]
 

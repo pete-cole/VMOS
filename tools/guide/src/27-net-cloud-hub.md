@@ -1,5 +1,5 @@
-title: Share & network: Cloud hub
-group: Share & network
+title: Firewall: Cloud hub
+group: Firewall
 lead: Put a small relay on a cloud machine so a phone can reach Yado One without opening anything on your home network, and without trusting the cloud machine.
 
 The **Cloud hub** card sits at the bottom of the **VPN** tab. It prepares the cloud side for the **Yado One VPN** phone app (see [Phone app](topic:phone-app)). **Nothing about Tailscale or the Yado One app over Tailscale changes**: both can run side by side while you test.

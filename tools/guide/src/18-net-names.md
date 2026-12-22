@@ -1,5 +1,5 @@
-title: Share & network: Addresses & names
-group: Share & network
+title: Firewall: Addresses & names
+group: Firewall
 lead: Choose a machine's fixed address, give names to equipment, and send company domains to the right name server.
 
 ![Addresses & names](shot:38-names)

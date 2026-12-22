@@ -1,5 +1,5 @@
-title: Share & network: VPN
-group: Share & network
+title: Firewall: VPN
+group: Firewall
 lead: Let people reach their machine from outside with the free WireGuard app, and join this server to another office.
 
 ![VPN](shot:42-vpn-on)

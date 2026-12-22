@@ -1,4 +1,4 @@
-"""Guided set-ups: the "Start here" wizard of Share & network.
+"""Guided set-ups: the "Start here" wizard of Firewall.
 
 A person picks what they are trying to do ("an app needs a database", "keep a machine off the Internet", "computers outside VMOS need to reach Active Directory"...), answers a few
 plain questions, sees in words exactly what will change and what will be checked, and presses one button. Each scenario here is data (its steps and questions, shown by the page)

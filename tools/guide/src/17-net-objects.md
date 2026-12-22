@@ -1,5 +1,5 @@
-title: Share & network: Objects
-group: Share & network
+title: Firewall: Objects
+group: Firewall
 lead: Name an address, a service or a time window once, then use it in any rule.
 
 ![Objects](shot:37-objects)

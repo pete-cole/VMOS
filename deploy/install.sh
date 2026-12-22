@@ -179,7 +179,7 @@ if [ -d /run/systemd/system ]; then
     echo "      sudo sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY=\"ACCEPT\"/' /etc/default/ufw && sudo ufw reload"
   fi
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-    warn "VPN: if you switch on remote access (Share & network, VPN), its UDP port must be open here too (the usual one is 51820): sudo ufw allow 51820/udp. VMOS never opens it for you."
+    warn "VPN: if you switch on remote access (Firewall, VPN), its UDP port must be open here too (the usual one is 51820): sudo ufw allow 51820/udp. VMOS never opens it for you."
   fi
   systemctl start vmos-directory >/dev/null 2>&1 || warn "The directory service did not start (the Directory page needs it). See: systemctl status vmos-directory"      # start, never restart: a running directory server is not interrupted by an update
   systemctl start vmos-database >/dev/null 2>&1 || warn "The database service did not start (the Databases page needs it). See: systemctl status vmos-database"      # the same: never restarted by an update
@@ -224,7 +224,7 @@ if [ -n "$CODE" ]; then
   echo "  ${B}First steps, in order${N}   ${D}(the whole walkthrough, with what to click:  ${SRC}/docs/FIRST-STEPS.md)${N}"
   echo "    1. Open the address above and press ${B}Get started${N}: a check of this computer, your two passwords, and a quick test."
   echo "    2. ${B}People${N}, ${B}Add a person${N}: make your own administrator, then sign in at /portal."
-  echo "    3. ${B}Share & network${N}, ${B}VPN${N}, ${B}Cloud hub${N}: connect your cloud relay (Oracle)."
+  echo "    3. ${B}Firewall${N}, ${B}VPN${N}, ${B}Cloud hub${N}: connect your cloud relay (Oracle)."
   echo "    4. ${B}APP${N} (top right): switch Phone access on and make a ${B}VMOS VPN${N} QR code for your phone."
   echo "    5. ${B}DEV${N} (top right): Make the GitHub key, so VMOS can update itself."
   echo

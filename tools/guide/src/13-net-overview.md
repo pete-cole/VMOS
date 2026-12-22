@@ -1,10 +1,10 @@
-title: Share & network: Overview
-group: Share & network
+title: Firewall: Overview
+group: Firewall
 lead: How the firewall works in one minute, and a seven-step way to try it.
 
-![Share & network: Overview](shot:30-net-overview)
+![Firewall: Overview](shot:30-net-overview)
 
-**Share & network** is the firewall. Machines live in **zones**: separate networks, each with its own address range. **Rules** say who may talk to whom. **Anything you have not allowed is blocked.** Every change needs your admin password (or an open [admin window](topic:windows)) and can be undone from [History](topic:net-history).
+**Firewall** does exactly what it says. Machines live in **zones**: separate networks, each with its own address range. **Rules** say who may talk to whom. **Anything you have not allowed is blocked.** Every change needs your admin password (or an open [admin window](topic:windows)) and can be undone from [History](topic:net-history).
 
 The tabs across the top are the sections. Each has its own page in this guide:
 
@@ -58,7 +58,7 @@ A safe way to see it work. About ten minutes.
 4. Open **Access rules** and press **Add rule**. From zone *Guests*, to zone *Internet*, service *Web*, **Allow**. Press **Add rule** and type the admin password.
 5. Run the same test again. Now it says **Allowed**, and names the rule that allowed it.
 6. Open **History**. Press **Go back to this** on the line below the one you just made (the one before your rule). The rule disappears. Nothing is lost: going back is itself a change in the list, so you can come forward again.
-7. Press the **✦** button in the top bar and choose the *Share & network* tour for a three-minute walk through the screen.
+7. Press the **✦** button in the top bar and choose the *Firewall* tour for a three-minute walk through the screen.
 
 !!! tip "Machines in the same zone"
     By default machines in one zone can talk to each other. Turn that off on the zone for strict separation, then open single doors with rules.

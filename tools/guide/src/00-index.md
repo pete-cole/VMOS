@@ -6,7 +6,7 @@ Yado One runs several computers ("machines") on one server. Every machine is sto
 
 ## How to use this guide
 
-* **Every screen in Yado One has a "How to use this page" link at the top right.** It opens the page of this guide for exactly the screen you are on, in a new tab. On *Share & network* and *Security and Vulnerabilities* it follows the tab you are looking at (Zones, VPN, Web filtering and so on).
+* **Every screen in Yado One has a "How to use this page" link at the top right.** It opens the page of this guide for exactly the screen you are on, in a new tab. On *Firewall* and *Security and Vulnerabilities* it follows the tab you are looking at (Zones, VPN, Web filtering and so on).
 * **The "Guide" button next to it downloads this whole guide as one PDF**, to read offline or print.
 * The pages are written as short numbered steps. Pictures show what you should see. Orange or red notes at the top of a picture appear only when something on the server is not set up (for example WireGuard is not installed); they are not something you did wrong.
 
@@ -53,7 +53,7 @@ The menu is on the left (along the bottom on a phone).
 | Screen | The awake machine's display | [Screen](topic:screen) |
 | Find files | Search inside every machine, even switched-off ones | [Find files](topic:find-files) |
 | Restore points | Rewind a machine's disk | [Restore points](topic:restore-points) |
-| Share & network | The firewall, web filtering, threat blocking and VPN | [Start here](topic:net-start) |
+| Firewall | The firewall, web filtering, threat blocking and VPN | [Start here](topic:net-start) |
 | Databases | One protected database server for your programs, set up by a wizard | [Databases](topic:databases) |
 | Storage | Drives, RAID pools, encrypted volumes for machines, shared folders, a NAS and cloud storage | [Storage](topic:storage) |
 | Security and Vulnerabilities | Daily checks and one-click patching | [Vulnerabilities](topic:sec-vulns) |
@@ -63,7 +63,7 @@ The menu is on the left (along the bottom on a phone).
 | APP (top bar, next to Guide) | Use Yado One on your Android phone, over Tailscale or with the Yado One VPN app | [Phone app](topic:phone-app) |
 | Help | Answers to common questions | [Help](topic:help) |
 
-The **✦** button in the top bar starts a guided tour: *Welcome* (2 minutes), *Share & network* (3 minutes) and *Security and Vulnerabilities* (3 minutes). The **moon** button switches between light and dark. The **padlock** locks the console. The **key** opens the [admin and lock windows](topic:windows).
+The **✦** button in the top bar starts a guided tour: *Welcome* (2 minutes), *Firewall* (3 minutes) and *Security and Vulnerabilities* (3 minutes). The **moon** button switches between light and dark. The **padlock** locks the console. The **key** opens the [admin and lock windows](topic:windows).
 
 ## On a phone or tablet
 

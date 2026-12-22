@@ -1,5 +1,5 @@
-title: Share & network: Access rules
-group: Share & network
+title: Firewall: Access rules
+group: Firewall
 lead: Allow or block traffic from one zone to another, for one kind of traffic, at certain times.
 
 ![Access rules](shot:33-rules)

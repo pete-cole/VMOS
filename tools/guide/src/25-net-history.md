@@ -1,5 +1,5 @@
-title: Share & network: History
-group: Share & network
+title: Firewall: History
+group: Firewall
 lead: Every firewall change is kept. Go back to any of the last 30 versions.
 
 ![History](shot:45-history)

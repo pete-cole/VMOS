@@ -1,4 +1,4 @@
-"""The guided set-ups of Share & network ("Start here"): every scenario turns plain answers into rules that really do what the words say, a preview changes nothing, the real change is
+"""The guided set-ups of Firewall ("Start here"): every scenario turns plain answers into rules that really do what the words say, a preview changes nothing, the real change is
 one line of history, and a set-up can be changed, switched off and removed. Plus the part for computers outside VMOS that reach Active Directory."""
 import json
 

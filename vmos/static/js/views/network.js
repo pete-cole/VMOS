@@ -1,4 +1,4 @@
-// Share & network: the firewall. Zones (separate networks), access rules, publishing, objects, a connection tester and a way back.
+// Firewall: zones (separate networks), access rules, publishing, objects, a connection tester and a way back.
 import { h, icon, toast, clear, modal, confirmDialog, ago, editing } from "../dom.js";
 import { api } from "../api.js";
 import { setTabHowto } from "../guide.js";
@@ -20,7 +20,7 @@ import { tourNudge } from "../tour.js";
 
 const TABS = [["start", "Start here"], ["setups", "My set-ups"], ["outside", "Outside computers"], ["seclusion", "Seclusion"], ["overview", "Overview"], ["zones", "Zones"], ["rules", "Access rules"], ["publish", "Publish"], ["objects", "Objects"], ["names", "Addresses & names"], ["limits", "Speed limits"], ["filter", "Web filtering"], ["threat", "Threat blocking"], ["vpn", "VPN"], ["test", "Test"], ["connections", "Connections"], ["history", "History"], ["files", "Files & windows"]];
 let lastTab = "start";
-/** Makes the next visit to Share & network open on this tab (the Security page links to Seclusion). */
+/** Makes the next visit to Firewall open on this tab (the Security page links to Seclusion). */
 export function openTab(id) { lastTab = id; }
 
 export function mount() {
@@ -66,7 +66,7 @@ export function mount() {
     names: (a) => services.mountNames(a), limits: (a) => services.mountLimits(a), filter: (a) => filter.mount(a), threat: (a) => threat.mount(a), vpn: (a) => vpn.mount(a),
     test: (a) => rules.mountTest(a), connections: (a) => connections(a), history: (a) => history(a),
   };
-  const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Share & network"),
+  const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Firewall"),
       h("p", {}, "Not sure where to begin? Start here: say what you are trying to do and Yado One asks the questions, shows what it will change, and checks that it works. Under the hood, machines live in zones (separate networks), rules decide who may talk to whom, and anything you haven't allowed is blocked. Changes need your admin password and can be undone from History.")), lockChip),
     tourNudge("network"), banner, strip, body);
   paint();

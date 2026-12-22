@@ -1,4 +1,4 @@
-// Share & network, "Start here": pick what you are trying to do, answer a few plain questions, read what will happen, press one button.
+// Firewall, "Start here": pick what you are trying to do, answer a few plain questions, read what will happen, press one button.
 // The scenarios and their questions come from the server (fw/wizard.py); this file only draws them.
 import { h, icon, clear, copyText } from "../dom.js";
 import { api } from "../api.js";

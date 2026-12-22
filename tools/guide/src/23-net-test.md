@@ -1,5 +1,5 @@
-title: Share & network: Test
-group: Share & network
+title: Firewall: Test
+group: Firewall
 lead: Ask the firewall what it would do with a connection, without sending anything.
 
 ![Test](shot:43-test)

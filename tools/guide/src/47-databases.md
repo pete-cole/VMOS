@@ -32,7 +32,7 @@ The top of the page is the **setup wizard**. It starts with two choices.
 
 ## Networking is done for you
 
-The database server sits in **its own protected zone** (called Databases) on **Share & network**. For each machine that has a database, Yado One adds one rule, **"Machine X may use PostgreSQL on the database server"**, to the **Built in** rules. Nothing else can reach the server. When you give a database to another machine or take it back, the rules follow by themselves, in one change that either all works or leaves everything as it was. If a machine is deleted, its databases are kept but closed to everyone.
+The database server sits in **its own protected zone** (called Databases) on **Firewall**. For each machine that has a database, Yado One adds one rule, **"Machine X may use PostgreSQL on the database server"**, to the **Built in** rules. Nothing else can reach the server. When you give a database to another machine or take it back, the rules follow by themselves, in one change that either all works or leaves everything as it was. If a machine is deleted, its databases are kept but closed to everyone.
 
 ## Your databases
 

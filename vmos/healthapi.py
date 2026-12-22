@@ -1,4 +1,4 @@
-"""Web API of the health check for computers outside VMOS (the Seclusion tab of Share & network).
+"""Web API of the health check for computers outside VMOS (the Seclusion tab of Firewall).
 
 For a signed-in administrator: the list, enrolling (a one-time code and the commands for the computer), Begin Remediation, letting a computer back in, cutting one off, removing one, and the
 settings. Changes need the administrator's password. EXCEPT that a computer is cut off automatically, at any hour: that does not wait for anyone (see health.py).

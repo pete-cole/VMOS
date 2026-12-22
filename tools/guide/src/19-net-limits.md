@@ -1,5 +1,5 @@
-title: Share & network: Speed limits
-group: Share & network
+title: Firewall: Speed limits
+group: Firewall
 lead: Cap how fast a machine, a role, a zone or everyone can download and upload.
 
 ![Speed limits](shot:39-limits)

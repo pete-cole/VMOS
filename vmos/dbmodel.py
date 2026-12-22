@@ -47,7 +47,7 @@ ENGINES = [
     {"id": "mssql", "name": "Microsoft SQL Server", "kind": "Relational (SQL)", "hosted": False, "port": 1433, "svc": "mssql", "src": [],
      "blurb": "Microsoft's database. Needed by SharePoint, many Windows business programs and ASP.NET sites.",
      "why": "Microsoft's licence does not let Yado One ship or run it for you, and it is not in Ubuntu's archive.",
-     "instead": "Install SQL Server (Express is free) inside the Windows machine that needs it, or on a machine of its own, then use the “An app needs a database” set-up on Share & network to allow only the app to reach it.",
+     "instead": "Install SQL Server (Express is free) inside the Windows machine that needs it, or on a machine of its own, then use the “An app needs a database” set-up on Firewall to allow only the app to reach it.",
      "good_for": ["SharePoint, Dynamics, many Windows business programs", "ASP.NET sites"]},
     {"id": "mongodb", "name": "MongoDB", "kind": "Document", "hosted": False, "port": 27017, "svc": "", "src": [],
      "blurb": "Stores flexible, JSON-like documents instead of tables.",
@@ -57,7 +57,7 @@ ENGINES = [
     {"id": "elasticsearch", "name": "Elasticsearch / OpenSearch", "kind": "Search", "hosted": False, "port": 9200, "svc": "", "src": [],
      "blurb": "Search engine for logs and text. Used by log tools and some wikis and shops.",
      "why": "It is not in Ubuntu's archive and its vendors' installers are not signed by Ubuntu.",
-     "instead": "Run it in a machine of its own with the vendor's installer. Allow only the app to reach it from Share & network.",
+     "instead": "Run it in a machine of its own with the vendor's installer. Allow only the app to reach it from Firewall.",
      "good_for": ["Graylog, Magento, large wikis"]},
     {"id": "influxdb", "name": "InfluxDB / time-series", "kind": "Time-series", "hosted": False, "port": 8086, "svc": "", "src": [],
      "blurb": "Stores measurements over time (temperatures, server load, sensors).",
@@ -303,7 +303,7 @@ def instructions(engine_id: str, host: str, db: str, user: str, password: str, o
     cert = (["Windows: double-click the downloaded certificate, choose “Install Certificate”, “Local Machine”, then place it in “Trusted Root Certification Authorities”."] if win
             else ["Linux: copy the certificate to /usr/local/share/ca-certificates/vmos-database.crt and run:  sudo update-ca-certificates"])
     return {"connection": c, "values": generic, "steps": steps, "test": test, "tool": c["tool"], "certificate": cert,
-            "check": ["The machine must be allowed to reach the database server: Yado One makes that rule for you on Share & network (look for “Database: …”).",
+            "check": ["The machine must be allowed to reach the database server: Yado One makes that rule for you on Firewall (look for “Database: …”).",
                       f"From the machine, this should connect and print the database's version (needs {c['tool']}):", test]}
 
 

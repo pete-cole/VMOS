@@ -1,5 +1,5 @@
-title: Share & network: Seclusion
-group: Share & network
+title: Firewall: Seclusion
+group: Firewall
 lead: Keep computers outside Yado One safe: a small check-in program on each one, computers that are not kept up to date or protected are cut off by themselves, and a button that fixes them.
 
 ![Seclusion: which computers are healthy, which are cut off and why](shot:61-net-seclusion)

@@ -1,4 +1,4 @@
-// Share & network, "Seclusion": the computers outside Yado One that are watched by the check-in program, which of them are cut off and why, and the way back (Begin Remediation).
+// Firewall, "Seclusion": the computers outside Yado One that are watched by the check-in program, which of them are cut off and why, and the way back (Begin Remediation).
 import { h, icon, toast, clear, copyText, ago, modal, editing } from "../dom.js";
 import { api } from "../api.js";
 import { change, send, note, sel, input, check } from "./netkit.js";

@@ -1,4 +1,4 @@
-"""The firewall's web API exactly as the Share & network screens use it: every call carries the admin password, edits merge into what exists, and mistakes are refused with a sentence."""
+"""The firewall's web API exactly as the Firewall screens use it: every call carries the admin password, edits merge into what exists, and mistakes are refused with a sentence."""
 import pytest
 from fastapi.testclient import TestClient
 

@@ -1,5 +1,5 @@
-title: Share & network: Publish
-group: Share & network
+title: Firewall: Publish
+group: Firewall
 lead: Let someone outside reach one service on one machine, such as a web site or remote desktop.
 
 ![Publish](shot:35-publish)

@@ -67,7 +67,7 @@ From now on you sign in at **/portal**. After a restart, open the address withou
 
 The relay on your Oracle machine carries your phone's tunnel. It holds no key for it. If the Oracle machine from before still exists, you keep it: its network rules (TCP 22, UDP 51800 to 51899) are already open.
 
-1. **Share & network**, tab **VPN**, card **Cloud hub** (at the bottom). Press **Show the install command**.
+1. **Firewall**, tab **VPN**, card **Cloud hub** (at the bottom). Press **Show the install command**.
 
 ![Step 1 of the Cloud hub card](shot:52-hub-start)
 

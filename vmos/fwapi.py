@@ -1,4 +1,4 @@
-"""Web API of the firewall (Share & network). Every change needs the administrator's password and is checked, applied and remembered by fw/store.py."""
+"""Web API of the Firewall page. Every change needs the administrator's password and is checked, applied and remembered by fw/store.py."""
 from __future__ import annotations
 
 from fastapi import Response
