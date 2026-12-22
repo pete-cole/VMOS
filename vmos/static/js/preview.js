@@ -4,7 +4,9 @@ import { api } from "./api.js";
 /* The public front door: join the Public Preview with an e-mail address (a one-time link is e-mailed, and you choose your own password on the page it opens), or sign in. */
 const root = $("#root");
 const POLICY = "At least 12 characters, with upper and lower case letters, a digit and a symbol.";
-let info = { open: false, signup: false, portal: false };
+let info = { open: false, signup: false, portal: false, ttl_hours: 24 };
+const sharedNote = () => "Everyone trying the Public Preview shares one demo machine. It is set back to a clean copy on its own, about once a day (sooner if it is in the middle of something), so please do not leave anything on it you want to keep, and know that someone else may have left things there before you.";
+const ttlNote = () => info.ttl_hours ? ` If you join by e-mail, your own sign-in also stops working after ${info.ttl_hours} hour${info.ttl_hours === 1 ? "" : "s"} — just ask for a new link here to start again.` : "";
 
 function card(...kids) {
   clear(root).append(h("div", { class: "lockcard" }, h("div", { title: BRAND_NOTE, style: { display: "grid", placeItems: "center", marginBottom: "18px" } }, mark(HERO_MARK)), ...kids));
@@ -26,7 +28,8 @@ function home() {
   const form = h("form", { onsubmit: (e) => { e.preventDefault(); if (!email.value || !pw.value) return; btn.disabled = true; err.textContent = ""; enter(email.value.trim(), pw.value, err, btn, form); } },
     field("E-mail address", email), field("Password", pw), btn, err);
   const links = h("p", { class: "hint", style: { marginTop: "16px" } }, h("a", { href: "#", onclick: (e) => { e.preventDefault(); join(); } }, "New here? Get a link by e-mail"), " · ", h("a", { href: "#", onclick: (e) => { e.preventDefault(); join(true); } }, "Forgot your password?"));
-  card(h("h1", {}, "Yado One Public Preview"), h("p", { class: "muted", style: { margin: "6px 0 22px" } }, "Try Yado One in your browser. Sign in with your e-mail address."),
+  card(h("h1", {}, "Yado One Public Preview"), h("p", { class: "muted", style: { margin: "6px 0 10px" } }, "Try Yado One in your browser. Sign in with your e-mail address."),
+    info.open ? h("p", { class: "hint", style: { margin: "0 0 18px" } }, sharedNote() + ttlNote()) : null,
     info.open ? form : h("p", { class: "muted" }, "The Public Preview is closed right now. Please come back later."), info.open ? links : null,
     info.portal ? h("p", { class: "hint", style: { marginTop: "14px" } }, h("a", { href: "/portal" }, "Sign in to your own machine")) : null);
   setTimeout(() => email.focus(), 30);
@@ -42,7 +45,8 @@ function join(again) {
     try { const r = await api("/api/preview/signup", { email: email.value.trim(), website: trap.value }); sent(r.message); }
     catch (er) { err.textContent = er.message; shake(form); btn.disabled = false; }
   } }, field("Your e-mail address", email), trap, btn, err);
-  card(h("h1", {}, again ? "Choose a new password" : "Join the Public Preview"), h("p", { class: "muted", style: { margin: "6px 0 22px" } }, "Type your e-mail address. We will send you a link that works once, for 15 minutes. You choose your own password on the page it opens."),
+  card(h("h1", {}, again ? "Choose a new password" : "Join the Public Preview"), h("p", { class: "muted", style: { margin: "6px 0 10px" } }, "Type your e-mail address. We will send you a link that works once, for 15 minutes. You choose your own password on the page it opens."),
+    h("p", { class: "hint", style: { margin: "0 0 18px" } }, sharedNote() + ttlNote()),
     info.signup ? form : h("p", { class: "muted" }, "Sign-up is closed right now. Please come back later."), h("p", { class: "hint", style: { marginTop: "16px" } }, h("a", { href: "#", onclick: (e) => { e.preventDefault(); home(); } }, "Back to sign in")));
   setTimeout(() => email.focus(), 30);
 }

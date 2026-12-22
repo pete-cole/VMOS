@@ -8,7 +8,7 @@ from conftest import ADM
 from test_previewer import PW, H, visitor, web, world            # noqa: F401
 from vmos import previewgate
 from vmos.previewer import NOT_ALLOWED
-from vmos.signup import SAME, TTL, member_name
+from vmos.signup import SAME, TTL, ACCESS_TTL_DEFAULT_HOURS, member_name
 
 MINE = "Visitor-Own-2026!xy"
 IP = "203.0.113.7"
@@ -451,3 +451,12 @@ def test_the_shared_preview_password_can_be_switched_off_leaving_only_visitors_w
     assert visitor(app).get("/api/preview/page").json()["shared"] is False
     assert c.post("/api/dev/signup/settings", json={"on": True, "base": None, "shared": True}).json()["shared"] is True
     assert visitor(app).post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200
+
+
+def test_the_front_door_page_can_see_the_access_window(su):
+    c, app, core, s = su
+    assert visitor(app).get("/api/preview/page").json()["ttl_hours"] == ACCESS_TTL_DEFAULT_HOURS
+    c.post("/api/dev/signup/settings", json={"on": True, "base": None, "ttl_hours": 48})
+    assert visitor(app).get("/api/preview/page").json()["ttl_hours"] == 48
+    c.post("/api/dev/signup/settings", json={"on": True, "base": None, "ttl_hours": 0})
+    assert visitor(app).get("/api/preview/page").json()["ttl_hours"] == 0

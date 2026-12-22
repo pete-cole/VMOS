@@ -427,13 +427,15 @@ export function mount() {
         h("div", {}, h("span", { class: "hint" }, "Signed in now"), h("b", {}, String(pv.sessions))),
         h("div", { id: "pv-machines" }, h("span", { class: "hint" }, "Its machines"),
           mine.length ? mine.map((m) => h("b", { style: { display: "block" } }, `${m.name} · ${m.state}`, h("small", { class: "hint", style: { marginLeft: "6px" } }, m.given ? "yours, given to it" : "made by Preview")))
-            : [h("b", {}, "None yet"), h("small", { class: "hint" }, "Give it one from the Machines page: a machine's menu, Assign to Preview.")]),
+            : [h("b", {}, "None yet"), h("small", { class: "hint" }, "Give it one from the Machines page: a machine's menu, Assign to Preview.")],
+          mine.some((m) => m.given) ? h("small", { class: "hint", style: { display: "block", marginTop: "4px" } }, "A machine you gave it goes back to how it was when you gave it, automatically, every 24 hours (stopping it first if it is awake), so visitors never build on what an earlier one left behind.") : null),
         h("div", {}, h("span", { class: "hint" }, "Last set back"), h("b", {}, pv.reverted ? fmtDate(pv.reverted) : "Never"))),
       h("div", { class: "pv-row", style: { marginTop: "12px" } },
         pv.on ? h("button", { class: "btn", type: "button", disabled: ro, onclick: pvOff }, icon("power", 17), "Turn off") : h("button", { class: "btn primary", type: "button", disabled: ro, onclick: async () => { try { const r = await api("/api/dev/preview/on", {}); pvDone(r, "The Public Preview is on."); } catch (e) { err(e); } } }, icon("power", 17), "Turn on"),
         h("button", { class: "btn danger", type: "button", disabled: ro, onclick: pvRevert }, icon("rewind", 17), "Revert all Previewer changes")),
-      h("div", { class: "pv-row", style: { marginTop: "12px" } }, pvNew, h("button", { class: "btn sm", type: "button", disabled: ro, onclick: () => { pvNew.value = makePassword(); pvNew.type = "text"; } }, icon("key", 15), "Make one"),
-        h("button", { class: "btn", type: "button", disabled: ro, onclick: pvSetPassword }, "Set password"))];
+      su && su.shared === false ? h("p", { class: "hint", style: { marginTop: "12px" } }, "The shared Preview password is switched off below (“Allow the shared Preview password”), so the password set here does not let anyone in right now — visitors sign in with their own e-mail account instead.") :
+        h("div", { class: "pv-row", style: { marginTop: "12px" } }, pvNew, h("button", { class: "btn sm", type: "button", disabled: ro, onclick: () => { pvNew.value = makePassword(); pvNew.type = "text"; } }, icon("key", 15), "Make one"),
+          h("button", { class: "btn", type: "button", disabled: ro, onclick: pvSetPassword }, "Set password"))];
     const notes = h("div", { class: "pv-notes" }, pv.comments.length ? pv.comments.map((n) => h("div", { class: "pv-note" },
       h("div", { class: "meta" }, h("span", { class: `chip ${n.kind === "idea" ? "ice" : ""}` }, KINDS[n.kind] || n.kind), n.name ? h("b", {}, n.name) : null, h("span", {}, `${n.who} · ${fmtStamp(n.created)}`),
         n.ip ? h("span", { class: "pv-from" }, `${n.ip} · ${n.place || "Unknown"}`) : null),
@@ -473,9 +475,9 @@ export function mount() {
     const before = su ? JSON.stringify(su) : "";
     try { su = await api("/api/dev/signup"); } catch (e) { suLoading = false; if (e.code !== "dev-locked") err(e); return; }
     suLoading = false;
-    if (!dead && JSON.stringify(su) !== before && !suHost.contains(document.activeElement && document.activeElement.tagName === "INPUT" ? document.activeElement : null)) suPaint();     // not while someone is typing in it
+    if (!dead && JSON.stringify(su) !== before && !suHost.contains(document.activeElement && document.activeElement.tagName === "INPUT" ? document.activeElement : null)) { suPaint(); if (pv) pvPaint(); }     // not while someone is typing in it; the Public Preview card also shows whether the shared password still does anything
   }
-  const suSave = async (path, body, said) => { try { su = await api(path, body); toast(said, "ok", 4000); suPaint(); } catch (e) { err(e); } };
+  const suSave = async (path, body, said) => { try { su = await api(path, body); toast(said, "ok", 4000); suPaint(); if (pv) pvPaint(); } catch (e) { err(e); } };
   async function portalSwitch(open) {
     if (!open) {
       const ok = await confirmDialog({ title: "Turn the portal sign-in page off?", confirm: "Turn it off", danger: true,

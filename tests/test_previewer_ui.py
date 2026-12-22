@@ -326,6 +326,23 @@ def test_a_machine_is_assigned_to_preview_from_the_machines_page_and_taken_back(
     assert pg.errors == []
 
 
+def test_a_given_machine_says_it_resets_and_the_password_field_hides_once_the_shared_password_is_off(browser, site):
+    core = site.core
+    vid = core.create_vm("Demo box", 0.02, 512, 1)["id"]
+    core.give_to_preview(vid, ADM)
+    pg = dev_page(browser, site)
+    pg.wait_for_selector("#pv-machines")
+    until(lambda: "every 24 hours" in pg.inner_text("#pv-card"))
+    assert pg.locator("#pv-card button:has-text('Set password')").count() == 1
+    pg.wait_for_selector("#su-shared")
+    pg.uncheck("#su-shared")
+    until(lambda: "does not let anyone in right now" in pg.inner_text("#pv-card"))
+    assert pg.locator("#pv-card button:has-text('Set password')").count() == 0
+    pg.check("#su-shared")
+    until(lambda: pg.locator("#pv-card button:has-text('Set password')").count() == 1)
+    assert "does not let anyone in right now" not in pg.inner_text("#pv-card")
+
+
 def test_with_no_preview_person_the_machine_menu_does_not_offer_it(browser, bare):
     bare.core.create_vm("Demo box", 0.02, 512, 1)
     pg = open_console(browser, bare, route="machines")

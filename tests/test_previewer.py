@@ -282,6 +282,87 @@ def test_taking_a_machine_back_signs_preview_out_and_leaves_the_machine_as_it_wa
         core.take_from_preview(other, ADM)
 
 
+def test_a_given_machine_goes_back_to_how_it_was_given_once_a_day_and_not_before(world):
+    core, portal = world
+    from vmos.previewer import RESET_HOURS
+    pv = core.previewer
+    pv.enable(PW, "user")
+    vid = core.create_vm("Demo box", 0.02, 256, 1)["id"]
+    st = core._store(vid)
+    st.write(0, b"BASELINE" * 512)
+    st.flush()
+    t = [1_800_000_000.0]
+    pv.now = lambda: t[0]
+    core.give_to_preview(vid, ADM)
+    sid = pv.reset_point(vid)
+    assert sid and pv.last_reset(vid) == t[0]
+    assert any(s["id"] == sid and s["protected"] for s in core.snapshots(vid))     # the baseline is kept safe from rotation
+    st.write(0, b"CHANGED!" * 512)                                                 # a visitor's change
+    st.flush()
+    t[0] += RESET_HOURS * 3600 - 60                                                # not quite a day yet
+    pv.tick()
+    assert core._store(vid).read(0, 4096) == b"CHANGED!" * 512
+    assert pv.last_reset(vid) == t[0] - (RESET_HOURS * 3600 - 60)                  # untouched
+    t[0] += 120                                                                    # now it is overdue
+    pv.tick()
+    assert core._store(vid).read(0, 4096) == b"BASELINE" * 512                     # back to how it was given
+    assert pv.last_reset(vid) == t[0]
+    assert any(e.get("event") == "preview.auto_reset" and e.get("vm") == vid for e in core.audit_view(50)["events"])
+
+
+def test_an_awake_given_machine_is_stopped_before_it_is_reset(world):
+    core, portal = world
+    from vmos.previewer import RESET_HOURS
+    pv = core.previewer
+    pv.enable(PW, "user")
+    vid = core.create_vm("Demo box", 0.02, 256, 1)["id"]
+    t = [1_800_000_000.0]
+    pv.now = lambda: t[0]
+    core.give_to_preview(vid, ADM)
+    s = portal.login("Preview", PW)
+    portal.enter(s, vid)
+    assert core.is_running(vid)
+    t[0] += RESET_HOURS * 3600 + 60
+    pv.tick()
+    assert not core.is_running(vid)
+
+
+def test_taking_a_machine_back_stops_its_automatic_resets(world):
+    core, portal = world
+    from vmos.previewer import RESET_HOURS
+    pv = core.previewer
+    pv.enable(PW, "user")
+    vid = core.create_vm("Demo box", 0.02, 256, 1)["id"]
+    t = [1_800_000_000.0]
+    pv.now = lambda: t[0]
+    core.give_to_preview(vid, ADM)
+    assert pv.reset_point(vid)
+    core.take_from_preview(vid, ADM)
+    assert pv.reset_point(vid) == "" and pv.last_reset(vid) == 0
+    core.give_to_preview(vid, ADM)                                                 # given again later: its own fresh baseline
+    assert pv.reset_point(vid) and pv.last_reset(vid) == t[0]
+
+
+def test_a_machine_trouble_resetting_does_not_stop_the_sweep_or_raise_to_the_caller(world):
+    core, portal = world
+    from vmos.previewer import RESET_HOURS
+    pv = core.previewer
+    pv.enable(PW, "user")
+    bad = core.create_vm("Bad box", 0.02, 256, 1)["id"]
+    good = core.create_vm("Good box", 0.02, 256, 1)["id"]
+    t = [1_800_000_000.0]
+    pv.now = lambda: t[0]
+    core.give_to_preview(bad, ADM)
+    core.give_to_preview(good, ADM)
+    pv._set(f"resetpoint:{bad}", "not-a-real-snapshot-id")                         # simulate a baseline that can no longer be restored
+    core.index.save()
+    t[0] += RESET_HOURS * 3600 + 60
+    pv.tick()                                                                      # must not raise
+    assert pv.last_reset(bad) == t[0] - (RESET_HOURS * 3600 + 60)                  # left overdue: tried again next time
+    assert pv.last_reset(good) == t[0]
+    assert any(e.get("event") == "preview.auto_reset_failed" and e.get("vm") == bad for e in core.audit_view(50)["events"])
+
+
 def test_only_a_plain_machine_of_the_administrators_can_be_given(world):
     core, portal = world
     pv = core.previewer

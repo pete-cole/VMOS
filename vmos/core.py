@@ -1230,6 +1230,12 @@ class VMOS:
                 raise VMOSError("This machine is in use by Yado One right now. Try again in a moment.")
             self.admin(admin_pw, "vm.preview_give", vm=vid, to="Preview")
             self.previewer.give(vid)
+            try:                                              # a restore point of right now, protected, so the machine can go back to it every RESET_HOURS -- not fatal if this fails
+                s = self.snapshot(vid, kind="manual")
+                self.protect(vid, s["id"], admin_pw, on=True)
+                self.previewer.mark_given_baseline(vid, s["id"])
+            except VMOSError as e:
+                self.audit.log("preview.given_no_baseline", vm=vid, why=str(e)[:160])
 
     def take_from_preview(self, vid, admin_pw):
         """Take a machine back from the Public Preview. Whoever is signed in as Preview is signed out, which freezes the machine if it was awake."""
@@ -2440,7 +2446,7 @@ class VMOS:
 
     def _scheduler(self):
         last_save = time.time()
-        last_fw = last_vuln = last_tidy = last_signup = 0.0
+        last_fw = last_vuln = last_tidy = last_signup = last_pvreset = 0.0
         while not self._stop.wait(5):
             try:
                 if self.vuln and self.cfg.vuln_auto and time.time() - last_vuln >= 30:      # the daily vulnerability check, and reading the awake machine now and then
@@ -2453,6 +2459,9 @@ class VMOS:
                 if su and time.time() - last_signup >= 60:                 # visitors who joined by e-mail and outlasted the access window
                     last_signup = time.time()
                     su.expire_stale()
+                if time.time() - last_pvreset >= 300:                     # machines given to Preview that are overdue to go back to how they were given
+                    last_pvreset = time.time()
+                    self.previewer.tick()
                 hl = self.health
                 if hl:                                                    # codes that ran out; a lesser problem whose time has run out cuts a computer off
                     hl.tick()

@@ -125,3 +125,13 @@ def test_the_access_window_can_be_changed_from_the_developers_page(browser, site
     until(lambda: "48 hours" in pg.inner_text("#su-card"))
     assert site.core.signup.ttl_hours() == 48
     assert pg.errors == []
+
+
+def test_the_front_door_says_the_machine_is_shared_and_resets_and_says_nothing_untrue_about_privacy(browser, site):
+    pg = page(browser, site)
+    body = pg.inner_text("body")
+    assert "shares one demo machine" in body and "set back to a clean copy" in body and "24 hours" in body
+    assert "do not see" not in body and "do not see others" not in body           # never claims an isolation the shared machine does not have
+    pg.click("text=New here? Get a link by e-mail")
+    body = pg.inner_text("body")
+    assert "shares one demo machine" in body and "24 hours" in body

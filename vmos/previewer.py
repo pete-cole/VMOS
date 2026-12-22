@@ -36,6 +36,7 @@ PREVIEW_CTX: contextvars.ContextVar[bool] = contextvars.ContextVar("yado_preview
 MAX_GB, MAX_MEM, MAX_CPUS = 16.0, 2048, 2                           # the size of a machine it makes
 MAX_MADE = 3                                                       # machines the Preview person may have at once (made in the console, or given to itself)
 NOT_ALLOWED = "This Action is Not Allowed"                        # what the Preview sign-in is told when it tries anything that belongs to an administrator
+RESET_HOURS = 24                                                  # a machine given to Preview goes back to how it was when it was given, this often
 
 
 class PreviewError(PolicyError):                                   # a PolicyError, so the web API answers it as a plain 400 with this message
@@ -208,8 +209,56 @@ class Previewer:
         with self.mu:
             self._set("given", json.dumps([i for i in self.given() if i != vid]))
             self.c.index.save()
+        self.clear_reset(vid)
         self.c.audit.log("preview.taken_back", vm=vid, signed_out=n)
         return n
+
+    # ---- resetting a given machine on a schedule, so visitors never build on what an earlier one left behind --------------------------------------
+    def reset_point(self, vid: str) -> str:
+        return self._kv(f"resetpoint:{vid}")
+
+    def last_reset(self, vid: str) -> float:
+        try:
+            return float(self._kv(f"lastreset:{vid}", "0") or 0)
+        except ValueError:
+            return 0.0
+
+    def mark_given_baseline(self, vid: str, sid: str):
+        """Called once, right after a machine is given: sid is the restore point to go back to every RESET_HOURS from now on."""
+        with self.mu:
+            self._set(f"resetpoint:{vid}", sid)
+            self._set(f"lastreset:{vid}", str(self.now()))
+            self.c.index.save()
+
+    def clear_reset(self, vid: str):
+        """Called when a machine is taken back: it is no longer reset on a schedule. The restore point itself is left alone."""
+        with self.mu:
+            self.c.index.kv_del(f"preview:resetpoint:{vid}")
+            self.c.index.kv_del(f"preview:lastreset:{vid}")
+            self.c.index.save()
+
+    def due_for_reset(self) -> list[str]:
+        now = self.now()
+        return [vid for vid in self.given() if self.reset_point(vid) and now - self.last_reset(vid) >= RESET_HOURS * 3600]
+
+    def tick(self):
+        """Rolls every overdue given machine back to the point it was given at, stopping it first if it is awake. Best-effort: one machine's trouble never stops the others, and is tried again
+        next time rather than raised to whoever happens to be running the scheduler."""
+        if not self.c.index or not self.c.vault.unlocked:
+            return
+        for vid in self.due_for_reset():
+            try:
+                if self.c.is_running(vid):
+                    self.c.stop_active(vid)
+                self.c.restore(vid, self.reset_point(vid))
+                self._set(f"lastreset:{vid}", str(self.now()))
+                self.c.index.save()
+                self.c.audit.log("preview.auto_reset", vm=vid)
+            except Exception as e:
+                try:
+                    self.c.audit.log("preview.auto_reset_failed", vm=vid, why=str(e)[:160])
+                except Exception:
+                    pass
 
     def own_ids(self) -> set[str]:
         """Every machine that is the Preview person's: the ones it holds a key to, the ones it made, and the ones it was given."""
