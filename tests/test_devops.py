@@ -193,12 +193,12 @@ def test_a_failed_install_is_reported_with_its_last_lines_and_leaves_no_history(
     assert [s["state"] for s in st["steps"]].count("failed") == 1
 
 
-def test_a_site_that_does_not_come_back_with_the_new_version_is_reported(w):
+def test_a_site_that_does_not_come_back_is_reported(w):
     dv = w.dv
     dv.answers = lambda port, want: False
     new = w.push_main("v2")
     w.request(expect=new)
-    assert dv.cmd_run() == 1 and "not answering with the new version" in w.status()["message"] and w.history() == []
+    assert dv.cmd_run() == 1 and "not answering yet" in w.status()["message"] and w.history() == []
 
 
 def test_the_checkout_vanishing_or_the_helper_not_being_set_up_is_explained(w):

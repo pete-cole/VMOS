@@ -500,16 +500,20 @@ def do_deploy(req, st: Status, log: Log, conf):
     st.step(5, "Checking the site is back")
     port = int(E("VMOS_PORT", "8443"))
     # install.sh's own health check only warns on failure -- it never makes the script exit non-zero -- so this loop,
-    # not that one, is what actually decides whether the deploy is marked as succeeding. It needs to be at least as
-    # patient as a restart can legitimately be: up to 180s for the old process to stop (TimeoutStopSec), plus however
-    # long the new one takes to start. 40 tries at 1.5s (60s total) was shorter than that, so a deploy could finish a
-    # clean restart and still be reported as failed here, with nothing ever written to the rollback list.
+    # not that one, is what actually decides whether the deploy is marked as succeeding. It checks only that the
+    # server answers at all, not that it reports this exact commit: /api/system/info only includes "build" once the
+    # vault is unlocked (vmos/api.py), and a restart always locks it, so an unattended deploy can never see that
+    # field -- waiting for it was a bug, not a timing problem, and no amount of patience would ever have satisfied
+    # it. A plain answer is still meaningful here because systemctl restart (just run above) already blocked until
+    # the old process fully stopped and the new one started, so whatever answers now cannot be the old code.
+    # 120 tries at 1.5s (180s) matches how long a restart can legitimately take (TimeoutStopSec); it exits as soon
+    # as the first answer comes back, so this is just an upper bound, not a typical wait.
     for _ in range(120):
-        if answers(port, head):
+        if answers(port, ""):
             break
         time.sleep(1.5)
     else:
-        raise Failure("The installer finished, but the site is not answering with the new version yet. Look at: journalctl -u vmos -n 40")
+        raise Failure("The installer finished, but the site is not answering yet. Look at: journalctl -u vmos -n 40")
     st.step(6, "Writing down what changed")
     add_history(co, head, req["kind"], req["restored_from"], before)
     return "The new version is live. Unlock the site with the volume password."
