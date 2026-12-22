@@ -1,9 +1,9 @@
 {
- "id": "c-20261222-015355",
- "title": "Fix the deploy's own 'is it back' check, not just install.sh",
- "summary": "The site you have now (8cd38a0) is fine -- it's specifically the Developers page's own pass/fail check for a deploy that was too impatient, which is also why nothing from tonight has been written to the rollback list yet.",
+ "id": "c-20261222-020207",
+ "title": "Fix the actual bug in the deploy check",
+ "summary": "Found the real cause: the check was waiting to see the new version's commit, but that information only exists once the vault is unlocked, and a restart always re-locks it. No amount of patience could have fixed that.",
  "changes": [
-  "The deploy process now waits as long for the site to answer as a restart can legitimately take, instead of giving up after 60 seconds"
+  "The deploy check no longer waits for information that only appears after someone unlocks the site by hand"
  ],
  "pages": [
   {
