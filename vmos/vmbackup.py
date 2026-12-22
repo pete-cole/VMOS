@@ -232,6 +232,71 @@ def clean_keep_days(value) -> float:
     return n
 
 
+def clean_new_full_days(value) -> float:
+    """0 (or nothing): never automatically start a fresh full backup -- the chain just keeps growing until the administrator presses "New full"
+    themselves. A number: after this many days since the newest full backup, the next scheduled or manual backup starts a fresh one on its own,
+    so a long-lived incremental or differential chain does not grow forever unattended."""
+    if value in (None, "", 0, "0"):
+        return 0.0
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        raise VMBackupError("How often to start a fresh full backup must be a number of days, or left at 0 for never.") from None
+    if not (0 <= n <= 3650):
+        raise VMBackupError("Start a fresh full backup between every day and every 10 years, or 0 for never.")
+    return n
+
+
+# ---- the schedule (days of the week, once weekly, once monthly, at a time) -----------------------------------------------------------------------
+DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def clean_schedule(s) -> dict:
+    """{"on": bool, "every": "day"|"week"|"month", "day": 0-6 (week) or 1-28 (month), "time": "03:30"}. "day" is ignored (but still returned) when
+    every is "day". Off by default: a VM Backups plan with no schedule simply waits for "Back up now"."""
+    if not isinstance(s, dict) or not s.get("on"):
+        return {"on": False, "every": "week", "day": 5, "time": "02:00"}         # Saturday at 2am once turned on, a reasonable quiet-hours default
+    every = str(s.get("every") or "week")
+    if every not in ("day", "week", "month"):
+        raise VMBackupError("Choose daily, weekly or monthly.")
+    tm = str(s.get("time") or "02:00")
+    if not TIME_RE.match(tm):
+        raise VMBackupError("The time must look like 02:00.")
+    try:
+        day = int(s.get("day", 5 if every == "week" else 1))
+    except (TypeError, ValueError):
+        raise VMBackupError("The day is not a number.") from None
+    if every == "week" and not 0 <= day <= 6:
+        raise VMBackupError("Pick a day of the week.")
+    if every == "month" and not 1 <= day <= 28:
+        raise VMBackupError("Pick a day from 1 to 28 (every month has those).")
+    return {"on": True, "every": every, "day": day, "time": tm}
+
+
+def next_run(s: dict, after: float) -> float:
+    """The next time (seconds since 1970, local clock) the schedule is due after `after`. 0 when it is off."""
+    if not s.get("on"):
+        return 0.0
+    hh, mm = (int(x) for x in s["time"].split(":"))
+    t0 = time.localtime(after)
+    for add in range(0, 62):
+        d = time.localtime(time.mktime((t0.tm_year, t0.tm_mon, t0.tm_mday + add, hh, mm, 0, 0, 0, -1)))
+        ts = time.mktime(d)
+        if ts <= after:
+            continue
+        if s["every"] == "day" or (s["every"] == "week" and d.tm_wday == s["day"]) or (s["every"] == "month" and d.tm_mday == s["day"]):
+            return ts
+    return 0.0
+
+
+def describe_schedule(s: dict) -> str:
+    if not s.get("on"):
+        return "Not scheduled -- only when you press “Back up now”"
+    when = {"day": "Every day", "week": f"Every {DAYS[s['day']]}", "month": f"On day {s['day']} of every month"}[s["every"]]
+    return f"{when} at {s['time']}"
+
+
 def vm_meta_snapshot(vm_row: dict) -> dict:
     """What a restore needs to recreate an equivalent machine: not the live disk itself, just its shape."""
     return {"name": vm_row["name"], "mem_mb": vm_row["mem"], "cpus": vm_row["cpus"], "profile": vm_row.get("profile") or "virtio",

@@ -30,6 +30,7 @@ class VMBackupManager:
     def __init__(self, core):
         self.c = core
         self._browse = {}        # handle -> {store, dir, t, vid, point}: open "look inside a backup" sessions, each its own throwaway disk
+        self._last_tick = 0.0
 
     # ---- destinations -----------------------------------------------------------------------------------------------------------------------
     def _allowed(self) -> set:
@@ -89,13 +90,15 @@ class VMBackupManager:
             p = json.loads(self.c.index.kv_get(PLAN_KEY, "{}")) or {}
         except ValueError:
             p = {}
+        schedule = V.clean_schedule(p.get("schedule"))
         return {"machines": list(p.get("machines") or []), "destination": p.get("destination") or "",
-                "keep_days": p.get("keep_days", V.DEFAULT_KEEP_DAYS), "steady_type": p.get("steady_type") or "incremental"}
+                "keep_days": p.get("keep_days", V.DEFAULT_KEEP_DAYS), "steady_type": p.get("steady_type") or "incremental",
+                "schedule": schedule, "new_full_days": p.get("new_full_days", 0.0), "next": p.get("next") or 0}
 
     def machines(self) -> list[dict]:
         return [{"id": v["id"], "name": v["name"]} for v in self.c.index.vms()]
 
-    def plan_set(self, admin_pw, machines, destination, keep_days, steady_type) -> dict:
+    def plan_set(self, admin_pw, machines, destination, keep_days, steady_type, schedule=None, new_full_days=0) -> dict:
         known = {m["id"] for m in self.machines()}
         machines = list(dict.fromkeys(machines or []))
         bad = [m for m in machines if m not in known]
@@ -108,8 +111,12 @@ class VMBackupManager:
         keep_days = V.clean_keep_days(keep_days)
         if steady_type not in STEADY_TYPES:
             raise V.VMBackupError("Keep either incremental or differential backups between full backups.")
-        self.c.admin(admin_pw, "vmbackup.plan", machines=len(machines), destination=destination, keep_days=keep_days, steady_type=steady_type)
-        plan = {"machines": machines, "destination": destination, "keep_days": keep_days, "steady_type": steady_type}
+        schedule = V.clean_schedule(schedule)
+        new_full_days = V.clean_new_full_days(new_full_days)
+        self.c.admin(admin_pw, "vmbackup.plan", machines=len(machines), destination=destination, keep_days=keep_days, steady_type=steady_type,
+                     schedule=V.describe_schedule(schedule))
+        plan = {"machines": machines, "destination": destination, "keep_days": keep_days, "steady_type": steady_type,
+                "schedule": schedule, "new_full_days": new_full_days, "next": V.next_run(schedule, time.time()) if schedule["on"] else 0}
         self.c.index.kv_set(PLAN_KEY, json.dumps(plan))
         self.c.index.save()
         return self.plan_get()
@@ -124,7 +131,9 @@ class VMBackupManager:
     def points(self, vid, dest_id) -> list[dict]:
         return [{k: v for k, v in p.items() if k != "path"} for p in V.list_points(self._dest_root(dest_id) / vid)]
 
-    def run_now(self, admin_pw, vid, kind=None) -> dict:
+    def run_now(self, admin_pw, vid, kind=None, source="manual") -> dict:
+        """source="manual": a person pressed the button, admin_pw is checked. source="schedule": the plan's own schedule fired it -- no password
+        is asked (the administrator already chose the schedule with one), but the run is still audited with this source."""
         plan = self.plan_get()
         if vid not in plan["machines"]:
             raise V.VMBackupError("This machine is not part of the VM Backups plan yet. Add it on the Storage page first.")
@@ -134,14 +143,57 @@ class VMBackupManager:
             raise V.VMBackupError("This machine is locked. Only the person it belongs to can back it up, by signing in.")
         vm = self.c.index.vm(vid)
         root = self._dest_root(plan["destination"]) / vid
-        requested = kind or plan["steady_type"]
-        if requested != "new_full" and not V.latest_point(V.list_points(root)):
+        points_so_far = V.list_points(root)
+        requested = kind
+        if requested is None:
+            requested = plan["steady_type"]
+            if plan["new_full_days"]:
+                last_full = next((p for p in reversed(points_so_far) if p["complete"] and p["type"] == "full"), None)
+                if last_full and time.time() - last_full["time"] >= plan["new_full_days"] * 86400:
+                    requested = "new_full"                     # the chain has grown long enough -- start a fresh one on its own
+        if requested != "new_full" and not V.latest_point(points_so_far):
             requested = "full"                                 # nothing to be incremental or differential from yet
-        self.c.admin(admin_pw, "vmbackup.run", vm=vm["name"], type=requested, destination=plan["destination"])
+        if source == "manual":
+            self.c.admin(admin_pw, "vmbackup.run", vm=vm["name"], type=requested, destination=plan["destination"])
+        else:
+            self.c.audit.log("vmbackup.run", vm=vm["name"], type=requested, destination=plan["destination"], source=source)
         point = V.run_backup(root, self._disks_for(vid), self._key_for(vid), V.vm_meta_snapshot(vm), requested, vid)
         removed = V.apply_retention(root, plan["keep_days"])
-        self.c.audit.log("vmbackup.done", vm=vid, type=point["type"], destination=plan["destination"], removed=len(removed["removed"]))
+        self.c.audit.log("vmbackup.done", vm=vid, type=point["type"], destination=plan["destination"], removed=len(removed["removed"]), source=source)
         return {k: v for k, v in point.items() if k != "path"}
+
+    def _set_next(self, nxt) -> None:
+        try:
+            p = json.loads(self.c.index.kv_get(PLAN_KEY, "{}")) or {}
+        except ValueError:
+            p = {}
+        p["next"] = nxt
+        self.c.index.kv_set(PLAN_KEY, json.dumps(p))
+        self.c.index.save()
+
+    def tick(self, now) -> None:
+        """Called every few seconds from core's shared scheduler loop. The plan is the only schedule there is (unlike Database's one-per-record
+        schedules), so there is nothing finer to throttle per item -- just a once-a-minute check of whether the plan's own schedule is due."""
+        if now - self._last_tick < 60:
+            return
+        self._last_tick = now
+        plan = self.plan_get()
+        sched = plan["schedule"]
+        if not sched["on"] or not plan["next"] or plan["next"] > now:
+            return
+        late = now - plan["next"]
+        self._set_next(V.next_run(sched, now))
+        if late > 6 * 3600:
+            self.c.audit.log("vmbackup.schedule_skipped", reason="the server was off at the time")
+            return
+        if not plan["destination"] or not plan["machines"]:
+            self.c.audit.log("vmbackup.schedule_skipped", reason="no destination or machines are set up in the plan")
+            return
+        for vid in plan["machines"]:
+            try:
+                self.run_now("", vid, source="schedule")
+            except V.VMBackupError as e:
+                self.c.audit.log("vmbackup.schedule_failed", vm=vid, error=str(e)[:160])
 
     def restore_plan(self, vid, dest_id, point_id) -> list[dict]:
         return [{k: v for k, v in p.items() if k != "path"} for p in V.restore_plan(V.list_points(self._dest_root(dest_id) / vid), point_id)]

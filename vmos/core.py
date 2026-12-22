@@ -2475,6 +2475,9 @@ class VMOS:
                             last_save = time.time()
                     now = time.time()
                     self._scheduled_backup(now)
+                    vb = self.vmbk
+                    if vb:                                                   # the VM Backups plan's own schedule, if the administrator set one
+                        vb.tick(now)
                     if now - last_tidy >= 3600:
                         last_tidy = now
                         self._tidy_in_background()

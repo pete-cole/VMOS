@@ -6,8 +6,8 @@ import time
 import pytest
 
 from vmos.blockstore import SECTOR, DiskStore
-from vmos.vmbackup import (VMBackupError, any_allowed, apply_restore, apply_retention, chains, clean_keep_days,
-                            destination_list, eligible_destination, list_points, restore_plan, run_backup, vm_meta_snapshot)
+from vmos.vmbackup import (VMBackupError, any_allowed, apply_restore, apply_retention, chains, clean_keep_days, clean_new_full_days, clean_schedule,
+                            describe_schedule, destination_list, eligible_destination, list_points, next_run, restore_plan, run_backup, vm_meta_snapshot)
 
 
 def make(tmp_path, vault, name, sectors=16):
@@ -215,6 +215,60 @@ def test_clean_keep_days_validates_range():
         clean_keep_days("not a number")
     with pytest.raises(VMBackupError):
         clean_keep_days(999999)
+
+
+def test_clean_new_full_days_validates_range_and_zero_means_never():
+    assert clean_new_full_days(0) == 0
+    assert clean_new_full_days("") == 0
+    assert clean_new_full_days(None) == 0
+    assert clean_new_full_days("90") == 90
+    with pytest.raises(VMBackupError):
+        clean_new_full_days(-1)
+    with pytest.raises(VMBackupError):
+        clean_new_full_days("not a number")
+    with pytest.raises(VMBackupError):
+        clean_new_full_days(999999)
+
+
+def test_clean_schedule_defaults_to_off_and_validates_its_fields():
+    assert clean_schedule(None) == {"on": False, "every": "week", "day": 5, "time": "02:00"}
+    assert clean_schedule({"on": False}) == {"on": False, "every": "week", "day": 5, "time": "02:00"}
+    assert clean_schedule({"on": True, "every": "week", "day": 2, "time": "03:30"}) == {"on": True, "every": "week", "day": 2, "time": "03:30"}
+    assert clean_schedule({"on": True, "every": "month", "day": 15, "time": "00:00"})["day"] == 15
+    assert clean_schedule({"on": True, "every": "day"})["time"] == "02:00"           # a sensible default time
+    with pytest.raises(VMBackupError):
+        clean_schedule({"on": True, "every": "fortnight"})
+    with pytest.raises(VMBackupError):
+        clean_schedule({"on": True, "every": "week", "day": 2, "time": "3:30"})       # not zero-padded
+    with pytest.raises(VMBackupError):
+        clean_schedule({"on": True, "every": "week", "day": 9})                      # not a day of the week
+    with pytest.raises(VMBackupError):
+        clean_schedule({"on": True, "every": "month", "day": 31})                    # not every month has a 31st
+
+
+def test_next_run_picks_the_right_day_and_time():
+    # a Wednesday (2026-01-07) at 10:00
+    wed_10 = time.mktime((2026, 1, 7, 10, 0, 0, 0, 0, -1))
+    weekly_wed = clean_schedule({"on": True, "every": "week", "day": 2, "time": "02:00"})     # Wednesday at 2am
+    nxt = time.localtime(next_run(weekly_wed, wed_10))
+    assert (nxt.tm_wday, nxt.tm_hour, nxt.tm_mday) == (2, 2, 14)                               # next Wednesday, since today's 2am already passed
+
+    daily = clean_schedule({"on": True, "every": "day", "time": "23:00"})
+    nxt = time.localtime(next_run(daily, wed_10))
+    assert (nxt.tm_mday, nxt.tm_hour) == (7, 23)                                               # later today
+
+    monthly = clean_schedule({"on": True, "every": "month", "day": 1, "time": "02:00"})
+    nxt = time.localtime(next_run(monthly, wed_10))
+    assert (nxt.tm_mon, nxt.tm_mday) == (2, 1)                                                 # the 7th has passed this month; next is Feb 1st
+
+    assert next_run(clean_schedule(None), wed_10) == 0.0                                       # off
+
+
+def test_describe_schedule_reads_in_plain_words():
+    assert describe_schedule(clean_schedule(None)) == "Not scheduled -- only when you press “Back up now”"
+    assert describe_schedule(clean_schedule({"on": True, "every": "week", "day": 5, "time": "02:00"})) == "Every Saturday at 02:00"
+    assert describe_schedule(clean_schedule({"on": True, "every": "month", "day": 1, "time": "03:00"})) == "On day 1 of every month at 03:00"
+    assert describe_schedule(clean_schedule({"on": True, "every": "day", "time": "23:00"})) == "Every day at 23:00"
 
 
 def test_destination_eligibility_excludes_read_only_and_iscsi():
