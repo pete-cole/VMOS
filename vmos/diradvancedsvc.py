@@ -143,7 +143,7 @@ class AdvancedMixin:
         return A.pso_create_plan(name, precedence, target, complexity=complexity, min_pwd_length=min_pwd_length,
                                   history_length=history_length, min_pwd_age=min_pwd_age, max_pwd_age=max_pwd_age)
 
-    # ---- Backup & Disaster Recovery --------------------------------------------------------------------------------------------------
+    # ---- AD Backup & Disaster Recovery ------------------------------------------------------------------------------------------------
     def backup_online_plan(self, target_dir) -> dict:
         """Checks a "back up the domain" wizard's answer and returns the command to run. A pure check, with no agent call."""
         return A.backup_online_plan(target_dir)

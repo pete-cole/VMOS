@@ -66,7 +66,7 @@ def test_the_catalog_shows_what_is_ready_and_why_the_rest_is_not(browser, site):
     assert pg.get_by_role("button", name="Trust Relationships & Boundaries").count() == 1
     assert pg.get_by_role("button", name="Privileged Access & Tiering").count() == 1
     assert pg.get_by_role("button", name="Fine-Grained Password Policies").count() == 1
-    assert pg.get_by_role("button", name="Backup & Disaster Recovery").count() == 1
+    assert pg.get_by_role("button", name="AD Backup & Disaster Recovery").count() == 1
     sites_tile = pg.locator(".adv-tile.off", has_text="Sites, Subnets & Replication Topology")
     pg.wait_for_selector(".adv-tile.off")
     assert sites_tile.count() == 1 and "domain controller" in sites_tile.inner_text()
@@ -157,7 +157,7 @@ def test_password_policies_builds_a_create_and_apply_command(browser, site):
 def test_backup_builds_an_online_backup_command_and_a_restore_command(browser, site):
     directory_ready(site)
     pg = advanced_tab(browser, site)
-    pg.get_by_role("button", name="Backup & Disaster Recovery").click()
+    pg.get_by_role("button", name="AD Backup & Disaster Recovery").click()
     pg.wait_for_selector("text=Back up your domain")
     pg.fill("input[placeholder='/var/backups/yado-domain']", "/var/backups/yado-domain")
     pg.click("div.card:has-text('Back up your domain') button:has-text('Get the command')")

@@ -37,12 +37,13 @@ CATALOG: list[dict] = [
                "that does not do what it says.",
      "learn": {"label": "How deleted objects can be restored", "url": "https://wiki.samba.org/index.php/Recycle_Bin"},
      "why": "This needs its own careful wizard to do correctly. It is coming in a future update, not left out for good."},
-    {"id": "backup", "title": "Backup & Disaster Recovery", "status": LIVE,
+    {"id": "backup", "title": "AD Backup & Disaster Recovery", "status": LIVE,
      "summary": "Get the exact command to make a full, restorable backup of your domain's directory database, and know what to do with it if the worst happens.",
-     "detail": "This is different from a snapshot of a machine's disk: it is a copy of the directory's own database — every user, group, computer and policy — that "
-               "Samba can take while everything keeps running, and rebuild a fresh domain controller from later if this one is ever lost or badly corrupted. Samba "
-               "has supported this natively for years. Making and restoring a backup both matter enough to get exactly right, so this page builds the precise "
-               "command for each and leaves running it, at the moment you choose, to you.",
+     "detail": "This is a copy of the directory's own database — every user, group, computer and policy — not a Restore Point of a machine's disk, nor Yado One's "
+               "own weekly backup of your whole vault (both found elsewhere): it is specific to Active Directory, taken by Samba itself while everything keeps "
+               "running, and used to rebuild a fresh domain controller if this one is ever lost or badly corrupted. Samba has supported this natively for years. "
+               "Making and restoring a backup both matter enough to get exactly right, so this page builds the precise command for each and leaves running it, "
+               "at the moment you choose, to you.",
      "learn": {"label": "Backing up and restoring a Samba AD DC", "url": "https://wiki.samba.org/index.php/Backup_and_restore_an_Samba_AD_DC"}},
     {"id": "delegation", "title": "ACLs, Delegation & Attack Surface", "status": SOON,
      "summary": "See who can do what in the directory, and hand out a narrow admin job (like resetting passwords in one department) without making someone a full administrator.",
@@ -416,7 +417,7 @@ def pso_create_plan(name: str, precedence, target: str, *, complexity: str = "",
     return {"name": name, "precedence": n, "target": target, "create_command": create_command, "apply_command": apply_command}
 
 
-# ---- Backup & Disaster Recovery: command-generator only -- see diradvanced.py's module docstring on why nothing here is executed -----
+# ---- AD Backup & Disaster Recovery: command-generator only, same as Trusts and the PSO functions above -------------------------------
 RE_ABS_PATH = re.compile(r"""^/[^\x00-\x1f\x7f\s"'$`]*$""")
 
 

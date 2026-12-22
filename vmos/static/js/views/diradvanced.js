@@ -323,7 +323,7 @@ export function mountAdvanced(host, { goDirectory } = {}) {
     return h("div", { class: "stack", style: { gap: "18px" } }, wizard, manual);
   }
 
-  // ---- Backup & Disaster Recovery ---------------------------------------------------------------------------------------------
+  // ---- AD Backup & Disaster Recovery (not VMOS's own vault Backups or a machine's Restore Points -- see the catalog entry) -----
   function backupService() {
     let targetDir = "";
     const backupOut = h("div");

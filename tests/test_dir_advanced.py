@@ -198,7 +198,7 @@ def test_pso_create_plan_rejects_bad_answers():
             A.pso_create_plan(**kw)
 
 
-# ---- Backup & Disaster Recovery -------------------------------------------------------------------------------------------------------
+# ---- AD Backup & Disaster Recovery -----------------------------------------------------------------------------------------------------
 def test_backup_online_plan_builds_the_command():
     assert A.backup_online_plan("/var/backups/yado-domain") == {
         "target_dir": "/var/backups/yado-domain",
