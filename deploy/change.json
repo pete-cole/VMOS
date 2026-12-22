@@ -1,21 +1,16 @@
 {
- "id": "c-20261222-142255",
- "title": "Public Preview: a button to join on the sign-in page, and an access window for e-mail visitors",
- "summary": "Join the Public Preview from the ordinary sign-in page with one click, and visitors who join by e-mail keep their own access for a set time before needing a new link.",
+ "id": "c-20261222-143853",
+ "title": "Public Preview: the sign-in button goes straight to Join, and the link e-mail says how long it lasts",
+ "summary": "Fixes the extra click after Create a Public Preview Account, and tells visitors in the e-mail how long their password will keep working.",
  "changes": [
-  "A Create a Public Preview Account button appears under Sign in once e-mail sign-up is available",
-  "A new Access lasts setting (24 hours by default, 0 to turn it off) on the Join by e-mail card ends a visitor's own access automatically; they can always ask for a new link"
+  "The Create a Public Preview Account button now opens the Join the Public Preview e-mail form directly, instead of the Preview sign-in page first",
+  "The link e-mail now says how long the password will work (24 hours by default) before a new link is needed"
  ],
  "pages": [
   {
    "title": "Portal sign-in page",
    "route": "portal",
    "shot": "deploy/previews/portal.png"
-  },
-  {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
   }
  ]
 }
