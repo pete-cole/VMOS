@@ -1,10 +1,9 @@
 {
- "id": "c-20261222-231301",
- "title": "Fix: Drivers Disk build failing with Too many open files",
- "summary": "Found the real reason the Drivers Disk never actually attached: building it ran out of open file handles partway through, every single time, and failed silently.",
+ "id": "c-20261222-233442",
+ "title": "Guide: the Load Driver step for a fresh virtio-blk install",
+ "summary": "Documents the workflow you just confirmed works: Drivers Disk + Disk set to Faster on a brand-new Windows machine, then Load Driver during Setup.",
  "changes": [
-  "Fixed: the Drivers Disk now actually finishes building instead of silently failing on \"Too many open files\"",
-  "The Machine Card's drivers checkbox will still say \"attached\" even while a build is failing -- that display was never checking real success, just the on/off setting"
+  "Machines guide page: a new \"Faster disk from the start (virtio-blk)\" section with the exact Settings and Load Driver steps"
  ],
  "pages": [
   {
