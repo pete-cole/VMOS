@@ -1,10 +1,9 @@
 {
- "id": "c-20261222-103959",
- "title": "Directory Services: Password Policies and Backup & Disaster Recovery",
- "summary": "Two more Advanced Services wizards, both ready to use today, each generating the exact command for you to run yourself -- neither needs a system-disc rebuild.",
+ "id": "c-20261222-104605",
+ "title": "Directory Services: rename to AD Backup & Disaster Recovery",
+ "summary": "No functional change -- just a clearer name, so it isn't confused with your account's Backups or a machine's Restore Points.",
  "changes": [
-  "Fine-Grained Password Policies: build a stricter (or looser) password rule for one account or group, instead of changing the rule for the whole domain",
-  "Backup & Disaster Recovery: get the exact command to back up your whole directory database, plus a heavily-warned, explanatory restore command for standing up a replacement domain controller"
+  "The Advanced Services catalog entry is now called \"AD Backup & Disaster Recovery\", with its explanation spelling out how it differs from those two"
  ],
  "pages": [
   {
