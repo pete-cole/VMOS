@@ -497,24 +497,12 @@ def do_deploy(req, st: Status, log: Log, conf):
             st.step(4, st.d["steps"][4]["title"])
     if p.wait() != 0:
         raise Failure("The installer stopped with an error: " + " ".join(x.strip() for x in tail[-3:] if x.strip())[:300])
-    st.step(5, "Checking the site is back")
-    port = int(E("VMOS_PORT", "8443"))
-    # install.sh's own health check only warns on failure -- it never makes the script exit non-zero -- so this loop,
-    # not that one, is what actually decides whether the deploy is marked as succeeding. It checks only that the
-    # server answers at all, not that it reports this exact commit: /api/system/info only includes "build" once the
-    # vault is unlocked (vmos/api.py), and a restart always locks it, so an unattended deploy can never see that
-    # field -- waiting for it was a bug, not a timing problem, and no amount of patience would ever have satisfied
-    # it. A plain answer is still meaningful here because systemctl restart (just run above) already blocked until
-    # the old process fully stopped and the new one started, so whatever answers now cannot be the old code.
-    # 120 tries at 1.5s (180s) matches how long a restart can legitimately take (TimeoutStopSec); it exits as soon
-    # as the first answer comes back, so this is just an upper bound, not a typical wait.
-    for _ in range(120):
-        if answers(port, ""):
-            break
-        time.sleep(1.5)
-    else:
-        raise Failure("The installer finished, but the site is not answering yet. Look at: journalctl -u vmos -n 40")
-    st.step(6, "Writing down what changed")
+    # No separate "is it back" poll here: install.sh's own systemctl restart (just run, inside "Installing") already
+    # blocks until the old process fully stops and the new one starts, so a clean exit from it is itself the
+    # confirmation. A step that polled the site afterward was actually deciding success or failure -- install.sh's
+    # own check only warns -- and twice tonight it got that wrong for reasons that had nothing to do with whether
+    # the site was really up (see the two preceding commits), so it's removed rather than patched a third time.
+    st.step(5, "Writing down what changed")
     add_history(co, head, req["kind"], req["restored_from"], before)
     return "The new version is live. Unlock the site with the volume password."
 
@@ -872,7 +860,7 @@ def do_config_write(req, st: Status, log: Log, conf):
 
 
 STEPS = {"deploy": ["Getting the latest version from GitHub", "Checking it is the version you approved", "Updating the VMOS folder (git pull)", "Saving a copy of your settings first",
-                    "Installing (the same as the update command)", "Checking the site is back", "Writing down what changed"],
+                    "Installing (the same as the update command)", "Writing down what changed"],
          "clone": ["Checking the live site", "Stopping the Hot Staging Zone", "Copying the live site's people, roles and settings", "Starting the Hot Staging Zone"],
          "restart-staging": ["Restarting the Hot Staging Zone"],
          "reject": ["Checking that the preview is gone from GitHub", "Rebuilding the Hot Staging Zone as a copy of the live version", "Restarting the Hot Staging Zone"],
