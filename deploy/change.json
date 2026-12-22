@@ -1,9 +1,11 @@
 {
- "id": "c-20261222-204303",
- "title": "Faster, non-blocking ISO uploads",
- "summary": "Uploading a large ISO or disk image into the library no longer slows down the rest of the server while it runs.",
+ "id": "c-20261222-213119",
+ "title": "Faster image uploads: LAN drop folder",
+ "summary": "Large ISOs can now be dropped straight into the server over the network, skipping the browser upload entirely.",
  "changes": [
-  "The upload now writes to disk and computes its checksum in the background, instead of on the same thread that serves every machine's screen"
+  "Image library shows the server's own LAN address and a ready-to-use scp command",
+  "A slow upload gets an inline tip pointing at the faster path",
+  "New drop folder (/var/lib/vmos-images/incoming) that anyone with SSH access can scp into, no sudo needed -- a small helper moves it into the library, owned correctly, every 30 seconds"
  ],
  "pages": [
   {
