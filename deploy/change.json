@@ -1,20 +1,17 @@
 {
- "id": "c-20261222-020923",
- "title": "Remove the site check, go straight to history",
- "summary": "Per your call: a clean restart is its own evidence. Deploy now goes from Installing straight to Writing down what changed, no separate check in between.",
+ "id": "c-20261222-093842",
+ "title": "Directory Services: Advanced Services (DNS, Auditing)",
+ "summary": "A new Advanced Services tab on Directory Services adds wizards for DNS and for Auditing, with more areas on the way.",
  "changes": [
-  "The deploy no longer polls the site after installing -- a successful restart is treated as success"
+  "DNS (Active Directory-Integrated Zones): browse zones and records, test a name, and get the exact command to add one",
+  "Auditing & Directory Forensics: a friendly page onto the sign-in and change logs your directory already keeps",
+  "Items that need more than one domain controller are shown, not hidden, with a plain reason, for the day Yado One supports it"
  ],
  "pages": [
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
-  },
-  {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
+   "title": "Directory Services",
+   "route": "directory",
+   "shot": "deploy/previews/directory.png"
   }
  ]
 }
