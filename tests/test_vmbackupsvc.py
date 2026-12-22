@@ -10,6 +10,7 @@ import pytest
 from conftest import ADM, VOL
 from vmos.core import VMOS, VMOSError
 from vmos.vmbackup import VMBackupError
+import vmos.vmbackupsvc as vmbackupsvc
 
 NEEDS_FS = "needs pytsk3, mke2fs and a static busybox"
 
@@ -304,3 +305,123 @@ def test_tick_is_throttled_to_once_a_minute(core):
     core.vmbk._last_tick = time.time()                        # pretend a tick only just ran
     core.vmbk.tick(time.time())
     assert core.vmbk.points(vid, "system") == []              # too soon since the last check -- nothing ran
+
+
+# ---- Phase 3: file-level recovery and cross-backup search ------------------------------------------------------------------------------------
+def test_a_machine_id_that_is_not_the_real_shape_is_rejected_everywhere(core):
+    """Every vmbackupsvc method that turns a vid into a path validates it first -- not just the newest ones. A machine id is always exactly ten
+    lowercase hex characters; anything else (not least "..", which pathlib would happily fold into a path) is refused up front."""
+    core.vmbk.set_allowed(ADM, "system", True)
+    for bad in ("..", "../../etc", "/etc/passwd", "", "toolonggggg", "UPPERCASE1", "has/slash12"):
+        with pytest.raises(VMBackupError):
+            core.vmbk.points(bad, "system")
+        with pytest.raises(VMBackupError):
+            core.vmbk.restore_plan(bad, "system", "20260101-000000-000000")
+        with pytest.raises(VMBackupError):
+            core.vmbk.restore_now(ADM, bad, "system", "20260101-000000-000000")
+        with pytest.raises(VMBackupError):
+            core.vmbk.browse_open(bad, "system", "20260101-000000-000000")
+        with pytest.raises(VMBackupError):
+            core.vmbk.forget(ADM, bad, "system")
+
+
+def test_browse_open_and_download_are_both_written_to_the_audit_log(core):
+    needs_fs()
+    vid = machine(core, size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    point = ext4_point(core, vid, {"a.txt": "one"})
+    bid = core.vmbk.browse_open(vid, "system", point["id"])
+    vol = core.vmbk.browse_volumes(bid)[0]["id"]
+    core.vmbk.browse_file(bid, vol, "/a.txt")
+    core.vmbk.browse_close(bid)
+    events = [e["event"] for e in core.audit.read()]
+    assert "vmbackup.browse_opened" in events and "vmbackup.file_downloaded" in events
+    dl = next(e for e in core.audit.read() if e["event"] == "vmbackup.file_downloaded")
+    assert dl["vm"] == vid and dl["point"] == point["id"] and dl["path"] == "/a.txt" and dl["bytes"] == len(b"one")
+
+
+def test_too_many_open_previews_are_refused_until_one_is_closed(core):
+    needs_fs()
+    vid = machine(core, size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    point = ext4_point(core, vid, {"a.txt": "one"})
+    handles = [core.vmbk.browse_open(vid, "system", point["id"]) for _ in range(vmbackupsvc.MAX_BROWSE_SESSIONS)]
+    with pytest.raises(VMBackupError):
+        core.vmbk.browse_open(vid, "system", point["id"])
+    core.vmbk.browse_close(handles[0])
+    core.vmbk.browse_open(vid, "system", point["id"])            # room for one more now
+    for h in list(core.vmbk._browse):
+        core.vmbk.browse_close(h)
+
+
+def test_search_finds_a_file_everywhere_or_narrowed_to_one_machine(core):
+    needs_fs()
+    v1, v2 = machine(core, "Desk 1", size_gb=1), machine(core, "Desk 2", size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [v1, v2], "system", 30, "incremental")
+    ext4_point(core, v1, {"docs/march_invoice.pdf": "x"})
+    ext4_point(core, v2, {"notes/todo.txt": "y"})
+
+    everywhere = core.vmbk.search("system", "invoice")
+    assert {r["vid"] for r in everywhere["results"]} == {v1}
+    assert everywhere["results"][0]["vm_name"] == "Desk 1"
+    assert any(m["path"] == "/docs/march_invoice.pdf" for m in everywhere["results"][0]["matches"])
+    assert everywhere["truncated"] is False and everywhere["errors"] == []
+
+    just_v2 = core.vmbk.search("system", "invoice", vid=v2)
+    assert just_v2["results"] == []                              # v2 has no file matching "invoice"
+
+    nothing_everywhere = core.vmbk.search("system", "todo")
+    assert {r["vid"] for r in nothing_everywhere["results"]} == {v2}
+
+    # every scratch disk made along the way was cleaned up again
+    scratch = core.vmbk._scratch_dir("system")
+    assert list(scratch.iterdir()) == []
+
+
+def test_search_can_be_narrowed_to_a_date_range(core):
+    import json
+    needs_fs()
+    vid = machine(core, size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    old = ext4_point(core, vid, {"old_invoice.txt": "x"})
+    root = core.vmbk._dest_root("system") / vid
+    row = json.loads((root / old["id"] / "point.json").read_text())
+    row["time"] = time.time() - 30 * 86400
+    (root / old["id"] / "point.json").write_text(json.dumps(row))
+    new = ext4_point(core, vid, {"new_invoice.txt": "y"})
+
+    everything = core.vmbk.search("system", "invoice")
+    assert everything["points_searched"] == 2
+
+    recent_only = core.vmbk.search("system", "invoice", since=time.time() - 86400)
+    assert recent_only["points_searched"] == 1
+    assert recent_only["results"][0]["point_id"] == new["id"]
+
+    old_only = core.vmbk.search("system", "invoice", until=time.time() - 10 * 86400)
+    assert old_only["points_searched"] == 1
+    assert old_only["results"][0]["point_id"] == old["id"]
+
+
+def test_search_rejects_an_empty_query_and_an_unknown_machine(core):
+    core.vmbk.set_allowed(ADM, "system", True)
+    with pytest.raises(VMBackupError):
+        core.vmbk.search("system", "   ")
+    with pytest.raises(VMBackupError):
+        core.vmbk.search("system", "x", vid="not-a-real-id")
+
+
+def test_search_stops_early_and_says_so_once_too_many_points_match(core, monkeypatch):
+    needs_fs()
+    monkeypatch.setattr(vmbackupsvc, "MAX_SEARCH_POINTS", 2)
+    vid = machine(core, size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    for i in range(3):
+        core._store(vid).write(i * 4096, bytes([i + 1]) * 4096)
+        core.vmbk.run_now(ADM, vid)                              # full, then two incrementals on top -- three points in the one chain
+    r = core.vmbk.search("system", "whatever-nothing-matches-this")
+    assert r["points_available"] == 3 and r["points_searched"] == 2 and r["truncated"] is True

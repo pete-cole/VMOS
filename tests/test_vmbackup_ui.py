@@ -1,5 +1,5 @@
-"""The VM Backups & Disaster Recovery page in a real browser: turn on a destination, set up the plan, back a machine up, and restore it as a new machine.
-Run against a preview-mode copy of the program (see tools/demosite.py)."""
+"""The VM Backups & Disaster Recovery page in a real browser: turn on a destination, set up the plan, back a machine up, look inside the backup and
+search across backups, and restore it as a new machine. Run against a preview-mode copy of the program (see tools/demosite.py)."""
 import sys
 from pathlib import Path
 
@@ -45,7 +45,26 @@ def test_opt_in_plan_backup_and_restore_on_its_own_page(browser, site):
     approve(pg)
     until(lambda: "Full" in card.inner_text())
 
-    # 4. restore it as a new machine
+    # 4. look inside the backup (the demo machine's disk holds no real file system, so this just checks the dialog opens, says so plainly, and
+    # closes cleanly -- a real file system is exercised at the service and API layers in test_vmbackupsvc.py and test_vmbackupapi.py)
+    card.locator("button:has-text('Browse files…')").click()
+    pg.wait_for_selector("dialog[open]")
+    until(lambda: "Opening the backup" not in pg.inner_text("dialog[open]"))
+    assert "no file system" in pg.inner_text("dialog[open]")
+    pg.click("dialog[open] button:has-text('Close')")
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+
+    # 5. find a file across backups
+    pg.click("button:has-text('Find a file…')")
+    pg.wait_for_selector("dialog[open]")
+    pg.fill("dialog[open] input[type=text]", "invoice")
+    pg.click("dialog[open] button:has-text('Search')")
+    until(lambda: "Searching" not in pg.inner_text("dialog[open]"))
+    assert "No matches" in pg.inner_text("dialog[open]")
+    pg.click("dialog[open] button:has-text('Close')")
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+
+    # 6. restore it as a new machine
     card.locator("button:has-text('Restore…')").click()
     pg.wait_for_selector("dialog[open]")
     pg.select_option("dialog[open] select", label="Create a new machine")

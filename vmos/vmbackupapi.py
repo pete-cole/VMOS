@@ -1,10 +1,16 @@
 """Web API of VM Backups: the plan (which machines, one destination, how long to keep backups and which steady-state type), the administrator's
 opt-in for each Storage destination, and running a backup or a restore. Looking needs the signed-in console; every change needs the administrator's
 password (or an open admin window) and is written to the audit log, the same as Storage's own API. The Public Preview is refused all of it
-(previewgate.py denies what it does not list)."""
+(previewgate.py denies what it does not list).
+
+File-level recovery (browse a backup point's files, or search across several) is read-only, so -- like the live "File transfer" and "Find files"
+features it is built on -- it needs only the signed-in console, not the admin password; every open and every download is still written to the
+audit log, the same as a live machine's file downloads are."""
 from __future__ import annotations
+from urllib.parse import quote
 
 from fastapi import Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from .crypto import PolicyError
@@ -43,6 +49,11 @@ class RestoreIn(BaseModel):
 class ForgetIn(BaseModel):
     admin_password: str = PW
     destination: str = Field("", max_length=64)
+
+
+class BrowseIn(BaseModel):
+    destination: str = Field("", max_length=64)
+    point: str = Field(..., max_length=32)
 
 
 def register(app, core, S):
@@ -92,3 +103,36 @@ def register(app, core, S):
         dest = b.destination or s.plan_get()["destination"]
         s.forget(b.admin_password, vid, dest)
         return {"ok": True}
+
+    # ---- File-level recovery: look inside a backup point without restoring the whole machine ---------------------------------------------------
+    @app.post("/api/vmbackup/{vid}/browse", dependencies=S)
+    def vmbackup_browse_open(vid: str, b: BrowseIn):
+        s = svc()
+        dest = b.destination or s.plan_get()["destination"]
+        handle = s.browse_open(vid, dest, b.point)
+        return {"handle": handle, "volumes": s.browse_volumes(handle)}
+
+    @app.get("/api/vmbackup/browse/{handle}/list", dependencies=S)
+    def vmbackup_browse_list(handle: str, volume: str = Query(..., max_length=32), path: str = Query("/", max_length=4096)):
+        return svc().browse_list(handle, volume, path)
+
+    @app.get("/api/vmbackup/browse/{handle}/download", dependencies=S)
+    def vmbackup_browse_download(handle: str, volume: str = Query(..., max_length=32), path: str = Query(..., max_length=4096)):
+        name, size, chunks = svc().browse_file(handle, volume, path)
+        return StreamingResponse(chunks, media_type="application/octet-stream",
+                                  headers={"Content-Length": str(size), "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name)})
+
+    @app.post("/api/vmbackup/browse/{handle}/close", dependencies=S)
+    def vmbackup_browse_close(handle: str):
+        svc().browse_close(handle)
+        return {"ok": True}
+
+    # ---- Cross-backup search: a file by name, everywhere or on one machine, across a date or a date range -----------------------------------
+    @app.get("/api/vmbackup/search", dependencies=S)
+    def vmbackup_search(q: str = Query(..., max_length=200), vid: str = Query("", max_length=16), dest: str = Query("", max_length=64),
+                         since: float | None = Query(None), until: float | None = Query(None)):
+        s = svc()
+        dest = dest or s.plan_get()["destination"]
+        if not dest:
+            return {"results": [], "errors": [], "points_searched": 0, "points_available": 0, "truncated": False}
+        return s.search(dest, q, vid or None, since, until)

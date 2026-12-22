@@ -42,6 +42,7 @@ POINT_MARKER = "point.json"              # written last, after every disk's .pac
 DISKS = ("disk0", "cdrom", "unattend", "nvram")          # the disk names a machine can have (core.py's own whole-vault backup copies the same set)
 TYPES = ("full", "incremental", "differential")
 NAME_RE = re.compile(r"^[^\s/\\][^/\\]{0,59}$")          # a reasonable machine name: 1-60 characters, not starting with whitespace, no path separators
+VID_RE = re.compile(r"^[0-9a-f]{10}$")                    # exactly how core.py makes a machine id, always
 
 
 class VMBackupError(PolicyError):
@@ -139,6 +140,26 @@ def new_point_name() -> str:
 def is_complete(p: Path) -> bool:
     """point.json is written last, after every disk's .pack file, so a point that has it was finished."""
     return (p / POINT_MARKER).is_file()
+
+
+def clean_vid(vid) -> str:
+    """A machine id, exactly as core.py always makes one -- ten lowercase hex characters -- and never anything else. This is what keeps a machine
+    id safe to use as a path component: pathlib's own "/" operator replaces the left side outright if the right side looks absolute, and even a
+    plain ".." would walk up and out of a destination's own backups folder, so every vmbackupsvc.py method that turns a vid into a path validates
+    it with this first, rather than trusting it just because it came out of a URL that otherwise looked fine."""
+    vid = str(vid or "")
+    if not VID_RE.match(vid):
+        raise VMBackupError("That is not a machine id Yado One recognizes.")
+    return vid
+
+
+def list_machines(root: Path) -> list[str]:
+    """Every machine id with a backup folder directly under `root` (a destination's own vmbackups folder) -- for searching "everywhere". Only
+    real-looking ids are returned: the destination's own scratch folder lives next to `root`, not inside it, but this is cheap insurance either way."""
+    try:
+        return sorted(e.name for e in os.scandir(root) if e.is_dir(follow_symlinks=False) and VID_RE.match(e.name))
+    except OSError:
+        return []
 
 
 def list_points(root: Path) -> list[dict]:

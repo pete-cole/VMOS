@@ -1,13 +1,18 @@
 """Web API of VM Backups: just the HTTP wiring (routes exist, need a signed-in console, validate their bodies, and call through to vmos/vmbackupsvc.py)
 -- the actual backup/restore logic has its own tests in test_vmbackupsvc.py and test_vmbackup.py."""
+import shutil
+import subprocess
+
 import pytest
 from fastapi.testclient import TestClient
 
 from conftest import ADM, VOL
+from vmos import prefetch
 from vmos.api import create_app
 from vmos.core import VMOS
 
 H = {"X-VMOS": "1"}
+NEEDS_FS = pytest.mark.skipif(not prefetch.available() or not shutil.which("mke2fs"), reason="needs pytsk3 and mke2fs")
 
 
 @pytest.fixture
@@ -93,3 +98,106 @@ def test_api_requires_a_signed_in_console(cfg):
     c.post("/api/init", json={"volume_password": VOL, "admin_password": ADM}, headers=H)
     c.cookies.clear()
     assert c.get("/api/vmbackup", headers=H).status_code == 401
+
+
+def ext4_point(core, vid, files):
+    """Writes a small real ext4 filesystem onto the machine's disk0 and backs it up -- see test_vmbackupsvc.py's own copy for why."""
+    root = core.cfg.vault_dir.parent / "fsroot"
+    shutil.rmtree(root, ignore_errors=True)
+    for path, text in files.items():
+        p = root / path.lstrip("/")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    img = core.cfg.vault_dir.parent / "disk.img"
+    subprocess.run(["truncate", "-s", "64M", img], check=True)
+    subprocess.run(["mke2fs", "-q", "-t", "ext4", "-d", str(root), str(img)], check=True)
+    core._store(vid).write(0, img.read_bytes())
+    img.unlink()
+    shutil.rmtree(root, ignore_errors=True)
+    return core.vmbk.run_now(ADM, vid)
+
+
+@NEEDS_FS
+def test_browse_open_list_download_and_close_round_trip_through_the_api(site):
+    c, core = site
+    vid = machine(core)
+    c.post("/api/vmbackup/destinations/system", json={"admin_password": ADM, "on": True}, headers=H)
+    c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30, "steady_type": "incremental"}, headers=H)
+    point = ext4_point(core, vid, {"docs/report.txt": "Q3 figures"})
+
+    r = c.post(f"/api/vmbackup/{vid}/browse", json={"point": point["id"]}, headers=H)
+    assert r.status_code == 200
+    body = r.json()
+    handle, volumes = body["handle"], body["volumes"]
+    assert volumes and volumes[0]["type"] == "ext4"
+    vol = volumes[0]["id"]
+
+    r = c.get(f"/api/vmbackup/browse/{handle}/list", params={"volume": vol, "path": "/docs"}, headers=H)
+    assert r.status_code == 200 and [e["name"] for e in r.json()["entries"]] == ["report.txt"]
+
+    r = c.get(f"/api/vmbackup/browse/{handle}/download", params={"volume": vol, "path": "/docs/report.txt"}, headers=H)
+    assert r.status_code == 200 and r.content == b"Q3 figures"
+    assert "report.txt" in r.headers["content-disposition"]
+
+    r = c.post(f"/api/vmbackup/browse/{handle}/close", headers=H)
+    assert r.status_code == 200
+    assert c.get(f"/api/vmbackup/browse/{handle}/list", params={"volume": vol, "path": "/"}, headers=H).status_code == 400
+
+
+@NEEDS_FS
+def test_browse_download_refuses_a_path_traversal_attempt(site):
+    """A ".." in the path never reaches the disk reader as a literal path segment -- it is refused outright, the same as it would be for a live
+    machine's own file transfer -- so this can never be used to read a file outside the backup's own reconstructed disk."""
+    c, core = site
+    vid = machine(core)
+    c.post("/api/vmbackup/destinations/system", json={"admin_password": ADM, "on": True}, headers=H)
+    c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30, "steady_type": "incremental"}, headers=H)
+    point = ext4_point(core, vid, {"a.txt": "one"})
+    r = c.post(f"/api/vmbackup/{vid}/browse", json={"point": point["id"]}, headers=H)
+    handle, vol = r.json()["handle"], r.json()["volumes"][0]["id"]
+
+    r = c.get(f"/api/vmbackup/browse/{handle}/download", params={"volume": vol, "path": "/../../../etc/passwd"}, headers=H)
+    assert r.status_code == 400
+    c.post(f"/api/vmbackup/browse/{handle}/close", headers=H)
+
+
+def test_browse_open_rejects_a_machine_id_that_is_not_the_real_shape(site):
+    """A machine id is always ten lowercase hex characters -- anything else is refused by vmbackupsvc itself (see test_vmbackupsvc.py for the
+    full list of shapes tried), surfacing here as a clean 400, never a 500 or a path that happens to resolve somewhere unexpected."""
+    c, core = site
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [], "system", 30, "incremental")      # a real destination, so these routes actually reach vmbackupsvc's own vid check
+    for bad in ("not-a-real-id", "..", "UPPERCASE1"):
+        # ".." never even reaches vmbackupsvc -- the HTTP client itself folds "vmbackup/../browse" down to "/api/browse", which is a 404. Either
+        # way nothing here ever succeeds or crashes, which is the property this test actually cares about.
+        r = c.post(f"/api/vmbackup/{bad}/browse", json={"point": "20260101-000000-000000"}, headers=H)
+        assert r.status_code in (400, 404), (bad, r.status_code, r.text)
+        r = c.get(f"/api/vmbackup/{bad}/points", headers=H)
+        assert r.status_code in (400, 404), (bad, r.status_code, r.text)
+
+
+@NEEDS_FS
+def test_search_finds_a_file_through_the_api(site):
+    c, core = site
+    vid = machine(core)
+    c.post("/api/vmbackup/destinations/system", json={"admin_password": ADM, "on": True}, headers=H)
+    c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30, "steady_type": "incremental"}, headers=H)
+    ext4_point(core, vid, {"march_invoice.pdf": "x"})
+
+    r = c.get("/api/vmbackup/search", params={"q": "invoice"}, headers=H)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["results"] and body["results"][0]["vid"] == vid
+    assert any(m["path"] == "/march_invoice.pdf" for m in body["results"][0]["matches"])
+
+    r = c.get("/api/vmbackup/search", params={"q": "invoice", "vid": vid}, headers=H)
+    assert r.status_code == 200 and r.json()["results"]
+
+    r = c.get("/api/vmbackup/search", params={"q": "   "}, headers=H)
+    assert r.status_code == 400
+
+
+def test_search_with_no_destination_set_up_yet_returns_quietly_empty(site):
+    c, _ = site
+    r = c.get("/api/vmbackup/search", params={"q": "anything"}, headers=H)
+    assert r.status_code == 200 and r.json() == {"results": [], "errors": [], "points_searched": 0, "points_available": 0, "truncated": False}

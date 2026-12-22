@@ -1,10 +1,13 @@
 // VM Backups & Disaster Recovery: full, incremental, differential and "new full" backups of whole machines -- compressed, encrypted under the volume
 // password, and kept on whichever Storage pools, NAS or cloud connections are turned on below. A restore can overwrite a machine as it is, or create a
 // new one, so a backup is also how a machine gets to a different server (restore the server's own Backup/Restore Config there first, then this).
-import { h, icon, clear, toast, modal, askAdmin, ago } from "../dom.js";
+import { h, icon, clear, toast, modal, askAdmin, ago, fmtBytes } from "../dom.js";
 import { api } from "../api.js";
 import { go } from "../nav.js";
 import { note, chip, field } from "./storui.js";
+
+const qs = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+const joinPath = (dir, name) => (dir === "/" ? "" : dir) + "/" + name;
 
 const TYPE_HELP = {
   full: ["Full", "Every bit of the machine's disks, kept on its own. The slowest and biggest backup, but the only kind a restore can start from."],
@@ -114,7 +117,8 @@ export function mount() {
         !realDests.length ? h("div", { style: { marginTop: "8px" } }, h("button", { class: "btn sm", type: "button", onclick: () => go("storage") }, icon("drive", 14), "Add a pool, NAS or cloud connection on Storage first")) : null) : null,
       h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap" } },
         h("button", { class: "btn", type: "button", onclick: () => setupWizard(ctx, v) }, icon("spark", 16), "Guided setup…"),
-        v.plan.machines.length ? h("button", { class: "btn ghost", type: "button", onclick: () => restoreWizard(ctx, v) }, icon("spark", 16), "Guided restore…") : null),
+        v.plan.machines.length ? h("button", { class: "btn ghost", type: "button", onclick: () => restoreWizard(ctx, v) }, icon("spark", 16), "Guided restore…") : null,
+        v.plan.machines.length ? h("button", { class: "btn ghost", type: "button", onclick: () => searchDialog(ctx, v) }, icon("search", 16), "Find a file…") : null),
       destCard(ctx, v), planCard(ctx, v),
       v.ready && v.plan.machines.length ? h("div", { class: "stack", style: { gap: "12px" } }, v.plan.machines.map((vid) => machineCard(ctx, v, vid))) :
         h("div", { class: "card muted" }, v.plan.machines.length ? "Turn on a destination above to start backing these machines up." : "Add a machine to the plan above to start backing it up."));
@@ -270,8 +274,59 @@ async function loadPoints(ctx, vid, box, name) {
   clear(box).append(points.length ? h("table", { class: "dir-table", style: { width: "100%" } },
     h("tbody", {}, points.map((p) => h("tr", {},
       h("td", {}, icon("clock", 14), " ", ago(p.time)), h("td", {}, typeChip(p.type)),
-      h("td", { style: { textAlign: "right" } }, h("button", { class: "btn sm ghost", type: "button", onclick: () => restoreDialog(ctx, vid, name, p, () => loadPoints(ctx, vid, box, name)) }, icon("download", 14), "Restore…")))))) :
+      h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => browseDialog(vid, name, p) }, icon("folder", 14), "Browse files…"), " ",
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => restoreDialog(ctx, vid, name, p, () => loadPoints(ctx, vid, box, name)) }, icon("download", 14), "Restore…")))))) :
     h("p", { class: "muted", style: { margin: 0 } }, "No backups yet."));
+}
+
+// ---- file-level recovery: look inside one backup point without restoring the whole machine -------------------------------------------------------
+function browseDialog(vid, name, point) {
+  let handle = null, vols = [], vol = null, path = "/", listing = null, alive = true, seq = 0;
+  const body = h("div", { class: "stack", style: { gap: "10px" } }, h("p", { class: "muted row", style: { margin: 0, gap: "8px" } }, h("span", { class: "spin" }), "Opening the backup…"));
+  const m = modal({ title: `Browse files -- ${name}`, wide: true, body: [body], actions: [{ label: "Close", kind: "ghost", value: "no" }] });
+  m.done.then(() => { alive = false; if (handle) api(`/api/vmbackup/browse/${handle}/close`, {}).catch(() => {}); });
+
+  function volLabel(v, i) { return v.system === "windows" ? "Windows" : v.system === "linux" ? "Linux" : `Disk ${i + 1}`; }
+  function draw() {
+    if (!alive) return;
+    if (!vols.length) { clear(body).append(h("p", { class: "muted", style: { margin: 0 } }, "Yado One found no file system it could read in this backup.")); return; }
+    const parts = path.split("/").filter(Boolean);
+    const crumbs = h("nav", { class: "crumbs" }, h("button", { class: "crumb", type: "button", onclick: () => open("/") }, icon("folder", 15), "This disk"));
+    let acc = "";
+    for (const p of parts) { acc += "/" + p; const to = acc; crumbs.append(h("span", { class: "sep" }, "/"), h("button", { class: "crumb", type: "button", onclick: () => open(to) }, p)); }
+    const volRow = vols.length > 1 ? h("div", { class: "row", style: { gap: "8px" } }, vols.map((v, i) =>
+      h("button", { class: `btn sm ${v.id === vol.id ? "" : "ghost"}`, type: "button", onclick: () => { vol = v; path = "/"; load(); } }, volLabel(v, i)))) : null;
+    const rows = !listing ? [h("p", { class: "muted" }, "Loading…")] : !listing.entries.length ? [h("p", { class: "muted" }, "This folder is empty.")] :
+      [h("table", { class: "dir-table", style: { width: "100%" } }, h("tbody", {}, listing.entries.map((e) => h("tr", {},
+        h("td", {}, e.type === "dir" ? h("button", { class: "linkbtn", type: "button", onclick: () => open(joinPath(path, e.name)) }, icon("folder", 15), e.name) :
+          h("span", { class: "fname" }, icon("file", 15), e.name)),
+        h("td", {}, e.type === "file" ? fmtBytes(e.size) : ""), h("td", {}, e.mtime ? ago(e.mtime) : ""),
+        h("td", { style: { textAlign: "right" } }, e.type === "file" ?
+          h("a", { class: "btn sm ghost", href: `/api/vmbackup/browse/${handle}/download?${qs({ volume: vol.id, path: joinPath(path, e.name) })}`, download: e.name }, icon("download", 14), "Download") : null)))))];
+    if (listing && listing.truncated) rows.push(h("p", { class: "muted", style: { fontSize: "13px" } }, "This folder holds a lot of items -- only the first ones are shown."));
+    clear(body).append(...(volRow ? [volRow] : []), crumbs, ...rows);
+  }
+  async function load() {
+    const my = ++seq; listing = null; draw();
+    let r;
+    try { r = await api(`/api/vmbackup/browse/${handle}/list?${qs({ volume: vol.id, path })}`); }
+    catch (e) { if (my !== seq || !alive) return; toast(e.message, "error"); listing = { entries: [], truncated: false }; draw(); return; }
+    if (my !== seq || !alive) return;
+    listing = r; draw();
+  }
+  function open(p) { path = p; load(); }
+
+  (async () => {
+    let r;
+    try { r = await api(`/api/vmbackup/${vid}/browse`, { point: point.id }); }
+    catch (e) { if (alive) clear(body).append(note("bad", e.message)); return; }
+    if (!alive) { api(`/api/vmbackup/browse/${r.handle}/close`, {}).catch(() => {}); return; }
+    handle = r.handle; vols = r.volumes; vol = vols[0] || null;
+    draw();
+    if (vol) load();
+  })();
+  return m;
 }
 
 function restoreDialog(ctx, vid, name, point, onDone) {
@@ -350,4 +405,78 @@ function restoreWizard(ctx, v) {
       } },
   ];
   return stepWizard("Guided restore", steps);
+}
+
+// ---- cross-backup search: a file by name, everywhere or on one machine, across a date or a date range -------------------------------------------
+function searchDialog(ctx, v) {
+  const names = Object.fromEntries(v.machines.map((m) => [m.id, m.name]));
+  const handles = new Map();                                     // "vid:point" -> Promise<handle>, opened the first time a file from that point is downloaded
+  let alive = true;
+
+  const scopeEverywhere = h("input", { type: "radio", name: "vmbk-search-scope", checked: true });
+  const scopeOne = h("input", { type: "radio", name: "vmbk-search-scope" });
+  const vidSelect = h("select", { class: "input", disabled: true, "aria-label": "Machine" },
+    v.plan.machines.map((vid) => h("option", { value: vid }, names[vid] || vid)));
+  scopeEverywhere.onchange = () => { vidSelect.disabled = true; };
+  scopeOne.onchange = () => { vidSelect.disabled = false; };
+  const from = h("input", { class: "input", type: "date" });
+  const to = h("input", { class: "input", type: "date" });
+  const q = h("input", { class: "input", type: "text", placeholder: "File or folder name" });
+  const results = h("div", { class: "stack", style: { gap: "12px" } });
+
+  async function download(grp, mt) {
+    const key = `${grp.vid}:${grp.point_id}`;
+    if (!handles.has(key)) handles.set(key, api(`/api/vmbackup/${grp.vid}/browse`, { point: grp.point_id }).then((r) => r.handle).catch((e) => { handles.delete(key); throw e; }));
+    let handle;
+    try { handle = await handles.get(key); } catch (e) { toast(e.message, "error"); return; }
+    if (!alive) return;
+    const a = h("a", { href: `/api/vmbackup/browse/${handle}/download?${qs({ volume: mt.volume, path: mt.path })}`, download: mt.path.split("/").pop() || "file" });
+    document.body.append(a); a.click(); a.remove();
+  }
+
+  function drawResults(r) {
+    clear(results);
+    if (r.errors.length) results.append(note("warn", `${r.errors.length} backup${r.errors.length === 1 ? "" : "s"} could not be read and ${r.errors.length === 1 ? "was" : "were"} skipped.`));
+    if (!r.results.length) { results.append(h("p", { class: "muted" }, "No matches.")); return; }
+    for (const grp of r.results) {
+      results.append(h("div", { class: "card", style: { padding: "12px" } },
+        h("div", { class: "row", style: { gap: "8px", alignItems: "center", flexWrap: "wrap" } }, icon("cube", 16), h("b", {}, grp.vm_name), typeChip(grp.point_type), h("span", { class: "muted" }, ago(grp.point_time))),
+        h("table", { class: "dir-table", style: { width: "100%", marginTop: "8px" } }, h("tbody", {}, grp.matches.map((mt) => h("tr", {},
+          h("td", {}, icon(mt.type === "dir" ? "folder" : "file", 14), " ", mt.path),
+          h("td", {}, mt.type === "file" ? fmtBytes(mt.size) : ""),
+          h("td", { style: { textAlign: "right" } }, mt.type === "file" ? h("button", { class: "btn sm ghost", type: "button", onclick: () => download(grp, mt) }, icon("download", 14), "Download") : null)))))));
+    }
+    if (r.truncated) results.append(note("warn", "This stopped before looking at everything -- narrow it to one machine or a shorter date range to see the rest."));
+  }
+
+  async function run() {
+    if (!q.value.trim()) { toast("Type something to search for.", "error"); return; }
+    if (!scopeEverywhere.checked && !vidSelect.value) { toast("Pick a machine, or search everywhere.", "error"); return; }
+    clear(results).append(h("p", { class: "muted row", style: { margin: 0, gap: "8px" } }, h("span", { class: "spin" }), "Searching…"));
+    const params = { q: q.value };
+    if (!scopeEverywhere.checked) params.vid = vidSelect.value;
+    if (from.value) params.since = Math.floor(new Date(`${from.value}T00:00:00`).getTime() / 1000);
+    if (to.value) params.until = Math.floor(new Date(`${to.value}T23:59:59`).getTime() / 1000);
+    let r;
+    try { r = await api(`/api/vmbackup/search?${qs(params)}`); } catch (e) { if (alive) clear(results).append(note("bad", e.message)); return; }
+    if (alive) drawResults(r);
+  }
+  q.onkeydown = (e) => { if (e.key === "Enter") run(); };
+
+  const m = modal({
+    title: "Find a file across your backups", wide: true,
+    body: [h("div", { class: "stack", style: { gap: "12px" } },
+      h("div", { class: "row", style: { gap: "18px", flexWrap: "wrap" } },
+        h("label", { class: "row", style: { gap: "6px", alignItems: "center" } }, scopeEverywhere, "Everywhere"),
+        h("label", { class: "row", style: { gap: "6px", alignItems: "center" } }, scopeOne, "This machine:", vidSelect)),
+      h("div", { class: "row", style: { gap: "16px", flexWrap: "wrap" } },
+        field("From", from, { help: "Optional. Leave both dates blank to search every backup, newest first." }),
+        field("To", to),
+        field("File or folder name", q)),
+      h("div", {}, h("button", { class: "btn primary", type: "button", onclick: run }, icon("search", 16), "Search"))),
+      results],
+    actions: [{ label: "Close", kind: "ghost", value: "no" }],
+  });
+  m.done.then(() => { alive = false; for (const p of handles.values()) p.then((handle) => api(`/api/vmbackup/browse/${handle}/close`, {}).catch(() => {})).catch(() => {}); });
+  return m;
 }

@@ -41,6 +41,42 @@ def test_prefetch_reads_ext4_without_booting(tmp_path, vault):
     with pytest.raises(KeyError): b.get(bid)
 
 
+@pytest.mark.skipif(not prefetch.available() or not shutil.which("mkfs.ext4"), reason="needs pytsk3 + mkfs.ext4")
+def test_find_looks_for_files_and_folders_by_name(tmp_path, vault):
+    """find() is the lighter, filename-only search VM Backups' cross-backup search uses -- no text extraction, just names, bounded by a limit
+    and a time budget so an interactive search of a big disk cannot run away."""
+    src = tmp_path / "root"; (src / "Invoices" / "2026").mkdir(parents=True)
+    (src / "Invoices" / "2026" / "march_invoice.pdf").write_text("x")
+    (src / "Invoices" / "receipt.txt").write_text("y")
+    (src / "notes.md").write_text("z")
+    img = tmp_path / "g2.img"
+    subprocess.run(["truncate", "-s", "16M", img], check=True)
+    subprocess.run(["mkfs.ext4", "-q", "-d", str(src), str(img)], check=True)
+    st = DiskStore.create(tmp_path / "vmf", "vmf", 16 << 20, vault.subkey("disk:vmf", 64), vault.subkey("mac:vmf"), vault.subkey("meta:vmf"), vault.admin_pub)
+    with open(img, "rb") as f:
+        off = 0
+        while chunk := f.read(1 << 20):
+            st.write(off, chunk); off += len(chunk)
+    vols = prefetch.volumes(st)
+    assert vols
+    vol = vols[0]["id"]
+
+    hit = prefetch.find(st, vol, "invoice")
+    paths = {m["path"] for m in hit["matches"]}
+    assert "/Invoices" in paths                                    # a folder whose name matches is a hit too
+    assert "/Invoices/2026/march_invoice.pdf" in paths
+    assert "/Invoices/receipt.txt" not in paths                     # "receipt.txt" does not contain "invoice"
+    assert not hit["truncated"]
+
+    # case-insensitive, and a limit that is hit stops early and says so
+    assert {m["path"] for m in prefetch.find(st, vol, "INVOICE")["matches"]} == paths
+    small = prefetch.find(st, vol, "o", limit=1)
+    assert len(small["matches"]) == 1 and small["truncated"] is True
+
+    with pytest.raises(prefetch.DiskError):
+        prefetch.find(st, vol, "   ")
+
+
 # ---------------------------------------------------------------------------------------------------------------------- the index lives in memory: keep it small
 def _ntfs_store(tmp_path, vault, files):
     """A real NTFS volume (made with libguestfs) copied into a DiskStore. files: {path: bytes}"""

@@ -24,6 +24,12 @@ ALLOWED_KEY = "vmbk:allowed"
 PLAN_KEY = "vmbk:plan"
 STEADY_TYPES = ("incremental", "differential")
 BROWSE_TTL = 1800            # a browse session left open with nothing asked of it this long is reaped: it is scratch space, not a restore
+MAX_BROWSE_SESSIONS = 8      # a reconstructed backup is real scratch disk space on the destination; this bounds how many can be open at once
+MAX_SEARCH_POINTS = 12       # how many backup points one search looks through, newest first -- a hard cap so "everywhere" cannot reconstruct the whole history
+SEARCH_VOLUME_BUDGET = 6.0   # seconds to spend walking one file system before moving on
+SEARCH_OVERALL_BUDGET = 30.0  # seconds the whole search is allowed before it stops and says it stopped early, rather than quietly skipping backups
+SEARCH_MAX_MATCHES_PER_POINT = 100
+SEARCH_MAX_MATCHES_TOTAL = 300
 
 
 class VMBackupManager:
@@ -129,11 +135,13 @@ class VMBackupManager:
         return self.c._vsub(vid, f"vmbk:{vid}", 32)
 
     def points(self, vid, dest_id) -> list[dict]:
+        vid = V.clean_vid(vid)
         return [{k: v for k, v in p.items() if k != "path"} for p in V.list_points(self._dest_root(dest_id) / vid)]
 
     def run_now(self, admin_pw, vid, kind=None, source="manual") -> dict:
         """source="manual": a person pressed the button, admin_pw is checked. source="schedule": the plan's own schedule fired it -- no password
         is asked (the administrator already chose the schedule with one), but the run is still audited with this source."""
+        vid = V.clean_vid(vid)
         plan = self.plan_get()
         if vid not in plan["machines"]:
             raise V.VMBackupError("This machine is not part of the VM Backups plan yet. Add it on the Storage page first.")
@@ -196,9 +204,11 @@ class VMBackupManager:
                 self.c.audit.log("vmbackup.schedule_failed", vm=vid, error=str(e)[:160])
 
     def restore_plan(self, vid, dest_id, point_id) -> list[dict]:
+        vid = V.clean_vid(vid)
         return [{k: v for k, v in p.items() if k != "path"} for p in V.restore_plan(V.list_points(self._dest_root(dest_id) / vid), point_id)]
 
     def restore_now(self, admin_pw, vid, dest_id, point_id, to="existing", new_name=None) -> dict:
+        vid = V.clean_vid(vid)
         root = self._dest_root(dest_id) / vid
         points = V.list_points(root)
         target = next((p for p in points if p["id"] == point_id and p["complete"]), None)
@@ -230,21 +240,19 @@ class VMBackupManager:
         return {"vm": vid}
 
     # ---- file-level recovery: look inside a backup point without restoring the whole machine ---------------------------------------------------
-    def browse_open(self, vid, dest_id, point_id) -> str:
-        """Reconstruct a backup point's disk0 onto a throwaway scratch disk, and return a handle for browse_volumes/browse_list/browse_file/
-        browse_close. The scratch disk is never a real machine: it is not in self.c.index.vms(), its keys are random and kept only in memory, and
-        its files are deleted when the handle is closed (or reaped after being left open too long, see BROWSE_TTL)."""
-        if not prefetch.available():
-            raise V.VMBackupError("This server cannot read machine disks (the pytsk3 package is missing).")
+    def _reconstruct(self, vid, dest_id, point_id, tag):
+        """Build a throwaway scratch DiskStore holding one backup point's disk0, fully reconstructed and ready to read -- the one piece of real
+        work both browse_open (keeps it open for a while, under its own handle) and search (reads it once and discards it immediately) share.
+        The scratch disk is never a real machine: it is not in self.c.index.vms(), its keys are random and kept only in memory. The caller owns
+        the returned store and directory and must clean both up itself (store.close(), then shutil.rmtree)."""
+        vid = V.clean_vid(vid)
         root = self._dest_root(dest_id) / vid
         target = next((p for p in V.list_points(root) if p["id"] == point_id and p["complete"]), None)
         if not target:
             raise V.VMBackupError("That backup point was not found.")
-        self._browse_gc()
-        bid = uuid.uuid4().hex[:12]
-        scratch_dir = self._scratch_dir(dest_id) / f"browse-{bid}"
+        scratch_dir = self._scratch_dir(dest_id) / f"browse-{tag}"
         size = int((target.get("vm_meta") or {}).get("size") or (1 << 30))
-        store = DiskStore.create(scratch_dir, f"vmbk-browse-{bid}", size, os.urandom(64), os.urandom(32), os.urandom(32),
+        store = DiskStore.create(scratch_dir, f"vmbk-browse-{tag}", size, os.urandom(64), os.urandom(32), os.urandom(32),
                                   self.c.vault.admin_pub, name="disk0", max_snaps=0)
         try:
             V.apply_restore(root, {"disk0": store}, point_id, self._key_for(vid), vid, scratch_dir)
@@ -252,7 +260,21 @@ class VMBackupManager:
             store.close()
             shutil.rmtree(scratch_dir, ignore_errors=True)
             raise
-        self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id}
+        return store, scratch_dir, target
+
+    def browse_open(self, vid, dest_id, point_id) -> str:
+        """Reconstruct a backup point's disk0 and return a handle for browse_volumes/browse_list/browse_file/browse_close. Its scratch files are
+        deleted when the handle is closed, or reaped after being left open too long (BROWSE_TTL) or at vault lock (close_all_browse)."""
+        if not prefetch.available():
+            raise V.VMBackupError("This server cannot read machine disks (the pytsk3 package is missing).")
+        vid = V.clean_vid(vid)
+        self._browse_gc()
+        if len(self._browse) >= MAX_BROWSE_SESSIONS:
+            raise V.VMBackupError("Too many backup previews are open at once. Close one first, then try again.")
+        bid = uuid.uuid4().hex[:12]
+        store, scratch_dir, _ = self._reconstruct(vid, dest_id, point_id, bid)
+        self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id, "destination": dest_id}
+        self.c.audit.log("vmbackup.browse_opened", vm=vid, destination=dest_id, point=point_id)
         return bid
 
     def _browse_handle(self, bid) -> dict:
@@ -276,11 +298,14 @@ class VMBackupManager:
 
     def browse_file(self, bid, volume, path):
         """(file name, size, chunks) of one file inside the backup, for downloading -- the same shape core.fs_open returns for a live machine."""
+        h = self._browse_handle(bid)
         try:
-            size, chunks = prefetch.open_path(self._browse_handle(bid)["store"], volume, path)
+            size, chunks = prefetch.open_path(h["store"], volume, path)
         except prefetch.DiskError as e:
             raise V.VMBackupError(str(e)) from None
         name = prefetch.clean_path(path).rsplit("/", 1)[-1] or "file"
+        self.c.audit.log("vmbackup.file_downloaded", vm=h["vid"], destination=h.get("destination", ""), point=h["point"], volume=volume,
+                          path=prefetch.clean_path(path), bytes=size)
         return name, size, chunks
 
     def browse_close(self, bid) -> None:
@@ -306,9 +331,80 @@ class VMBackupManager:
         for bid in stale:
             self._browse_discard(self._browse.pop(bid))
 
+    # ---- cross-backup search: find a file by name, everywhere or on one machine, across a date or a date range --------------------------------
+    def search(self, dest_id, query, vid=None, since=None, until=None) -> dict:
+        """Files or folders whose name holds `query` (case-insensitive), in complete backup points at `dest_id`: every machine that has backups
+        there (vid=None, "everywhere"), or just one (vid). since/until (epoch seconds) narrow it to points made in that span; given neither, the
+        newest points are searched first. A search is bounded on purpose -- MAX_SEARCH_POINTS points at most, SEARCH_OVERALL_BUDGET seconds at
+        most -- and says in the result when it stopped early, rather than silently leaving some backups unsearched."""
+        if not prefetch.available():
+            raise V.VMBackupError("This server cannot read machine disks (the pytsk3 package is missing).")
+        query = (query or "").strip()
+        if not query:
+            raise V.VMBackupError("Type something to search for.")
+        root = self._dest_root(dest_id)
+        vids = [V.clean_vid(vid)] if vid else V.list_machines(root)
+        names = {m["id"]: m["name"] for m in self.machines()}
+        candidates = []
+        for v in vids:
+            for p in V.list_points(root / v):
+                if not p["complete"]:
+                    continue
+                if since is not None and p["time"] < since:
+                    continue
+                if until is not None and p["time"] > until:
+                    continue
+                candidates.append((v, p))
+        candidates.sort(key=lambda vp: vp[1]["time"], reverse=True)
+        points_available = len(candidates)
+        candidates = candidates[:MAX_SEARCH_POINTS]
+        deadline = time.time() + SEARCH_OVERALL_BUDGET
+        results, errors, total_matches = [], [], 0
+        stopped_early = points_available > len(candidates)
+        for v, p in candidates:
+            if time.time() >= deadline:
+                stopped_early = True
+                break
+            try:
+                store, scratch_dir, target = self._reconstruct(v, dest_id, p["id"], uuid.uuid4().hex[:12])
+            except V.VMBackupError as e:
+                errors.append({"vid": v, "point": p["id"], "message": str(e)})
+                continue
+            matches = []
+            try:
+                for vol in prefetch.volumes(store):
+                    if time.time() >= deadline:
+                        stopped_early = True
+                        break
+                    try:
+                        found = prefetch.find(store, vol["id"], query, limit=SEARCH_MAX_MATCHES_PER_POINT - len(matches), budget=SEARCH_VOLUME_BUDGET)
+                    except prefetch.DiskError as e:
+                        errors.append({"vid": v, "point": p["id"], "message": str(e)})
+                        continue
+                    matches.extend({**m, "volume": vol["id"]} for m in found["matches"])
+                    if found["truncated"]:
+                        stopped_early = True
+                    if len(matches) >= SEARCH_MAX_MATCHES_PER_POINT:
+                        break
+            except prefetch.DiskError as e:                     # e.g. volumes() itself could not make sense of this one point's disk
+                errors.append({"vid": v, "point": p["id"], "message": str(e)})
+            finally:
+                store.close()
+                shutil.rmtree(scratch_dir, ignore_errors=True)
+            if matches:
+                total_matches += len(matches)
+                results.append({"vid": v, "vm_name": names.get(v) or (target.get("vm_meta") or {}).get("name") or v,
+                                 "point_id": p["id"], "point_time": p["time"], "point_type": p["type"], "matches": matches})
+            if total_matches >= SEARCH_MAX_MATCHES_TOTAL:
+                stopped_early = True
+                break
+        self.c.audit.log("vmbackup.search", query=query[:120], scope=(vid or "everywhere"), points=len(results) + len(errors))
+        return {"results": results, "errors": errors, "points_searched": len(candidates), "points_available": points_available, "truncated": stopped_early}
+
     def forget(self, admin_pw, vid, dest_id) -> None:
         """Remove every VM Backup of this machine at this destination (the machine itself is untouched). For when a machine is deleted, or the
         administrator no longer wants its history kept there."""
+        vid = V.clean_vid(vid)
         root = self._dest_root(dest_id) / vid
         if not root.exists():
             return

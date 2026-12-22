@@ -247,6 +247,61 @@ def open_path(store, volume, path):
     return size, chunks()
 
 
+def find(store, volume, query, limit=200, budget=15.0):
+    """Walk every folder of one volume looking for files or folders whose name holds `query` (case-insensitive, substring). Returns
+    {"matches": [{"path", "type" ("file" or "dir"), "size", "mtime"}], "truncated": bool} -- stopped early once `limit` matches are found, or
+    `budget` seconds have passed: a disk can hold millions of names, and this is for an interactive search, not a full index (see scan() for
+    that)."""
+    query = (query or "").strip().lower()
+    if not query:
+        raise DiskError("Type something to search for.")
+    fs = _open_volume(store, volume)
+    deadline = time.monotonic() + budget
+    matches, truncated, walked = [], False, 0
+    skip = WINDOWS_OWN if _windows_root(fs) else set()
+    seen, stack = set(), [(fs.open_dir(path="/"), "")]
+    while stack:
+        if time.monotonic() > deadline:
+            truncated = True
+            break
+        d, base = stack.pop()
+        try:
+            entries = list(d)
+        except IOError:
+            continue
+        for e in entries:
+            try:
+                name = e.info.name.name.decode("utf-8", "replace")
+                m = e.info.meta
+                if name in (".", "..") or m is None or (m.addr in seen and m.type == pytsk3.TSK_FS_META_TYPE_DIR):
+                    continue
+            except (IOError, UnicodeError):
+                continue
+            walked += 1
+            full = f"{base}/{name}"
+            if m.type == pytsk3.TSK_FS_META_TYPE_DIR:
+                if base == "" and name.lower() in skip:
+                    continue
+                seen.add(m.addr)
+                try:
+                    stack.append((e.as_directory(), full))
+                except IOError:
+                    pass
+                if query in name.lower():
+                    matches.append({"path": full, "type": "dir", "size": 0, "mtime": float(m.mtime)})
+            elif m.type == pytsk3.TSK_FS_META_TYPE_REG and (e.info.name.flags & pytsk3.TSK_FS_NAME_FLAG_ALLOC) and query in name.lower():
+                matches.append({"path": full, "type": "file", "size": int(m.size), "mtime": float(m.mtime)})
+            if len(matches) >= limit:
+                truncated = True
+                break
+            if walked >= MAX_FILES:
+                truncated = True
+                break
+        if truncated:
+            break
+    return {"matches": matches, "truncated": truncated}
+
+
 def read_file(store, loc, cap=64 << 20):
     off, inode = (int(x) for x in loc.split(":"))
     fs = pytsk3.FS_Info(_Img(store), offset=off)
