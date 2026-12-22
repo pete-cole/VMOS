@@ -1,11 +1,10 @@
 {
- "id": "c-20261222-093957",
- "title": "Directory Services: Advanced Services (DNS, Auditing)",
- "summary": "A new Advanced Services tab on Directory Services adds wizards for DNS and for Auditing, with more areas on the way.",
+ "id": "c-20261222-100156",
+ "title": "Directory Services: Trust Relationships (Phase 2)",
+ "summary": "The Advanced Services tab can now show the trusts your domain already has, and build the exact command to set up a new one.",
  "changes": [
-  "DNS (Active Directory-Integrated Zones): browse zones and records, test a name, and get the exact command to add one",
-  "Auditing & Directory Forensics: a friendly page onto the sign-in and change logs your directory already keeps",
-  "Items that need more than one domain controller are shown, not hidden, with a plain reason, for the day Yado One supports it"
+  "Trust Relationships & Boundaries: list existing trusts and get the exact samba-tool command for a new external trust",
+  "Direction is explained in Microsoft's own terms, with a warning and a link, rather than a risky paraphrase"
  ],
  "pages": [
   {
