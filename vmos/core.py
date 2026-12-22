@@ -237,6 +237,8 @@ class VMOS:
             self._stop.set()
             for s in (self.stores or {}).values():
                 s.close()
+            if self.vmbk:
+                self.vmbk.close_all_browse()
             for vid in list(self.vmkeys):
                 self._forget_key(vid)
             if self.nbd:

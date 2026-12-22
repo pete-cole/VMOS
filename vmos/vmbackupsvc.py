@@ -9,20 +9,27 @@ vmos/stor/manager.py (self.c = core, admin-gated writes through core.admin, stat
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import time
+import uuid
 from pathlib import Path
 
+from . import prefetch
 from . import vmbackup as V
+from .blockstore import DiskStore
 from .stor import cmds as C
 
 ALLOWED_KEY = "vmbk:allowed"
 PLAN_KEY = "vmbk:plan"
 STEADY_TYPES = ("incremental", "differential")
+BROWSE_TTL = 1800            # a browse session left open with nothing asked of it this long is reaped: it is scratch space, not a restore
 
 
 class VMBackupManager:
     def __init__(self, core):
         self.c = core
+        self._browse = {}        # handle -> {store, dir, t, vid, point}: open "look inside a backup" sessions, each its own throwaway disk
 
     # ---- destinations -----------------------------------------------------------------------------------------------------------------------
     def _allowed(self) -> set:
@@ -169,6 +176,83 @@ class VMBackupManager:
         V.apply_restore(root, self._disks_for(vid), point_id, key, vid, self._scratch_dir(dest_id))
         self.c.audit.log("vmbackup.restored", vm=vid, destination=dest_id, point=point_id, to=vid)
         return {"vm": vid}
+
+    # ---- file-level recovery: look inside a backup point without restoring the whole machine ---------------------------------------------------
+    def browse_open(self, vid, dest_id, point_id) -> str:
+        """Reconstruct a backup point's disk0 onto a throwaway scratch disk, and return a handle for browse_volumes/browse_list/browse_file/
+        browse_close. The scratch disk is never a real machine: it is not in self.c.index.vms(), its keys are random and kept only in memory, and
+        its files are deleted when the handle is closed (or reaped after being left open too long, see BROWSE_TTL)."""
+        if not prefetch.available():
+            raise V.VMBackupError("This server cannot read machine disks (the pytsk3 package is missing).")
+        root = self._dest_root(dest_id) / vid
+        target = next((p for p in V.list_points(root) if p["id"] == point_id and p["complete"]), None)
+        if not target:
+            raise V.VMBackupError("That backup point was not found.")
+        self._browse_gc()
+        bid = uuid.uuid4().hex[:12]
+        scratch_dir = self._scratch_dir(dest_id) / f"browse-{bid}"
+        size = int((target.get("vm_meta") or {}).get("size") or (1 << 30))
+        store = DiskStore.create(scratch_dir, f"vmbk-browse-{bid}", size, os.urandom(64), os.urandom(32), os.urandom(32),
+                                  self.c.vault.admin_pub, name="disk0", max_snaps=0)
+        try:
+            V.apply_restore(root, {"disk0": store}, point_id, self._key_for(vid), vid, scratch_dir)
+        except BaseException:
+            store.close()
+            shutil.rmtree(scratch_dir, ignore_errors=True)
+            raise
+        self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id}
+        return bid
+
+    def _browse_handle(self, bid) -> dict:
+        h = self._browse.get(bid)
+        if not h:
+            raise V.VMBackupError("This preview of the backup has expired. Open it again.")
+        h["t"] = time.time()
+        return h
+
+    def browse_volumes(self, bid) -> list[dict]:
+        try:
+            return prefetch.volumes(self._browse_handle(bid)["store"])
+        except prefetch.DiskError as e:
+            raise V.VMBackupError(str(e)) from None
+
+    def browse_list(self, bid, volume, path="/") -> dict:
+        try:
+            return prefetch.list_dir(self._browse_handle(bid)["store"], volume, path)
+        except prefetch.DiskError as e:
+            raise V.VMBackupError(str(e)) from None
+
+    def browse_file(self, bid, volume, path):
+        """(file name, size, chunks) of one file inside the backup, for downloading -- the same shape core.fs_open returns for a live machine."""
+        try:
+            size, chunks = prefetch.open_path(self._browse_handle(bid)["store"], volume, path)
+        except prefetch.DiskError as e:
+            raise V.VMBackupError(str(e)) from None
+        name = prefetch.clean_path(path).rsplit("/", 1)[-1] or "file"
+        return name, size, chunks
+
+    def browse_close(self, bid) -> None:
+        h = self._browse.pop(bid, None)
+        if h:
+            self._browse_discard(h)
+
+    def close_all_browse(self) -> None:
+        """Called as the vault locks: a scratch disk is plain data on disk, not something the vault protects, so it is cleaned up here rather than
+        left for the next unlock to find."""
+        for bid in list(self._browse):
+            self._browse_discard(self._browse.pop(bid))
+
+    def _browse_discard(self, h) -> None:
+        try:
+            h["store"].close()
+        except Exception:
+            pass
+        shutil.rmtree(h["dir"], ignore_errors=True)
+
+    def _browse_gc(self) -> None:
+        stale = [bid for bid, h in self._browse.items() if time.time() - h["t"] > BROWSE_TTL]
+        for bid in stale:
+            self._browse_discard(self._browse.pop(bid))
 
     def forget(self, admin_pw, vid, dest_id) -> None:
         """Remove every VM Backup of this machine at this destination (the machine itself is untouched). For when a machine is deleted, or the
