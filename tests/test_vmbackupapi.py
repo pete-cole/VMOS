@@ -59,6 +59,26 @@ def test_opt_in_then_plan_then_run_and_restore_through_the_api(site):
     assert core._store(new_vid).read(0, 4096) == bytes([1]) * 4096
 
 
+def test_plan_schedule_and_new_full_days_round_trip_through_the_api(site):
+    c, core = site
+    vid = machine(core)
+    c.post("/api/vmbackup/destinations/system", json={"admin_password": ADM, "on": True}, headers=H)
+    r = c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30,
+                                            "steady_type": "incremental", "schedule": {"on": True, "every": "week", "day": 2, "time": "03:00"},
+                                            "new_full_days": 60}, headers=H)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["schedule"] == {"on": True, "every": "week", "day": 2, "time": "03:00"}
+    assert body["new_full_days"] == 60 and body["next"] > 0
+
+    r = c.get("/api/vmbackup", headers=H)
+    assert r.json()["plan"]["schedule"]["on"] is True
+
+    r = c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30,
+                                            "steady_type": "incremental", "schedule": {"on": True, "every": "fortnight"}}, headers=H)
+    assert r.status_code == 400
+
+
 def test_destination_rejects_bad_password_and_unknown_id(site):
     c, _ = site
     r = c.post("/api/vmbackup/destinations/system", json={"admin_password": "wrong", "on": True}, headers=H)

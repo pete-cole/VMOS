@@ -23,6 +23,8 @@ class PlanIn(BaseModel):
     destination: str = Field("", max_length=64)
     keep_days: float = 30
     steady_type: str = Field("incremental", max_length=16)
+    schedule: dict = Field(default_factory=dict)
+    new_full_days: float = 0
 
 
 class RunIn(BaseModel):
@@ -60,7 +62,7 @@ def register(app, core, S):
 
     @app.post("/api/vmbackup/plan", dependencies=S)
     def vmbackup_plan(b: PlanIn):
-        return svc().plan_set(b.admin_password, b.machines, b.destination, b.keep_days, b.steady_type)
+        return svc().plan_set(b.admin_password, b.machines, b.destination, b.keep_days, b.steady_type, b.schedule, b.new_full_days)
 
     @app.get("/api/vmbackup/{vid}/points", dependencies=S)
     def vmbackup_points(vid: str, dest: str = Query("", max_length=64)):
