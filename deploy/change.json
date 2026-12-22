@@ -1,16 +1,24 @@
 {
- "id": "c-20261222-143853",
- "title": "Public Preview: the sign-in button goes straight to Join, and the link e-mail says how long it lasts",
- "summary": "Fixes the extra click after Create a Public Preview Account, and tells visitors in the e-mail how long their password will keep working.",
+ "id": "c-20261222-151235",
+ "title": "Public Preview: the shared demo machine resets itself",
+ "summary": "A machine you give to Preview now goes back to how it was when you gave it, on its own, about once a day, so visitors never build on what an earlier one left behind. The Set password field also explains itself when the shared password is switched off, and the Public Preview page is honest with visitors about the shared machine and how long their own access lasts.",
  "changes": [
-  "The Create a Public Preview Account button now opens the Join the Public Preview e-mail form directly, instead of the Preview sign-in page first",
-  "The link e-mail now says how long the password will work (24 hours by default) before a new link is needed"
+  "A machine given to Preview takes a restore point and rolls back to it automatically every 24 hours",
+  "Taking a machine back from Preview stops its automatic resets; giving it again starts a fresh cycle",
+  "The Developers page notes the automatic reset under \"Its machines\"",
+  "The \"Set password\" field explains itself instead of showing when the shared Preview password is switched off",
+  "The Public Preview page tells visitors they share one machine that resets itself and how long their own e-mail access lasts"
  ],
  "pages": [
   {
-   "title": "Portal sign-in page",
-   "route": "portal",
-   "shot": "deploy/previews/portal.png"
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
+  },
+  {
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
   }
  ]
 }
