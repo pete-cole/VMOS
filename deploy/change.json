@@ -1,16 +1,17 @@
 {
- "id": "c-20261222-160256",
- "title": "Remove the shared Preview password",
- "summary": "Visitors now get into the Public Preview only by joining with their own e-mail address; the one shared password is gone.",
+ "id": "c-20261222-164155",
+ "title": "Screen stream: bring back the safe part of last night's fixes",
+ "summary": "The mouse-lag and sluggish window open/minimize fixes are back, without the piece that made the screen '1,000x worse' and got rolled back.",
  "changes": [
-  "The shared Preview password and its sign-in are gone: joining by e-mail is the only way in",
-  "Fixed three counts that undercounted e-mail visitors: Signed in now, Take back's signed-out count, and the operator's Users-and-groups overview, which could show a visitor's session"
+  "Smoother mouse and dragging on a jittery connection: the screen's look-ahead now sizes itself off a typically-slow answer, not the quickest one",
+  "The Windows display driver's hardware cursor is back on: no more ghosting or a stale pointer glyph",
+  "Opening, closing, minimizing or maximizing a window sends a few large messages instead of dozens of small ones, so it no longer feels sluggish"
  ],
  "pages": [
   {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
