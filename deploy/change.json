@@ -1,11 +1,11 @@
 {
- "id": "c-20261222-131648",
- "title": "VM Backups: guided wizards",
- "summary": "VM Backups now has step-by-step wizards for setting up the plan and for restoring a backup, explaining full/incremental/differential/new-full as you go -- alongside the existing manual Plan card and Restore dialog, unchanged.",
+ "id": "c-20261222-135713",
+ "title": "VM Backups: file-level recovery and search",
+ "summary": "Look inside a backup for a single file, or search for one by name across every backup you have, without restoring the whole machine.",
  "changes": [
-  "Guided setup: explains the backup types, then walks through machines, destination, retention, backup kind, new-full cadence and the schedule, ending with a review that saves the plan",
-  "Guided restore: pick a machine, pick a backup (each one explained), choose overwrite or a new machine, then a review that restores",
-  "The How-To Guide page no longer says the schedule and wizards are 'not built yet' -- it now explains them"
+  "Browse files… on any backup point: open volumes and folders and download a single file, with nothing on the real machine touched",
+  "Find a file… across every machine's backups or one machine, with an optional date or date range",
+  "Every file-level lookup and download is written to the log, the same way machine file downloads already are"
  ],
  "pages": [
   {
