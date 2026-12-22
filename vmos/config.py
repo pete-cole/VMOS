@@ -19,6 +19,8 @@ class Config:
     cache_dir: Path = _p("VMOS_CACHE", "/var/lib/vmos/cache")       # the OS catalog cache (public information, not secret)
     catalog_extra: Path = _p("VMOS_CATALOG_EXTRA", "/etc/vmos/catalog-extra.json")   # optional: your own extra download links
     images_dir: Path = _p("VMOS_IMAGES", "/var/lib/vmos/images")   # the "library": ISOs and disk images you upload or copy in
+    images_incoming_dir: Path = _p("VMOS_IMAGES_INCOMING", "/var/lib/vmos-images/incoming")   # drop box outside the vmos user's own locked-down folder: anyone who
+    # can scp into this server can leave a large file here (named <name>.part until the copy is done) and imageshelper.py moves it into images_dir, owned correctly
     setup_code: str = os.environ.get("VMOS_SETUP_CODE", "")        # one-time code required to create the vault from the browser
     max_upload_gb: int = int(os.environ.get("VMOS_MAX_UPLOAD_GB", 64))
     max_drop_mb: int = int(os.environ.get("VMOS_MAX_DROP_MB", 512))        # files sent into a running machine from the browser (kept in RAM until the machine stops), per drop

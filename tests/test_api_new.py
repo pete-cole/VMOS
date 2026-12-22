@@ -54,6 +54,36 @@ def test_image_library_upload_list_delete(ready):
     assert cl.delete("/api/images/ubuntu-24.04.iso", headers=H).status_code == 200 and cl.get("/api/images").json()["images"] == []
 
 
+def test_image_library_reports_the_drop_folder_and_a_best_effort_lan_ip(ready, monkeypatch):           # the Image library dialog's "copy it in directly" hint needs both
+    cl, core = ready
+    monkeypatch.setattr(core, "lan_ip", lambda: "192.168.202.173")
+    lib = cl.get("/api/images").json()
+    assert lib["incoming"] == str(core.cfg.images_incoming_dir)
+    assert lib["lan_ip"] == "192.168.202.173"
+
+
+def test_lan_ip_reads_the_src_address_from_the_default_route(app, monkeypatch):
+    import vmos.core as core_mod
+
+    class FakeRun:
+        returncode, stdout, stderr = 0, "1.1.1.1 via 192.168.202.1 dev eth0 src 192.168.202.173 uid 1000\n", ""
+
+    _, core = app
+    monkeypatch.setattr(core_mod.subprocess, "run", lambda *a, **k: FakeRun())
+    assert core.lan_ip() == "192.168.202.173"
+
+
+def test_lan_ip_is_blank_on_failure(app, monkeypatch):
+    import vmos.core as core_mod
+
+    def boom(*a, **k):
+        raise FileNotFoundError("no ip command")
+
+    _, core = app
+    monkeypatch.setattr(core_mod.subprocess, "run", boom)
+    assert core.lan_ip() == ""
+
+
 def test_the_upload_writes_and_hashes_off_the_event_loop_without_corrupting_the_bytes(ready):               # the write+hash per chunk moved to a worker thread so a big upload cannot stall other machines' screens
     import hashlib
     cl, core = ready

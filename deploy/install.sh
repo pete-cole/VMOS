@@ -16,6 +16,7 @@ SRC=$(cd "$(dirname "$0")/.." && pwd); ENVF=/etc/vmos/vmos.env; PORT=8443
 . "$SRC/deploy/tailscale.sh"
 . "$SRC/deploy/staging.sh"
 . "$SRC/deploy/storage.sh"
+. "$SRC/deploy/images_import.sh"
 . "$SRC/deploy/cert.sh"
 echo "${B}VMOS installer${N}"
 # Running it again (an update) keeps the way VMOS is already set up, instead of quietly switching it back to "only this computer".
@@ -200,6 +201,7 @@ step "6/7  The Developers page and the Hot Staging Zone"
 setup_devops && setup_staging || warn "The Developers page will not be able to update VMOS until this works. The messages above say why. Everything else is unaffected."
 
 setup_storage || warn "The Storage page will not be able to change drives until this works. The messages above say why. Everything else is unaffected."
+setup_images_import || warn "The Image library's drop folder will not be available. The messages above say why. Uploading through the browser is unaffected."
 
 step "7/7  Done"
 echo

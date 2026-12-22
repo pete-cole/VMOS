@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Yado One image drop folder for files ready to import
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

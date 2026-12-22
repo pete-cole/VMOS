@@ -1679,6 +1679,17 @@ class VMOS:
                             + ", ".join(sorted(self.IMG_EXT)))
         return n
 
+    def lan_ip(self):
+        """Best guess at this server's own address on the local network (what a nearby device would use to reach it directly, skipping any tunnel or
+        reverse proxy) -- for the Image library's scp hint, where a browser upload can take a far slower path than a direct copy on the same network
+        even when both ends are the same machine (e.g. a Cloudflare Tunnel's public address, looped back to its own host). Best effort: "" if it can't be read."""
+        try:
+            r = subprocess.run(["ip", "-4", "route", "get", "1.1.1.1"], capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        m = re.search(r"\bsrc (\d+\.\d+\.\d+\.\d+)\b", r.stdout or "")
+        return m.group(1) if m else ""
+
     def images_list(self):
         d = self.cfg.images_dir
         d.mkdir(parents=True, exist_ok=True)

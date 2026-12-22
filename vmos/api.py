@@ -941,7 +941,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.get("/api/images", dependencies=S)
     def images():
-        return {"images": core.images_list(), "folder": str(core.cfg.images_dir), "max_gb": core.cfg.max_upload_gb, "kiosk": core.kiosk_status()}
+        return {"images": core.images_list(), "folder": str(core.cfg.images_dir), "max_gb": core.cfg.max_upload_gb, "kiosk": core.kiosk_status(),
+                "incoming": str(core.cfg.images_incoming_dir), "lan_ip": core.lan_ip()}
 
     @app.put("/api/images/{name}", dependencies=S)
     async def upload(name: str, request: Request):

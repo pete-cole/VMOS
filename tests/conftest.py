@@ -17,7 +17,8 @@ def no_driver_download(monkeypatch):
 @pytest.fixture
 def cfg(tmp_path):
     return Config(vault_dir=tmp_path / "vault", run_dir=tmp_path / "run", ram_dir=tmp_path / "ram",
-                  backup_dir=tmp_path / "bk", images_dir=tmp_path / "images", cache_dir=tmp_path / "cache", catalog_extra=tmp_path / "none.json", net_mode="none", kdf_t=1, kdf_m=1024, kdf_p=1, vuln_auto=False)
+                  backup_dir=tmp_path / "bk", images_dir=tmp_path / "images", images_incoming_dir=tmp_path / "images-incoming",
+                  cache_dir=tmp_path / "cache", catalog_extra=tmp_path / "none.json", net_mode="none", kdf_t=1, kdf_m=1024, kdf_p=1, vuln_auto=False)
 
 
 @pytest.fixture

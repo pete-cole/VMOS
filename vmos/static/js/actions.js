@@ -76,7 +76,9 @@ export function pwField(id, label, { onInput, hintText } = {}) {
 
 /* ---------- upload dropzone ---------- */
 const EXT = [".iso", ".img", ".raw", ".qcow2", ".vmdk", ".vhd", ".vhdx", ".vdi"];
-export function dropzone({ onDone, label = "Drop an ISO or disk image here, or click to choose" } = {}) {
+export function dropzone({ onDone, label = "Drop an ISO or disk image here, or click to choose", slow } = {}) {
+  // `slow`: { ip, incoming } from /api/images, when the caller has it on hand -- lets a stuck upload point straight at the faster path instead
+  // of just sitting there. Threshold: under 1 MB/s after 8 seconds is implausible for any normal link, so it's a safe "something's wrong" signal.
   const list = h("div", { class: "up" });
   const input = h("input", { type: "file", multiple: true, accept: EXT.join(","), class: "sr", onchange: () => take(input.files) });
   const box = h("div", { class: "drop", tabindex: "0", role: "button", onclick: () => input.click(), onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), input.click()),
@@ -86,10 +88,22 @@ export function dropzone({ onDone, label = "Drop an ISO or disk image here, or c
     for (const f of files) {
       const ext = f.name.slice(f.name.lastIndexOf(".")).toLowerCase();
       if (!EXT.includes(ext)) { toast(`“${f.name}” isn't an ISO or disk image.`, "error"); continue; }
-      const bar = h("i", { style: { width: "0%" } }), pct = h("span", {}, "0%");
-      list.append(h("div", {}, h("div", { class: "nm" }, h("span", {}, f.name), pct), h("div", { class: "meter" }, bar)));
-      try { await uploadFile(f, (p) => { bar.style.width = `${p * 100}%`; pct.textContent = `${Math.round(p * 100)}%`; }); pct.textContent = "Done"; await refreshImages(); onDone && onDone(f.name); }
-      catch (e) { pct.textContent = "Failed"; toast(e.message, "error"); }
+      const bar = h("i", { style: { width: "0%" } }), pct = h("span", {}, "0%"), tip = h("div", { class: "hint", hidden: true });
+      list.append(h("div", {}, h("div", { class: "nm" }, h("span", {}, f.name), pct), h("div", { class: "meter" }, bar), tip));
+      const t0 = Date.now();
+      let warned = false;
+      try {
+        await uploadFile(f, (p) => {
+          bar.style.width = `${p * 100}%`; pct.textContent = `${Math.round(p * 100)}%`;
+          const secs = (Date.now() - t0) / 1000;
+          if (!warned && slow?.ip && secs > 8 && p > 0 && (p * f.size) / secs < 1_000_000) {
+            warned = true;
+            clear(tip).append("Moving slowly? Copying it straight into the server is usually much faster than the browser upload \u2014 see the tip below.");
+            tip.hidden = false;
+          }
+        });
+        pct.textContent = "Done"; await refreshImages(); onDone && onDone(f.name);
+      } catch (e) { pct.textContent = "Failed"; toast(e.message, "error"); }
     }
     input.value = "";
   }
@@ -108,7 +122,13 @@ export async function libraryDialog() {
         h("div", { class: "hint" }, "A machine that shows one locked-down web browser with a fixed set of bookmarks, for people who only need your intranet and web apps. To build it, run this on the server (about 15 minutes) and it appears here: "), h("code", {}, info.kiosk.build)))) : null,
       info.images.length ? h("div", { class: "stack", style: { gap: "8px" } }, info.images.map((i) => h("div", { class: "libitem" }, icon(i.kind === "cd" ? "disc" : "drive", 20), h("div", { style: { flex: 1, minWidth: 0 } }, h("b", { style: { wordBreak: "break-all" } }, i.name), h("div", { class: "hint" }, `${fmtBytes(i.size)} · ${i.kind === "cd" ? "installer CD" : "disk"}`), i.note ? h("div", { class: "hint", style: { marginTop: "2px" } }, i.note) : null, i.warning ? h("div", { class: "err", style: { fontSize: "12.5px" } }, i.warning) : null),
         h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDialog({ title: `Remove ${i.name}?`, message: "Machines already created from it are not affected.", confirm: "Remove", danger: true })) { await api(`/api/images/${encodeURIComponent(i.name)}`, undefined, "DELETE"); draw(); } } }, icon("trash", 16), "Remove")))) : h("p", { class: "hint" }, "Nothing here yet."),
-      dropzone({ onDone: draw }), h("p", { class: "hint" }, `Large files: you can also copy them straight into ${info.folder} on the server (for example with scp) and they will appear here.`));
+      dropzone({ onDone: draw, slow: { ip: info.lan_ip, incoming: info.incoming } }),
+      info.lan_ip
+        ? h("p", { class: "hint" }, "Large files: for a much faster transfer than the browser upload above (handy if your browser's own route to this server runs through a tunnel or another slow link), copy it in from a device on the same network as the server: ",
+            h("code", {}, `scp yourfile.iso your-username@${info.lan_ip}:${info.incoming}/yourfile.iso.part`), " then ",
+            h("code", {}, `ssh your-username@${info.lan_ip} mv ${info.incoming}/yourfile.iso.part ${info.incoming}/yourfile.iso`),
+            ". It appears here within half a minute, already owned correctly \u2014 no further steps.")
+        : h("p", { class: "hint" }, `Large files: for a much faster transfer than the browser upload above, copy it into ${info.incoming} on the server (for example with scp), named <yourfile>.iso.part until the copy finishes, then renamed to <yourfile>.iso. It appears here within half a minute, already owned correctly.`));
   }
   draw();
 }

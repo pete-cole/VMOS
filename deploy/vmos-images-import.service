@@ -1,0 +1,13 @@
+[Unit]
+Description=Yado One image-import helper (moves a dropped ISO or disk image into the library, owned correctly)
+Documentation=file:///opt/vmos/docs/DEPLOY.md
+
+[Service]
+Type=oneshot
+# Runs as root on purpose: a file dropped by scp is owned by whichever local account did the copying, and the library itself is owned by the
+# vmos user (see deploy/install.sh). Started every 30 seconds by vmos-images-import.timer -- not by watching the folder for changes, because a
+# large, slow transfer can leave the folder "not empty" (its .part file) for a long time, and a change-triggered unit would be started again the
+# moment it finished, over and over, until systemd's own start-rate-limit marked it failed and stopped trying altogether. Polling avoids that.
+# It repeats the same name, extension and size checks the browser upload already applies before moving anything (see imageshelper.py).
+ExecStart=/usr/bin/python3 /usr/local/lib/vmos/imageshelper.py run
+TimeoutStartSec=0
