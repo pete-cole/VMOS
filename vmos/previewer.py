@@ -1,22 +1,26 @@
-"""The Public Preview: one shared sign-in for visitors, kept apart from your real people, that you can switch on and off, reset, and collect comments from.
+"""The Public Preview: visitors try Yado One by joining with their own e-mail address (vmos/signup.py), kept apart from your real people, that you can switch on and off, reset, and collect
+comments from. There is no shared password and no way to sign in without an e-mail address of your own: that access route was removed as a needless risk once e-mail sign-up existed.
 
-What it is. A person called **Preview**, made in the user portal when you turn the feature on from the Developers page. You choose its password. It is an ordinary person of an ordinary
-role (never an administrator or auditor, so it has no console and no Developers page at all), with one difference: it is *hidden*. The Directory Services page (Users and groups)
-does not list it, and every operator call that changes a person (change, delete, re-invite, bookmarks, provision, assign) answers "not found" for it. Only the Developers page manages it.
+What it is. A hidden person called **Preview**, made in the user portal when you turn the feature on from the Developers page. It is an ordinary person of an ordinary role (never an
+administrator or auditor, so it has no console and no Developers page at all), with one difference: it is *hidden*. The Directory Services page (Users and groups) does not list it, and every
+operator call that changes a person (change, delete, re-invite, bookmarks, provision, assign) answers "not found" for it. Only the Developers page manages it. Nobody signs in to this account
+directly: its password is a throwaway nobody is ever told, and the portal's own sign-in route refuses it outright even so. It exists so that a machine can be given to one place, and so every
+visitor who joins by e-mail is made with the same role.
 
-Its machine. Preview is given no machine by its role. You give it one yourself, from the Machines page (**Assign to Preview**): an ordinary machine of yours, shared with Preview and *not*
-sealed under a key of its own (Preview is a shared sign-in with a password you can change, so a sealed machine would be lost with the password). You can still open, back up and restore it; Preview signs in at the portal
-and opens it there, and in its limited console it can use it but never delete it, hand it to itself or rotate its restore points. **Take back** (Machines page) ends that. Machines Preview makes itself are its own.
+Its machine. Preview is given no machine by its role. You give it one yourself, from the Machines page (**Assign to Preview**): an ordinary machine of yours, shared with every visitor who has
+joined by e-mail, and *not* sealed under a key of its own. You can still open, back up and restore it; a visitor signs in at the portal and opens it there, and in their limited console they can
+use it but never delete it, hand it to themselves or rotate its restore points. It also goes back to how it stood when it was given, on its own, about once a day. **Take back** (Machines page)
+ends both. Machines made by a visitor are theirs (though nothing lets a visitor make one any more, now that the only way in is an e-mail address of their own).
 
-Turning it off signs everyone out and stops the account signing in; the account and the machines are kept, and turning it on again brings them back. Resetting the password, and
-**Revert all Previewer changes**, sign everyone out and delete the machines only Preview can open (the ones it made itself). Nothing of yours is touched: a machine you gave it, a machine somebody
-else can also open, and the comments are kept.
+Turning it off signs everyone out and stops anyone joining or signing in; the account and the machines are kept, and turning it on again brings them back. **Revert all Previewer changes** signs
+everyone out and deletes the machines only a visitor could open (the ones made by a visitor, if any are still kept from before this was locked down). Nothing of yours is touched: a machine you
+gave it, a machine somebody else can also open, and the comments are kept.
 
 The comments visitors leave (the **Leave Comments / Recommend Improvements** window on the Home page) are kept in the encrypted index, newest first, and read and deleted on the Developers page.
 They are plain text, never markup; length, how often one person may send, and how many are kept are all limited so a public sign-in cannot fill the vault.
 
 The visitor log (table `preview_visits`) holds one line for each successful sign-in as Preview: when, the visitor's real address and the place Cloudflare gave for it (`vmos/visitor.py`; nothing is sent to
-any other company). Each comment carries the same address and place. The log and the comments are saved as CSV files and deleted from the Developers page; a revert, a new password and turning the
+any other company). Each comment carries the same address and place. The log and the comments are saved as CSV files and deleted from the Developers page; a revert and turning the
 Preview off leave the log alone, and it keeps the newest MAX_VISITS lines.
 """
 from __future__ import annotations
@@ -28,7 +32,8 @@ import threading
 import time
 import uuid
 
-from .crypto import PolicyError, check_policy
+from .accounts import make_password
+from .crypto import PolicyError
 from .visitor import csv_bytes
 
 
@@ -83,7 +88,7 @@ class Previewer:
             return ""
 
     def enabled(self) -> bool:
-        """On means: the account exists, and it can sign in."""
+        """On means: the account exists, and visitors (e-mail members) are let in."""
         return bool(self.c.accounts) and self._kv("on") == "1" and bool(self.uid())
 
     def role(self) -> str:
@@ -205,7 +210,7 @@ class Previewer:
         uid = self.uid()
         if vid not in self.given():
             raise PreviewError("That machine is not one Preview was given.")
-        n = self.end_sessions(uid) if uid else 0                      # the portal's lock is never taken while holding the core's
+        n = (self.end_sessions(uid) if uid else 0) + self.end_member_sessions()      # the portal's lock is never taken while holding the core's
         with self.mu:
             self._set("given", json.dumps([i for i in self.given() if i != vid]))
             self.c.index.save()
@@ -304,29 +309,33 @@ class Previewer:
         if uid:
             u = self.c.accounts.get(uid)
             pv = self.c.provisions.get(uid)
-            out.update(role=u["role"], sessions=len(self._sessions(uid)), machines=self._machines(uid),
+            sessions = len(self._sessions(uid)) + sum(len(self._sessions(m)) for m in self.members())    # every visitor signed in now, not just this hidden account itself (nobody signs in as it any more)
+            out.update(role=u["role"], sessions=sessions, machines=self._machines(uid),
                        provision={k: pv[k] for k in ("status", "pct", "error")} if pv else None)
         return out
 
-    def _make(self, password: str, role: str) -> str:
+    def _make(self, role: str) -> str:
+        """Makes the hidden Preview person. Nobody signs in to it directly (see is_preview and portal_login in api.py): it exists only so machines can be given to it and so visitors who join by
+        e-mail share its role, so its password is a throwaway nobody is ever told, chosen here and not accepted from anyone."""
         ac = self.c.accounts
         if ac.by_name(NAME):
             raise PreviewError("There is already a person called Preview. Rename or delete that one first, then turn this on.")
         try:
-            u = ac.create(NAME, password, role, hidden=True)
+            u = ac.create(NAME, make_password(), role, hidden=True)
         except PolicyError as e:
             raise PreviewError(str(e)) from None
         self._set("uid", u["id"])
         return u["id"]
 
-    def enable(self, password: str = "", role: str = "") -> dict:
-        """Turn the Preview person on: made the first time (a password is needed then), signing in again afterwards."""
+    def enable(self, role: str = "") -> dict:
+        """Turn the Public Preview on: the hidden Preview person is made the first time. Visitors only get in with their own e-mail address (vmos/signup.py); there is no password to choose here
+        any more and no way to sign in to this account directly."""
         self._need_open()
         with self.mu, self.c.mu:
             uid = self.uid()
             if not uid:
                 role = self._role_ok(role or "user")
-                uid = self._make(password, role)
+                uid = self._make(role)
             else:
                 if role and role != self.c.accounts.get(uid)["role"]:
                     self.c.accounts.set_role(uid, self._role_ok(role))
@@ -392,32 +401,6 @@ class Previewer:
             self._set("reverted", self.now())
             self.c.index.save()
             self.c.audit.log("preview.reverted", user=NAME, machines_deleted=gone)
-        self._drop_phones()
-        return {"deleted": gone, "note": ""}
-
-    def set_password(self, password: str) -> dict:
-        """A new password for the Preview person. Its key cannot be re-wrapped without the old password, which is not kept, so the person is made again: this is Revert
-        with the new password."""
-        self._need_open()
-        uid = self.uid()
-        if not uid:
-            raise PreviewError("The Preview person has not been made yet. Turn it on first.")
-        try:
-            check_policy(password, "password")
-        except PolicyError as e:
-            raise PreviewError(str(e)) from None
-        self.end_sessions(uid)
-        with self.mu, self.c.mu:
-            ac, on = self.c.accounts, self._kv("on") == "1"
-            role = self._role_ok(ac.get(uid)["role"])
-            gone = self._wipe(uid)
-            ac.delete(uid)
-            self._set("uid", "")
-            uid = self._make(password, role)
-            ac.set_disabled(uid, not on)
-            self._set("reverted", self.now())
-            self.c.index.save()
-            self.c.audit.log("preview.password", user=NAME, machines_deleted=gone)
         self._drop_phones()
         return {"deleted": gone, "note": ""}
 

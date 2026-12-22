@@ -343,17 +343,9 @@ export function mount() {
   }
 
   // ---- the Public Preview: the hidden Preview person, undoing what visitors did, and the comments they leave ---------------------------------------------------------
-  let pv = null, pvLoading = false, pvTimer = null, pvShow = false;
+  let pv = null, pvLoading = false, pvTimer = null;
   const pvHost = h("div", {});
-  const pvPass = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Password for Preview", placeholder: "A password for Preview", style: { maxWidth: "280px" } });
-  const pvNew = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "New password for Preview", placeholder: "A new password", style: { maxWidth: "280px" } });
   const KINDS = { comment: "Comment", idea: "Improvement idea" };
-  const makePassword = () => {
-    const sets = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "!@#$%*?"], all = sets.join(""), pick = (z) => z[crypto.getRandomValues(new Uint32Array(1))[0] % z.length];
-    const out = [...sets.map(pick), ...Array.from({ length: 12 }, () => pick(all))];
-    for (let i = out.length - 1; i > 0; i--) { const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1); [out[i], out[j]] = [out[j], out[i]]; }
-    return out.join("");
-  };
 
   async function pvLoad(quiet) {
     if (dead || pvLoading) return;
@@ -377,20 +369,14 @@ export function mount() {
 
   async function pvOn() {
     pvBusy(true);
-    try { const r = await api("/api/dev/preview/on", { password: pvPass.value }); pvPass.value = ""; pvShow = false; pvDone(r, "The Public Preview is on. Visitors sign in as Preview with the password you chose."); } catch (e) { err(e); } finally { pvBusy(false); }
+    try { pvDone(await api("/api/dev/preview/on", {}), "The Public Preview is on. Visitors join at the Public Preview page with their own e-mail address."); } catch (e) { err(e); } finally { pvBusy(false); }
   }
   async function pvOff() {
     try { const r = await api("/api/dev/preview/off", {}); toast(r.signed_out ? `The Public Preview is off. ${r.signed_out} ${r.signed_out === 1 ? "visitor was" : "visitors were"} signed out.` : "The Public Preview is off.", "ok"); await pvLoad(); } catch (e) { err(e); }
   }
   const pvRevert = () => tickDialog({ title: "Revert all Previewer changes?", button: "Revert everything",
-    what: ["Everyone signed in as Preview is signed out, its phones and QR codes are removed, and the machines Preview made itself are deleted. ", h("b", {}, "This cannot be undone. "), "A machine you gave to Preview is not touched (roll it back from its Restore points if you want it as it was), and neither are the comments."],
+    what: ["Everyone signed in as a visitor is signed out, its phones and QR codes are removed, and any machines left over from before visitors could only join by e-mail are deleted. ", h("b", {}, "This cannot be undone. "), "A machine you gave to Preview is not touched (roll it back from its Restore points if you want it as it was), and neither are the comments."],
     label: "I understand the Previewer will be set back to how it started", run: async () => { pvDone(await api("/api/dev/preview/revert", { approved: true }), "The Previewer is back to how it started."); } });
-  const pvSetPassword = () => {
-    if (!pvNew.value) return toast("Type the new password first.", "error");
-    tickDialog({ title: "Set a new password for Preview?", button: "Set the password",
-      what: ["The old password stops working at once. Because it protects Preview's key, the Previewer is made again: everyone is signed out and the machines Preview made itself are deleted, as in Revert. A machine you gave to Preview is kept, and is still its machine."],
-      label: "I understand the Previewer will be signed out and set back", run: async () => { const r = await api("/api/dev/preview/password", { password: pvNew.value, approved: true }); pvNew.value = ""; pvDone(r, "Preview has a new password."); } });
-  };
   const pvDelete = async (n) => { try { await api("/api/dev/preview/comments/delete", { id: n.id }); await pvLoad(); } catch (e) { err(e); } };
   const pvDeleteAll = () => tickDialog({ title: "Delete every comment?", button: "Delete them all", what: "Every comment visitors left is deleted from the list. This cannot be undone.",
     label: "I understand every comment will be deleted", run: async () => { await api("/api/dev/preview/comments/delete", { all: true, approved: true }); toast("The comments were deleted.", "ok"); await pvLoad(); } });
@@ -418,11 +404,9 @@ export function mount() {
     const ro = !!pv.staging, state = pv.on ? "On" : pv.exists ? "Off" : "Not set up";
     const mine = pv.machines || [];
     const setup = !pv.exists ? [
-      h("p", { class: "muted" }, "Visitors sign in at the portal as ", h("b", {}, "Preview"), " with a password you choose here. It is hidden from Directory Services, never gets the console or this page, and you can switch it off or set it back to how it started at any time."),
-      h("p", { class: "hint" }, "Preview starts with no machine. When it is on, give it one of yours from the ", h("a", { href: "#/machines" }, "Machines page"), ": open a machine's menu and choose Assign to Preview. It stays yours."),
-      h("div", { class: "pv-row" }, pvPass, h("button", { class: "btn sm", type: "button", disabled: ro, onclick: () => { pvPass.value = makePassword(); pvPass.type = "text"; pvShow = true; } }, icon("key", 15), "Make one"),
-        h("button", { class: "btn sm ghost", type: "button", onclick: () => { pvShow = !pvShow; pvPass.type = pvShow ? "text" : "password"; } }, icon(pvShow ? "eyeoff" : "eye", 15), pvShow ? "Hide" : "Show"),
-        h("button", { class: "btn primary", type: "button", disabled: ro, onclick: pvOn }, icon("power", 17), "Create the Previewer account and turn it on"))] : [
+      h("p", { class: "muted" }, "Visitors try Yado One by joining at the ", h("a", { href: "/preview", target: "_blank", rel: "noopener" }, "Public Preview page"), " with their own e-mail address (see the card below) and signing in there. There is no shared password and no other way in."),
+      h("p", { class: "hint" }, "It starts with no machine. Once it is on, give it one of yours from the ", h("a", { href: "#/machines" }, "Machines page"), ": open a machine's menu and choose Assign to Preview. It stays yours."),
+      h("div", { class: "pv-row" }, h("button", { class: "btn primary", type: "button", disabled: ro, onclick: pvOn }, icon("power", 17), "Turn the Public Preview on"))] : [
       h("div", { class: "dv-facts" },
         h("div", {}, h("span", { class: "hint" }, "Signed in now"), h("b", {}, String(pv.sessions))),
         h("div", { id: "pv-machines" }, h("span", { class: "hint" }, "Its machines"),
@@ -431,11 +415,8 @@ export function mount() {
           mine.some((m) => m.given) ? h("small", { class: "hint", style: { display: "block", marginTop: "4px" } }, "A machine you gave it goes back to how it was when you gave it, automatically, every 24 hours (stopping it first if it is awake), so visitors never build on what an earlier one left behind.") : null),
         h("div", {}, h("span", { class: "hint" }, "Last set back"), h("b", {}, pv.reverted ? fmtDate(pv.reverted) : "Never"))),
       h("div", { class: "pv-row", style: { marginTop: "12px" } },
-        pv.on ? h("button", { class: "btn", type: "button", disabled: ro, onclick: pvOff }, icon("power", 17), "Turn off") : h("button", { class: "btn primary", type: "button", disabled: ro, onclick: async () => { try { const r = await api("/api/dev/preview/on", {}); pvDone(r, "The Public Preview is on."); } catch (e) { err(e); } } }, icon("power", 17), "Turn on"),
-        h("button", { class: "btn danger", type: "button", disabled: ro, onclick: pvRevert }, icon("rewind", 17), "Revert all Previewer changes")),
-      su && su.shared === false ? h("p", { class: "hint", style: { marginTop: "12px" } }, "The shared Preview password is switched off below (“Allow the shared Preview password”), so the password set here does not let anyone in right now — visitors sign in with their own e-mail account instead.") :
-        h("div", { class: "pv-row", style: { marginTop: "12px" } }, pvNew, h("button", { class: "btn sm", type: "button", disabled: ro, onclick: () => { pvNew.value = makePassword(); pvNew.type = "text"; } }, icon("key", 15), "Make one"),
-          h("button", { class: "btn", type: "button", disabled: ro, onclick: pvSetPassword }, "Set password"))];
+        pv.on ? h("button", { class: "btn", type: "button", disabled: ro, onclick: pvOff }, icon("power", 17), "Turn off") : h("button", { class: "btn primary", type: "button", disabled: ro, onclick: pvOn }, icon("power", 17), "Turn on"),
+        h("button", { class: "btn danger", type: "button", disabled: ro, onclick: pvRevert }, icon("rewind", 17), "Revert all Previewer changes"))];
     const notes = h("div", { class: "pv-notes" }, pv.comments.length ? pv.comments.map((n) => h("div", { class: "pv-note" },
       h("div", { class: "meta" }, h("span", { class: `chip ${n.kind === "idea" ? "ice" : ""}` }, KINDS[n.kind] || n.kind), n.name ? h("b", {}, n.name) : null, h("span", {}, `${n.who} · ${fmtStamp(n.created)}`),
         n.ip ? h("span", { class: "pv-from" }, `${n.ip} · ${n.place || "Unknown"}`) : null),
@@ -475,9 +456,9 @@ export function mount() {
     const before = su ? JSON.stringify(su) : "";
     try { su = await api("/api/dev/signup"); } catch (e) { suLoading = false; if (e.code !== "dev-locked") err(e); return; }
     suLoading = false;
-    if (!dead && JSON.stringify(su) !== before && !suHost.contains(document.activeElement && document.activeElement.tagName === "INPUT" ? document.activeElement : null)) { suPaint(); if (pv) pvPaint(); }     // not while someone is typing in it; the Public Preview card also shows whether the shared password still does anything
+    if (!dead && JSON.stringify(su) !== before && !suHost.contains(document.activeElement && document.activeElement.tagName === "INPUT" ? document.activeElement : null)) suPaint();     // not while someone is typing in it
   }
-  const suSave = async (path, body, said) => { try { su = await api(path, body); toast(said, "ok", 4000); suPaint(); if (pv) pvPaint(); } catch (e) { err(e); } };
+  const suSave = async (path, body, said) => { try { su = await api(path, body); toast(said, "ok", 4000); suPaint(); } catch (e) { err(e); } };
   async function portalSwitch(open) {
     if (!open) {
       const ok = await confirmDialog({ title: "Turn the portal sign-in page off?", confirm: "Turn it off", danger: true,
@@ -504,8 +485,7 @@ export function mount() {
       h("div", { class: "dv-head", style: { marginTop: "22px" } }, h("h3", { style: { margin: 0, flex: 1 } }, "Join the Public Preview by e-mail"), h("span", { class: `chip ${su.available ? "ok" : "warn"}`, id: "su-chip" }, su.available ? "Working" : "Not working yet")),
       h("p", { class: "muted" }, "A visitor types their e-mail address on the Public Preview page and is sent a link that works once for 15 minutes. They choose their own password there. Nothing secret is ever e-mailed. Each address is limited (one link every two minutes, three a day), each network address is limited, and the whole page is limited to 40 e-mails an hour."),
       !su.available ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, "It needs: the Public Preview turned on, this switch on, the public address below, and a mail account below.")) : null,
-      h("div", { class: "pv-row" }, h("label", { class: "dv-approve" }, h("input", { type: "checkbox", id: "su-on", checked: su.on, disabled: ro, onchange: (e) => suSave("/api/dev/signup/settings", { on: e.target.checked, base: null }, e.target.checked ? "Sign-up by e-mail is on." : "Sign-up by e-mail is off.") }), h("span", {}, "Let visitors join by e-mail")),
-        h("label", { class: "dv-approve", style: { marginLeft: "18px" } }, h("input", { type: "checkbox", id: "su-shared", checked: su.shared, disabled: ro, onchange: (e) => suSave("/api/dev/signup/settings", { on: su.on, base: null, shared: e.target.checked }, e.target.checked ? "The shared Preview password works again." : "The shared Preview password is off. Only visitors with their own e-mail address can sign in.") }), h("span", {}, "Allow the shared Preview password"))),
+      h("div", { class: "pv-row" }, h("label", { class: "dv-approve" }, h("input", { type: "checkbox", id: "su-on", checked: su.on, disabled: ro, onchange: (e) => suSave("/api/dev/signup/settings", { on: e.target.checked, base: null }, e.target.checked ? "Sign-up by e-mail is on." : "Sign-up by e-mail is off.") }), h("span", {}, "Let visitors join by e-mail"))),
       fld("Access lasts (hours)", ttl, "How long a visitor's own password keeps working before they need a new link. 0 means it never expires on its own."),
       h("div", { class: "pv-row" }, h("button", { class: "btn", id: "su-ttl-save", type: "button", disabled: ro, onclick: () => suSave("/api/dev/signup/settings", { on: su.on, base: null, ttl_hours: Number(ttl.value) }, "The access window was saved.") }, "Save the access window")),
       fld("This site's public address", base, "Used in the e-mailed link. It is never taken from a visitor's request."),

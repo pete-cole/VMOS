@@ -98,10 +98,6 @@ class Signup:
     def base(self) -> str:
         return self._kv("signup:base", "")
 
-    def shared_on(self) -> bool:
-        """May people still sign in as the shared "Preview" (one password for everybody)? Off leaves only visitors with their own e-mail address."""
-        return self._kv("signup:shared", "1") != "0"
-
     def ttl_hours(self) -> float:
         """How long a visitor's own password keeps working after they join or last set a new one. 0 means it never expires on its own (the old behavior)."""
         try:
@@ -109,7 +105,7 @@ class Signup:
         except ValueError:
             return ACCESS_TTL_DEFAULT_HOURS
 
-    def set_settings(self, on: bool, base: str | None, shared: bool | None = None, ttl_hours: float | None = None):
+    def set_settings(self, on: bool, base: str | None, ttl_hours: float | None = None):
         if base is not None:
             base = (base or "").strip().rstrip("/")
             if base:
@@ -118,8 +114,6 @@ class Signup:
                     raise SignupError("The public address is the plain https address of this site, for example https://yado.one")
             self.c.index.kv_set("signup:base", base)
         self.c.index.kv_set("signup:on", "1" if on else "0")
-        if shared is not None:
-            self.c.index.kv_set("signup:shared", "1" if shared else "0")
         if ttl_hours is not None:
             try:
                 ttl_hours = float(ttl_hours)
@@ -129,9 +123,7 @@ class Signup:
                 raise SignupError(f"Pick a number of hours from 0 (never expires) to {ACCESS_TTL_MAX_HOURS:,}.")
             self.c.index.kv_set("signup:ttl_hours", str(ttl_hours))
         self.c.index.save()
-        if shared is False and self.c.previewer.uid():             # people already in through the shared password are signed out
-            self.c.previewer.end_sessions(self.c.previewer.uid())
-        self.c.audit.log("preview.signup_switch", on=bool(on), shared=self.shared_on(), ttl_hours=self.ttl_hours())
+        self.c.audit.log("preview.signup_switch", on=bool(on), ttl_hours=self.ttl_hours())
 
     def available(self) -> bool:
         """Is the sign-up form working? (The Public Preview is on, the switch is on, and mail and the address are set.)"""
@@ -141,12 +133,12 @@ class Signup:
     def page(self) -> dict:
         """What the public /preview page may know."""
         ok = bool(self.c.vault.unlocked and self.c.index)
-        return {"open": ok and self.c.previewer.enabled(), "signup": ok and self.available(), "portal": ok and self.portal_open(), "shared": ok and self.shared_on(),
+        return {"open": ok and self.c.previewer.enabled(), "signup": ok and self.available(), "portal": ok and self.portal_open(),
                 "ttl_hours": self.ttl_hours() if ok else 0}
 
     def status(self) -> dict:
         pv = self.c.previewer
-        return {"on": self.on(), "shared": self.shared_on(), "base": self.base(), "mail": self.mail.public(), "portal_open": self.portal_open(), "available": self.available(),
+        return {"on": self.on(), "base": self.base(), "mail": self.mail.public(), "portal_open": self.portal_open(), "available": self.available(),
                 "ttl_hours": self.ttl_hours(),
                 "members": [{"id": u, "email": m["email"], "at": m["at"]} for u, m in sorted(pv.members().items(), key=lambda kv: -kv[1]["at"])][:500], "count": len(pv.members())}
 

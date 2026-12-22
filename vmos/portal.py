@@ -528,9 +528,9 @@ class Portal:
         """For the operator: who is signed in and what they hold. Never anything that opens a machine."""
         with self.mu:
             out = []
-            hidden = self.core.previewer.uid()                         # the Public Preview person is managed from the Developers page, not from Users and groups
+            pv = self.core.previewer                                   # the Public Preview person, and everyone who joined it by e-mail, are managed from the Developers page, not from Users and groups
             for s in self.sessions.values():
-                if hidden and s.uid == hidden:
+                if pv.is_preview(s.uid):
                     continue
                 awake = self.runs.get(s.token)
                 name = None

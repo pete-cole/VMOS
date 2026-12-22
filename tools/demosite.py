@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VOL, ADM = "Demo-Volume-Pass-2026!x", "Demo-Admin-Pass-2026!y"
+MEMBER_EMAIL, MEMBER_PW = "visitor@example.com", "Visitor-Pass-2026!x"       # a made-up visitor who already joined the Public Preview by e-mail
 
 
 class DemoRuntime:
@@ -93,10 +94,14 @@ class Site:
         c.tpl_jobs.clear()                                                  # made before anyone looked: no "ready" cards on the page
 
     def seed_previewer(self):
-        """The Public Preview switched on, with a Preview person, one machine of yours given to it ("Test server") and two made-up visitor notes, for the Developers page and the Home page to show."""
+        """The Public Preview switched on, with the hidden Preview person, one machine of yours given to it ("Test server"), a visitor who has already joined by e-mail, and two made-up
+        visitor notes, for the Developers page and the Home page to show."""
         c = self.core
-        c.previewer.enable("Preview-Pass-2026!x", "user")
+        c.previewer.enable("user")
         c.give_to_preview(next(v["id"] for v in c.index.vms() if v["name"] == "Test server"), ADM)
+        from vmos.signup import member_name
+        u = c.accounts.create(member_name(MEMBER_EMAIL), MEMBER_PW, c.previewer.role(), hidden=True)
+        c.previewer.add_member(u["id"], MEMBER_EMAIL)
         c.previewer.add_note("Preview", "comment", "The portal was quick to open and easy to follow.", "Sam", "demo-1", ip="203.0.113.24", place="Lisbon, Portugal")
         c.previewer.add_note("Preview", "idea", "Could the machine list show how much disk each one uses?", "", "demo-2", ip="198.51.100.7", place="Toronto, Ontario, Canada")
         import time as _t                                                   # made-up visitors (addresses reserved for examples), for the visitor log

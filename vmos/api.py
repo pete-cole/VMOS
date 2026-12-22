@@ -710,17 +710,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/vms", dependencies=S)
     def create(b: CreateIn, request: Request):
         iso = str(core.image_path(b.iso_image)) if b.iso_image else None
-        if PREVIEW_CTX.get():                                          # the Public Preview: a small machine, for itself only, and only three at a time
-            ls = portal.sessions.get(linked.get(request.cookies.get(CK) or "") or "")
-            if ls is not None and core.previewer.members().get(ls.uid):                  # visitors who joined by e-mail look at the demo machine; only the shared Preview makes its own
-                raise HTTPException(403, NOT_ALLOWED)
-            size, mem, cpus, owner = core.previewer.limit_new(b.size_gb, b.mem_mb, b.cpus, b.owner, b.recovery, iso)
-            r = core.create_vm(b.name, size, mem, cpus, iso, b.profile, owner=owner, recovery=False, internet=b.internet)
-            if not owner:
-                core.previewer.mark_made(r["id"])
-            if (size, mem, cpus) != (b.size_gb, b.mem_mb, b.cpus):
-                r = {**r, "adjusted": [*r.get("adjusted", []), f"the Public Preview's size limits ({size:g} GB disk, {mem} MB memory, {cpus} processors)"]}
-            return r
+        if PREVIEW_CTX.get():                                          # the Public Preview: every visitor joined with their own e-mail address and only uses the machine they were given
+            raise HTTPException(403, NOT_ALLOWED)
         return core.create_vm(b.name, b.size_gb, b.mem_mb, b.cpus, iso, b.profile, owner=b.owner, recovery=b.recovery, internet=b.internet)
 
     @app.post("/api/vms/import", dependencies=S)
@@ -1184,9 +1175,11 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return {"ended": portal.end_by_sid(sid)}
 
     @app.post("/api/vms/{vid}/assign", dependencies=S)
-    def assign(vid: str, b: AssignIn):
-        if PREVIEW_CTX.get() and (b.user != core.previewer.uid() or b.recovery):       # the Public Preview can give a machine to itself, and to no one else
-            raise HTTPException(403, NOT_ALLOWED)
+    def assign(vid: str, b: AssignIn, request: Request):
+        if PREVIEW_CTX.get():                                            # the Public Preview can give a machine to itself (whoever is signed in now), and to no one else
+            ls = portal.sessions.get(linked.get(request.cookies.get(CK) or "") or "")
+            if b.recovery or ls is None or b.user != ls.uid:
+                raise HTTPException(403, NOT_ALLOWED)
         return core.assign_vm(vid, b.user, b.recovery, b.admin_password)
 
     @app.post("/api/vms/{vid}/preview", dependencies=S)
@@ -1345,8 +1338,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             name = core.signup.login_name(b.name) if core.vault.unlocked and core.accounts is not None else b.name
             s = portal.login(name, b.password)
             pvw = core.previewer.is_preview(s.uid)
-            shared_off = pvw and s.uid == core.previewer.uid() and not core.signup.shared_on()           # the one shared password has been switched off: only visitors with their own e-mail address get in
-            if (pvw and not core.previewer.enabled()) or (not pvw and not core.signup.portal_open()) or shared_off:     # a closed Preview, or the portal page is switched off: the same answer as a wrong password
+            shared = pvw and s.uid == core.previewer.uid()            # the shared Preview account itself: removed as an access route, whatever its password is
+            if (pvw and not core.previewer.enabled()) or (not pvw and not core.signup.portal_open()) or shared:     # a closed Preview, or the portal page is switched off: the same answer as a wrong password
                 portal.logout(s.token)
                 core.audit.log("portal.login_refused", why="closed")
                 raise LoginError("Wrong user name or password.")
@@ -1451,7 +1444,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if s.domain:
             raise HTTPException(400, "Your password belongs to the domain. Change it on your computer (press Ctrl+Alt+Del, then Change a password), not here.")
         if core.previewer.is_preview(s.uid):
-            raise HTTPException(400, "This is the shared Public Preview sign-in, so its password is set by the person who runs Yado One, not here.")
+            raise HTTPException(400, "Public Preview sign-ins do not change their password here. Ask for a new link from the Public Preview page if you need one.")
         core.accounts.change_password(s.uid, b.old_password, b.new_password)
         core.index.save()
         core.audit.log("portal.password_changed", actor=s.uid)

@@ -26,7 +26,7 @@ def su(web, world):
     c, app = web
     core, _ = world
     assert c.post("/api/dev/enter", json={"admin_password": ADM}).status_code == 200
-    assert c.post("/api/dev/preview/on", json={"password": PW, "role": "user"}).status_code == 200
+    assert c.post("/api/dev/preview/on", json={"role": "user"}).status_code == 200
     s = core.signup
     s.clock = Clock()
     s.now = s.lim.now = s.clock
@@ -435,22 +435,14 @@ def test_share_paths_with_line_breaks_or_option_characters_are_refused():
     assert netcmds.allowed_share_path("/srv/yado/photos") is True
 
 
-def test_the_shared_preview_password_can_be_switched_off_leaving_only_visitors_with_their_own_address(su):
+def test_the_shared_preview_account_can_never_sign_in_but_visitors_with_their_own_address_can(su):
     c, app, core, s = su
     own = join(app, s)
     assert own.post("/api/portal/login", json={"name": "visitor@example.com", "password": MINE}).status_code == 200
-    shared = visitor(app)
-    assert shared.post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200
-    r = c.post("/api/dev/signup/settings", json={"on": True, "base": None, "shared": False})
-    assert r.status_code == 200 and r.json()["shared"] is False
-    assert shared.get("/api/portal/me").status_code == 401                                   # signed out at once
-    bad = visitor(app).post("/api/portal/login", json={"name": "Preview", "password": "Wrong-Pass-2026!xyz"})
     refused = visitor(app).post("/api/portal/login", json={"name": "Preview", "password": PW})
-    assert refused.status_code == bad.status_code == 401 and refused.json() == bad.json()      # the same words as a wrong password
-    assert own.get("/api/portal/me").status_code == 200                                      # visitors with their own address are untouched
-    assert visitor(app).get("/api/preview/page").json()["shared"] is False
-    assert c.post("/api/dev/signup/settings", json={"on": True, "base": None, "shared": True}).json()["shared"] is True
-    assert visitor(app).post("/api/portal/login", json={"name": "Preview", "password": PW}).status_code == 200
+    bad = visitor(app).post("/api/portal/login", json={"name": "Preview", "password": "Wrong-Pass-2026!xyz"})
+    assert refused.status_code == bad.status_code == 401 and refused.json() == bad.json()      # the same words as a wrong password: there is no shared sign-in at all any more
+    assert own.get("/api/portal/me").status_code == 200                                        # a visitor with its own address is untouched
 
 
 def test_the_front_door_page_can_see_the_access_window(su):

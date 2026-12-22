@@ -41,13 +41,7 @@ class RollbackIn(BaseModel):
 
 
 class PreviewOnIn(BaseModel):
-    password: str = Field(default="", max_length=200)
     role: str = Field(default="", max_length=40)
-
-
-class PreviewPwIn(BaseModel):
-    password: str = Field(min_length=1, max_length=200)
-    approved: bool = False
 
 
 class NoteDelIn(BaseModel):
@@ -59,7 +53,6 @@ class NoteDelIn(BaseModel):
 class SignupSettingsIn(BaseModel):
     on: bool
     base: str | None = Field(default=None, max_length=200)
-    shared: bool | None = None                           # may people still sign in as the shared "Preview"?
     ttl_hours: float | None = Field(default=None, ge=0, le=24 * 90)   # how long a visitor's own password keeps working; 0 means it never expires on its own
 
 
@@ -259,19 +252,12 @@ def register(app, core, S, CK, ws=None):
     @app.post("/api/dev/preview/on", dependencies=G)
     def dev_preview_on(b: PreviewOnIn):
         live("Turning the Public Preview on")
-        return pv.enable(b.password, b.role)
+        return pv.enable(b.role)
 
     @app.post("/api/dev/preview/off", dependencies=G)
     def dev_preview_off():
         live("Turning the Public Preview off")
         return pv.disable()
-
-    @app.post("/api/dev/preview/password", dependencies=G)
-    def dev_preview_password(b: PreviewPwIn):
-        live("Setting the Previewer's password")
-        if not b.approved:
-            raise DevError("Tick the box to say you understand the Previewer will be signed out and its machine made again.")
-        return pv.set_password(b.password)
 
     @app.post("/api/dev/preview/revert", dependencies=G)
     def dev_preview_revert(b: UpdateIn):
@@ -308,7 +294,7 @@ def register(app, core, S, CK, ws=None):
     @app.post("/api/dev/signup/settings", dependencies=G)
     def dev_signup_settings(b: SignupSettingsIn):
         live("Changing the sign-up settings")
-        su.set_settings(b.on, b.base, b.shared, b.ttl_hours)
+        su.set_settings(b.on, b.base, b.ttl_hours)
         return su.status()
 
     @app.post("/api/dev/signup/mail", dependencies=G)

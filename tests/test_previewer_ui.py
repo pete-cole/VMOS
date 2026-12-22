@@ -6,11 +6,10 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-from demosite import ADM, Site                                          # noqa: E402
+from demosite import ADM, MEMBER_EMAIL, MEMBER_PW, Site                  # noqa: E402
 from test_dev_ui import browser, enter, open_console                     # noqa: E402,F401,F811
 from test_dir_people_ui import until                                     # noqa: E402
-
-PW = "Preview-Pass-2026!x"
+from vmos.signup import member_name
 
 
 @pytest.fixture
@@ -36,7 +35,7 @@ def dev_page(browser, site):
     return pg
 
 
-def portal_as_preview(browser, site, name="Preview", pw=PW):
+def portal_as_preview(browser, site, name=MEMBER_EMAIL, pw=MEMBER_PW):
     ctx = browser.new_context(viewport={"width": 1200, "height": 900}, ignore_https_errors=True)
     pg = ctx.new_page()
     pg.errors = []
@@ -134,16 +133,16 @@ def test_reverting_asks_for_a_tick_and_sets_everything_the_person_did_back(brows
     assert pg.errors == []
 
 
-def test_making_the_account_from_the_page_then_the_person_can_sign_in(browser, bare):
+def test_turning_it_on_from_the_page_needs_no_password_and_the_shared_account_still_cannot_sign_in(browser, bare):
     pg = dev_page(browser, bare)
     assert "Not set up" in pg.inner_text("#pv-card .dv-head")
-    pg.fill("#pv-card input[type=password], #pv-card input[aria-label='Password for Preview']", PW)
-    pg.click("#pv-card button:has-text('Create the Previewer account and turn it on')")
+    assert pg.locator("#pv-card input[type=password]").count() == 0                                  # no password is ever asked for
+    pg.click("#pv-card button:has-text('Turn the Public Preview on')")
     until(lambda: bare.core.previewer.enabled())
     until(lambda: "Turn off" in pg.inner_text("#pv-card"))
-    p2 = portal_as_preview(browser, bare)
-    until(lambda: "Hello, Preview" in p2.inner_text("body"))
-    assert p2.errors == [] and pg.errors == []
+    r = pg.context.request.post(bare.url + "/api/portal/login", data='{"name":"Preview","password":"whatever-it-might-be"}', headers={"X-VMOS": "1", "Content-Type": "application/json"})
+    assert r.status == 401                                                                           # the shared account itself still has no way in
+    assert pg.errors == []
 
 
 def test_nothing_on_the_directory_services_page_shows_the_person(browser, site):
@@ -190,12 +189,12 @@ def test_the_preview_person_sees_the_welcome_and_can_send_a_comment_but_has_no_c
     pg.wait_for_selector(".pv-welcome")
     assert pg.inner_text(".pv-welcome").replace("\n", " ").strip() == "Welcome to Yado One Public Preview"
     assert pg.locator("text=Open the admin console").count() == 0 and pg.locator("text=Developers").count() == 0
-    assert not pg.locator(".ptop button:has-text('Password')").is_visible()                          # a shared sign-in: its password is the administrator's to set
+    assert not pg.locator(".ptop button:has-text('Password')").is_visible()                          # a Public Preview sign-in: its password is never changed from here
     pg.click("button:has-text('Leave Comments')")
     pg.wait_for_selector("dialog[open]")
     pg.fill("dialog textarea", "From the portal.")
     pg.click("dialog button:has-text('Send')")
-    until(lambda: any(n["body"] == "From the portal." and n["who"] == "Preview" for n in site.core.previewer.notes()))
+    until(lambda: any(n["body"] == "From the portal." and n["who"] == member_name(MEMBER_EMAIL) for n in site.core.previewer.notes()))
     assert pg.context.request.get(site.url + "/api/dev/preview").status in (401, 403)             # the Developers page is closed to it
     assert pg.errors == []
 
@@ -238,26 +237,17 @@ def test_a_comment_written_on_the_previews_own_admin_page_is_kept_with_the_time_
     assert pg.errors == []
 
 
-def test_it_makes_a_machine_in_the_console_and_gives_it_to_itself_and_it_shows_on_the_landing(browser, site):
+def test_a_visitor_cannot_make_its_own_machine_but_sees_the_one_it_was_given(browser, site):
     pg = portal_as_preview(browser, site)
     pg.wait_for_selector(".pv-welcome")
+    body = pg.inner_text("body")
+    assert "Test server" in body                                                                    # the machine the site fixture already gave to Preview
     r = pg.context.request.post(site.url + "/api/vms", data='{"name":"Visitor machine","size_gb":0.02,"mem_mb":512,"cpus":1}', headers={"X-VMOS": "1", "Content-Type": "application/json"})
-    assert r.status == 200, r.text()
-    vid = r.json()["id"]
+    assert r.status == 403                                                                           # every visitor shares the one machine it was given, and makes none of its own
     pg.goto(site.url + "/admin#/machines")
-    pg.wait_for_selector(".mcard:has-text('Visitor machine')")
-    pg.locator(".mcard:has-text('Visitor machine') button[aria-haspopup]").first.click()
-    pg.click("body > [role=menu] [role=menuitem]:has-text('Assign to a person')")                       # the person to give it to: only itself
-    pg.wait_for_selector("dialog[open]")
-    options = pg.locator("dialog select option").all_inner_texts()
-    assert [o for o in options if "Preview" in o] and not [o for o in options if "alice" in o.lower() or "bob" in o.lower()]
-    pg.click("dialog button:has-text('Assign')")                                                        # no admin password is asked for: it does not have one
-    until(lambda: site.core.accounts.keyed(vid), 30)
-    assert site.core.accounts.holders(vid) == [site.core.previewer.uid()]
-    pg.goto(site.url + "/portal")
-    pg.wait_for_selector(".card:has-text('Visitor machine')")                                           # and the machine is on its landing page
+    pg.wait_for_selector("h1:has-text('Machines')")
+    assert pg.locator(".mcard:has-text('Visitor machine')").count() == 0
     assert pg.errors == []
-    assert vid in site.core.previewer.own_ids()
 
 
 def test_an_administrator_who_signs_in_at_the_portal_is_taken_to_the_admin_page(browser, site):
@@ -326,21 +316,14 @@ def test_a_machine_is_assigned_to_preview_from_the_machines_page_and_taken_back(
     assert pg.errors == []
 
 
-def test_a_given_machine_says_it_resets_and_the_password_field_hides_once_the_shared_password_is_off(browser, site):
+def test_a_given_machine_says_it_resets_every_24_hours(browser, site):
     core = site.core
     vid = core.create_vm("Demo box", 0.02, 512, 1)["id"]
     core.give_to_preview(vid, ADM)
     pg = dev_page(browser, site)
     pg.wait_for_selector("#pv-machines")
     until(lambda: "every 24 hours" in pg.inner_text("#pv-card"))
-    assert pg.locator("#pv-card button:has-text('Set password')").count() == 1
-    pg.wait_for_selector("#su-shared")
-    pg.uncheck("#su-shared")
-    until(lambda: "does not let anyone in right now" in pg.inner_text("#pv-card"))
-    assert pg.locator("#pv-card button:has-text('Set password')").count() == 0
-    pg.check("#su-shared")
-    until(lambda: pg.locator("#pv-card button:has-text('Set password')").count() == 1)
-    assert "does not let anyone in right now" not in pg.inner_text("#pv-card")
+    assert pg.locator("#pv-card input[type=password]").count() == 0                                  # no password field anywhere on this card
 
 
 def test_with_no_preview_person_the_machine_menu_does_not_offer_it(browser, bare):
