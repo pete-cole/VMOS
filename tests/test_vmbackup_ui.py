@@ -1,4 +1,4 @@
-"""The VM Backups tab of the Storage page in a real browser: turn on a destination, set up the plan, back a machine up, and restore it as a new machine.
+"""The VM Backups & Disaster Recovery page in a real browser: turn on a destination, set up the plan, back a machine up, and restore it as a new machine.
 Run against a preview-mode copy of the program (see tools/demosite.py)."""
 import sys
 from pathlib import Path
@@ -19,10 +19,9 @@ def site(tmp_path):
     s.stop()
 
 
-def test_opt_in_plan_backup_and_restore_through_the_storage_page(browser, site):
-    pg = open_console(browser, site, route="storage")
-    pg.wait_for_selector("h1:has-text('Storage')")
-    pg.click(".dir-tab:has-text('VM Backups')")
+def test_opt_in_plan_backup_and_restore_on_its_own_page(browser, site):
+    pg = open_console(browser, site, route="vmbackup")
+    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
     pg.wait_for_selector("text=Destinations")
     assert "No backup destination is turned on yet" in pg.inner_text("main, .main")
 
@@ -55,4 +54,11 @@ def test_opt_in_plan_backup_and_restore_through_the_storage_page(browser, site):
     approve(pg)
     until(lambda: pg.locator("dialog[open]").count() == 0)
     until(lambda: any(v["name"] == "Accounts desk (from backup)" for v in site.core.index.vms()))
+    assert not pg.errors
+
+
+def test_the_storage_page_no_longer_has_a_vm_backups_tab(browser, site):
+    pg = open_console(browser, site, route="storage")
+    pg.wait_for_selector("h1:has-text('Storage')")
+    assert pg.locator(".dir-tab:has-text('VM Backups')").count() == 0
     assert not pg.errors

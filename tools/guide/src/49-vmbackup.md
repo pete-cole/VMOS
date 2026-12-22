@@ -1,0 +1,66 @@
+title: VM Backups & Disaster Recovery
+group: Everyday
+lead: Full, incremental, differential and "new full" backups of whole machines, compressed and encrypted, kept wherever you choose on Storage. Restore by overwriting a machine or by bringing it back as a new one, including on a different server.
+
+**VM Backups & Disaster Recovery** is in the left menu. Looking at the page needs only the signed-in console. **Every change asks for the admin password** (or an open admin window, see [Developers](topic:developers)), and is written to the log. The Public Preview cannot reach this page.
+
+!!! note "What is not built yet"
+    A schedule (days of the week, once a week, once a month, a time of day), an automatic cadence for "new full" backups, and a guided setup/restore wizard that walks through the choices in plain words are **planned but not available yet**. For now, run backups yourself with the **Back up now** button, as often as you like.
+
+## The page at a glance
+
+![The VM Backups page](shot:49-vmbackup)
+
+The page has three parts: **Destinations**, the one **Plan**, and a card for each machine in the plan with its own backup history.
+
+## Turn on a destination
+
+A backup needs somewhere to live. The **Destinations** card lists every place Storage knows about -- this server's own drive, and any pool, NAS or cloud connection you have set up on [Storage](topic:storage) -- with a switch for each one. Nothing is backed up anywhere until you turn its switch on.
+
+A destination that is read-only, or an iSCSI connection (a drive, not a folder), cannot be turned on; the reason is shown next to it.
+
+!!! tip "Off this server is the point"
+    This server's own drive is always offered, but it protects you only against losing a machine, not against losing the server itself. A NAS or cloud connection that is off this server is what makes this a *disaster recovery* feature rather than just an undo button -- turn on at least one if you can.
+
+If Storage has nothing set up yet (no pools, no NAS, no cloud connection), the page says so and links straight to [Storage](topic:storage) to add one.
+
+## Set up the plan
+
+There is one backup plan. In the **Plan** card, choose:
+
+- **Machines to back up** -- tick as many as you like.
+- **Destination** -- only destinations you turned on above are offered.
+- **Keep backups for** -- a retention policy, in days. After every backup, whole backup chains older than this are removed automatically. The newest chain is never removed, so there is always at least one backup to fall back on.
+- **Between full backups, keep** -- either **incremental** (small and quick, but a restore replays every step since the last full, in order) or **differential** (bigger over time, but a restore only ever needs the full backup plus the single latest differential).
+
+Press **Save plan** and give the admin password.
+
+## Back up a machine
+
+Once a machine is in the plan and a destination is turned on, its own card appears with two buttons:
+
+- **Back up now** -- makes a backup. The first one is always a **full** backup; after that, it follows whichever kind the plan says to keep (incremental or differential).
+- **New full (destroy earlier backups)** -- starts over: a fresh full backup, and every earlier backup of this machine at this destination is removed. Use it to stop a long chain from growing, or just to start clean.
+
+| Kind | What it holds | What a restore needs |
+|---|---|---|
+| **Full** | Every bit of the machine's disks, on its own | Just itself |
+| **Incremental** | Only what changed since the last backup of any kind | The full backup, then every incremental since it, in order |
+| **Differential** | Everything that has changed since the last full backup | The full backup, then only the single latest differential |
+| **New full** | A fresh full backup; every earlier backup here is removed | Just itself -- it starts a new chain |
+
+Each backup is listed under the machine with how long ago it finished and its kind, newest first.
+
+## Restore a backup
+
+Press **Restore…** next to any backup to open the restore dialog, which reminds you in plain words what that kind of backup holds. Choose:
+
+- **Overwrite `<machine>` as it is** -- the machine must be switched off first. Everything on its disks is replaced with the backup's content.
+- **Create a new machine** -- leaves the original untouched. This is the usual way to test a backup actually works, or to bring a machine back on a different server (restore this server's own [Backup/Restore Config](topic:developers) onto the other server first, then restore the VM Backup there).
+
+![Choosing how to restore a backup](shot:49-vmbackup-restore)
+
+Give the admin password to confirm. A restore to a new machine finishes with the machine ready to start; an overwrite finishes with the original machine's disks replaced.
+
+!!! warning "Overwriting cannot be undone"
+    Restoring onto an existing machine replaces its disks with the backup's content for good. If you are not sure, restore to a new machine first and check it, then decide.

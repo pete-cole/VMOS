@@ -1,8 +1,9 @@
-// Storage → VM Backups: full, incremental, differential and "new full" backups of whole machines -- compressed, encrypted under the volume password,
-// and kept on whichever pools, NAS or cloud connections are turned on below. A restore can overwrite the machine as it is, or create a new one, so a
-// backup is also how a machine gets to a different server (restore the server's own Backup/Restore Config there first, then this).
-import { h, icon, clear, toast, modal, ago } from "../dom.js";
+// VM Backups & Disaster Recovery: full, incremental, differential and "new full" backups of whole machines -- compressed, encrypted under the volume
+// password, and kept on whichever Storage pools, NAS or cloud connections are turned on below. A restore can overwrite a machine as it is, or create a
+// new one, so a backup is also how a machine gets to a different server (restore the server's own Backup/Restore Config there first, then this).
+import { h, icon, clear, toast, modal, askAdmin, ago } from "../dom.js";
 import { api } from "../api.js";
+import { go } from "../nav.js";
 import { note, chip, field } from "./storui.js";
 
 const TYPE_HELP = {
@@ -12,19 +13,49 @@ const TYPE_HELP = {
 };
 const typeChip = (t) => chip((TYPE_HELP[t] || [t])[0], t === "full" ? "lit" : "", (TYPE_HELP[t] || ["", ""])[1]);
 
-// `ctx` is the Storage page's own helpers (o, vmbk, changing, reload, setTab) -- see storage.js.
-export function vmBackupTab(ctx) {
-  const v = ctx.vmbk;
-  if (!v) return h("div", { class: "card stack" }, h("b", {}, "VM Backups could not be reached."), h("p", { class: "muted", style: { margin: 0 } }, "Reload the page, or check that the vault is unlocked."));
-  const realDests = v.destinations.filter((d) => d.id !== "system");
-  return h("div", { class: "stack", style: { gap: "16px" } },
-    h("p", { class: "muted", style: { margin: 0 } }, "Back up whole machines -- compressed and encrypted -- to any of your destinations below, on a schedule you control by running them whenever you like. A restore can overwrite a machine as it is, or bring it back as a new one, on this server or another."),
-    !v.ready ? note("warn", h("b", {}, "No backup destination is turned on yet. "), "Turn on at least one destination below before you can back up a machine.",
-      !realDests.length ? h("div", { style: { marginTop: "8px" } }, h("button", { class: "btn sm", type: "button", onclick: () => ctx.setTab("pools") }, icon("drive", 14), "Add a pool, NAS or cloud connection first")) : null) : null,
-    destCard(ctx, v),
-    planCard(ctx, v),
-    v.ready && v.plan.machines.length ? h("div", { class: "stack", style: { gap: "12px" } }, v.plan.machines.map((vid) => machineCard(ctx, v, vid))) :
-      h("div", { class: "card muted" }, v.plan.machines.length ? "Turn on a destination above to start backing these machines up." : "Add a machine to the plan above to start backing it up."));
+export function mount() {
+  const el = h("div", { class: "stack dir", style: { gap: "20px" } });
+  let v = null, timer = null, dead = false, busy = false, again = false, sig = "";
+
+  const changing = async (why, fn) => {
+    const pw = await askAdmin(why);
+    if (pw == null) return null;
+    try { return await fn(pw); } catch (e) { toast(e.message, "error"); return null; }
+  };
+  const ctx = { get v() { return v; }, changing, reload: () => load(true) };
+
+  async function load(force) {
+    if (dead) return;
+    if (busy) { again = again || !!force; return; }
+    busy = true;
+    try {
+      const s = await api("/api/vmbackup");
+      const k = JSON.stringify(s);
+      v = s;
+      if (force || k !== sig) { sig = k; draw(); }
+    } catch (e) { if (!v) clear(el).append(note("bad", e.message)); } finally { busy = false; }
+    clearTimeout(timer);
+    if (again) { again = false; return load(true); }
+    if (!dead) timer = setTimeout(() => load(), 5000);
+  }
+
+  function draw() {
+    if (!v) return;
+    const realDests = v.destinations.filter((d) => d.id !== "system");
+    clear(el).append(head(),
+      h("p", { class: "muted", style: { margin: 0 } }, "Back up whole machines -- compressed and encrypted -- to any of your destinations below, whenever you like. A restore can overwrite a machine as it is, or bring it back as a new one, on this server or another."),
+      !v.ready ? note("warn", h("b", {}, "No backup destination is turned on yet. "), "Turn on at least one destination below before you can back up a machine.",
+        !realDests.length ? h("div", { style: { marginTop: "8px" } }, h("button", { class: "btn sm", type: "button", onclick: () => go("storage") }, icon("drive", 14), "Add a pool, NAS or cloud connection on Storage first")) : null) : null,
+      destCard(ctx, v), planCard(ctx, v),
+      v.ready && v.plan.machines.length ? h("div", { class: "stack", style: { gap: "12px" } }, v.plan.machines.map((vid) => machineCard(ctx, v, vid))) :
+        h("div", { class: "card muted" }, v.plan.machines.length ? "Turn on a destination above to start backing these machines up." : "Add a machine to the plan above to start backing it up."));
+  }
+  const head = () => h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "VM Backups & Disaster Recovery"),
+    h("p", { class: "muted" }, "Full, incremental, differential and “new full” backups of whole machines, kept wherever you choose on Storage. Restore by overwriting a machine, or by bringing it back as a new one -- including on a different server.")));
+
+  clear(el).append(h("div", { class: "row muted" }, h("span", { class: "spin" }), "Looking at your backups…"));
+  load(true);
+  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); } };
 }
 
 // ---- destinations ---------------------------------------------------------------------------------------------------------------------------------
@@ -35,7 +66,7 @@ function destCard(ctx, v) {
     v.destinations.length ? h("div", { class: "stack", style: { gap: "6px" } }, v.destinations.map((d) => h("label", { class: "row", style: { gap: "10px", alignItems: "center", cursor: d.eligible ? "pointer" : "default" } },
       h("input", { type: "checkbox", checked: d.allowed, disabled: !d.eligible, onchange: (e) => toggleDest(ctx, d.id, e.target.checked, e.target) }),
       h("span", {}, d.name), d.id === "system" ? chip("This server", "") : chip(d.kind, ""), !d.eligible ? chip(d.why_not, "warn") : null))) :
-      h("p", { class: "muted", style: { margin: 0 } }, "No destinations yet."));
+      h("p", { class: "muted", style: { margin: 0 } }, h("a", { href: "#/storage" }, "No storage destinations yet -- add one on the Storage page."))); // the "system" destination always exists once initialised, so this is the never-initialised edge case
 }
 
 async function toggleDest(ctx, id, on, el) {
@@ -101,9 +132,10 @@ function restoreDialog(ctx, vid, name, point, onDone) {
   const to = h("select", { class: "input", "aria-label": "Restore to" }, [["existing", `Overwrite ${name} as it is`], ["new", "Create a new machine"]].map(([k, t]) => h("option", { value: k }, t)));
   const newName = h("input", { class: "input", type: "text", maxlength: 60, value: `${name} (restored)`, "aria-label": "New machine's name", style: { display: "none" } });
   to.onchange = () => { newName.style.display = to.value === "new" ? "" : "none"; };
+  const kind = (TYPE_HELP[point.type] || [point.type])[0].toLowerCase();
   const m = modal({
     title: "Restore a backup", wide: false,
-    body: [h("p", { class: "muted" }, `This is a ${(TYPE_HELP[point.type] || [point.type])[0].toLowerCase()} backup from ${ago(point.time)}.`, " ", (TYPE_HELP[point.type] || ["", ""])[1]),
+    body: [h("p", { class: "muted" }, `This is ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} backup from ${ago(point.time)}.`, " ", (TYPE_HELP[point.type] || ["", ""])[1]),
       field("Restore to", to, { help: "Overwriting needs the machine shut down first. Creating a new machine leaves the original untouched -- the usual way to test a backup, or to bring a machine back on a different server." }),
       field("New machine's name", newName)],
     actions: [{ label: "Cancel", kind: "ghost", value: "no" },
