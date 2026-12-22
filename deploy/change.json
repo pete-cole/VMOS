@@ -1,9 +1,10 @@
 {
- "id": "c-20261222-102640",
- "title": "Directory Services: sharper explanations for what's still coming",
- "summary": "No new features here -- just more honest explanations of why two Advanced Services items aren't ready yet.",
+ "id": "c-20261222-103959",
+ "title": "Directory Services: Password Policies and Backup & Disaster Recovery",
+ "summary": "Two more Advanced Services wizards, both ready to use today, each generating the exact command for you to run yourself -- neither needs a system-disc rebuild.",
  "changes": [
-  "ACLs/Delegation and Service Accounts (gMSA) now explain the specific, sourced reasons they're not live yet"
+  "Fine-Grained Password Policies: build a stricter (or looser) password rule for one account or group, instead of changing the rule for the whole domain",
+  "Backup & Disaster Recovery: get the exact command to back up your whole directory database, plus a heavily-warned, explanatory restore command for standing up a replacement domain controller"
  ],
  "pages": [
   {
