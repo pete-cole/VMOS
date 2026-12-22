@@ -199,6 +199,27 @@ class TrustCreatePlanIn(BaseModel):
     account: str = Field("", max_length=80)
 
 
+class PsoCreatePlanIn(BaseModel):
+    name: str = Field("", max_length=64)
+    precedence: str = Field("", max_length=10)
+    target: str = Field("", max_length=64)
+    complexity: str = Field("", max_length=10)
+    min_pwd_length: str = Field("", max_length=10)
+    history_length: str = Field("", max_length=10)
+    min_pwd_age: str = Field("", max_length=10)
+    max_pwd_age: str = Field("", max_length=10)
+
+
+class BackupOnlinePlanIn(BaseModel):
+    target_dir: str = Field("", max_length=255)
+
+
+class BackupRestorePlanIn(BaseModel):
+    backup_file: str = Field("", max_length=255)
+    new_server_name: str = Field("", max_length=64)
+    target_dir: str = Field("", max_length=255)
+
+
 def register(app, core, S):
     def svc():
         if not core.directory:
@@ -478,3 +499,16 @@ def register(app, core, S):
     @app.get("/api/directory/advanced/privileged", dependencies=S)
     def adv_privileged():
         return svc().privileged_audit()
+
+    @app.post("/api/directory/advanced/password-policies/create-plan", dependencies=S)
+    def adv_pso_create_plan(b: PsoCreatePlanIn):
+        return svc().pso_create_plan(b.name, b.precedence, b.target, complexity=b.complexity, min_pwd_length=b.min_pwd_length,
+                                      history_length=b.history_length, min_pwd_age=b.min_pwd_age, max_pwd_age=b.max_pwd_age)
+
+    @app.post("/api/directory/advanced/backup/online-plan", dependencies=S)
+    def adv_backup_online_plan(b: BackupOnlinePlanIn):
+        return svc().backup_online_plan(b.target_dir)
+
+    @app.post("/api/directory/advanced/backup/restore-plan", dependencies=S)
+    def adv_backup_restore_plan(b: BackupRestorePlanIn):
+        return svc().backup_restore_plan(b.backup_file, b.new_server_name, b.target_dir)

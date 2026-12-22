@@ -37,6 +37,13 @@ CATALOG: list[dict] = [
                "that does not do what it says.",
      "learn": {"label": "How deleted objects can be restored", "url": "https://wiki.samba.org/index.php/Recycle_Bin"},
      "why": "This needs its own careful wizard to do correctly. It is coming in a future update, not left out for good."},
+    {"id": "backup", "title": "Backup & Disaster Recovery", "status": LIVE,
+     "summary": "Get the exact command to make a full, restorable backup of your domain's directory database, and know what to do with it if the worst happens.",
+     "detail": "This is different from a snapshot of a machine's disk: it is a copy of the directory's own database — every user, group, computer and policy — that "
+               "Samba can take while everything keeps running, and rebuild a fresh domain controller from later if this one is ever lost or badly corrupted. Samba "
+               "has supported this natively for years. Making and restoring a backup both matter enough to get exactly right, so this page builds the precise "
+               "command for each and leaves running it, at the moment you choose, to you.",
+     "learn": {"label": "Backing up and restoring a Samba AD DC", "url": "https://wiki.samba.org/index.php/Backup_and_restore_an_Samba_AD_DC"}},
     {"id": "delegation", "title": "ACLs, Delegation & Attack Surface", "status": SOON,
      "summary": "See who can do what in the directory, and hand out a narrow admin job (like resetting passwords in one department) without making someone a full administrator.",
      "detail": "Active Directory can give a person or a group just one administrative job — resetting passwords for one department, say — instead of full control "
@@ -63,6 +70,12 @@ CATALOG: list[dict] = [
                "that skips a security check (“pre-authentication”). Keeping those accounts off everyday machines entirely — true tiering — is a bigger, "
                "organizational change this page can explain but cannot make for you.",
      "learn": {"label": "Microsoft's privileged access model", "url": "https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model"}},
+    {"id": "password_policies", "title": "Fine-Grained Password Policies", "status": LIVE,
+     "summary": "Give a stricter (or looser) password rule to one group — administrators, say — without changing the rule for everyone else.",
+     "detail": "Active Directory normally has a single password policy for the whole domain. Since version 4.9, Samba can also apply a different rule to a chosen "
+               "user or group — requiring a longer password for administrators, for instance, without forcing it on everyone. Creating or changing one of these "
+               "touches how every account it covers signs in, so this page checks your answers and builds the exact commands, which you run yourself.",
+     "learn": {"label": "Password Settings Objects (fine-grained password policies)", "url": "https://wiki.samba.org/index.php/PSOs"}},
     {"id": "schema", "title": "Schema Management", "status": SOON,
      "summary": "See the building blocks Active Directory is made from, and add a custom one if an application needs it.",
      "detail": "The schema is the list of every kind of information Active Directory can hold. Almost nobody needs to change it, and a mistake here affects the "
@@ -333,3 +346,108 @@ def build_privileged_report(groups: dict, users: dict) -> dict:
     present = {g for g in (groups or {})}
     return {"users": rows, "groups_present": sorted(g for g in PRIV_GROUPS if g in present),
             "groups_absent": sorted(g for g in PRIV_GROUPS if g not in present)}
+
+
+# ---- Fine-Grained Password Policies (PSOs): command-generator only, like Trusts above -- creating or changing one touches how every
+# account it covers signs in, so this checks the answers and gets the commands right, and leaves running them to the administrator.
+# Only the settings with confirmed, documented samba-tool syntax are offered; account-lockout flags are left to "Manually configure"
+# (samba-tool domain passwordsettings pso create --help) rather than this page guessing at flag names it has not verified.
+RE_PSO_NAME = re.compile(r'^[^\x00-\x1f\x7f,"\\]{1,64}$')
+
+
+def clean_pso_name(name: str) -> str:
+    name = str(name or "").strip()
+    if not RE_PSO_NAME.match(name):
+        raise DirError("Give the policy a short name (1 to 64 characters), with no commas, quotes or backslashes.")
+    return name
+
+
+def clean_pso_target(name: str) -> str:
+    """A user or group this policy applies to. Built-in AD group names (like "Domain Admins") have spaces, so this is looser than a username."""
+    name = str(name or "").strip()
+    if not RE_PSO_NAME.match(name):
+        raise DirError("Give the account or group this policy applies to.")
+    return name
+
+
+def _pso_precedence(value) -> int:
+    try:
+        n = int(str(value).strip())
+    except (TypeError, ValueError):
+        raise DirError("Precedence is a whole number; when more than one policy could apply to someone, the lower number wins.") from None
+    if n < 1:
+        raise DirError("Precedence must be 1 or higher.")
+    return n
+
+
+def _pso_nonneg_int(value, what: str) -> int:
+    try:
+        n = int(str(value).strip())
+    except (TypeError, ValueError):
+        raise DirError(f"{what} must be a whole number.") from None
+    if n < 0:
+        raise DirError(f"{what} cannot be negative.")
+    return n
+
+
+def pso_create_plan(name: str, precedence, target: str, *, complexity: str = "", min_pwd_length: str = "",
+                     history_length: str = "", min_pwd_age: str = "", max_pwd_age: str = "") -> dict:
+    """Checks a "create a password policy" wizard's answers and returns the two samba-tool commands to run: creating the policy, then
+    applying it to the chosen user or group. A setting left blank is simply not passed, so samba-tool's own default applies to it."""
+    name = clean_pso_name(name)
+    n = _pso_precedence(precedence)
+    target = clean_pso_target(target)
+    flags = []
+    if str(complexity).strip():
+        complexity = str(complexity).strip().lower()
+        if complexity not in ("on", "off"):
+            raise DirError("Complexity is either on or off.")
+        flags.append(f"--complexity={complexity}")
+    if str(min_pwd_length).strip():
+        flags.append(f"--min-pwd-length={_pso_nonneg_int(min_pwd_length, 'Minimum password length')}")
+    if str(history_length).strip():
+        flags.append(f"--history-length={_pso_nonneg_int(history_length, 'Password history length')}")
+    if str(min_pwd_age).strip():
+        flags.append(f"--min-pwd-age={_pso_nonneg_int(min_pwd_age, 'Minimum password age')}")
+    if str(max_pwd_age).strip():
+        flags.append(f"--max-pwd-age={_pso_nonneg_int(max_pwd_age, 'Maximum password age')}")
+    create_command = " ".join(["samba-tool domain passwordsettings pso create", f'"{name}"', str(n), *flags])
+    apply_command = f'samba-tool domain passwordsettings pso apply "{name}" "{target}"'
+    return {"name": name, "precedence": n, "target": target, "create_command": create_command, "apply_command": apply_command}
+
+
+# ---- Backup & Disaster Recovery: command-generator only -- see diradvanced.py's module docstring on why nothing here is executed -----
+RE_ABS_PATH = re.compile(r"""^/[^\x00-\x1f\x7f\s"'$`]*$""")
+
+
+def clean_path(path: str, what: str = "The path") -> str:
+    path = str(path or "").strip()
+    if not path or len(path) > 255 or not RE_ABS_PATH.match(path):
+        raise DirError(f"{what} must be an absolute path on the directory server, like /var/backups/yado-domain.")
+    return path
+
+
+def backup_online_plan(target_dir: str) -> dict:
+    """Checks a "back up the domain" wizard's answer and returns the exact samba-tool command. This backs up the directory's own data (the
+    domain database), not the server's disk -- a different thing from Yado One's own machine restore points. Online: no downtime needed."""
+    target_dir = clean_path(target_dir, "The backup folder")
+    command = f"samba-tool domain backup online --targetdir={target_dir} -U administrator"
+    return {"target_dir": target_dir, "command": command}
+
+
+def clean_server_name(name: str) -> str:
+    """A short host name for a new domain controller -- unlike clean_label, an empty value is simply wrong here, never "the zone itself"."""
+    name = str(name or "").strip().rstrip(".")
+    if not name or "." in name or not RE_LABEL.match(name) or len(name) > 63:
+        raise DirError("The new server's name must be 1 to 63 letters, digits or dashes, with no dots, like “dc1”.")
+    return name.lower()
+
+
+def backup_restore_plan(backup_file: str, new_server_name: str, target_dir: str) -> dict:
+    """Checks a "restore from a backup" wizard's answers. This is a disaster-recovery command: it builds the files for a brand NEW domain
+    controller from the backup file -- it does not patch the one you already have. See diradvanced.py's catalog entry for when this applies."""
+    backup_file = clean_path(backup_file, "The backup file")
+    target_dir = clean_path(target_dir, "The target folder")
+    new_server_name = clean_server_name(new_server_name)
+    command = f"samba-tool domain backup restore --backup-file={backup_file} --newservername={new_server_name} --targetdir={target_dir}"
+    return {"backup_file": backup_file, "new_server_name": new_server_name, "target_dir": target_dir, "command": command}

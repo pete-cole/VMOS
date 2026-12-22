@@ -26,13 +26,14 @@ def test_the_catalog_is_consistent():
 
 
 def test_only_dns_auditing_trusts_and_tiering_are_live_today():
-    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing", "trusts", "tiering"}
+    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing", "trusts", "tiering", "password_policies", "backup"}
 
 
 def test_public_catalog_marks_what_can_be_opened():
     pub = A.public_catalog()
     by = {c["id"]: c for c in pub}
     assert by["dns"]["selectable"] and by["auditing"]["selectable"] and by["trusts"]["selectable"] and by["tiering"]["selectable"]
+    assert by["password_policies"]["selectable"] and by["backup"]["selectable"]
     assert by["recovery"]["selectable"] is False and by["recovery"]["reason"]
     assert by["sites"]["selectable"] is False and "domain controller" in by["sites"]["reason"]
     assert json_safe(pub)
@@ -178,6 +179,46 @@ def test_build_privileged_report_is_quiet_about_nothing_found():
     assert report["users"] == [] and report["groups_present"] == [] and set(report["groups_absent"]) == set(A.PRIV_GROUPS)
 
 
+# ---- Fine-Grained Password Policies (PSOs) ----------------------------------------------------------------------------------------
+def test_pso_create_plan_builds_create_then_apply_with_only_the_given_flags():
+    p = A.pso_create_plan("Stronger-for-Admins", "50", "Domain Admins", complexity="on", min_pwd_length="14")
+    assert p == {"name": "Stronger-for-Admins", "precedence": 50, "target": "Domain Admins",
+                 "create_command": 'samba-tool domain passwordsettings pso create "Stronger-for-Admins" 50 --complexity=on --min-pwd-length=14',
+                 "apply_command": 'samba-tool domain passwordsettings pso apply "Stronger-for-Admins" "Domain Admins"'}
+    bare = A.pso_create_plan("Plain", "1", "j.chen")
+    assert bare["create_command"] == 'samba-tool domain passwordsettings pso create "Plain" 1'
+
+
+def test_pso_create_plan_rejects_bad_answers():
+    for kw in (dict(name="", precedence="1", target="x"), dict(name="ok", precedence="0", target="x"),
+               dict(name="ok", precedence="abc", target="x"), dict(name="ok", precedence="1", target=""),
+               dict(name='has"quote', precedence="1", target="x"), dict(name="ok", precedence="1", target="x", complexity="maybe"),
+               dict(name="ok", precedence="1", target="x", min_pwd_length="-1"), dict(name="ok", precedence="1", target="x", max_pwd_age="nope")):
+        with pytest.raises(DirError):
+            A.pso_create_plan(**kw)
+
+
+# ---- Backup & Disaster Recovery -------------------------------------------------------------------------------------------------------
+def test_backup_online_plan_builds_the_command():
+    assert A.backup_online_plan("/var/backups/yado-domain") == {
+        "target_dir": "/var/backups/yado-domain",
+        "command": "samba-tool domain backup online --targetdir=/var/backups/yado-domain -U administrator"}
+    for bad in ("", "relative/path", "/has space", '/has"quote'):
+        with pytest.raises(DirError):
+            A.backup_online_plan(bad)
+
+
+def test_backup_restore_plan_builds_the_command_and_checks_every_field():
+    p = A.backup_restore_plan("/var/backups/yado-domain/samba-backup.tar.bz2", "dc1", "/var/lib/samba")
+    assert p == {"backup_file": "/var/backups/yado-domain/samba-backup.tar.bz2", "new_server_name": "dc1", "target_dir": "/var/lib/samba",
+                 "command": "samba-tool domain backup restore --backup-file=/var/backups/yado-domain/samba-backup.tar.bz2 "
+                            "--newservername=dc1 --targetdir=/var/lib/samba"}
+    for kw in (dict(backup_file="", new_server_name="dc1", target_dir="/x"), dict(backup_file="/x.tar", new_server_name="", target_dir="/x"),
+               dict(backup_file="/x.tar", new_server_name="dc1", target_dir="")):
+        with pytest.raises(DirError):
+            A.backup_restore_plan(**kw)
+
+
 # ---- the manager, in a preview --------------------------------------------------------------------------------------------------------
 def _ready_preview(preview):
     core, d = preview
@@ -209,7 +250,8 @@ def preview(cfg, tmp_path):
 def test_the_preview_shows_the_catalog_and_makes_up_dns_and_audit_data(preview):
     core, d = _ready_preview(preview)
     ov = d.advanced_catalog()
-    assert ov["demo"] is True and ov["needs_update"] is False and {c["id"] for c in ov["catalog"] if c["selectable"]} == {"dns", "auditing", "trusts", "tiering"}
+    assert ov["demo"] is True and ov["needs_update"] is False and {c["id"] for c in ov["catalog"] if c["selectable"]} == \
+        {"dns", "auditing", "trusts", "tiering", "password_policies", "backup"}
     z = d.dns_zones("administrator", "")
     assert z["demo"] is True and "corp.local" in z["zones"]
     r = d.dns_records("corp.local", "administrator", "")
@@ -230,6 +272,13 @@ def test_the_preview_shows_the_catalog_and_makes_up_dns_and_audit_data(preview):
     assert priv["demo"] is True
     assert {u["user"] for u in priv["users"]} == {"administrator", "j.chen"}
     assert next(u for u in priv["users"] if u["user"] == "j.chen")["preauth_not_required"] is True
+    # Password policies and backup are pure command-generators -- no agent call, so they work the same in the preview as for real.
+    pso = d.pso_create_plan("Stronger-for-Admins", "50", "Domain Admins", complexity="on")
+    assert pso["create_command"] == 'samba-tool domain passwordsettings pso create "Stronger-for-Admins" 50 --complexity=on'
+    backup = d.backup_online_plan("/var/backups/yado-domain")
+    assert backup["command"] == "samba-tool domain backup online --targetdir=/var/backups/yado-domain -U administrator"
+    restore = d.backup_restore_plan("/var/backups/yado-domain/x.tar.bz2", "dc1", "/var/lib/samba")
+    assert "samba-tool domain backup restore" in restore["command"]
 
 
 def test_dns_zones_demands_the_domain_administrator_password_even_in_demo_mode_is_lenient_but_live_is_not(preview):
@@ -318,3 +367,6 @@ def test_a_directory_server_with_an_older_system_disc_is_told_what_to_do(rig):
         rig.d.trusts_list()
     with pytest.raises(DirError, match="newer system disc"):
         rig.d.privileged_audit()
+    # Password policies and backup make no agent call at all, so an older system disc is no obstacle to them.
+    assert "pso create" in rig.d.pso_create_plan("Plain", "1", "j.chen")["create_command"]
+    assert "backup online" in rig.d.backup_online_plan("/var/backups/x")["command"]

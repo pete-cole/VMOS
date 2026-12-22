@@ -135,3 +135,19 @@ class AdvancedMixin:
         r = self._adv("privileged.audit", timeout=120)
         report = A.build_privileged_report(r.get("groups", {}), r.get("users", {}))
         return {**report, "demo": False}
+
+    # ---- Fine-Grained Password Policies (PSOs) --------------------------------------------------------------------------------------
+    def pso_create_plan(self, name, precedence, target, complexity="", min_pwd_length="", history_length="", min_pwd_age="", max_pwd_age="") -> dict:
+        """Checks a "create a password policy" wizard's answers and returns the commands to run. Nothing is written here -- a pure check,
+        with no agent call at all. See diradvanced.py."""
+        return A.pso_create_plan(name, precedence, target, complexity=complexity, min_pwd_length=min_pwd_length,
+                                  history_length=history_length, min_pwd_age=min_pwd_age, max_pwd_age=max_pwd_age)
+
+    # ---- Backup & Disaster Recovery --------------------------------------------------------------------------------------------------
+    def backup_online_plan(self, target_dir) -> dict:
+        """Checks a "back up the domain" wizard's answer and returns the command to run. A pure check, with no agent call."""
+        return A.backup_online_plan(target_dir)
+
+    def backup_restore_plan(self, backup_file, new_server_name, target_dir) -> dict:
+        """Checks a "restore from a backup" wizard's answers and returns the command to run. A pure check, with no agent call."""
+        return A.backup_restore_plan(backup_file, new_server_name, target_dir)

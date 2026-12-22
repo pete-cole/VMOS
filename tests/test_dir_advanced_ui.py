@@ -65,6 +65,8 @@ def test_the_catalog_shows_what_is_ready_and_why_the_rest_is_not(browser, site):
     assert pg.get_by_role("button", name="Auditing & Directory Forensics").count() == 1
     assert pg.get_by_role("button", name="Trust Relationships & Boundaries").count() == 1
     assert pg.get_by_role("button", name="Privileged Access & Tiering").count() == 1
+    assert pg.get_by_role("button", name="Fine-Grained Password Policies").count() == 1
+    assert pg.get_by_role("button", name="Backup & Disaster Recovery").count() == 1
     sites_tile = pg.locator(".adv-tile.off", has_text="Sites, Subnets & Replication Topology")
     pg.wait_for_selector(".adv-tile.off")
     assert sites_tile.count() == 1 and "domain controller" in sites_tile.inner_text()
@@ -133,4 +135,41 @@ def test_tiering_lists_privileged_accounts_and_their_risk_flags(browser, site):
     assert "Password never expires" in pg.inner_text("body")
     assert "Kerberos pre-authentication not required" in pg.inner_text("body")
     assert "adminCount" in pg.inner_text("body")
+    assert pg.errors == []
+
+
+def test_password_policies_builds_a_create_and_apply_command(browser, site):
+    directory_ready(site)
+    pg = advanced_tab(browser, site)
+    pg.get_by_role("button", name="Fine-Grained Password Policies").click()
+    pg.wait_for_selector("text=Create a password policy")
+    pg.fill("input[placeholder='Stronger-for-Admins']", "Stronger-for-Admins")
+    pg.fill("input[placeholder='Domain Admins']", "Domain Admins")
+    pg.fill("input[placeholder='e.g. 14']", "14")
+    pg.click("button:has-text('Get the commands')")
+    pg.wait_for_selector("text=samba-tool domain passwordsettings pso create")
+    body = pg.inner_text("body")
+    assert '"Stronger-for-Admins"' in body and "--min-pwd-length=14" in body
+    assert "samba-tool domain passwordsettings pso apply" in body
+    assert pg.errors == []
+
+
+def test_backup_builds_an_online_backup_command_and_a_restore_command(browser, site):
+    directory_ready(site)
+    pg = advanced_tab(browser, site)
+    pg.get_by_role("button", name="Backup & Disaster Recovery").click()
+    pg.wait_for_selector("text=Back up your domain")
+    pg.fill("input[placeholder='/var/backups/yado-domain']", "/var/backups/yado-domain")
+    pg.click("div.card:has-text('Back up your domain') button:has-text('Get the command')")
+    pg.wait_for_selector("text=samba-tool domain backup online")
+    assert "--targetdir=/var/backups/yado-domain" in pg.inner_text("body")
+
+    assert "brand new" in pg.inner_text("div.card:has-text('Restore from a backup')")
+    pg.fill("input[placeholder='dc1']", "dc1")
+    pg.fill("input[placeholder='/var/lib/samba']", "/var/lib/samba")
+    pg.locator("input[placeholder^='/var/backups/yado-domain/samba-backup']").fill("/var/backups/yado-domain/samba-backup-2026.tar.bz2")
+    pg.click("div.card:has-text('Restore from a backup') button:has-text('Get the command')")
+    pg.wait_for_selector("text=samba-tool domain backup restore")
+    body = pg.inner_text("body")
+    assert "--newservername=dc1" in body and "--targetdir=/var/lib/samba" in body
     assert pg.errors == []

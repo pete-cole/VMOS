@@ -11,8 +11,8 @@ const selectEl = (opts, val, onChange) => h("select", { class: "input", value: v
 const codeBlock = (text) => h("div", { class: "adv-code" }, h("code", {}, text), h("button", { class: "btn sm ghost", type: "button", onclick: () => copyText(text) }, icon("copy", 14), "Copy"));
 const fmtT = (t) => { try { return new Date(t).toLocaleString(); } catch { return t || "–"; } };
 
-const TILE_ICON = { dns: "globe", auditing: "list", recovery: "rewind", delegation: "key", trusts: "share", tiering: "shield", schema: "cube",
-  service_accounts: "user", sites: "net", fsmo: "clock", replication: "refresh", dcpromo: "drive" };
+const TILE_ICON = { dns: "globe", auditing: "list", recovery: "rewind", backup: "download", delegation: "key", trusts: "share", tiering: "shield",
+  password_policies: "lock", schema: "cube", service_accounts: "user", sites: "net", fsmo: "clock", replication: "refresh", dcpromo: "drive" };
 const RECORD_HELP = { A: "Points a name straight at an IPv4 address — the most common record, for a device that is always at the same address.",
   CNAME: "An alias: this name is really just another name for a different name (for example, intranet is really dc1.corp.local).",
   PTR: "A reverse record: given an address, this is the name it belongs to. Needs a reverse lookup zone (below) to already exist.",
@@ -61,7 +61,7 @@ export function mountAdvanced(host, { goDirectory } = {}) {
     const headCard = h("div", { class: "card" }, h("button", { class: "btn ghost sm", type: "button", onclick: () => { open = ""; draw(); scrollTo(0, 0); } }, "← Back to Advanced Services"),
       h("h2", {}, c.title), h("p", {}, c.detail), learn);
     clear(root).append(headCard, c.id === "dns" ? dnsService() : c.id === "auditing" ? auditService() : c.id === "trusts" ? trustsService()
-      : c.id === "tiering" ? privilegedService() : h("div"));
+      : c.id === "tiering" ? privilegedService() : c.id === "password_policies" ? pwdPolicyService() : c.id === "backup" ? backupService() : h("div"));
   }
 
   // ---- DNS ------------------------------------------------------------------------------------------------------------------------
@@ -282,6 +282,92 @@ export function mountAdvanced(host, { goDirectory } = {}) {
         h("li", {}, codeBlock("samba-tool user show <account>"), h("div", { class: "hint" }, "See an account's own settings, including whether its password ever expires."))));
 
     return h("div", { class: "stack", style: { gap: "18px" } }, list, why, manual);
+  }
+
+  // ---- Fine-Grained Password Policies (PSOs) ----------------------------------------------------------------------------------
+  function pwdPolicyService() {
+    let name = "", precedence = "100", target = "", complexity = "", minLen = "", histLen = "", minAge = "", maxAge = "";
+    const planOut = h("div");
+    const wizard = h("div", { class: "card" }, h("h3", {}, "Create a password policy"),
+      h("p", { class: "muted" }, "Applies a different password rule to one account or group, instead of the one rule for the whole domain. Leave a setting blank to "
+        + "use Samba's own default for it."),
+      h("div", { class: "adv-row" },
+        field("Policy name", h("input", { class: "input", placeholder: "Stronger-for-Admins", oninput: (e) => { name = e.target.value; } })),
+        field("Precedence (lower wins)", h("input", { class: "input", type: "number", value: precedence, oninput: (e) => { precedence = e.target.value; } })),
+        field("Applies to (user or group)", h("input", { class: "input", placeholder: "Domain Admins", oninput: (e) => { target = e.target.value; } }))),
+      h("div", { class: "adv-row" },
+        field("Complexity", selectEl(["", "on", "off"], complexity, (v) => { complexity = v; })),
+        field("Minimum password length", h("input", { class: "input", type: "number", placeholder: "e.g. 14", oninput: (e) => { minLen = e.target.value; } })),
+        field("Password history length", h("input", { class: "input", type: "number", placeholder: "e.g. 10", oninput: (e) => { histLen = e.target.value; } })),
+        field("Minimum password age (days)", h("input", { class: "input", type: "number", placeholder: "e.g. 1", oninput: (e) => { minAge = e.target.value; } })),
+        field("Maximum password age (days)", h("input", { class: "input", type: "number", placeholder: "e.g. 60", oninput: (e) => { maxAge = e.target.value; } })),
+        h("button", { class: "btn", type: "button", onclick: planCreate }, "Get the commands")),
+      planOut);
+    async function planCreate() {
+      try {
+        const r = await api("/api/directory/advanced/password-policies/create-plan",
+          { name, precedence, target, complexity, min_pwd_length: minLen, history_length: histLen, min_pwd_age: minAge, max_pwd_age: maxAge });
+        clear(planOut).append(note("ok", "Run these on the directory server, in order — the Developers page's web terminal works well:"),
+          codeBlock(r.create_command), codeBlock(r.apply_command));
+      } catch (e) { clear(planOut).append(note("bad", e.message)); }
+    }
+
+    const manual = h("div", { class: "card" }, h("h3", {}, "Manually configure"),
+      h("p", { class: "muted" }, "The same two steps, with every setting samba-tool supports — this page only offers the most common few."),
+      h("ul", {},
+        h("li", {}, codeBlock('samba-tool domain passwordsettings pso create "<name>" <precedence> [options]'), h("div", { class: "hint" }, "Run with --help to see every available option.")),
+        h("li", {}, codeBlock('samba-tool domain passwordsettings pso apply "<name>" "<user-or-group>"'), h("div", { class: "hint" }, "Apply the policy.")),
+        h("li", {}, codeBlock("samba-tool domain passwordsettings pso show-user <user>"), h("div", { class: "hint" }, "Check which policy actually applies to someone.")),
+        h("li", {}, codeBlock('samba-tool domain passwordsettings pso delete "<name>"'), h("div", { class: "hint" }, "Remove a policy."))));
+
+    return h("div", { class: "stack", style: { gap: "18px" } }, wizard, manual);
+  }
+
+  // ---- Backup & Disaster Recovery ---------------------------------------------------------------------------------------------
+  function backupService() {
+    let targetDir = "";
+    const backupOut = h("div");
+    const backup = h("div", { class: "card" }, h("h3", {}, "Back up your domain"),
+      h("p", { class: "muted" }, "Takes a full copy of the directory's database while everything keeps running — no downtime needed."),
+      h("div", { class: "adv-row" },
+        field("Folder to save the backup in", h("input", { class: "input", placeholder: "/var/backups/yado-domain", oninput: (e) => { targetDir = e.target.value; } })),
+        h("button", { class: "btn", type: "button", onclick: planBackup }, "Get the command")),
+      backupOut);
+    async function planBackup() {
+      try {
+        const r = await api("/api/directory/advanced/backup/online-plan", { target_dir: targetDir });
+        clear(backupOut).append(note("ok", "Run this on the directory server. It will ask for the domain Administrator password:"), codeBlock(r.command),
+          note("info", "The result is one file. Keep a copy of it somewhere other than this server — on a connected NAS or cloud storage in Storage, say — "
+            + "so it survives whatever this server does not."));
+      } catch (e) { clear(backupOut).append(note("bad", e.message)); }
+    }
+
+    let backupFile = "", newServerName = "", restoreDir = "";
+    const restoreOut = h("div");
+    const restore = h("div", { class: "card" }, h("h3", {}, "Restore from a backup"),
+      note("warn", h("b", {}, "This is a disaster-recovery step, not a quick fix. "), "It builds the files for a ",
+        h("b", {}, "brand new"), " domain controller from the backup file — it does not repair the one you already have. Use it only after this directory "
+        + "server is lost or its database is confirmed corrupted, and only once you are ready to bring a new one up in its place."),
+      h("div", { class: "adv-row" },
+        field("The backup file", h("input", { class: "input", placeholder: "/var/backups/yado-domain/samba-backup-....tar.bz2", oninput: (e) => { backupFile = e.target.value; } })),
+        field("The new server's name", h("input", { class: "input", placeholder: "dc1", oninput: (e) => { newServerName = e.target.value; } })),
+        field("Folder to restore into", h("input", { class: "input", placeholder: "/var/lib/samba", oninput: (e) => { restoreDir = e.target.value; } })),
+        h("button", { class: "btn", type: "button", onclick: planRestore }, "Get the command")),
+      restoreOut);
+    async function planRestore() {
+      try {
+        const r = await api("/api/directory/advanced/backup/restore-plan", { backup_file: backupFile, new_server_name: newServerName, target_dir: restoreDir });
+        clear(restoreOut).append(note("ok", "Run this on the new server:"), codeBlock(r.command));
+      } catch (e) { clear(restoreOut).append(note("bad", e.message)); }
+    }
+
+    const manual = h("div", { class: "card" }, h("h3", {}, "Manually configure"),
+      h("p", { class: "muted" }, "The same commands, with every option samba-tool supports."),
+      h("ul", {},
+        h("li", {}, codeBlock("samba-tool domain backup online --targetdir=<folder> --server=<DC> -U administrator"), h("div", { class: "hint" }, "Back up a domain controller other than this one, by name.")),
+        h("li", {}, codeBlock("samba-tool domain backup offline --targetdir=<folder>"), h("div", { class: "hint" }, "Back up with the directory service stopped first, instead of while it keeps running."))));
+
+    return h("div", { class: "stack", style: { gap: "18px" } }, backup, restore, manual);
   }
 
   start();
