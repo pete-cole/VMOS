@@ -1,21 +1,16 @@
 {
- "id": "c-20261222-123352",
- "title": "VM Backups & Disaster Recovery: its own page",
- "summary": "VM Backups moved off the Storage page's tabs onto its own left-menu entry, 'VM Backups & Disaster Recovery', so it's easy to find.",
+ "id": "c-20261222-130307",
+ "title": "VM Backups: schedule it",
+ "summary": "VM Backups can now run itself on a schedule, and will start a fresh full backup on its own when the old one gets stale.",
  "changes": [
-  "New left-menu page: VM Backups & Disaster Recovery (was a tab on Storage)",
-  "A How-To Guide page for it, with screenshots"
+  "A schedule for the backup plan: every day, every week on a chosen day, or every month on a chosen day, at a chosen time",
+  "An automatic 'start a fresh full backup after N days' setting, so a growing backup chain doesn't go unattended forever"
  ],
  "pages": [
   {
    "title": "VM Backups & Disaster Recovery",
    "route": "vmbackup",
    "shot": "deploy/previews/vmbackup.png"
-  },
-  {
-   "title": "Storage",
-   "route": "storage",
-   "shot": "deploy/previews/storage.png"
   }
  ]
 }
