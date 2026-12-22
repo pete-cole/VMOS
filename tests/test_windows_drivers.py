@@ -132,7 +132,7 @@ def test_the_setup_disc_carries_the_script_and_only_plain_ascii():
         assert f"'{folder}'" in text
     assert "exit 0" in text and "catch" in text                                     # whatever goes wrong, setup carries on
     assert "vgpusrv.exe" in text and "'-i'" not in text and "vgpusrv.exe') -i" in text      # the small service that makes the screen follow the window is installed too
-    assert "HWCursor" in text and "{4d36e968-e325-11ce-bfc1-08002be10318}" in text and "-Value 0 -Type DWord" in text and "-Value 1 -Type DWord" not in text      # the display driver's hardware cursor is left off (on, the viewer showed a dot instead of the pointer), and put back where an earlier version had turned it on
+    assert "HWCursor" in text and "{4d36e968-e325-11ce-bfc1-08002be10318}" in text and "-Value 1 -Type DWord" in text and "-Value 0 -Type DWord" not in text      # the display driver's hardware cursor is turned on, so the screen viewer draws the pointer itself
     assert text.index("HWCursor") < text.index("vgpusrv.exe")                        # after the drivers are added (that is what writes the setting), before the screen size service
     assert "param([switch]$Show)" in text and "-Verb RunAs" in text                  # run by hand it asks for administrator rights itself, and waits so the result can be read
     assert not re.search(r"https?:|invoke-webrequest|downloadfile|curl|wget", text, re.I)    # nothing is fetched from the internet by a script that runs as the system

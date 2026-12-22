@@ -15,7 +15,7 @@ COMP = 'processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language
 
 
 # Run by Windows during setup. Plain ASCII on purpose: Windows PowerShell reads a file without a byte-order mark as the local code page.
-DRIVERS_SCRIPT = r"""# VMOS: adds the Windows drivers from the virtio-win disc to this Windows, the display driver among them, and the small service that lets the screen follow the size of the VMOS window. Runs once during setup. Safe to run again.
+DRIVERS_SCRIPT = r"""# VMOS: adds the Windows drivers from the virtio-win disc to this Windows, the display driver among them (with its hardware cursor turned on), and the small service that lets the screen follow the size of the VMOS window. Runs once during setup. Safe to run again.
 param([switch]$Show)
 $ErrorActionPreference = 'Continue'
 $log = Join-Path $env:SystemRoot 'Temp\vmos-drivers.log'
@@ -56,17 +56,23 @@ try {
       }
     }
   }
-  # The mouse pointer. The display driver can hand the real pointer to the screen viewer instead of painting it into the picture, but with that on the viewer showed a dot or a tiny cross where the
-  # pointer should be. So the pointer stays painted into the picture (the driver's setting HWCursor is 0, its default), and a machine that was set to 1 by an earlier version of this script is put back.
+  # The mouse pointer. The display driver can hand the real pointer to the screen viewer, which then draws it itself in the browser, so it follows the mouse at once instead of being painted into the
+  # picture about a tenth of a second late. An earlier version of this script turned the setting off again because a viewer then showed a dot or a tiny cross instead of the pointer; checked live on
+  # the Preview machine on 2026-12-21 (the setting flipped by hand, then a restart), the pointer drew normally across several places (desktop, the search box, File Explorer), so it is turned on again.
   # The setting is written by the driver's installation, so it is only changed where it is already there.
-  $cursorOff = 0
+  $cursorOn = 0; $cursorSeen = 0
   foreach ($k in Get-ChildItem -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue) {
     $v = (Get-ItemProperty -Path $k.PSPath -ErrorAction SilentlyContinue).HWCursor
-    if ($null -ne $v -and $v -ne 0) {
-      try { Set-ItemProperty -Path $k.PSPath -Name 'HWCursor' -Value 0 -Type DWord -ErrorAction Stop; $cursorOff++ } catch { Say ('Could not turn off the hardware cursor: ' + $_.Exception.Message) }
+    if ($null -ne $v) {
+      $cursorSeen++
+      if ($v -ne 1) {
+        try { Set-ItemProperty -Path $k.PSPath -Name 'HWCursor' -Value 1 -Type DWord -ErrorAction Stop; $cursorOn++ } catch { Say ('Could not turn on the hardware cursor: ' + $_.Exception.Message) }
+      }
     }
   }
-  if ($cursorOff) { Say ('Hardware cursor turned off ({0}); the pointer is drawn in the picture again. It takes effect once Windows has restarted.' -f $cursorOff) }
+  if ($cursorOn) { Say ('Hardware cursor turned on ({0}). It is used once Windows has restarted.' -f $cursorOn) }
+  elseif ($cursorSeen) { Say 'Hardware cursor was already on.' }
+  else { Say 'The display driver has no hardware cursor setting yet. Run this again after Windows has restarted.' }
   # The display driver alone gives Windows a list of screen sizes. A small service that comes with it (vgpusrv.exe) makes Windows follow the size of the VMOS window by itself.
   $svc = $null
   foreach ($o in $os) {

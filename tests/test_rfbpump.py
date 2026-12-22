@@ -260,6 +260,24 @@ def test_a_slower_link_lets_more_pictures_be_on_the_way(monkeypatch):
     assert t.p.ahead == 3
 
 
+def test_a_jittery_link_still_gets_enough_pictures_on_the_way(monkeypatch):
+    # A tunnel whose round trip moves around (here: 86, 86, 88, 114, 160 ms, repeating - the shape measured
+    # on a real connection) rather than sitting at one steady number. Sizing the pipe off the quickest answer
+    # alone would keep it pinned near the 86 ms end and starve on every slow tick; it should instead settle
+    # on something nearer the slow end so the slow ticks do not stall.
+    now = [100.0]
+    monkeypatch.setattr(rfbpump.time, "monotonic", lambda: now[0])
+    jitter_ms = [86, 86, 88, 114, 160]
+    t = Talk(ahead=3)
+    t.c(request())
+    for i in range(30):
+        t.s(update(raw_rect()))
+        now[0] += jitter_ms[i % len(jitter_ms)] / 1000
+        t.c(request())
+    assert t.p.ahead >= 5                                 # not pinned near the 86 ms samples alone
+    assert t.p.ahead <= rfbpump.MOST
+
+
 def test_nothing_is_added_while_the_two_are_still_shaking_hands():
     p = RfbPump()
     assert p.server_data(b"RFB 003.008\n") == b""
