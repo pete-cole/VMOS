@@ -48,11 +48,11 @@ export function mountAdvanced(host, { goDirectory } = {}) {
     clear(root).append(
       h("div", { class: "card" }, h("h2", {}, "Advanced Services"),
         h("p", { class: "muted" }, "The less common corners of Active Directory. Yado One only shows what Samba's own directory can actually do, with a plain "
-          + "explaner and a guided wizard for each — never a setting that looks real but does nothing. Pick a card to open it.")),
+          + "explainer and a guided wizard for each — never a setting that looks real but does nothing. Pick a card to open it.")),
       cat.demo ? note("info", "This is a preview: what you see here is made-up, so the page has something to show.") : null,
-      cat.needs_update ? note("warn", h("b", {}, "The directory server needs a newer system disc. "),
-        "It was built before it could browse DNS. Open the Directory tab, press “Build a newer system disc” (it takes 10 to 25 minutes and nothing is interrupted), "
-        + "then “Switch to the newer system”.", goDirectory ? h("div", { style: { marginTop: "8px" } }, h("button", { class: "btn sm", type: "button", onclick: goDirectory }, "Go to the Directory tab")) : null) : null,
+      cat.needs_update ? note("warn", h("b", {}, "DNS needs a newer system disc before it can be browsed here. "),
+        "The directory server was built before it could do that — Auditing and the rest of this page already work. Open the Directory tab, press “Build a newer system disc” "
+        + "(it takes 10 to 25 minutes and nothing is interrupted), then “Switch to the newer system”.", goDirectory ? h("div", { style: { marginTop: "8px" } }, h("button", { class: "btn sm", type: "button", onclick: goDirectory }, "Go to the Directory tab")) : null) : null,
       h("div", { class: "st-opts" }, cat.catalog.map(tile)));
   }
 
