@@ -40,10 +40,12 @@ CATALOG: list[dict] = [
     {"id": "delegation", "title": "ACLs, Delegation & Attack Surface", "status": SOON,
      "summary": "See who can do what in the directory, and hand out a narrow admin job (like resetting passwords in one department) without making someone a full administrator.",
      "detail": "Active Directory can give a person or a group just one administrative job — resetting passwords for one department, say — instead of full control "
-               "of the domain. Done well this shrinks how much damage a single stolen password can do; done carelessly it can quietly open a back door. It deserves "
-               "a wizard of its own rather than a quick setting, so it is coming in a future update.",
+               "of the domain. Done well this shrinks how much damage a single stolen password can do; done carelessly it can quietly open a back door, so it needs "
+               "to be right the first time, not fixed after the fact.",
      "learn": {"label": "How delegation works in Active Directory", "url": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/delegating-administration"},
-     "why": "Coming in a future update."},
+     "why": "Samba's own tool for this (“samba-tool dsacl”) has long-standing, documented problems correctly writing permissions back — administrators who use it "
+            "report permissions coming out reordered or incomplete. Getting this wrong silently grants the wrong access, so it needs a more careful, independently "
+            "verified approach than a quick wizard. Coming in a future update, once that is in place."},
     {"id": "trusts", "title": "Trust Relationships & Boundaries", "status": LIVE,
      "summary": "See the trusts your domain already has, and get the exact command to set up a new one with another domain.",
      "detail": "A trust lets people in one Active Directory domain sign in to resources in another, without duplicating every account. Samba supports the common, "
@@ -69,11 +71,12 @@ CATALOG: list[dict] = [
      "why": "Coming in a future update, and it will stay a deliberately slow, cautious wizard even then."},
     {"id": "service_accounts", "title": "Service Accounts", "status": SOON,
      "summary": "Give an application or a scheduled task its own account with a password Windows changes automatically, instead of a shared password nobody rotates.",
-     "detail": "A service account lets a program sign in to the domain on its own. The modern kind (a “group managed service account”) never needs a person to set "
-               "or remember its password — Windows changes it automatically. Samba only started supporting this recently, so it is coming in a future update once "
-               "it has been given a proper wizard and tested.",
+     "detail": "A service account lets a program sign in to the domain on its own. The modern kind (a “group managed service account”, or gMSA) never needs a "
+               "person to set or remember its password — Windows changes it automatically. Samba only started supporting this recently.",
      "learn": {"label": "Group Managed Service Accounts", "url": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts-overview"},
-     "why": "Samba added support for this recently. Coming in a future update."},
+     "why": "Samba added this recently, and administrators have reported it not working for Windows computers on exactly the kind of domain Yado One creates — "
+            "one Samba itself set up from scratch, rather than one Samba joined to an existing Windows domain. Coming in a future update once that is sorted out, "
+            "so this page does not hand you a service account that quietly does not work."},
     {"id": "sites", "title": "Sites, Subnets & Replication Topology", "status": MULTI_DC,
      "summary": "Tell the directory which computers are on which office network, so they always talk to the nearest domain controller.",
      "detail": "Sites matter once a domain has domain controllers in more than one place — a computer in a branch office should sign in against the nearby server, "
