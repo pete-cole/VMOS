@@ -1,9 +1,9 @@
 {
- "id": "c-20261222-020207",
- "title": "Fix the actual bug in the deploy check",
- "summary": "Found the real cause: the check was waiting to see the new version's commit, but that information only exists once the vault is unlocked, and a restart always re-locks it. No amount of patience could have fixed that.",
+ "id": "c-20261222-020923",
+ "title": "Remove the site check, go straight to history",
+ "summary": "Per your call: a clean restart is its own evidence. Deploy now goes from Installing straight to Writing down what changed, no separate check in between.",
  "changes": [
-  "The deploy check no longer waits for information that only appears after someone unlocks the site by hand"
+  "The deploy no longer polls the site after installing -- a successful restart is treated as success"
  ],
  "pages": [
   {
