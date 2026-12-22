@@ -1,11 +1,9 @@
 {
- "id": "c-20261222-201009",
- "title": "One self-installing Drivers Disk",
- "summary": "Windows machines now get one disc for every driver, with a one-click installer you run from the machine's own card.",
+ "id": "c-20261222-204303",
+ "title": "Faster, non-blocking ISO uploads",
+ "summary": "Uploading a large ISO or disk image into the library no longer slows down the rest of the server while it runs.",
  "changes": [
-  "Add Drivers Disk: one new button on a Windows machine's card attaches a single disc with every driver (display, storage, network)",
-  "Run Install.bat on that disc and it stages the drivers, tries to make storage load at boot, then ejects itself and restarts Windows",
-  "The old two-step helper (Settings, plus a separate drop-in helper) is gone; Settings still has the same checkbox for setting it up during Windows installation"
+  "The upload now writes to disk and computes its checksum in the background, instead of on the same thread that serves every machine's screen"
  ],
  "pages": [
   {
