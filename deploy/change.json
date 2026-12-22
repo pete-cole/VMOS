@@ -1,5 +1,5 @@
 {
- "id": "c-20261222-120416",
+ "id": "c-20261222-120547",
  "title": "VM Backup & Disaster Recovery (Phase 1)",
  "summary": "Storage can now back up whole machines -- full, incremental, differential, or a fresh full that starts over -- to any pool, NAS or cloud connection you turn on, and restore a backup by overwriting a machine or creating a new one.",
  "changes": [
