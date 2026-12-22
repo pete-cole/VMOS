@@ -4,8 +4,8 @@ lead: Full, incremental, differential and "new full" backups of whole machines, 
 
 **VM Backups & Disaster Recovery** is in the left menu. Looking at the page needs only the signed-in console. **Every change asks for the admin password** (or an open admin window, see [Developers](topic:developers)), and is written to the log. The Public Preview cannot reach this page.
 
-!!! note "What is not built yet"
-    A schedule (days of the week, once a week, once a month, a time of day), an automatic cadence for "new full" backups, and a guided setup/restore wizard that walks through the choices in plain words are **planned but not available yet**. For now, run backups yourself with the **Back up now** button, as often as you like.
+!!! tip "Guided or manual, your choice"
+    Everything on this page -- setting up the plan, and restoring a backup -- can be done two ways: step by step with the **Guided setup…** and **Guided restore…** buttons, which explain each choice in plain words as you go, or directly on the **Plan** card and the per-backup **Restore…** dialog described below. Both end up calling the same plan and the same restore -- pick whichever suits you.
 
 ## The page at a glance
 
@@ -34,6 +34,15 @@ There is one backup plan. In the **Plan** card, choose:
 - **Between full backups, keep** -- either **incremental** (small and quick, but a restore replays every step since the last full, in order) or **differential** (bigger over time, but a restore only ever needs the full backup plus the single latest differential).
 
 Press **Save plan** and give the admin password.
+
+## Run it on its own
+
+Below the plan's own fields, **Back up automatically on a schedule** turns on a schedule for the whole plan: every day, every week on a day you choose, or every month on a day you choose, all at a time you choose. Once it is on, every machine in the plan is backed up on its own, with no password asked at the time -- only changing the schedule itself needs one. A line next to it reads the schedule back in plain words ("Every Saturday at 02:00") as you set it, so there is no need to guess what the fields mean together.
+
+**Start a fresh full backup automatically after** does for the whole plan what **New full (destroy earlier backups)** does by hand: once the newest full backup at a destination is this many days old, the *next* backup -- scheduled or by pressing **Back up now** -- starts a fresh chain on its own instead of continuing the old one. Leave it at 0 to never do this automatically.
+
+!!! tip "The server was off when a scheduled backup was due"
+    If the server was not running at the time, the schedule does not try to catch up hours later at a surprising moment -- it waits quietly for the next scheduled time instead.
 
 ## Back up a machine
 
