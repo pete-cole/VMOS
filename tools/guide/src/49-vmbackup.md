@@ -1,6 +1,6 @@
 title: VM Backups & Disaster Recovery
 group: Everyday
-lead: Full, incremental, differential and "new full" backups of whole machines, compressed and encrypted, kept wherever you choose on Storage. Restore by overwriting a machine or by bringing it back as a new one, including on a different server.
+lead: Full, incremental, differential and "new full" backups of whole machines, compressed and encrypted, kept wherever you choose on Storage. Look inside a backup, find a file across every backup you have, or restore by overwriting a machine or by bringing it back as a new one, including on a different server.
 
 **VM Backups & Disaster Recovery** is in the left menu. Looking at the page needs only the signed-in console. **Every change asks for the admin password** (or an open admin window, see [Developers](topic:developers)), and is written to the log. The Public Preview cannot reach this page.
 
@@ -59,6 +59,28 @@ Once a machine is in the plan and a destination is turned on, its own card appea
 | **New full** | A fresh full backup; every earlier backup here is removed | Just itself -- it starts a new chain |
 
 Each backup is listed under the machine with how long ago it finished and its kind, newest first.
+
+## Look inside a backup without restoring it
+
+Sometimes you want one file back, not the whole machine. Press **Browse files…** next to any backup to look inside it: Yado One rebuilds that backup's disks on the side (nothing on the real machine is touched), and you can open volumes and folders and download any single file straight from the dialog, the same way you would from a machine's own **File transfer** page. Close the dialog when you are done -- it cleans up after itself either way, but closing it frees the space sooner.
+
+This needs no restore, overwrites nothing, and does not need the machine to be off. Every time you look inside a backup, and every file you download from one, is written to the log.
+
+!!! tip "Why there is no file system to browse"
+    A few backups hold a disk Yado One does not recognize a file system on -- an unusual partition layout, or a disk that was never formatted inside the machine. The dialog says so plainly rather than showing an empty folder.
+
+## Find a file across your backups
+
+Press **Find a file…**, above the machine cards, to search by name across backups instead of opening them one at a time. Choose:
+
+- **Everywhere**, or **This machine** -- search every machine in the plan, or pick one.
+- **From** / **To** -- an optional date range. Leave both blank to search the newest backups first.
+- the file or folder name to look for.
+
+Results are grouped by machine and by which backup they were found in, newest first, with a **Download** button on each file -- no need to open **Browse files…** separately first. A search only looks at complete backups at the destination the plan uses, and only at names (it does not search file contents).
+
+!!! tip "A search can stop early, on purpose"
+    Looking inside many backups takes real time, so a search looks at a bounded number of the newest matching backups and stops after a little while either way, rather than running without limit. If it stopped before covering everything, it says so -- narrow the machine or the date range and search again to look further back.
 
 ## Restore a backup
 
