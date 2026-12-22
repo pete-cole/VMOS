@@ -25,18 +25,31 @@ INSTALL_BAT = "@echo off\r\ntitle Yado One: install the Windows drivers\r\npower
 AUTORUN_INF = "[autorun]\r\nopen=Install.bat\r\nicon=Install.bat,0\r\nlabel=Yado One drivers\r\naction=Install the Yado One drivers\r\n"
 
 
+def _read_kind(iso) -> str:
+    """Which path kind to read this source disc by: Joliet (long, mixed-case names, closest to what Windows itself would show) when it has one, Rock Ridge (the real
+    POSIX names) when it doesn't, plain ISO9660 (upper-case 8.3 names with a trailing ";1") as a last resort -- not every virtio-win release carries a Joliet volume
+    descriptor, and pycdlib refuses outright to read a disc by a naming it does not have. Same fallback order as drivers.py's own _top_names."""
+    if iso.has_joliet():
+        return "joliet_path"
+    if iso.has_rock_ridge():
+        return "rr_path"
+    return "iso_path"
+
+
 def _extract(src: Path, dest: Path):
-    """Every file and folder on the ISO `src` (read by its Joliet names, which is how Windows itself would see them), written out under `dest`."""
+    """Every file and folder on the ISO `src`, written out under `dest`, read by whichever naming it actually has (see _read_kind)."""
     iso = pycdlib.PyCdlib()
     iso.open(str(src))
     try:
-        for dirpath, dirs, files in iso.walk(joliet_path="/"):
+        kind = _read_kind(iso)
+        for dirpath, dirs, files in iso.walk(**{kind: "/"}):
             local = dest / dirpath.strip("/")
             local.mkdir(parents=True, exist_ok=True)
-            for name in files:
-                full = dirpath.rstrip("/") + "/" + name
+            for raw in files:
+                name = raw.split(";")[0] if kind == "iso_path" else raw      # plain ISO9660 file names carry a ";1" version number Windows never sees
+                full = dirpath.rstrip("/") + "/" + raw
                 with open(local / name, "wb") as f:
-                    iso.get_file_from_iso_fp(f, joliet_path=full)
+                    iso.get_file_from_iso_fp(f, **{kind: full})
     finally:
         iso.close()
 

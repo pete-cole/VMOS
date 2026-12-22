@@ -20,13 +20,16 @@ from vmos.runtime import Runtime, build_cmd
 REAL_START = drivers.Drivers.start                      # the shared fixture replaces it with a do-nothing for every test; the download tests want the real one
 
 
-def drivers_iso(path, folders=("NetKVM", "viogpudo", "viostor", "Balloon")):
+def drivers_iso(path, folders=("NetKVM", "viogpudo", "viostor", "Balloon"), joliet=True):
+    """`joliet=False` builds a disc with Rock Ridge only -- not every virtio-win release Red Hat publishes carries a Joliet volume descriptor, so this is what the
+    installer-disc builder (driverdisc.py) has to cope with too."""
     iso = pycdlib.PyCdlib()
-    iso.new(interchange_level=3, joliet=3, rock_ridge="1.09", vol_ident="virtio-win")
+    iso.new(interchange_level=3, joliet=3 if joliet else None, rock_ridge="1.09", vol_ident="virtio-win")
+    jp = (lambda p: {"joliet_path": p}) if joliet else (lambda p: {})
     for f in folders:
-        iso.add_directory("/" + f.upper(), rr_name=f, joliet_path="/" + f)
+        iso.add_directory("/" + f.upper(), rr_name=f, **jp("/" + f))
     data = b"guest tools" * 120000                                 # over a megabyte: a smaller file is never taken for the real disc
-    iso.add_fp(io.BytesIO(data), len(data), "/GUEST.EXE;1", rr_name="virtio-win-guest-tools.exe", joliet_path="/virtio-win-guest-tools.exe")
+    iso.add_fp(io.BytesIO(data), len(data), "/GUEST.EXE;1", rr_name="virtio-win-guest-tools.exe", **jp("/virtio-win-guest-tools.exe"))
     iso.write(str(path))
     iso.close()
     return path
@@ -406,3 +409,19 @@ def test_the_installer_disc_is_built_from_the_raw_download_and_reused(cfg, tmp_p
     assert d.installer_path.stat().st_mtime == again
     d.remove()
     assert not d.installer_path.exists() and d.installer_status()["state"] == "idle"
+
+
+def test_the_installer_disc_still_builds_from_a_raw_disc_with_no_joliet(cfg):                 # not every virtio-win release Red Hat publishes has one -- reading it
+    d = drivers.Drivers(cfg)                                                                  # unconditionally by Joliet names used to fail the whole build outright
+    d.dir.mkdir(parents=True, exist_ok=True)
+    drivers_iso(d.path, joliet=False)
+    d.start_installer_build()
+    for t in __import__("threading").enumerate():
+        if t.name == "drivers-install-build":
+            t.join(20)
+    assert d.installer_status() == {"state": "ready", "error": "", "size": d.installer_path.stat().st_size}            # not "error" with a Joliet complaint
+    iso = pycdlib.PyCdlib()
+    iso.open(str(d.installer_path))
+    names = sorted(n for _, dirs, files in iso.walk(joliet_path="/") for n in (*dirs, *files))             # the built disc is always Joliet, whatever the source was
+    iso.close()
+    assert {"Install.bat", "vmos-drivers.ps1", "autorun.inf", "NetKVM", "viogpudo", "viostor", "Balloon"} <= set(names)
