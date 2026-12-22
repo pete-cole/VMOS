@@ -62,6 +62,20 @@ def test_image_library_reports_the_drop_folder_and_a_best_effort_lan_ip(ready, m
     assert lib["lan_ip"] == "192.168.202.173"
 
 
+def test_qemu_log_tail_reads_this_machines_own_log_file(ready):          # a machine can run fine overall while one device QEMU was given silently
+    cl, core = ready                                                     # never showed up inside it; that device's own complaint lands only here
+    vm = post(cl, "/api/vms", name="X", size_gb=0.01).json()
+    assert core.qemu_log_tail(vm["id"]) == ""                            # never started yet: no log file at all
+    assert cl.get(f"/api/vms/{vm['id']}/qemu-log", headers=H).json() == {"log": ""}
+    (core.cfg.ram_dir / vm["id"]).mkdir(parents=True, exist_ok=True)
+    (core.cfg.ram_dir / vm["id"] / "qemu.log").write_text("qemu-system-x86_64: -device ide-cd,drive=cd2,bus=ide.3: Could not open 'x.iso'\n")
+    assert "ide.3" in core.qemu_log_tail(vm["id"])
+    assert "ide.3" in cl.get(f"/api/vms/{vm['id']}/qemu-log", headers=H).json()["log"]
+    assert core.qemu_log_tail(vm["id"], n=5) == "iso'\n"                 # only the tail is kept
+    with pytest.raises(Exception):
+        core.qemu_log_tail("no-such-machine")                            # not a machine this account can see
+
+
 def test_lan_ip_reads_the_src_address_from_the_default_route(app, monkeypatch):
     import vmos.core as core_mod
 

@@ -25,6 +25,7 @@ export function mount() {
     const veil = h("div", { class: "veil" }, h("div", { class: "ring" }, icon("lock", 22)));
     const menu = menuButton([{ icon: "sliders", label: "Settings", onclick: () => machineSettingsDialog(cur) }, { icon: "rewind", label: "Restore points", onclick: () => { S.restoreVm = cur.id; go("restore"); } }, { icon: "folder", label: "File transfer", onclick: () => { S.transferVm = cur.id; go("transfer"); } },
       { icon: "user", label: "Assign to a person…", onclick: () => assignDialog(cur) }, { icon: "share", label: "Assign to Preview…", onclick: () => givePreviewDialog(cur) }, { icon: "rewind", label: "Take back from Preview", onclick: () => takePreviewDialog(cur) },
+      { icon: "terminal", label: "What QEMU said…", onclick: () => qemuLogDialog(cur) },
       { icon: "key", label: "Recover with a code…", onclick: () => recoverDialog(cur) }, { icon: "trash", label: "Delete…", danger: true, onclick: () => deleteMachine(cur) }], "Machine menu");
     const disc = h("div", { class: "discbar" }), drv = h("div", { class: "discbar" });
     const root = h("div", { class: "mcard" }, h("div", { class: "thumb" }, t.img, veil, h("div", { class: "state" }, state)), h("div", { class: "mbody" }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, title, h("span", { class: "spacer" }), menu), specs, disc, drv, actions));
@@ -120,6 +121,13 @@ export async function takePreviewDialog(vm) {
   if (!ok) return;
   const pw = await askAdmin("Taking a machine back from Preview needs your admin password."); if (!pw) return;
   try { const r = await api(`/api/vms/${vm.id}/preview/take`, { admin_password: pw }); toast(r.signed_out ? `“${vm.name}” is yours again. ${r.signed_out} visitor${r.signed_out === 1 ? " was" : "s were"} signed out.` : `“${vm.name}” is yours again.`, "ok", 7000); await refreshCore(); } catch (e) { toast(e.message, "error", 8000); }
+}
+
+/** What QEMU itself said when this machine last started -- useful when the machine runs fine overall but something it was given (a disc, a volume) never
+ * actually showed up inside it: that device's own complaint lands here, not anywhere else the console shows. */
+export async function qemuLogDialog(vm) {
+  let log; try { log = (await api(`/api/vms/${vm.id}/qemu-log`)).log; } catch (e) { return toast(e.message, "error"); }
+  modal({ title: `“${vm.name}”: what QEMU itself said`, wide: true, body: h("pre", { class: "dv-log" }, log || "(nothing yet -- this machine has never started)"), actions: [{ label: "Close", kind: "primary", value: "ok" }] });
 }
 
 /** Give a machine to a local account: seals it under a key only that person holds. (A machine of the domain goes to a domain user instead, from the Directory page.) */

@@ -1444,6 +1444,16 @@ class VMOS:
             extra["offline"] = True
         return extra, note
 
+    def qemu_log_tail(self, vid, n=20000) -> str:
+        """The end of this machine's own QEMU process output (its combined stdout and stderr), from whenever it last started. Useful when a machine
+        starts and runs fine overall but something it was given -- a disc, a volume -- never actually showed up inside it: QEMU's own complaint about
+        that one device lands here, not anywhere else VMOS surfaces. "" if the machine has never started, or its log cannot be read."""
+        self.index.vm(vid)                                          # raises if the machine does not exist or is not visible to this account
+        try:
+            return (Path(self.cfg.ram_dir) / vid / "qemu.log").read_text(errors="replace")[-n:]
+        except OSError:
+            return ""
+
     def _clear_exports(self, vid=None):
         """Take a machine's disks off the disk server. With a pool each machine's disks are named after it ("<id>-disk0") and only that machine's go; otherwise all of them go.
         A disk lent to a maintenance job (names starting m-) stays: that job is changing a DIFFERENT machine."""

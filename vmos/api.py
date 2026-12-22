@@ -1066,6 +1066,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return {"ok": True}
 
     # ---- snapshots
+    @app.get("/api/vms/{vid}/qemu-log", dependencies=S)
+    def vm_qemu_log(vid: str):
+        return {"log": core.qemu_log_tail(vid)}
+
     @app.get("/api/vms/{vid}/snapshots", dependencies=S)
     def snaps(vid: str):
         return {"snapshots": core.snapshots(vid)}
