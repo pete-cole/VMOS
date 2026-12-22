@@ -1,11 +1,11 @@
 {
- "id": "c-20261222-164155",
- "title": "Screen stream: bring back the safe part of last night's fixes",
- "summary": "The mouse-lag and sluggish window open/minimize fixes are back, without the piece that made the screen '1,000x worse' and got rolled back.",
+ "id": "c-20261222-170148",
+ "title": "Screen: smaller pictures by default, and a hardened burst-quality watcher",
+ "summary": "Two more pieces aimed at the bytes a screen burst has to carry, not just timing or message count -- please test this one carefully before publishing.",
  "changes": [
-  "Smoother mouse and dragging on a jittery connection: the screen's look-ahead now sizes itself off a typically-slow answer, not the quickest one",
-  "The Windows display driver's hardware cursor is back on: no more ghosting or a stale pointer glyph",
-  "Opening, closing, minimizing or maximizing a window sends a few large messages instead of dozens of small ones, so it no longer feels sluggish"
+  "Smaller, slightly less sharp pictures by default (one-time setting, no risk)",
+  "A quality-dropping watcher for big bursts is back, but with a moderate step down and a circuit breaker that disables it if it ever switches too often",
+  "Watch for the picture staying degraded instead of recovering during testing -- that's the exact failure this is guarding against"
  ],
  "pages": [
   {
