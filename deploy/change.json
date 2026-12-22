@@ -1,10 +1,11 @@
 {
- "id": "c-20261222-130307",
- "title": "VM Backups: schedule it",
- "summary": "VM Backups can now run itself on a schedule, and will start a fresh full backup on its own when the old one gets stale.",
+ "id": "c-20261222-131648",
+ "title": "VM Backups: guided wizards",
+ "summary": "VM Backups now has step-by-step wizards for setting up the plan and for restoring a backup, explaining full/incremental/differential/new-full as you go -- alongside the existing manual Plan card and Restore dialog, unchanged.",
  "changes": [
-  "A schedule for the backup plan: every day, every week on a chosen day, or every month on a chosen day, at a chosen time",
-  "An automatic 'start a fresh full backup after N days' setting, so a growing backup chain doesn't go unattended forever"
+  "Guided setup: explains the backup types, then walks through machines, destination, retention, backup kind, new-full cadence and the schedule, ending with a review that saves the plan",
+  "Guided restore: pick a machine, pick a backup (each one explained), choose overwrite or a new machine, then a review that restores",
+  "The How-To Guide page no longer says the schedule and wizards are 'not built yet' -- it now explains them"
  ],
  "pages": [
   {
