@@ -1,15 +1,18 @@
 {
- "id": "c-20261222-104605",
- "title": "Directory Services: rename to AD Backup & Disaster Recovery",
- "summary": "No functional change -- just a clearer name, so it isn't confused with your account's Backups or a machine's Restore Points.",
+ "id": "c-20261222-120416",
+ "title": "VM Backup & Disaster Recovery (Phase 1)",
+ "summary": "Storage can now back up whole machines -- full, incremental, differential, or a fresh full that starts over -- to any pool, NAS or cloud connection you turn on, and restore a backup by overwriting a machine or creating a new one.",
  "changes": [
-  "The Advanced Services catalog entry is now called \"AD Backup & Disaster Recovery\", with its explanation spelling out how it differs from those two"
+  "A new VM Backups tab on Storage: turn on destinations, set up one backup plan (which machines, where, how long to keep backups, and which kind to keep between full backups)",
+  "Back up a machine on demand, or start a fresh full backup that discards its earlier history here",
+  "Restore a backup by overwriting the machine as it is, or by creating a new machine from it",
+  "A warning and a way back to Drives/Pools when no backup destination is turned on yet"
  ],
  "pages": [
   {
-   "title": "Directory Services",
-   "route": "directory",
-   "shot": "deploy/previews/directory.png"
+   "title": "Storage",
+   "route": "storage",
+   "shot": "deploy/previews/storage.png"
   }
  ]
 }
