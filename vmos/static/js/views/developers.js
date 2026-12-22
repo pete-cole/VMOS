@@ -493,6 +493,7 @@ export function mount() {
     const sec = h("select", { class: "input", "aria-label": "Connection" }, h("option", { value: "starttls" }, "STARTTLS (port 587)"), h("option", { value: "ssl" }, "SSL (port 465)")); sec.value = m.security || "starttls";
     const base = suInput("Public address", "text", su.base); base.placeholder = "https://yado.one";
     const to = suInput("Send a test to", "email", ""); to.placeholder = "you@example.com";
+    const ttl = suInput("Access lasts", "number", su.ttl_hours); ttl.min = "0"; ttl.max = String(24 * 90); ttl.step = "1";
     const members = su.members || [];
     clear(suHost).append(h("div", { class: "card", id: "su-card" },
       h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Portal sign-in page"), h("span", { class: `chip ${su.portal_open ? "ok" : "warn"}`, id: "su-portal-chip" }, su.portal_open ? "On" : "Off")),
@@ -503,6 +504,8 @@ export function mount() {
       !su.available ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, "It needs: the Public Preview turned on, this switch on, the public address below, and a mail account below.")) : null,
       h("div", { class: "pv-row" }, h("label", { class: "dv-approve" }, h("input", { type: "checkbox", id: "su-on", checked: su.on, disabled: ro, onchange: (e) => suSave("/api/dev/signup/settings", { on: e.target.checked, base: null }, e.target.checked ? "Sign-up by e-mail is on." : "Sign-up by e-mail is off.") }), h("span", {}, "Let visitors join by e-mail")),
         h("label", { class: "dv-approve", style: { marginLeft: "18px" } }, h("input", { type: "checkbox", id: "su-shared", checked: su.shared, disabled: ro, onchange: (e) => suSave("/api/dev/signup/settings", { on: su.on, base: null, shared: e.target.checked }, e.target.checked ? "The shared Preview password works again." : "The shared Preview password is off. Only visitors with their own e-mail address can sign in.") }), h("span", {}, "Allow the shared Preview password"))),
+      fld("Access lasts (hours)", ttl, "How long a visitor's own password keeps working before they need a new link. 0 means it never expires on its own."),
+      h("div", { class: "pv-row" }, h("button", { class: "btn", id: "su-ttl-save", type: "button", disabled: ro, onclick: () => suSave("/api/dev/signup/settings", { on: su.on, base: null, ttl_hours: Number(ttl.value) }, "The access window was saved.") }, "Save the access window")),
       fld("This site's public address", base, "Used in the e-mailed link. It is never taken from a visitor's request."),
       h("div", { class: "pv-row" }, h("button", { class: "btn", id: "su-base-save", type: "button", disabled: ro, onclick: () => suSave("/api/dev/signup/settings", { on: su.on, base: base.value }, "The public address was saved.") }, "Save the address")),
       h("h4", { style: { margin: "18px 0 6px" } }, "Mail account"),
@@ -515,7 +518,7 @@ export function mount() {
         h("tbody", {}, members.map((x) => h("tr", {}, h("td", {}, x.email), h("td", {}, fmtStamp(x.at)),
           h("td", { class: "x" }, h("button", { class: "btn sm ghost", type: "button", disabled: ro, "aria-label": `Remove ${x.email}`, title: "Remove this visitor", onclick: async () => { try { await api("/api/dev/signup/remove", { id: x.id }); toast("The visitor was removed.", "ok"); await suLoad(); } catch (er) { err(er); } } }, icon("trash", 15))))))))
         : h("p", { class: "muted", style: { margin: "8px 0 0" } }, "Nobody has joined by e-mail yet."),
-      h("p", { class: "hint", style: { margin: "6px 0 0" } }, "Removing a visitor deletes their account; they can join again with a new link.")));
+      h("p", { class: "hint", style: { margin: "6px 0 0" } }, su.ttl_hours ? `Removing a visitor deletes their account; they can join again with a new link. The same happens on its own after ${su.ttl_hours} hour${su.ttl_hours === 1 ? "" : "s"}.` : "Removing a visitor deletes their account; they can join again with a new link.")));
   }
 
   function keyCard() {

@@ -2440,7 +2440,7 @@ class VMOS:
 
     def _scheduler(self):
         last_save = time.time()
-        last_fw = last_vuln = last_tidy = 0.0
+        last_fw = last_vuln = last_tidy = last_signup = 0.0
         while not self._stop.wait(5):
             try:
                 if self.vuln and self.cfg.vuln_auto and time.time() - last_vuln >= 30:      # the daily vulnerability check, and reading the awake machine now and then
@@ -2449,6 +2449,10 @@ class VMOS:
                 if self.fw and time.time() - last_fw >= 30:               # schedules, changed web names, a restarted firewall service
                     last_fw = time.time()
                     self.fw.tick()
+                su = getattr(self, "signup", None)                        # set by create_app(), not here: a bare VMOS() made without it (most tests) just skips this
+                if su and time.time() - last_signup >= 60:                 # visitors who joined by e-mail and outlasted the access window
+                    last_signup = time.time()
+                    su.expire_stale()
                 hl = self.health
                 if hl:                                                    # codes that ran out; a lesser problem whose time has run out cuts a computer off
                     hl.tick()

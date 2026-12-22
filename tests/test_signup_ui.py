@@ -78,6 +78,26 @@ def test_a_wrong_password_on_the_front_door_is_a_plain_message(browser, site):
     pg.wait_for_selector("text=Wrong user name or password")
 
 
+def test_the_sign_in_page_offers_a_way_to_join_the_public_preview(browser, site):
+    pg = page(browser, site, "/portal")
+    pg.wait_for_selector("h1:has-text('Sign in')")
+    pg.wait_for_selector("a:has-text('Create a Public Preview Account')")
+    assert pg.get_attribute("a:has-text('Create a Public Preview Account')", "href") == "/preview"
+    pg.click("a:has-text('Create a Public Preview Account')")
+    pg.wait_for_url("**/preview")
+    pg.wait_for_selector("h1:has-text('Yado One Public Preview')")
+    assert pg.errors == []
+
+
+def test_the_sign_in_page_has_no_preview_button_once_sign_up_is_off(browser, site):
+    site.core.signup.set_settings(False, None)
+    pg = page(browser, site, "/portal")
+    pg.wait_for_selector("h1:has-text('Sign in')")
+    pg.wait_for_timeout(500)                                                     # the button only appears after an async check -- give it a moment to not appear
+    assert pg.locator("a:has-text('Create a Public Preview Account')").count() == 0
+    assert pg.errors == []
+
+
 def test_the_developers_page_has_the_portal_switch_and_the_sign_up_settings(browser, site):
     pg = open_console(browser, site)
     enter(pg)
@@ -90,4 +110,17 @@ def test_the_developers_page_has_the_portal_switch_and_the_sign_up_settings(brow
     pg.click("button:has-text('Turn it off')")
     until(lambda: pg.inner_text("#su-portal-chip") == "Off")
     assert site.core.signup.portal_open() is False
+    assert pg.errors == []
+
+
+def test_the_access_window_can_be_changed_from_the_developers_page(browser, site):
+    pg = open_console(browser, site)
+    enter(pg)
+    pg.wait_for_selector("#su-card")
+    assert pg.input_value("input[aria-label='Access lasts']") == "24"
+    assert "24 hours" in pg.inner_text("#su-card")
+    pg.fill("input[aria-label='Access lasts']", "48")
+    pg.click("#su-ttl-save")
+    until(lambda: "48 hours" in pg.inner_text("#su-card"))
+    assert site.core.signup.ttl_hours() == 48
     assert pg.errors == []

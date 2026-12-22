@@ -255,6 +255,60 @@ def test_removing_a_visitor_deletes_the_account(su):
     assert visitor(app).post("/api/portal/login", json={"name": "visitor@example.com", "password": MINE}).status_code == 401
 
 
+# ---- a visitor's own access expires after the window (default 24 hours), the same as a manual removal ---------------------------------------------
+
+def test_access_expires_after_the_window_and_not_before(su):
+    c, app, core, s = su
+    core.previewer.now = s.clock                                           # join() records "at" with the same frozen clock expire_stale() reads
+    join(app, s, "stays@example.com", MINE)
+    s.clock.t += 3600                                                      # an hour later, a second visitor joins
+    join(app, s, "leaves@example.com", "Visitor-Two-2026!xy")
+    assert s.ttl_hours() == 24                                             # the default, unset
+    s.clock.t += 23 * 3600 + 60                                            # just past 24h for the first, just under for the second: only the first is stale
+    assert s.expire_stale() == 1
+    left = {m["email"] for m in core.previewer.members().values()}
+    assert left == {"leaves@example.com"}
+    assert core.accounts.by_name(member_name("stays@example.com")) is None
+    assert visitor(app).post("/api/portal/login", json={"name": "stays@example.com", "password": MINE}).status_code == 401
+    assert visitor(app).post("/api/portal/login", json={"name": "leaves@example.com", "password": "Visitor-Two-2026!xy"}).status_code == 200
+    s.clock.t += 3600                                                      # now the second one is stale too
+    assert s.expire_stale() == 1
+    assert not core.previewer.members()
+
+
+def test_a_zero_hour_window_means_access_never_expires_on_its_own(su):
+    c, app, core, s = su
+    core.previewer.now = s.clock
+    join(app, s)
+    s.set_settings(True, None, ttl_hours=0)
+    s.clock.t += 365 * 24 * 3600
+    assert s.expire_stale() == 0
+    assert len(core.previewer.members()) == 1
+
+
+def test_the_access_window_is_validated_and_saved(su):
+    c, app, core, s = su
+    s.set_settings(True, None, ttl_hours=1.5)
+    assert s.ttl_hours() == 1.5
+    with pytest.raises(Exception):
+        s.set_settings(True, None, ttl_hours=-1)
+    with pytest.raises(Exception):
+        s.set_settings(True, None, ttl_hours=24 * 91)
+    assert s.ttl_hours() == 1.5                                           # the bad values were refused, not saved
+    assert c.post("/api/dev/signup/settings", json={"on": True, "ttl_hours": 48}).json()["ttl_hours"] == 48
+
+
+def test_expiring_ends_the_visitors_open_session_too(su):
+    c, app, core, s = su
+    core.previewer.now = s.clock
+    v = join(app, s)
+    assert v.post("/api/portal/login", json={"name": "visitor@example.com", "password": MINE}).status_code == 200
+    assert v.get("/api/portal/me").status_code == 200
+    s.clock.t += 25 * 3600
+    assert s.expire_stale() == 1
+    assert v.get("/api/portal/me").status_code == 401
+
+
 # ---- the portal sign-in page switch ---------------------------------------------------------------------------------------------------------------
 
 def test_with_the_portal_page_off_an_ordinary_account_gets_the_same_answer_as_a_wrong_password(su):

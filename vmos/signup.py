@@ -4,6 +4,9 @@ How a visitor joins. They type their e-mail address on /preview. If sign-up is o
 chooses their own password (nothing secret is ever e-mailed). The password is never stored; the account is made from it, like any other person's, and is hidden from Directory Services. The same
 page answers the same words whether or not the address is already known, so it cannot be used to find out who has signed up. A known address gets a link that sets a new password instead.
 
+A visitor's own password keeps working for the access window set on the Developers page (24 hours by default; 0 turns this off). Past it, the scheduler drops them the same way the administrator's
+own Remove button does -- their session ends and the account is gone -- so getting back in needs a fresh link, the same "known address" path as changing a forgotten password.
+
 Protection for a page that anyone on the internet can use:
   * the answer never depends on the e-mail address (same words, and the mail is sent in the background so the time does not tell either);
   * limits on each network address (links asked for, and attempts to use a link), on each e-mail address (a gap, and a few a day, so nobody can fill a stranger's inbox), and on the whole page (so a
@@ -32,6 +35,8 @@ TTL = 15 * 60                                       # a link works for fifteen m
 MAX_PENDING, MAX_MEMBERS = 3000, 2000
 TRIES = 5                                           # wrong passwords (too weak) on one link before it is burned
 SAME = "If that address can be used, a link to set your password is on its way. It works once and for 15 minutes. Check your spam folder too."
+ACCESS_TTL_DEFAULT_HOURS = 24                       # a visitor who joined by e-mail keeps their password for this long, then needs a new link; 0 means it never expires on its own
+ACCESS_TTL_MAX_HOURS = 24 * 90                      # a generous outer bound (90 days) against a typo, not a feature in itself
 
 
 class SignupError(PolicyError):
@@ -90,7 +95,14 @@ class Signup:
         """May people still sign in as the shared "Preview" (one password for everybody)? Off leaves only visitors with their own e-mail address."""
         return self._kv("signup:shared", "1") != "0"
 
-    def set_settings(self, on: bool, base: str | None, shared: bool | None = None):
+    def ttl_hours(self) -> float:
+        """How long a visitor's own password keeps working after they join or last set a new one. 0 means it never expires on its own (the old behavior)."""
+        try:
+            return max(0.0, float(self._kv("signup:ttl_hours", str(ACCESS_TTL_DEFAULT_HOURS)) or 0))
+        except ValueError:
+            return ACCESS_TTL_DEFAULT_HOURS
+
+    def set_settings(self, on: bool, base: str | None, shared: bool | None = None, ttl_hours: float | None = None):
         if base is not None:
             base = (base or "").strip().rstrip("/")
             if base:
@@ -101,10 +113,18 @@ class Signup:
         self.c.index.kv_set("signup:on", "1" if on else "0")
         if shared is not None:
             self.c.index.kv_set("signup:shared", "1" if shared else "0")
+        if ttl_hours is not None:
+            try:
+                ttl_hours = float(ttl_hours)
+            except (TypeError, ValueError):
+                raise SignupError("That is not a number of hours.") from None
+            if not (0 <= ttl_hours <= ACCESS_TTL_MAX_HOURS):
+                raise SignupError(f"Pick a number of hours from 0 (never expires) to {ACCESS_TTL_MAX_HOURS:,}.")
+            self.c.index.kv_set("signup:ttl_hours", str(ttl_hours))
         self.c.index.save()
         if shared is False and self.c.previewer.uid():             # people already in through the shared password are signed out
             self.c.previewer.end_sessions(self.c.previewer.uid())
-        self.c.audit.log("preview.signup_switch", on=bool(on), shared=self.shared_on())
+        self.c.audit.log("preview.signup_switch", on=bool(on), shared=self.shared_on(), ttl_hours=self.ttl_hours())
 
     def available(self) -> bool:
         """Is the sign-up form working? (The Public Preview is on, the switch is on, and mail and the address are set.)"""
@@ -119,6 +139,7 @@ class Signup:
     def status(self) -> dict:
         pv = self.c.previewer
         return {"on": self.on(), "shared": self.shared_on(), "base": self.base(), "mail": self.mail.public(), "portal_open": self.portal_open(), "available": self.available(),
+                "ttl_hours": self.ttl_hours(),
                 "members": [{"id": u, "email": m["email"], "at": m["at"]} for u, m in sorted(pv.members().items(), key=lambda kv: -kv[1]["at"])][:500], "count": len(pv.members())}
 
     # ---- asking for a link ---------------------------------------------------------------------------------------------------------
@@ -235,7 +256,9 @@ class Signup:
                 return cand
         return t
 
-    def remove(self, uid: str) -> bool:
+    def _drop_silently(self, uid: str) -> bool:
+        """The removal that remove() and expire_stale() share -- ending sessions, dropping the member, deleting the account -- without its own audit line, so a caller that drops several at
+        once can log one line for all of them rather than flooding the log one entry at a time."""
         c, pv = self.c, self.c.previewer
         if uid not in pv.members():
             return False
@@ -247,8 +270,29 @@ class Signup:
             except KeyError:
                 pass
             c.index.save()
-        c.audit.log("preview.member_removed")
         return True
+
+    def remove(self, uid: str) -> bool:
+        ok = self._drop_silently(uid)
+        if ok:
+            self.c.audit.log("preview.member_removed")
+        return ok
+
+    def expire_stale(self) -> int:
+        """Drops every visitor whose own e-mail access has outlasted the access window (ttl_hours) -- same cleanup as remove(), just automatic and logged as an expiry rather than
+        something the administrator did by hand. Called from the scheduler every so often; 0 hours (never expires) makes this a no-op, as does a locked vault."""
+        if not self.c.index or not self.c.accounts:
+            return 0
+        ttl = self.ttl_hours()
+        if not ttl:
+            return 0
+        cutoff = self.now() - ttl * 3600
+        stale = [uid for uid, m in self.c.previewer.members().items() if m.get("at", 0) < cutoff]
+        for uid in stale:
+            self._drop_silently(uid)
+        if stale:
+            self.c.audit.log("preview.member_expired", count=len(stale))
+        return len(stale)
 
     def test_mail(self, to: str):
         e = norm_email(to)
