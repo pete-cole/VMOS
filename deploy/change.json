@@ -1,12 +1,9 @@
 {
- "id": "c-20261222-215355",
- "title": "LAN image drop folder + a Drivers Disk build fix",
- "summary": "Large ISOs can skip the browser upload entirely, and the Windows Drivers Disk now builds reliably even when the downloaded virtio-win release has no Joliet filesystem.",
+ "id": "c-20261222-222727",
+ "title": "Fix: Drivers Disk build still failing on w8.1 folder",
+ "summary": "The Joliet fix got the build past its first failure, but a second, separate bug in the same code was then hit: the real virtio-win disc's Windows 8.1 driver folder is named \"w8.1\", and a directory name can't carry a dot in ISO9660 -- that's what your last machine's exact error (\"ISO9660 filenames must consist of characters A-Z, 0-9, and _\") was.",
  "changes": [
-  "Image library shows the server's own LAN address and a ready-to-use scp command",
-  "A slow upload gets an inline tip pointing at the faster path",
-  "New drop folder (/var/lib/vmos-images/incoming) that anyone with SSH access can scp into, no sudo needed",
-  "Fixed: the Drivers Disk could fail to build outright (\"could not be built: A Joliet path...\"), which also meant Setup's own Load Driver step had no driver folders to browse"
+  "Fixed: a driver folder name with a dot (like \"w8.1\") no longer breaks the whole disc build"
  ],
  "pages": [
   {
