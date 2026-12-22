@@ -1,11 +1,12 @@
 {
- "id": "c-20261222-213119",
- "title": "Faster image uploads: LAN drop folder",
- "summary": "Large ISOs can now be dropped straight into the server over the network, skipping the browser upload entirely.",
+ "id": "c-20261222-215355",
+ "title": "LAN image drop folder + a Drivers Disk build fix",
+ "summary": "Large ISOs can skip the browser upload entirely, and the Windows Drivers Disk now builds reliably even when the downloaded virtio-win release has no Joliet filesystem.",
  "changes": [
   "Image library shows the server's own LAN address and a ready-to-use scp command",
   "A slow upload gets an inline tip pointing at the faster path",
-  "New drop folder (/var/lib/vmos-images/incoming) that anyone with SSH access can scp into, no sudo needed -- a small helper moves it into the library, owned correctly, every 30 seconds"
+  "New drop folder (/var/lib/vmos-images/incoming) that anyone with SSH access can scp into, no sudo needed",
+  "Fixed: the Drivers Disk could fail to build outright (\"could not be built: A Joliet path...\"), which also meant Setup's own Load Driver step had no driver folders to browse"
  ],
  "pages": [
   {
