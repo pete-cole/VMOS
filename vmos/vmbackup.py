@@ -293,7 +293,12 @@ def next_run(s: dict, after: float) -> float:
 def describe_schedule(s: dict) -> str:
     if not s.get("on"):
         return "Not scheduled -- only when you press “Back up now”"
-    when = {"day": "Every day", "week": f"Every {DAYS[s['day']]}", "month": f"On day {s['day']} of every month"}[s["every"]]
+    if s["every"] == "day":
+        when = "Every day"
+    elif s["every"] == "week":
+        when = f"Every {DAYS[s['day']]}"
+    else:
+        when = f"On day {s['day']} of every month"
     return f"{when} at {s['time']}"
 
 

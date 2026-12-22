@@ -57,6 +57,38 @@ def test_opt_in_plan_backup_and_restore_on_its_own_page(browser, site):
     assert not pg.errors
 
 
+def test_the_schedule_and_new_full_cadence_save_and_survive_a_reload(browser, site):
+    pg = open_console(browser, site, route="vmbackup")
+    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.click("label:has-text(\"This server's main drive\") input[type=checkbox]")
+    approve(pg)
+    until(lambda: pg.locator("label:has-text(\"This server's main drive\") input[type=checkbox]").is_checked())
+
+    pg.click("label:has-text('Accounts desk') input[type=checkbox]")
+    pg.select_option("select[aria-label=Destination]", label="This server's main drive")
+    pg.click("label:has-text('Back up automatically on a schedule') input[type=checkbox]")
+    pg.select_option("select[aria-label='How often']", "month")
+    pg.fill("input[aria-label='Day of the month']", "10")
+    pg.fill("input[aria-label=Time]", "04:15")
+    pg.fill("input[aria-label='Start a fresh full backup automatically after this many days']", "45")
+    assert "On day 10 of every month at 04:15" in pg.inner_text("main, .main")
+
+    pg.click("button:has-text('Save plan')")
+    approve(pg)
+    until(lambda: site.core.vmbk.plan_get()["schedule"]["on"] is True)
+    plan = site.core.vmbk.plan_get()
+    assert plan["schedule"] == {"on": True, "every": "month", "day": 10, "time": "04:15"}
+    assert plan["new_full_days"] == 45
+
+    pg.reload()
+    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    until(lambda: pg.locator("label:has-text('Back up automatically on a schedule') input[type=checkbox]").is_checked())
+    assert pg.input_value("input[aria-label='Day of the month']") == "10"
+    assert pg.input_value("input[aria-label=Time]") == "04:15"
+    assert pg.input_value("input[aria-label='Start a fresh full backup automatically after this many days']") == "45"
+    assert not pg.errors
+
+
 def test_the_storage_page_no_longer_has_a_vm_backups_tab(browser, site):
     pg = open_console(browser, site, route="storage")
     pg.wait_for_selector("h1:has-text('Storage')")

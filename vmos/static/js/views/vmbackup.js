@@ -13,6 +13,13 @@ const TYPE_HELP = {
 };
 const typeChip = (t) => chip((TYPE_HELP[t] || [t])[0], t === "full" ? "lit" : "", (TYPE_HELP[t] || ["", ""])[1]);
 
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+function describeSchedule(s) {
+  if (!s.on) return "Not scheduled -- only when you press “Back up now”";
+  const when = s.every === "day" ? "Every day" : s.every === "week" ? `Every ${DAYS[s.day]}` : `On day ${s.day} of every month`;
+  return `${when} at ${s.time}`;
+}
+
 export function mount() {
   const el = h("div", { class: "stack dir", style: { gap: "20px" } });
   let v = null, timer = null, dead = false, busy = false, again = false, sig = "";
@@ -86,8 +93,37 @@ function planCard(ctx, v) {
   const keep = h("input", { class: "input", type: "number", min: 1, max: 3650, value: v.plan.keep_days, style: { width: "100px" }, "aria-label": "Keep backups for, in days" });
   const steady = h("select", { class: "input", "aria-label": "Kind of backup to keep between full backups" },
     [["incremental", "Incremental (small, quick)"], ["differential", "Differential (simpler restores)"]].map(([k, t]) => h("option", { value: k, selected: k === v.plan.steady_type }, t)));
+
+  const sch = { ...v.plan.schedule };
+  const newFullDays = h("input", { class: "input", type: "number", min: 0, max: 3650, value: v.plan.new_full_days || 0, style: { width: "90px" }, "aria-label": "Start a fresh full backup automatically after this many days" });
+  const schedOn = h("input", { type: "checkbox", checked: sch.on });
+  const schedEvery = h("select", { class: "input", "aria-label": "How often" },
+    [["day", "Every day"], ["week", "Every week"], ["month", "Every month"]].map(([k, t]) => h("option", { value: k, selected: k === sch.every }, t)));
+  const schedDayWeek = h("select", { class: "input", "aria-label": "Day of the week" },
+    DAYS.map((d, i) => h("option", { value: i, selected: i === (sch.every === "week" ? sch.day : 5) }, d)));
+  const schedDayMonth = h("input", { class: "input", type: "number", min: 1, max: 28, value: sch.every === "month" ? sch.day : 1, style: { width: "70px" }, "aria-label": "Day of the month" });
+  const schedTime = h("input", { class: "input", type: "time", value: sch.time, "aria-label": "Time" });
+  const schedDesc = h("span", { class: "muted" }, describeSchedule(sch));
+  const schedControls = [schedEvery, schedDayWeek, schedDayMonth, schedTime];
+
+  const updateSchedShape = () => { schedDayWeek.style.display = schedEvery.value === "week" ? "" : "none"; schedDayMonth.style.display = schedEvery.value === "month" ? "" : "none"; };
+  const refreshSched = () => {
+    sch.on = schedOn.checked; sch.every = schedEvery.value; sch.time = schedTime.value;
+    sch.day = +(schedEvery.value === "month" ? schedDayMonth.value : schedDayWeek.value);
+    schedDesc.textContent = describeSchedule(sch);
+    schedControls.forEach((c) => { c.disabled = !sch.on; });
+  };
+  schedOn.onchange = refreshSched;
+  schedEvery.onchange = () => { updateSchedShape(); refreshSched(); };
+  schedDayWeek.onchange = schedTime.onchange = refreshSched;
+  schedDayMonth.oninput = refreshSched;
+  updateSchedShape(); refreshSched();
+
   const save = async () => {
-    const r = await ctx.changing("Save the VM Backups plan.", (pw) => api("/api/vmbackup/plan", { admin_password: pw, machines: [...sel], destination: dest.value, keep_days: +keep.value, steady_type: steady.value }));
+    const r = await ctx.changing("Save the VM Backups plan.", (pw) => api("/api/vmbackup/plan", {
+      admin_password: pw, machines: [...sel], destination: dest.value, keep_days: +keep.value, steady_type: steady.value,
+      schedule: sch, new_full_days: +newFullDays.value,
+    }));
     if (r) { toast("The VM Backups plan is saved.", "ok"); ctx.reload(); }
   };
   return h("div", { class: "card stack", style: { gap: "12px" } },
@@ -97,6 +133,11 @@ function planCard(ctx, v) {
       field("Destination", dest, { help: "Where backups are kept. Only destinations turned on above are offered." }),
       field("Keep backups for", h("div", { class: "row", style: { gap: "6px", alignItems: "center" } }, keep, h("span", { class: "muted" }, "days")), { help: "A retention policy: whole backup chains older than this are removed automatically after every run, except the newest chain, which is always kept." }),
       field("Between full backups, keep", steady, { help: "Full backups are always kept. This is which kind fills the time between them: incremental (smaller, but a restore replays every step since the last full) or differential (bigger over time, but a restore only ever needs the full plus the latest one)." })),
+    h("div", { class: "stack", style: { gap: "8px", borderTop: "1px solid var(--line, #2a323d)", paddingTop: "10px" } },
+      h("label", { class: "row", style: { gap: "8px", alignItems: "center", cursor: "pointer" } }, schedOn, h("b", {}, "Back up automatically on a schedule")),
+      h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } }, schedEvery, schedDayWeek, schedDayMonth, h("span", { class: "muted" }, "at"), schedTime, schedDesc),
+      field("Start a fresh full backup automatically after", h("div", { class: "row", style: { gap: "6px", alignItems: "center" } }, newFullDays, h("span", { class: "muted" }, "days (0 = never)")),
+        { help: "Keeps an incremental or differential chain from growing forever unattended. Applies to both the schedule above and “Back up now” -- either one starts a fresh full on its own once the last one is this old." })),
     h("div", {}, h("button", { class: "btn primary", type: "button", onclick: save }, icon("check", 16), "Save plan")));
 }
 

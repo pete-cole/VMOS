@@ -268,6 +268,8 @@ def test_describe_schedule_reads_in_plain_words():
     assert describe_schedule(clean_schedule(None)) == "Not scheduled -- only when you press “Back up now”"
     assert describe_schedule(clean_schedule({"on": True, "every": "week", "day": 5, "time": "02:00"})) == "Every Saturday at 02:00"
     assert describe_schedule(clean_schedule({"on": True, "every": "month", "day": 1, "time": "03:00"})) == "On day 1 of every month at 03:00"
+    # a month-day past 7 would index past the end of the 7-day week list if the week and month branches were ever evaluated eagerly together
+    assert describe_schedule(clean_schedule({"on": True, "every": "month", "day": 28, "time": "03:00"})) == "On day 28 of every month at 03:00"
     assert describe_schedule(clean_schedule({"on": True, "every": "day", "time": "23:00"})) == "Every day at 23:00"
 
 
