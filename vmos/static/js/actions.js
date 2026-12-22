@@ -224,7 +224,7 @@ export function createMachineDialog() {
       const vm = st.source === "disk" ? await api("/api/vms/import", { ...base, image: st.image }) : await api("/api/vms", { ...base, size_gb: st.disk, iso_image: st.source === "iso" ? st.image : null, owner: st.owner || null, recovery: !!(st.owner && st.recovery), internet: st.internet });
       await refreshCore(); refreshExtra().catch(() => {}); m.close("ok");
       if (vm.adjusted && vm.adjusted.length) toast(`That is a Windows disc, so Yado One set the machine up for Windows: ${vm.adjusted.join(", ")}.`, "info", 14000);
-      else if (vm.drivers) toast("That is a Windows disc, so Yado One also attaches the Windows drivers disc and adds the drivers while Windows sets up.", "info", 9000);
+      else if (vm.drivers) toast("That is a Windows disc, so Yado One also attaches the Drivers Disk and adds the drivers while Windows sets up.", "info", 9000);
       const next = modal({ title: "Your machine is ready", body: [h("div", { class: "row", style: { gap: "14px", marginBottom: "10px" } }, mark(40, 4), h("div", {}, h("b", {}, vm.name), h("div", { class: "hint" }, `${vm.cpus} CPU${vm.cpus > 1 ? "s" : ""} · ${(vm.mem / 1024).toFixed(1)} GB memory · ${OS_NAME[vm.profile]}`))),
         vm.recovery_code ? recoveryBox(vm.recovery_code) : null,
         st.owner ? h("p", { class: "muted", style: { marginTop: "10px" } }, "It is private: the person signs in at the portal to start it. You cannot open it from here.") : h("p", { class: "muted" }, st.source === "iso" || st.source === "online" ? "Start it and the installer will boot from the CD. Follow the installer's steps inside the machine's screen. When it asks to restart, restart it." : "Start it to see it run.")],
@@ -254,10 +254,13 @@ export function machineSettingsDialog(vm) {
     try {
       const d = await api("/api/drivers");
       const pct = d.total ? ` ${Math.floor((100 * d.got) / d.total)}%` : "";
-      drvText.textContent = d.state === "ready" ? `On this server (${fmtBytes(d.size)}), shared by every Windows machine.${d.sha256 ? ` Fingerprint (SHA-256) ${d.sha256.slice(0, 16)}…` : ""}` : d.state === "downloading" ? `Downloading…${pct}` : d.state === "verifying" ? "Checking the download…"
+      const inst = d.installer || {};
+      drvText.textContent = d.state === "ready" ? (inst.state === "ready" ? `On this server (${fmtBytes(inst.size)}), shared by every Windows machine.${d.sha256 ? ` Fingerprint (SHA-256) of the downloaded drivers: ${d.sha256.slice(0, 16)}…` : ""}`
+          : inst.state === "building" ? "Putting together the one-click installer disc…" : inst.state === "error" ? `Downloaded, but the installer disc could not be built: ${inst.error}` : "Downloaded.")
+        : d.state === "downloading" ? `Downloading…${pct}` : d.state === "verifying" ? "Checking the download…"
         : d.state === "error" ? `Could not download it: ${d.error}${d.folder ? ` You can also copy a file named virtio-win.iso into ${d.folder} on the server.` : ""}` : "Not on this server yet. It is a one-time download of about 0.7 GB.";
       drvGet.style.display = d.state === "idle" || d.state === "error" ? "" : "none";
-      if (d.state === "downloading" || d.state === "verifying") timer = setTimeout(drvLook, 2000);
+      if (d.state === "downloading" || d.state === "verifying" || inst.state === "building") timer = setTimeout(drvLook, 2000);
     } catch { /* the page is closing or the server is busy: say nothing */ }
   }
   const m = modal({ title: "Machine settings", body: [locked ? h("p", { class: "chip warn", style: { marginBottom: "14px", whiteSpace: "normal" } }, icon("lock", 14), vm.state === "suspended" ? "This machine is frozen. Resume it, shut it down, then change hardware settings. You can still rename it." : "Shut the machine down to change its hardware settings. You can still rename it.") : null,
@@ -267,9 +270,9 @@ export function machineSettingsDialog(vm) {
     h("div", { class: "field" }, h("label", {}, "Hardware type"), seg),
     h("div", { class: "field" }, h("label", {}, "Network"), net, h("p", { class: "hint", style: { marginTop: "6px" } }, "Connected machines use the zone shown under Share & network. A machine with no network at all cannot reach the internet, this server or other machines.")),
     h("div", { class: "field" }, h("label", {}, "Display"), disp, h("p", { class: "hint", style: { marginTop: "6px" } }, "Standard works everywhere but keeps Windows at one screen size. Improved lets Windows change it (Settings, System, Display) and follow the size of this window, once the Windows drivers are inside Windows. If the screen stays black after switching, set it back to Standard.")),
-    h("div", { class: "field" }, h("label", {}, "Disk"), dsk, h("p", { class: "hint", style: { marginTop: "6px" } }, "Compatible (SATA) is what Windows installers can always use without extra drivers. Faster switches this machine's own disk to the virtio-blk device, leaving its network card as it is. ", h("b", {}, "For a Windows that is already installed, switching this straight to Faster can blue-screen it (\u201cINACCESSIBLE_BOOT_DEVICE\u201d)."), " First take a restore point. Then, with the Windows drivers disc ticked and saved, start the machine, run \u201cInstall display driver\u2026\u201d from its card once (it stages every driver on the disc, viostor included \u2014 check %SystemRoot%\\Temp\\vmos-drivers.log for a viostor line once it is done), attach a small temporary volume (Storage, Volumes) and start Windows once with it attached so Windows installs the driver for it properly. Shut down, detach that volume, set Disk to Faster here and save, then start the machine. If it does not come up, roll back to the restore point.")),
-    h("div", { class: "field" }, h("label", { class: "check", for: "sdrv", style: { display: "flex", gap: "8px", alignItems: "center" } }, drvBox, "Windows drivers disc (an extra CD drive)"), h("div", { class: "row", style: { gap: "10px", marginTop: "4px" } }, drvText, drvGet),
-      h("p", { class: "hint", style: { marginTop: "6px" } }, "New Windows machines get it automatically and Yado One adds the drivers while Windows sets up. For a Windows that is already installed: tick this, set Display to Improved, save, start the machine, then press “Install display driver…” on its card."))],
+    h("div", { class: "field" }, h("label", {}, "Disk"), dsk, h("p", { class: "hint", style: { marginTop: "6px" } }, "Compatible (SATA) is what Windows installers can always use without extra drivers. Faster switches this machine's own disk to the virtio-blk device, leaving its network card as it is. ", h("b", {}, "For a Windows that is already installed, switching this straight to Faster can blue-screen it (\u201cINACCESSIBLE_BOOT_DEVICE\u201d)."), " First take a restore point. Then attach the Drivers Disk from its card and run Install.bat once (it stages every driver, viostor included, and tries to set it to load at boot \u2014 check %SystemRoot%\\Temp\\vmos-drivers.log for a viostor line once it is done). For extra safety, also attach a small temporary volume (Storage, Volumes) and start Windows once with it attached so Windows installs the driver for a real device, then detach it. Set Disk to Faster here, save, then start the machine. If it does not come up, roll back to the restore point.")),
+    h("div", { class: "field" }, h("label", { class: "check", for: "sdrv", style: { display: "flex", gap: "8px", alignItems: "center" } }, drvBox, "Drivers Disk (an extra CD drive, installs itself)"), h("div", { class: "row", style: { gap: "10px", marginTop: "4px" } }, drvText, drvGet),
+      h("p", { class: "hint", style: { marginTop: "6px" } }, "New Windows machines get it automatically and Yado One adds the drivers while Windows sets up. For a Windows that is already installed, this is the same disc you can attach from the machine's own card: start the machine, then open the disc and run Install.bat (Windows usually offers to do this itself)."))],
     actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save", kind: "primary", close: false, onclick: async () => {
       try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, internet: st.internet, drivers: st.drivers, display: st.display, disk: st.disk }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
   drvLook();
@@ -285,27 +288,30 @@ export function improvedDisplayDialog(vm) {
   });
 }
 
-/* An installed Windows: send the display-driver helper into the awake machine as a small drive, then say what to do with it. */
-export function displayHelperDialog(vm) {
+/* Start Here for a Windows machine: attach the combined, self-installing Drivers Disk (one disc, one place), then say what to do with it. Needs the machine off, like any other
+hardware change, so this is the opposite of displayHelperDialog's old assumption (that one needed the machine already running). */
+export function addDriversDiskDialog(vm) {
   const up = S.awake.includes(vm.id);
-  const fix = [];
-  if (!vm.drivers) fix.push("Shut the machine down, open its settings, tick the Windows drivers disc and save.");
-  if (vm.display !== "virtio") fix.push("Shut the machine down, open its settings, set Display to Improved and save.");
-  if (!up) fix.push("Start the machine and sign in to Windows.");
-  const send = async (e, m) => {
+  const steps = (list) => h("ol", { style: { margin: "6px 0 0 20px", display: "grid", gap: "6px" } }, list.map((t) => h("li", {}, t)));
+  const attach = async (e, m) => {
     try {
-      const r = await api("/api/drop/display-helper", { vm: vm.id });
-      toast(`Sent. A drive named ${r.drive || "VMOS_DROP"} is now in Windows.`, "ok", 8000);
-      clear(m.body).append(h("p", {}, "The helper is in the machine now. In Windows:"), steps(["Open File Explorer, then This PC, then the drive named VMOS_DROP.", "Double-click “Install display driver”, and answer Yes when Windows asks.", "Wait for the window to say it is finished, press Enter, then restart Windows.", "After the restart the screen follows the size of this window, and Settings, System, Display can change it too."]));
+      await api(`/api/vms/${vm.id}`, { drivers: true }, "PATCH");
+      await refreshCore();
+      toast(`Attached. Start ${vm.name} to use it.`, "ok", 7000);
+      clear(m.body).append(h("p", {}, `The Drivers Disk is attached to ${vm.name}. In Windows:`), steps([
+        "Start the machine.",
+        "Windows offers to open the disc — choose “Run INSTALL.BAT”. If it does not offer, open This PC and double-click Install.bat on the drive named VMOS_DRIVERS yourself.",
+        "Answer Yes if Windows asks for permission.",
+        "It stages every driver (display, storage, network), then ejects the disc and restarts Windows on its own.",
+      ]));
       m.setActions([{ label: "Done", kind: "primary" }]);
     } catch (err) { toast(err.message, "error", 9000); }
     return false;
   };
-  const steps = (list) => h("ol", { style: { margin: "6px 0 0 20px", display: "grid", gap: "6px" } }, list.map((t) => h("li", {}, t)));
-  const m = modal({ title: "Install the Windows display driver", body: [
-    h("p", { class: "muted" }, `This puts a small drive into ${vm.name} that installs the display driver and the screen-size service from the Windows drivers disc. Nothing is downloaded; Windows checks the signature on every driver itself.`),
-    fix.length ? h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "8px 12px", margin: "8px 0", display: "block" } }, "First: ", steps(fix)) : null],
-  actions: [{ label: "Close", kind: "ghost" }, { label: "Send the helper into Windows", kind: "primary", close: false, disabled: !up || !vm.drivers, onclick: send }] });
+  const m = modal({ title: "Add Drivers Disk", body: [
+    h("p", { class: "muted" }, `This attaches one disc to ${vm.name} with every Windows driver (display, storage, network) and a one-click installer. Nothing is downloaded into Windows ahead of time; Windows checks the signature on every driver itself.`),
+    up ? h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "8px 12px", margin: "8px 0", display: "block" } }, "First: ", steps([`Shut ${vm.name} down (from inside Windows, or use Power off).`])) : null],
+  actions: [{ label: "Close", kind: "ghost" }, { label: "Add Drivers Disk", kind: "primary", close: false, disabled: up, onclick: attach }] });
   return m;
 }
 

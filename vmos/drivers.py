@@ -1,8 +1,9 @@
 """The Windows drivers disc: the free "virtio-win" disc that Red Hat publishes (it is what Proxmox, oVirt and libvirt give their Windows machines).
 
-VMOS downloads it once, keeps it on the server, and attaches it read-only to every Windows machine as a second CD drive. The small setup disc of a new Windows
-machine (see unattend.py) copies the drivers in during setup. Windows checks the Microsoft signature on each one itself, so nothing on this disc is trusted
-just because it was downloaded. The disc is public software, not a secret, so unlike installers it is not sealed in the vault.
+VMOS downloads it once, keeps it on the server, and once it is here builds the combined, self-installing Drivers Disk from it (driverdisc.py) -- the one actually attached to every
+Windows machine as a second CD drive. The small setup disc of a new Windows machine (see unattend.py) copies the drivers in during setup from that same combined disc. Windows checks
+the Microsoft signature on each one itself, so nothing on either disc is trusted just because it was downloaded. Both are public software, not a secret, so unlike installers neither
+is sealed in the vault.
 """
 import hashlib
 import json
@@ -11,6 +12,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import driverdisc
 from .catalog import NetError, open_url
 
 BASE = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/"
@@ -68,6 +70,7 @@ class Drivers:
         self.cfg = cfg
         self.mu = threading.Lock()
         self.job = {"state": "idle", "got": 0, "total": 0, "speed": 0, "error": ""}
+        self.ibuild = {"state": "idle", "error": ""}            # building the combined, self-installing disc (driverdisc.py) from the download above
         self._cancel = threading.Event()
 
     # ---- where it lives
@@ -91,13 +94,53 @@ class Drivers:
     def status(self) -> dict:
         with self.mu:
             j = dict(self.job)
+        out = {**j, "source": URL, "folder": str(self.dir)}
         if j["state"] in ("idle", "done", "error") and self.ready():
             i = self.info()
-            return {**j, "state": "ready", "size": self.path.stat().st_size, "sha256": i.get("sha256", ""), "at": i.get("at", 0), "source": i.get("url") or URL, "folder": str(self.dir)}
-        return {**j, "source": URL, "folder": str(self.dir)}
+            out = {**j, "state": "ready", "size": self.path.stat().st_size, "sha256": i.get("sha256", ""), "at": i.get("at", 0), "source": i.get("url") or URL, "folder": str(self.dir)}
+        out["installer"] = self.installer_status()
+        return out
 
     def busy(self) -> bool:
         return self.job["state"] in ("downloading", "verifying")
+
+    # ---- the combined, self-installing disc built from it (driverdisc.py)
+    @property
+    def installer_path(self) -> Path:
+        return self.dir / driverdisc.NAME
+
+    def installer_ready(self) -> bool:
+        return self.installer_path.is_file() and self.installer_path.stat().st_size > (1 << 20)
+
+    def installer_status(self) -> dict:
+        with self.mu:
+            j = dict(self.ibuild)
+        if j["state"] in ("idle", "done", "error") and self.installer_ready():
+            return {**j, "state": "ready", "size": self.installer_path.stat().st_size}
+        return j
+
+    def start_installer_build(self) -> dict:
+        """Build the combined Drivers Disk from the download above, in the background. Does nothing if it is already built, already building, or the download itself is not ready yet
+        (in which case it is tried again, automatically, once the download finishes -- see the end of _run below)."""
+        with self.mu:
+            if self.ibuild["state"] == "building" or self.installer_ready() or not self.ready():
+                return dict(self.ibuild)
+            self.ibuild = {"state": "building", "error": ""}
+        threading.Thread(target=self._build_installer, name="drivers-install-build", daemon=True).start()
+        return dict(self.ibuild)
+
+    def _build_installer(self):
+        try:
+            free = os.statvfs(self.dir).f_bavail * os.statvfs(self.dir).f_frsize
+            need = self.path.stat().st_size * 3                           # the extracted copy, then the new disc, while it is built
+            if free < need:
+                raise OSError(f"Not enough free space to build the Drivers Disk ({need / (1 << 20):.0f} MB needed, {free / (1 << 20):.0f} MB free).")
+            driverdisc.build(self.path, self.installer_path)
+            with self.mu:
+                self.ibuild = {"state": "done", "error": ""}
+        except Exception as e:
+            with self.mu:
+                self.ibuild = {"state": "error", "error": (str(e) or type(e).__name__)[:400]}
 
     # ---- fetching it
     def start(self) -> dict:
@@ -170,6 +213,7 @@ class Drivers:
                 os.replace(part, self.path)
                 (self.dir / (NAME + ".json")).write_text(json.dumps({"sha256": digest, "at": int(time.time()), "url": url, "size": got}))
                 self._set(state="done", got=got)
+                self.start_installer_build()                      # now that the raw disc is here, build the combined, self-installing one from it
                 return
             raise NetError(" ".join(why))
         except Exception as e:
@@ -180,4 +224,7 @@ class Drivers:
     def remove(self):
         self.path.unlink(missing_ok=True)
         (self.dir / (NAME + ".json")).unlink(missing_ok=True)
+        self.installer_path.unlink(missing_ok=True)
         self._set(state="idle", got=0, total=0, error="")
+        with self.mu:
+            self.ibuild = {"state": "idle", "error": ""}

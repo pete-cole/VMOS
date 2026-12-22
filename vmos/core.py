@@ -1413,22 +1413,29 @@ class VMOS:
             return {**info, "vm": vid, **({"drivers_note": drivers_note} if drivers_note else {})}
 
     def _machine_extras(self, vid, frozen):
-        """What a machine has beyond the basics, as the runtime wants it: the Windows drivers disc, the display, and whether it is cut off from every network.
-        Raises (before anything else is touched) when the drivers disc is still being fetched, so a Windows installer is never started without it."""
+        """What a machine has beyond the basics, as the runtime wants it: the Drivers Disk, the display, and whether it is cut off from every network.
+        Raises (before anything else is touched) when the Drivers Disk is still being fetched or built, so a Windows installer is never started without it."""
         extra, note = {}, ""
         if self.index.kv_get(f"drivers:{vid}"):
-            if self.drivers.ready():
-                extra["drivers"] = str(self.drivers.path)
+            if self.drivers.installer_ready():
+                extra["drivers"] = str(self.drivers.installer_path)
+            elif self.drivers.ready():                                   # the raw download is here; the combined, self-installing disc still needs to be built from it
+                if self.drivers.ibuild["state"] == "idle":
+                    self.drivers.start_installer_build()
+                ist = self.drivers.installer_status()
+                if ist["state"] == "building":
+                    raise VMOSError("Yado One is still putting together the Drivers Disk. Try again in a minute.")
+                note = "The Drivers Disk could not be built (" + (ist.get("error") or "no reason given") + "), so this machine started without it. Open its settings to try again."
             elif frozen:
-                raise VMOSError("This machine was frozen with the Windows drivers disc attached, and the disc is missing from this server now. Download it again (Machine settings), then resume the machine.")
+                raise VMOSError("This machine was frozen with the Drivers Disk attached, and the disc is missing from this server now. Download it again (Machine settings), then resume the machine.")
             else:
                 if self.drivers.job["state"] == "idle":                  # never tried yet. After a failure it is not tried again here: the machine starts without it (a retry is in its settings)
                     self.drivers.start()
                 st = self.drivers.status()
                 if st["state"] in ("downloading", "verifying", "idle"):
                     pct = f" ({int(100 * st['got'] / st['total'])}%)" if st.get("total") else ""
-                    raise VMOSError(f"Yado One is still fetching the Windows drivers disc{pct}. It is a one-time download of about 0.7 GB, and the machine starts as soon as it is here. Try again in a minute.")
-                note = "The Windows drivers disc could not be downloaded (" + (st.get("error") or "no reason given") + "), so this machine started without it. Open its settings to try again."
+                    raise VMOSError(f"Yado One is still fetching the Windows drivers{pct}. It is a one-time download of about 0.7 GB, and the machine starts as soon as the Drivers Disk is ready. Try again in a minute.")
+                note = "The Windows drivers could not be downloaded (" + (st.get("error") or "no reason given") + "), so this machine started without them. Open its settings to try again."
         if self.index.kv_get(f"display:{vid}") == "virtio":
             extra["display"] = "virtio"
         if self.index.kv_get(f"disk:{vid}") == "virtio":
@@ -1722,6 +1729,7 @@ class VMOS:
                 if drivers:
                     self.index.kv_set(f"drivers:{vid}", 1)
                     self.drivers.start()
+                    self.drivers.start_installer_build()              # a head start: does nothing yet if the raw disc is not downloaded, but will be if it already is
                 else:
                     self.index.kv_del(f"drivers:{vid}")
             if display is not None:
@@ -1848,24 +1856,6 @@ class VMOS:
         self.audit.log("drop.files", vm=vid, actor=actor, count=len(files), bytes=sum(s for _, s in files),
                        files=[{"name": n, "bytes": s, "sha256": h} for (n, s), h in zip(files, digests)][:50])
         return {"vm": vid, "drive": _drop.LABEL, "files": [{"name": n, "size": s} for n, s in files]}
-
-    def drop_display_helper(self, actor=None, expect=None):
-        """For a Windows that is already installed: plug the display-driver helper (a double-click file and its script, see unattend.py) into the awake machine as a small drive.
-        It installs the drivers from the Windows drivers disc, so that disc has to be attached to the machine."""
-        vid = self.drop_target(actor, expect)
-        if not self.index.kv_get(f"drivers:{vid}"):
-            raise VMOSError("This machine has no Windows drivers disc. Shut it down, open its settings, tick the Windows drivers disc, and start it again.")
-        batch = uuid.uuid4().hex[:16]
-        d = self._drop_dir(vid) / "in" / batch
-        files = _unattend.helper_files()
-        try:
-            d.mkdir(parents=True, exist_ok=True)
-            for i, (_, data) in enumerate(files):
-                (d / f"{i:03d}.part").write_bytes(data)
-        except BaseException:
-            shutil.rmtree(d, ignore_errors=True)
-            raise
-        return self.drop_finish(batch, [n for n, _ in files], actor=actor, expect=expect)
 
     def drop_cancel(self, batch, actor=None, expect=None):
         if re.fullmatch(r"[0-9a-f]{8,32}", batch or ""):

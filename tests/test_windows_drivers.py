@@ -132,7 +132,8 @@ def test_the_setup_disc_carries_the_script_and_only_plain_ascii():
         assert f"'{folder}'" in text
     assert "exit 0" in text and "catch" in text                                     # whatever goes wrong, setup carries on
     assert "vgpusrv.exe" in text and "'-i'" not in text and "vgpusrv.exe') -i" in text      # the small service that makes the screen follow the window is installed too
-    assert "HWCursor" in text and "{4d36e968-e325-11ce-bfc1-08002be10318}" in text and "-Value 1 -Type DWord" in text and "-Value 0 -Type DWord" not in text      # the display driver's hardware cursor is turned on, so the screen viewer draws the pointer itself
+    assert "HWCursor" in text and "{4d36e968-e325-11ce-bfc1-08002be10318}" in text and "-Value 1 -Type DWord" in text      # the display driver's hardware cursor is turned on, so the screen viewer draws the pointer itself
+    assert not any("HWCursor" in line and "-Value 0" in line for line in text.splitlines())      # never turned back off (a different registry value, viostor's own boot-start flag, is legitimately set to 0 further down)
     assert text.index("HWCursor") < text.index("vgpusrv.exe")                        # after the drivers are added (that is what writes the setting), before the screen size service
     assert "param([switch]$Show)" in text and "-Verb RunAs" in text                  # run by hand it asks for administrator rights itself, and waits so the result can be read
     assert not re.search(r"https?:|invoke-webrequest|downloadfile|curl|wget", text, re.I)    # nothing is fetched from the internet by a script that runs as the system
@@ -142,11 +143,20 @@ def test_the_setup_disc_carries_the_script_and_only_plain_ascii():
     iso.close()
 
 
-def test_the_helper_for_an_installed_windows_is_the_same_script_with_a_file_to_double_click():
-    files = dict(unattend.helper_files())
-    assert list(files) == ["Install display driver.cmd", "vmos-drivers.ps1"] and files["vmos-drivers.ps1"] == unattend.DRIVERS_SCRIPT.encode("ascii")
-    cmd = files["Install display driver.cmd"].decode("ascii")
-    assert "%~dp0vmos-drivers.ps1" in cmd and "-Show" in cmd and "\r\n" in cmd
+def test_the_script_ejects_the_disc_and_restarts_only_when_run_from_the_card_not_during_setup():
+    text = unattend.DRIVERS_SCRIPT
+    assert "param([switch]$Show)" in text
+    show_block = text[text.index("if ($Show) {", text.index("pnputil.exe /add-driver")):]           # the anti-BSOD + eject/reboot additions live after the driver-staging loop
+    for svc in ("viostor", "vioscsi"):
+        assert f"'{svc}'" in show_block
+    assert "Start' -Value 0 -Type DWord" in show_block                                  # best-effort: let the boot-critical storage drivers load at boot
+    assert "InvokeVerb('Eject')" in show_block and "shutdown.exe" in show_block and "/r" in show_block and "/t 15" in show_block
+    assert text.index("InvokeVerb('Eject')") > text.index("Start' -Value 0 -Type DWord")            # eject comes after the drivers are staged, not before
+    assert text.index("shutdown.exe") > text.index("InvokeVerb('Eject')")                           # and the restart is the very last thing, after the eject
+    # every bit of this is wrapped so it never fires during unattended Windows Setup, which never passes -Show
+    for marker in ("Start' -Value 0 -Type DWord", "InvokeVerb('Eject')", "shutdown.exe"):
+        before = text[:text.index(marker)]
+        assert before.count("if ($Show) {") > before.count("}", before.rindex("if ($Show) {"))      # still inside an open "if ($Show)" block
 
 
 def test_the_script_text_is_balanced_so_a_slip_cannot_stop_windows_from_reading_it():
@@ -329,9 +339,10 @@ def test_settings_can_switch_a_compat_machines_disk_to_virtio_on_its_own(site, t
 
 
 def test_a_windows_machine_waits_for_the_drivers_disc_but_never_for_one_that_cannot_come(site, tmp_path):             # noqa: F811
+    import threading
     app, op, core, g = site
     vm = core.create_vm("Windows 11", 64, 4096, 2, str(make_iso(tmp_path / "Win11.iso")), "compat")
-    with pytest.raises(VMOSError, match="still fetching the Windows drivers disc"):
+    with pytest.raises(VMOSError, match="still fetching the Windows drivers"):
         core._machine_extras(vm["id"], False)                                     # not here yet: starting now would install Windows without them
     core.drivers.job.update(state="error", error="no route")
     extra, note = core._machine_extras(vm["id"], False)
@@ -340,12 +351,18 @@ def test_a_windows_machine_waits_for_the_drivers_disc_but_never_for_one_that_can
     extra, note = core._machine_extras(vm["id"], False)                           # so asking again must not start one after a failure
     assert "drivers" not in extra and core.drivers.job["state"] == "error"
     core.drivers.__dict__.pop("start")
-    with pytest.raises(VMOSError, match="frozen with the Windows drivers disc"):
+    with pytest.raises(VMOSError, match="frozen with the Drivers Disk"):
         core._machine_extras(vm["id"], True)                                      # a frozen machine needs exactly the hardware it was frozen with
     core.drivers.dir.mkdir(parents=True, exist_ok=True)
     drivers_iso(core.drivers.path)
+    with pytest.raises(VMOSError, match="still putting together the Drivers Disk"):
+        core._machine_extras(vm["id"], False)                                     # the raw disc just appeared: the combined, self-installing one is built from it first
+    for t in threading.enumerate():                                               # let the background build finish, the way a real download's completion would trigger and finish it
+        if t.name == "drivers-install-build":
+            t.join(20)
+    assert core.drivers.installer_ready()
     extra, note = core._machine_extras(vm["id"], False)
-    assert extra["drivers"] == str(core.drivers.path) and not note
+    assert extra["drivers"] == str(core.drivers.installer_path) and not note
     core.update_vm(vm["id"], display="virtio", internet=False)
     extra, _ = core._machine_extras(vm["id"], False)
     assert extra["display"] == "virtio" and extra["offline"] is True
@@ -363,4 +380,29 @@ def test_the_drivers_status_api(site):                                          
     app, op, core, g = site
     st = op.get("/api/drivers").json()
     assert st["state"] == "idle" and st["source"].startswith("https://fedorapeople.org/")
+    assert st["installer"]["state"] == "idle"                                      # nothing to build yet: the raw download hasn't even started
     assert op.post("/api/drivers/download", json={}, headers={"X-VMOS": "1"}).status_code == 200
+
+
+def test_the_installer_disc_is_built_from_the_raw_download_and_reused(cfg, tmp_path):
+    d = drivers.Drivers(cfg)
+    assert d.installer_status()["state"] == "idle" and not d.installer_ready()
+    assert d.start_installer_build() == {"state": "idle", "error": ""}             # nothing to build from yet: a no-op, not an error
+    d.dir.mkdir(parents=True, exist_ok=True)
+    drivers_iso(d.path)
+    d.start_installer_build()
+    assert d.installer_status()["state"] == "building"
+    for t in __import__("threading").enumerate():
+        if t.name == "drivers-install-build":
+            t.join(20)
+    assert d.installer_ready() and d.installer_status()["state"] == "ready"
+    iso = pycdlib.PyCdlib()
+    iso.open(str(d.installer_path))
+    names = sorted(n for _, dirs, files in iso.walk(joliet_path="/") for n in (*dirs, *files))
+    iso.close()
+    assert {"Install.bat", "vmos-drivers.ps1", "autorun.inf", "NetKVM", "viogpudo", "viostor", "Balloon"} <= set(names)
+    again = d.installer_path.stat().st_mtime
+    assert d.start_installer_build()["state"] == "done"                            # already built: does not rebuild (installer_status(), not this, is what turns "done" into "ready")
+    assert d.installer_path.stat().st_mtime == again
+    d.remove()
+    assert not d.installer_path.exists() and d.installer_status()["state"] == "idle"

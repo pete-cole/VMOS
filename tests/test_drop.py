@@ -223,19 +223,3 @@ def test_the_operator_cannot_send_into_a_private_machine_but_its_owner_can(site)
     assert TestClient(app).put(f"/api/portal/drop/{BATCH}", params={"name": "a"}, content=b"x", headers=H).status_code == 401
 
 
-def test_the_display_driver_helper_is_plugged_into_an_installed_windows_that_has_the_drivers_disc(site):
-    from vmos import unattend
-    app, op, core = site
-    vid = shared_machine(op, "Installed Windows")
-    r = post(op, "/api/drop/display-helper", vm=vid)
-    assert r.status_code == 400 and "Windows drivers disc" in r.text and not core.runtime.discs          # no drivers disc on this machine: nothing is plugged in
-    core.index.kv_set(f"drivers:{vid}", 1)
-    r = post(op, "/api/drop/display-helper", vm=vid)
-    assert r.status_code == 200, r.text
-    assert r.json()["drive"] == "VMOS_DROP" and [f["name"] for f in r.json()["files"]] == ["Install display driver.cmd", "vmos-drivers.ps1"]
-    (iso, data), = core.runtime.discs
-    assert sorted(drop.read_back(iso)) == ["Install display driver.cmd", "vmos-drivers.ps1"]
-    assert dict(unattend.helper_files())["vmos-drivers.ps1"] in data
-    assert not (core.cfg.ram_dir / vid / "drop" / "in").exists() or not any((core.cfg.ram_dir / vid / "drop" / "in").iterdir())
-    assert post(op, "/api/drop/display-helper", vm="not-a-machine").status_code == 422                  # only a machine id is accepted
-    assert op.post("/api/drop/display-helper", json={"vm": vid}).status_code in (401, 403)             # and it needs the page's own header

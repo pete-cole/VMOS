@@ -7,7 +7,7 @@ import { thumb, menuButton, stateInfo, emptyState, recoveryBox } from "./common.
 import { api, mode } from "../api.js";
 import { askAdmin, confirmDialog } from "../dom.js";
 import { capacityPanel } from "./capacity.js";
-import { createMachineDialog, libraryDialog, openMachine, suspendActive, shutdownActive, deleteMachine, machineSettingsDialog, improvedDisplayDialog, displayHelperDialog, installDoneDialog, OS_NAME } from "../actions.js";
+import { createMachineDialog, libraryDialog, openMachine, suspendActive, shutdownActive, deleteMachine, machineSettingsDialog, improvedDisplayDialog, addDriversDiskDialog, installDoneDialog, OS_NAME } from "../actions.js";
 
 export function mount() {
   const grid = h("div", { class: "grid gauto" });
@@ -53,13 +53,18 @@ export function mount() {
       clear(disc);
       if (v.has_cdrom) disc.append(icon("disc", 15), h("span", { style: { flex: 1 } }, "Install disc attached"), h("button", { class: "btn sm", title: "Press this when the new system has finished installing", onclick: () => installDoneDialog(cur) }, "Installation finished…"));
       disc.style.display = v.has_cdrom ? "" : "none";
-      clear(drv);                                                 // Windows: the drivers disc is an extra CD drive; once Windows is installed the display can be switched to one that resizes
+      clear(drv);                                                 // Windows: the Drivers Disk is an extra CD drive that installs itself; once it has run the display can be switched to one that resizes
       if (v.drivers) {
-        drv.append(icon("disc", 15), h("span", { style: { flex: 1 } }, v.display === "virtio" ? "Windows drivers disc attached · improved display on" : v.has_cdrom ? "Windows drivers disc attached: Yado One adds the drivers while Windows sets up" : "Windows drivers disc attached"));
-        if (v.display !== "virtio" && !v.has_cdrom) drv.append(h("button", { class: "btn sm", title: "Lets Windows change the screen size. Needs the Windows drivers Yado One added during setup.", onclick: () => improvedDisplayDialog(cur) }, "Improved display…"));
-        if (!v.has_cdrom) drv.append(h("button", { class: "btn sm", title: "For a Windows that is already installed: puts a small drive into the running machine that installs the display driver, so the screen size can be changed.", onclick: () => displayHelperDialog(cur) }, "Install display driver…"));
+        drv.append(icon("disc", 15), h("span", { style: { flex: 1 } }, v.display === "virtio" ? "Drivers Disk attached · improved display on" : v.has_cdrom ? "Drivers Disk attached: Yado One adds the drivers while Windows sets up" : "Drivers Disk attached"));
+        if (v.display !== "virtio" && !v.has_cdrom) drv.append(h("button", { class: "btn sm", title: "Lets Windows change the screen size. Needs the drivers from the Drivers Disk.", onclick: () => improvedDisplayDialog(cur) }, "Improved display…"));
+        drv.style.display = "";
+      } else if (v.profile === "compat" && !v.has_cdrom) {
+        drv.append(icon("disc", 15), h("span", { style: { flex: 1 } }, "No Drivers Disk attached"),
+          h("button", { class: "btn sm", title: "One disc with every Windows driver (display, storage, network) and a one-click installer. The machine needs to be off for a moment to attach it.", onclick: () => addDriversDiskDialog(cur) }, "Add Drivers Disk"));
+        drv.style.display = "";
+      } else {
+        drv.style.display = "none";
       }
-      drv.style.display = v.drivers ? "" : "none";
       clear(actions);
       if (v.assigning) {
         state.className = "chip ice"; clear(state).append(icon("lock", 13), "Handing over");

@@ -56,6 +56,22 @@ try {
       }
     }
   }
+  if ($Show) {
+    # Only for a person running this on a Windows that is already installed (not while Setup itself is running this unattended): the storage drivers just staged above are not
+    # necessarily set to load at boot yet, because Windows normally only does that once a real matching device has triggered an install. Converting this machine's own disk to
+    # virtio-blk before that (Machine settings, Disk) can blue-screen it (INACCESSIBLE_BOOT_DEVICE). Staging already creates each driver's own service entry, so this forces it
+    # to load at the earliest boot phase regardless -- the same effect DISM's offline driver injection has, which is the documented way to convert an existing Windows to a new
+    # storage controller without reinstalling. This is the best this script can do without a real device to install onto; it is not a substitute for a restore point.
+    foreach ($svc in 'viostor', 'vioscsi') {
+      $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$svc"
+      if (Test-Path $key) {
+        try { Set-ItemProperty -Path $key -Name 'Start' -Value 0 -Type DWord -ErrorAction Stop; Say ("$svc is set to load at boot (Start=0), so it is ready before the disk is switched to virtio-blk.") }
+        catch { Say ("Could not set $svc to load at boot: " + $_.Exception.Message) }
+      } else {
+        Say ("$svc has no service entry yet, so it was not set to load at boot. Before switching Disk to Faster: attach a small Volume, start Windows once with it attached so Windows installs the driver for a real device, then detach it -- and take a restore point regardless.")
+      }
+    }
+  }
   # The mouse pointer. The display driver can hand the real pointer to the screen viewer, which then draws it itself in the browser, so it follows the mouse at once instead of being painted into the
   # picture about a tenth of a second late. An earlier version of this script turned the setting off again because a viewer then showed a dot or a tiny cross instead of the pointer; checked live on
   # the Preview machine on 2026-12-21 (the setting flipped by hand, then a restart), the pointer drew normally across several places (desktop, the search box, File Explorer), so it is turned on again.
@@ -104,18 +120,20 @@ try {
   $gpu = Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_1AF4*' -and $_.PNPClass -eq 'Display' }
   if ($gpu) { Say ('Display adapter: ' + $gpu.Name + ' (' + $gpu.Status + '). Restart Windows so that it is used.') }
   else { Say 'This machine has no VirtIO display adapter yet. In VMOS, shut the machine down, open its settings, set Display to Improved, and run this again.' }
+  if ($Show) {
+    # Done: eject this disc (harmless if it does not work -- some Windows builds refuse to eject a disc that was attached before boot) and restart, so everything just staged is used
+    # from the next boot on. A short, visible countdown instead of an instant restart, so nothing else open on the machine is lost without warning.
+    try {
+      $sh = New-Object -ComObject Shell.Application
+      $sh.Namespace(17).ParseName($root.TrimEnd('\')).InvokeVerb('Eject')
+    } catch { Say ('Could not eject the disc: ' + $_.Exception.Message) }
+    Say 'Finished. Restarting Windows in 15 seconds to use the drivers just installed.'
+    & shutdown.exe /r /t 15 /c 'Yado One: restarting to finish installing the drivers.'
+    exit 0
+  }
 } catch { Say ('Stopped: ' + $_.Exception.Message) }
 Finish
 """.replace("\n", "\r\n")
-
-# For a Windows that is already installed: the same script, with a file to double-click. VMOS plugs these into the running machine as a small disc (the file-drop disc, see drop.py).
-HELPER_CMD = "@echo off\r\ntitle VMOS: install the Windows display driver\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0vmos-drivers.ps1\" -Show\r\n"
-HELPER_NAME = "Install display driver.cmd"
-
-
-def helper_files() -> list:
-    """[(file name, bytes)] for the helper disc of an installed Windows."""
-    return [(HELPER_NAME, HELPER_CMD.encode("ascii")), ("vmos-drivers.ps1", DRIVERS_SCRIPT.encode("ascii"))]
 
 
 # What Setup runs (the path of a command is limited to 259 characters, so no more than the search for the disc is written here).
