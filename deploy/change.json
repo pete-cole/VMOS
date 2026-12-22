@@ -1,9 +1,10 @@
 {
- "id": "c-20261222-230154",
- "title": "See what QEMU itself said when a machine started",
- "summary": "A new, read-only way to see a machine's own startup log -- for tracking down why one device sometimes doesn't show up inside a running machine.",
+ "id": "c-20261222-231301",
+ "title": "Fix: Drivers Disk build failing with Too many open files",
+ "summary": "Found the real reason the Drivers Disk never actually attached: building it ran out of open file handles partway through, every single time, and failed silently.",
  "changes": [
-  "Machine menu: a new \"What QEMU said...\" entry shows the machine's own QEMU log"
+  "Fixed: the Drivers Disk now actually finishes building instead of silently failing on \"Too many open files\"",
+  "The Machine Card's drivers checkbox will still say \"attached\" even while a build is failing -- that display was never checking real success, just the on/off setting"
  ],
  "pages": [
   {
