@@ -141,8 +141,12 @@ def cpu_plan(vm, kvm: bool) -> dict:
 def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=False, net=None, netdev=None, export_prefix=""):
     """export_prefix: with several machines awake, each has its own disks on the disk server, named after it (the prefix is "<machine id>-"); alone it is empty.
        profile 'virtio' (default): fast paravirtual devices - Linux, BSD, most modern systems.
-       profile 'compat': SATA disk + Intel NIC + standard VGA - what Windows installers and older systems can use without extra drivers."""
+       profile 'compat': SATA disk + Intel NIC + standard VGA - what Windows installers and older systems can use without extra drivers.
+       A compat machine's own disk can be switched to virtio independently of the rest (disk: "virtio"), the same way its display already can: for a Windows that was installed
+       on SATA for setup reliability and later given the virtio-blk driver, without touching its Intel NIC. Converting an already-installed machine's own boot disk needs the
+       driver registered as boot-start BEFORE the switch, or Windows blue-screens (INACCESSIBLE_BOOT_DEVICE): see the machine settings dialog's own warning about this."""
     compat = vm.get("profile") == "compat"
+    disk_virtio = not compat or vm.get("disk") == "virtio"
     xp = export_prefix
     plan = cpu_plan(vm, kvm_usable())
     c = [cfg.qemu_bin, "-name", vm["id"], "-pidfile", f"{cfg.run_dir}/{vm['id']}.pid", *plan["accel"], "-machine", "q35,pflash0=fwcode,pflash1=fwvars" if vm.get("uefi") else "q35", "-cpu", plan["cpu"],
@@ -150,7 +154,7 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
          "-vnc", f"127.0.0.1:{vnc_display},password=on,lossy=on", "-qmp", f"unix:{qmp_path},server=on,wait=off",
          "-rtc", ("base=localtime,driftfix=slew" if plan["kvm"] else "base=localtime") if compat else "base=utc",
          "-blockdev", f"driver=nbd,node-name=d0,server.type=unix,server.path={nbd_sock},export={xp}disk0",
-         "-device", "ide-hd,drive=d0,bus=ide.0,bootindex=1" if compat else "virtio-blk-pci,drive=d0,bootindex=1",
+         "-device", "virtio-blk-pci,drive=d0,bootindex=1" if disk_virtio else "ide-hd,drive=d0,bus=ide.0,bootindex=1",
          "-device", "qemu-xhci", "-device", "usb-tablet"]
     if vm.get("uefi"):
         # UEFI firmware: the code is a read-only host file; the firmware's settings (boot entries Windows writes during install) live in an encrypted store of their own.
@@ -160,9 +164,9 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
         c += ["-blockdev", f"driver=file,node-name=fwcode,filename={fw[0]},read-only=on",
               "-blockdev", f"driver=nbd,node-name=fwvars,server.type=unix,server.path={nbd_sock},export={xp}nvram"]
     if vm.get("has_cdrom"):
-        # Each q35 SATA port (ide.0 ... ide.5) holds exactly ONE drive, so every drive is given its own port. With the compat profile the hard disk
-        # owns ide.0; with the virtio profile the disk is not on SATA at all, so the install disc keeps ide.0 (as it always has, which keeps older frozen machines resumable).
-        p0 = 1 if compat else 0
+        # Each q35 SATA port (ide.0 ... ide.5) holds exactly ONE drive, so every drive is given its own port. When the disk is on SATA it
+        # owns ide.0; once it is virtio-blk (by profile or by the disk override) the disk is not on SATA at all, so the install disc keeps ide.0 (as it always has, which keeps older frozen machines resumable).
+        p0 = 0 if disk_virtio else 1
         c += ["-blockdev", f"driver=nbd,node-name=cd0,server.type=unix,server.path={nbd_sock},export={xp}cdrom,read-only=on",
               "-device", f"ide-cd,drive=cd0,bus=ide.{p0},bootindex=2"]
         if vm.get("unattend"):                      # Windows setup disc (answer file); never a boot device
@@ -172,16 +176,21 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
         # The Windows drivers disc (virtio-win): a public disc kept on the server, shared by every Windows machine, read-only, never a boot device. It always has the SATA port ide.3,
         # whether or not the installer disc is still attached, so that a machine sees the same hardware before and after the installer is removed.
         c += ["-blockdev", f"driver=file,node-name=cd2,filename={vm['drivers']},read-only=on", "-device", "ide-cd,drive=cd2,bus=ide.3"]
+    # A volume goes on virtio-blk whenever the disk itself would (by profile or by the disk override), and also once the Windows drivers disc is attached even
+    # without that override yet: the driver is then reachable inside the machine, and a disposable virtio volume is how its boot disk is safely converted later
+    # (Windows needs to see a virtio-blk device and register the driver as boot-start BEFORE the boot disk itself switches, or it blue-screens on the next start).
+    # A plain compat machine with no drivers disc is untouched: its volumes stay exactly as they were.
+    vol_virtio = disk_virtio or bool(vm.get("drivers"))
     for i, v in enumerate(vm.get("volumes") or []):
         # Volumes (vmos/stor/): extra disks the administrator gave this machine, on the disk server like its own disk. Named by serial inside the machine ("YADO-<id>"), so they are found
-        # whatever they are called there. A Windows-style machine gets them on a second SATA controller (the built-in one has no free port: disk, disc, setup disc and drivers disc use four).
+        # whatever they are called there. A Windows-style machine on SATA gets them on a second SATA controller (the built-in one has no free port: disk, disc, setup disc and drivers disc use four).
         c += ["-blockdev", f"driver=nbd,node-name=v{i},server.type=unix,server.path={nbd_sock},export={xp}{v['export']}" + (",read-only=on" if v.get("ro") else "")]
-        if compat:
+        if vol_virtio:
+            c += ["-device", f"virtio-blk-pci,drive=v{i},serial={v['serial']}"]
+        else:
             if i == 0:
                 c += ["-device", "ahci,id=ahci1"]
             c += ["-device", f"ide-hd,drive=v{i},bus=ahci1.{i},serial={v['serial']}"]
-        else:
-            c += ["-device", f"virtio-blk-pci,drive=v{i},serial={v['serial']}"]
     nic = "e1000e" if compat else "virtio-net-pci"
     # The NIC is ALWAYS present so a frozen machine resumes whether or not the host network is up. Only its backend differs:
     # the real private tap, or an isolated dead-end (restrict=on: the guest sees a link but can reach nothing).

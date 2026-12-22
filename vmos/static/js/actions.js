@@ -237,13 +237,14 @@ export function createMachineDialog() {
 /* ---------- machine settings ---------- */
 export function machineSettingsDialog(vm) {
   const locked = S.awake.includes(vm.id) || vm.state === "suspended";
-  const st = { name: vm.name, mem: vm.mem, cpus: vm.cpus, profile: vm.profile || "virtio", internet: !vm.offline, drivers: !!vm.drivers, display: vm.display || "std" };
+  const st = { name: vm.name, mem: vm.mem, cpus: vm.cpus, profile: vm.profile || "virtio", internet: !vm.offline, drivers: !!vm.drivers, display: vm.display || "std", disk: vm.disk || "std" };
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16;
   const memOut = h("b", {}, `${(st.mem / 1024).toFixed(1)} GB`), cpuOut = h("b", {}, String(st.cpus));
   const pick = (box, key, val, e) => { st[key] = val; [...box.children].forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); };
   const seg = h("div", { class: "seg", role: "group" }, Object.entries(OS_NAME).map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.profile === k), disabled: locked, onclick: (e) => pick(seg, "profile", k, e) }, t)));
   const net = h("div", { class: "seg", role: "group" }, [[true, "Connected"], [false, "No network at all"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.internet === k), disabled: locked, onclick: (e) => pick(net, "internet", k, e) }, t)));
   const disp = h("div", { class: "seg", role: "group" }, [["std", "Standard"], ["virtio", "Improved (screen size can be changed)"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.display === k), disabled: locked, onclick: (e) => pick(disp, "display", k, e) }, t)));
+  const dsk = h("div", { class: "seg", role: "group" }, [["std", "Compatible (SATA)"], ["virtio", "Faster (virtio-blk)"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.disk === k), disabled: locked, onclick: (e) => pick(dsk, "disk", k, e) }, t)));
   const drvText = h("span", { class: "hint" }), drvGet = h("button", { class: "btn sm", type: "button", style: { display: "none" }, onclick: async () => { try { await api("/api/drivers/download", {}); } catch (e) { toast(e.message, "error"); } drvLook(); } }, "Download now");
   const drvBox = h("input", { type: "checkbox", id: "sdrv", checked: st.drivers, disabled: locked, onchange: (e) => { st.drivers = e.target.checked; } });
   let timer = 0;
@@ -266,10 +267,11 @@ export function machineSettingsDialog(vm) {
     h("div", { class: "field" }, h("label", {}, "Hardware type"), seg),
     h("div", { class: "field" }, h("label", {}, "Network"), net, h("p", { class: "hint", style: { marginTop: "6px" } }, "Connected machines use the zone shown under Share & network. A machine with no network at all cannot reach the internet, this server or other machines.")),
     h("div", { class: "field" }, h("label", {}, "Display"), disp, h("p", { class: "hint", style: { marginTop: "6px" } }, "Standard works everywhere but keeps Windows at one screen size. Improved lets Windows change it (Settings, System, Display) and follow the size of this window, once the Windows drivers are inside Windows. If the screen stays black after switching, set it back to Standard.")),
+    h("div", { class: "field" }, h("label", {}, "Disk"), dsk, h("p", { class: "hint", style: { marginTop: "6px" } }, "Compatible (SATA) is what Windows installers can always use without extra drivers. Faster switches this machine's own disk to the virtio-blk device, leaving its network card as it is. ", h("b", {}, "For a Windows that is already installed, switching this straight to Faster can blue-screen it (\u201cINACCESSIBLE_BOOT_DEVICE\u201d)."), " First take a restore point. Then, with the Windows drivers disc ticked and saved, start the machine, run \u201cInstall display driver\u2026\u201d from its card once (it stages every driver on the disc, viostor included \u2014 check %SystemRoot%\\Temp\\vmos-drivers.log for a viostor line once it is done), attach a small temporary volume (Storage, Volumes) and start Windows once with it attached so Windows installs the driver for it properly. Shut down, detach that volume, set Disk to Faster here and save, then start the machine. If it does not come up, roll back to the restore point.")),
     h("div", { class: "field" }, h("label", { class: "check", for: "sdrv", style: { display: "flex", gap: "8px", alignItems: "center" } }, drvBox, "Windows drivers disc (an extra CD drive)"), h("div", { class: "row", style: { gap: "10px", marginTop: "4px" } }, drvText, drvGet),
       h("p", { class: "hint", style: { marginTop: "6px" } }, "New Windows machines get it automatically and Yado One adds the drivers while Windows sets up. For a Windows that is already installed: tick this, set Display to Improved, save, start the machine, then press “Install display driver…” on its card."))],
     actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save", kind: "primary", close: false, onclick: async () => {
-      try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, internet: st.internet, drivers: st.drivers, display: st.display }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
+      try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, internet: st.internet, drivers: st.drivers, display: st.display, disk: st.disk }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
   drvLook();
 }
 

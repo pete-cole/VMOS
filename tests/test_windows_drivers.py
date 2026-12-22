@@ -233,6 +233,28 @@ def test_the_drivers_disc_and_the_display_reach_qemu(cfg):
     assert "bus=ide.3" in after                                                    # the same port once the installer is gone
 
 
+def test_a_compat_machines_own_disk_can_be_switched_to_virtio_independently_of_its_nic(cfg):
+    vm = {"id": "v1", "mem": 4096, "cpus": 2, "profile": "compat", "has_cdrom": 1, "unattend": True, "uefi": True}
+    plain = " ".join(build_cmd(cfg, vm, "/s", "/q", 0, "/r"))
+    assert "virtio-blk-pci,drive=d0" not in plain and "ide-hd,drive=d0,bus=ide.0" in plain and "e1000e" in plain
+    switched = " ".join(build_cmd(cfg, {**vm, "disk": "virtio"}, "/s", "/q", 0, "/r"))
+    assert "virtio-blk-pci,drive=d0,bootindex=1" in switched and "ide-hd,drive=d0" not in switched
+    assert "e1000e" in switched and "virtio-net-pci" not in switched                # the NIC is untouched
+    assert "ide-cd,drive=cd0,bus=ide.0" in switched                                  # the disk left SATA, so the install disc takes the port it freed
+    assert build_cmd(cfg, {**vm, "disk": "std"}, "/s", "/q", 0, "/r") == build_cmd(cfg, vm, "/s", "/q", 0, "/r")  # "std" behaves exactly like no override
+
+
+def test_a_volume_follows_the_disk_once_the_drivers_disc_is_attached_even_on_compat(cfg):
+    vm = {"id": "v1", "mem": 4096, "cpus": 2, "profile": "compat", "volumes": [{"export": "vol-x", "serial": "YADO-x"}]}
+    plain = " ".join(build_cmd(cfg, vm, "/s", "/q", 0, "/r"))
+    assert "ide-hd,drive=v0,bus=ahci1.0" in plain and "virtio-blk-pci,drive=v0" not in plain          # untouched: no drivers disc, no override
+    with_drivers = " ".join(build_cmd(cfg, {**vm, "drivers": "/data/drivers/virtio-win.iso"}, "/s", "/q", 0, "/r"))
+    assert "virtio-blk-pci,drive=v0,serial=YADO-x" in with_drivers and "ahci1" not in with_drivers    # a disposable virtio volume is now possible, main disk still SATA
+    assert "ide-hd,drive=d0,bus=ide.0" in with_drivers                                                # the main disk itself did not move
+    with_override = " ".join(build_cmd(cfg, {**vm, "disk": "virtio"}, "/s", "/q", 0, "/r"))
+    assert "virtio-blk-pci,drive=v0,serial=YADO-x" in with_override                                   # also virtio once the main disk itself is switched
+
+
 def test_an_offline_machine_gets_no_network_and_no_zone_port(cfg, monkeypatch):
     seen = {}
     r = Runtime(cfg)
@@ -283,6 +305,29 @@ def test_settings_can_attach_the_drivers_and_switch_the_display(site, tmp_path):
     core.update_vm(vm["id"], name="Still renamed")
 
 
+def test_settings_can_switch_a_compat_machines_disk_to_virtio_on_its_own(site, tmp_path):                             # noqa: F811
+    app, op, core, g = site
+    vm = core.create_vm("Old Windows", 64, 4096, 2, None, "compat")
+    assert core.index.kv_get(f"disk:{vm['id']}") is None
+    extra, _ = core._machine_extras(vm["id"], False)
+    assert "disk" not in extra
+    core.update_vm(vm["id"], disk="virtio")
+    assert core.index.kv_get(f"disk:{vm['id']}") == "virtio"
+    extra, _ = core._machine_extras(vm["id"], False)
+    assert extra["disk"] == "virtio"
+    listed = {v["id"]: v for v in op.get("/api/vms").json()["vms"]}
+    assert listed[vm["id"]]["disk"] == "virtio"
+    core.update_vm(vm["id"], disk="std")
+    assert not core.index.kv_get(f"disk:{vm['id']}")
+    with pytest.raises(VMOSError):
+        core.update_vm(vm["id"], disk="sata")
+    core.index.set_state(vm["id"], "suspended")                                    # frozen: its hardware must not change under it
+    with pytest.raises(VMOSError, match="suspended"):
+        core.update_vm(vm["id"], disk="virtio")
+    r = op.patch(f"/api/vms/{vm['id']}", json={"disk": "virtio"}, headers={"X-VMOS": "1"})
+    assert r.status_code != 200                                                    # still suspended: the API rejects it the same way
+
+
 def test_a_windows_machine_waits_for_the_drivers_disc_but_never_for_one_that_cannot_come(site, tmp_path):             # noqa: F811
     app, op, core, g = site
     vm = core.create_vm("Windows 11", 64, 4096, 2, str(make_iso(tmp_path / "Win11.iso")), "compat")
@@ -309,9 +354,9 @@ def test_a_windows_machine_waits_for_the_drivers_disc_but_never_for_one_that_can
 def test_deleting_a_machine_forgets_its_settings(site, tmp_path):                                                    # noqa: F811
     app, op, core, g = site
     vm = core.create_vm("Windows 11", 64, 4096, 2, str(make_iso(tmp_path / "Win11.iso")), "compat", internet=False)
-    core.update_vm(vm["id"], display="virtio")
+    core.update_vm(vm["id"], display="virtio", disk="virtio")
     core._purge_vm(vm["id"])
-    assert not [k for k in core.index.kv_list("") if vm["id"] in k and k.split(":")[0] in ("drivers", "display", "offline")]
+    assert not [k for k in core.index.kv_list("") if vm["id"] in k and k.split(":")[0] in ("drivers", "display", "disk", "offline")]
 
 
 def test_the_drivers_status_api(site):                                                                                 # noqa: F811

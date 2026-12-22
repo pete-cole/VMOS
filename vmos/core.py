@@ -1262,7 +1262,7 @@ class VMOS:
             self._forget_key(vid)
             shutil.rmtree(self._vmdir(vid), ignore_errors=True)
             self.index.delete_vm(vid)
-            self.index.x("DELETE FROM kv WHERE k IN (?,?,?,?,?)", f"drivers:{vid}", f"display:{vid}", f"offline:{vid}", f"tplcopy:{vid}", f"madefrom:{vid}")
+            self.index.x("DELETE FROM kv WHERE k IN (?,?,?,?,?,?)", f"drivers:{vid}", f"display:{vid}", f"disk:{vid}", f"offline:{vid}", f"tplcopy:{vid}", f"madefrom:{vid}")
             self.index.save()
         if self.fw:
             self.fw.forget(vid)
@@ -1431,6 +1431,8 @@ class VMOS:
                 note = "The Windows drivers disc could not be downloaded (" + (st.get("error") or "no reason given") + "), so this machine started without it. Open its settings to try again."
         if self.index.kv_get(f"display:{vid}") == "virtio":
             extra["display"] = "virtio"
+        if self.index.kv_get(f"disk:{vid}") == "virtio":
+            extra["disk"] = "virtio"
         if self.index.kv_get(f"offline:{vid}"):
             extra["offline"] = True
         return extra, note
@@ -1698,8 +1700,11 @@ class VMOS:
         self.image_path(name).unlink()
         self.audit.log("image.delete", name=name)
 
-    def update_vm(self, vid, name=None, mem_mb=None, cpus=None, profile=None, drivers=None, display=None, internet=None):
-        """drivers: attach the Windows drivers disc (True/False). display: "std" or "virtio". internet: False cuts the machine off from every network."""
+    def update_vm(self, vid, name=None, mem_mb=None, cpus=None, profile=None, drivers=None, display=None, internet=None, disk=None):
+        """drivers: attach the Windows drivers disc (True/False). display: "std" or "virtio". disk: "std" or "virtio" -- switches a compat machine's own
+        disk (and any volumes) to virtio-blk independently of its profile, so its NIC can stay put. Converting an already-installed Windows this way is
+        unsafe unless the virtio-blk driver is already registered as boot-start (see the machine settings dialog for the safe order of steps) -- this
+        only changes what the machine starts with, never anything inside it. internet: False cuts the machine off from every network."""
         with self.mu:
             self.index.vm(vid)
             if self.is_running(vid):
@@ -1708,7 +1713,9 @@ class VMOS:
                 raise VMOSError("unknown profile")
             if display is not None and display not in ("std", "virtio"):
                 raise VMOSError("unknown display")
-            if self.index.vm(vid)["state"] == "suspended" and (mem_mb or cpus or profile or drivers is not None or display is not None):
+            if disk is not None and disk not in ("std", "virtio"):
+                raise VMOSError("unknown disk")
+            if self.index.vm(vid)["state"] == "suspended" and (mem_mb or cpus or profile or drivers is not None or display is not None or disk is not None):
                 raise VMOSError("This machine is suspended. Resume it and shut it down before changing memory, CPUs, drivers or hardware")
             self.index.update_vm(vid, name=name.strip() if name else None, mem=mem_mb, cpus=cpus, profile=profile)
             if drivers is not None:
@@ -1722,12 +1729,17 @@ class VMOS:
                     self.index.kv_set(f"display:{vid}", "virtio")
                 else:
                     self.index.kv_del(f"display:{vid}")
+            if disk is not None:
+                if disk == "virtio":
+                    self.index.kv_set(f"disk:{vid}", "virtio")
+                else:
+                    self.index.kv_del(f"disk:{vid}")
             if internet is not None:
                 if internet:
                     self.index.kv_del(f"offline:{vid}")
                 else:
                     self.index.kv_set(f"offline:{vid}", 1)
-            self.audit.log("vm.update", vm=vid, name=name, mem=mem_mb, cpus=cpus, profile=profile, drivers=drivers, display=display, internet=internet)
+            self.audit.log("vm.update", vm=vid, name=name, mem=mem_mb, cpus=cpus, profile=profile, drivers=drivers, display=display, disk=disk, internet=internet)
             self.index.save()
             return self.index.vm(vid)
 

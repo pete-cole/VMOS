@@ -111,6 +111,7 @@ class PatchIn(BaseModel):
     profile: str | None = Field(None, pattern="^(virtio|compat)$")
     drivers: bool | None = None                         # attach the Windows drivers disc
     display: str | None = Field(None, pattern="^(std|virtio)$")
+    disk: str | None = Field(None, pattern="^(std|virtio)$")
     internet: bool | None = None                        # False: no network at all
 
 
@@ -690,6 +691,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             v["given_to_preview"] = core.previewer.is_given(v["id"])                          # shared with the Public Preview person (Assign to Preview)
             v["drivers"] = bool(core.index.kv_get(f"drivers:{v['id']}"))                    # the Windows drivers disc is attached to it
             v["display"] = "virtio" if core.index.kv_get(f"display:{v['id']}") == "virtio" else "std"
+            v["disk"] = "virtio" if core.index.kv_get(f"disk:{v['id']}") == "virtio" else "std"
             v["offline"] = bool(core.index.kv_get(f"offline:{v['id']}"))                    # no network at all
             dm = core.index.kv_get(f"dbmaint:{v['id']}")                                    # a database that belongs to this machine is being looked after (see database.py)
             if dm:
@@ -748,7 +750,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.patch("/api/vms/{vid}", dependencies=S)
     def patch_vm(vid: str, b: PatchIn):
-        return core.update_vm(vid, b.name, b.mem_mb, b.cpus, b.profile, drivers=b.drivers, display=b.display, internet=b.internet)
+        return core.update_vm(vid, b.name, b.mem_mb, b.cpus, b.profile, drivers=b.drivers, display=b.display, internet=b.internet, disk=b.disk)
 
     @app.get("/api/drivers", dependencies=S)
     def drivers_status():

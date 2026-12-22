@@ -129,7 +129,7 @@ def after_open(core) -> bool:
             c._new_store(vid, size)
             c._forget_key(vid)
             idx.x("UPDATE vms SET has_cdrom=0, state='dormant' WHERE id=?", vid)
-            for k in (f"install:{vid}", f"unattend:{vid}", f"autoeject:{vid}", f"drivers:{vid}", f"display:{vid}", f"offline:{vid}"):
+            for k in (f"install:{vid}", f"unattend:{vid}", f"autoeject:{vid}", f"drivers:{vid}", f"display:{vid}", f"disk:{vid}", f"offline:{vid}"):
                 idx.kv_del(k)
             if idx.kv_get(f"uefi:{vid}"):
                 idx.kv_del(f"uefi:{vid}")
