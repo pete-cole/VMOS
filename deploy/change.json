@@ -1,14 +1,17 @@
 {
- "id": "c-20261222-120547",
- "title": "VM Backup & Disaster Recovery (Phase 1)",
- "summary": "Storage can now back up whole machines -- full, incremental, differential, or a fresh full that starts over -- to any pool, NAS or cloud connection you turn on, and restore a backup by overwriting a machine or creating a new one.",
+ "id": "c-20261222-123235",
+ "title": "VM Backups & Disaster Recovery: its own page",
+ "summary": "VM Backups moved off the Storage page's tabs onto its own left-menu entry, 'VM Backups & Disaster Recovery', so it's easy to find.",
  "changes": [
-  "A new VM Backups tab on Storage: turn on destinations, set up one backup plan (which machines, where, how long to keep backups, and which kind to keep between full backups)",
-  "Back up a machine on demand, or start a fresh full backup that discards its earlier history here",
-  "Restore a backup by overwriting the machine as it is, or by creating a new machine from it",
-  "A warning and a way back to Drives/Pools when no backup destination is turned on yet"
+  "New left-menu page: VM Backups & Disaster Recovery (was a tab on Storage)",
+  "A How-To Guide page for it, with screenshots"
  ],
  "pages": [
+  {
+   "title": "VM Backups & Disaster Recovery",
+   "route": "vmbackup",
+   "shot": "deploy/previews/vmbackup.png"
+  },
   {
    "title": "Storage",
    "route": "storage",
