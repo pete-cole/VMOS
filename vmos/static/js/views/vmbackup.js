@@ -20,6 +20,65 @@ function describeSchedule(s) {
   return `${when} at ${s.time}`;
 }
 
+// A schedule's editing controls, bound to (and mutating) `sch` in place, shared by the manual Plan card and the guided setup wizard.
+function scheduleEditor(sch) {
+  const schedOn = h("input", { type: "checkbox", checked: sch.on });
+  const schedEvery = h("select", { class: "input", "aria-label": "How often" },
+    [["day", "Every day"], ["week", "Every week"], ["month", "Every month"]].map(([k, t]) => h("option", { value: k, selected: k === sch.every }, t)));
+  const schedDayWeek = h("select", { class: "input", "aria-label": "Day of the week" },
+    DAYS.map((d, i) => h("option", { value: i, selected: i === (sch.every === "week" ? sch.day : 5) }, d)));
+  const schedDayMonth = h("input", { class: "input", type: "number", min: 1, max: 28, value: sch.every === "month" ? sch.day : 1, style: { width: "70px" }, "aria-label": "Day of the month" });
+  const schedTime = h("input", { class: "input", type: "time", value: sch.time, "aria-label": "Time" });
+  const schedDesc = h("span", { class: "muted" }, describeSchedule(sch));
+  const controls = [schedEvery, schedDayWeek, schedDayMonth, schedTime];
+
+  const shape = () => { schedDayWeek.style.display = schedEvery.value === "week" ? "" : "none"; schedDayMonth.style.display = schedEvery.value === "month" ? "" : "none"; };
+  const refresh = () => {
+    sch.on = schedOn.checked; sch.every = schedEvery.value; sch.time = schedTime.value;
+    sch.day = +(schedEvery.value === "month" ? schedDayMonth.value : schedDayWeek.value);
+    schedDesc.textContent = describeSchedule(sch);
+    controls.forEach((c) => { c.disabled = !sch.on; });
+  };
+  schedOn.onchange = refresh;
+  schedEvery.onchange = () => { shape(); refresh(); };
+  schedDayWeek.onchange = schedTime.onchange = refresh;
+  schedDayMonth.oninput = refresh;
+  shape(); refresh();
+
+  return { toggle: schedOn, row: h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } }, schedEvery, schedDayWeek, schedDayMonth, h("span", { class: "muted" }, "at"), schedTime, schedDesc) };
+}
+
+// A small step-by-step wizard inside a modal. steps: [{heading, text?, build(): Node, validate()?: "" | message, finishLabel?, finishIcon?, onFinish()?: Promise<bool>}].
+// Any step but the last just moves on past validate(); the last step's "Finish" button calls onFinish(), which must return true to close the wizard.
+function stepWizard(title, steps) {
+  let idx = 0, err = "";
+  const m = modal({ title, wide: true, closable: true, body: [], actions: [] });
+  function paint() {
+    const stp = steps[idx];
+    clear(m.body).append(
+      steps.length > 1 ? h("div", { class: "muted", style: { fontSize: "13px", marginBottom: "2px" } }, `Step ${idx + 1} of ${steps.length}`) : null,
+      h("h3", { style: { margin: "0 0 4px" } }, stp.heading),
+      stp.text ? h("p", { class: "muted", style: { margin: "0 0 14px" } }, stp.text) : null,
+      stp.build(),
+      err ? note("bad", err) : null);
+    const last = idx === steps.length - 1;
+    m.setActions([
+      { label: "Cancel", kind: "ghost", value: "no" },
+      ...(idx > 0 ? [{ label: "Back", kind: "ghost", close: false, onclick: () => { idx--; err = ""; paint(); return false; } }] : []),
+      { label: last ? (stp.finishLabel || "Finish") : "Next", kind: "primary", icon: last ? (stp.finishIcon || "check") : "right", close: false,
+        onclick: async () => {
+          const problem = stp.validate ? stp.validate() : "";
+          if (problem) { err = problem; paint(); return false; }
+          err = "";
+          if (last) { const ok = await stp.onFinish(); if (!ok) { paint(); return false; } m.close("ok"); return false; }
+          idx++; paint(); return false;
+        } },
+    ]);
+  }
+  paint();
+  return m;
+}
+
 export function mount() {
   const el = h("div", { class: "stack dir", style: { gap: "20px" } });
   let v = null, timer = null, dead = false, busy = false, again = false, sig = "";
@@ -53,6 +112,9 @@ export function mount() {
       h("p", { class: "muted", style: { margin: 0 } }, "Back up whole machines -- compressed and encrypted -- to any of your destinations below, whenever you like. A restore can overwrite a machine as it is, or bring it back as a new one, on this server or another."),
       !v.ready ? note("warn", h("b", {}, "No backup destination is turned on yet. "), "Turn on at least one destination below before you can back up a machine.",
         !realDests.length ? h("div", { style: { marginTop: "8px" } }, h("button", { class: "btn sm", type: "button", onclick: () => go("storage") }, icon("drive", 14), "Add a pool, NAS or cloud connection on Storage first")) : null) : null,
+      h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap" } },
+        h("button", { class: "btn", type: "button", onclick: () => setupWizard(ctx, v) }, icon("spark", 16), "Guided setup…"),
+        v.plan.machines.length ? h("button", { class: "btn ghost", type: "button", onclick: () => restoreWizard(ctx, v) }, icon("spark", 16), "Guided restore…") : null),
       destCard(ctx, v), planCard(ctx, v),
       v.ready && v.plan.machines.length ? h("div", { class: "stack", style: { gap: "12px" } }, v.plan.machines.map((vid) => machineCard(ctx, v, vid))) :
         h("div", { class: "card muted" }, v.plan.machines.length ? "Turn on a destination above to start backing these machines up." : "Add a machine to the plan above to start backing it up."));
@@ -96,28 +158,7 @@ function planCard(ctx, v) {
 
   const sch = { ...v.plan.schedule };
   const newFullDays = h("input", { class: "input", type: "number", min: 0, max: 3650, value: v.plan.new_full_days || 0, style: { width: "90px" }, "aria-label": "Start a fresh full backup automatically after this many days" });
-  const schedOn = h("input", { type: "checkbox", checked: sch.on });
-  const schedEvery = h("select", { class: "input", "aria-label": "How often" },
-    [["day", "Every day"], ["week", "Every week"], ["month", "Every month"]].map(([k, t]) => h("option", { value: k, selected: k === sch.every }, t)));
-  const schedDayWeek = h("select", { class: "input", "aria-label": "Day of the week" },
-    DAYS.map((d, i) => h("option", { value: i, selected: i === (sch.every === "week" ? sch.day : 5) }, d)));
-  const schedDayMonth = h("input", { class: "input", type: "number", min: 1, max: 28, value: sch.every === "month" ? sch.day : 1, style: { width: "70px" }, "aria-label": "Day of the month" });
-  const schedTime = h("input", { class: "input", type: "time", value: sch.time, "aria-label": "Time" });
-  const schedDesc = h("span", { class: "muted" }, describeSchedule(sch));
-  const schedControls = [schedEvery, schedDayWeek, schedDayMonth, schedTime];
-
-  const updateSchedShape = () => { schedDayWeek.style.display = schedEvery.value === "week" ? "" : "none"; schedDayMonth.style.display = schedEvery.value === "month" ? "" : "none"; };
-  const refreshSched = () => {
-    sch.on = schedOn.checked; sch.every = schedEvery.value; sch.time = schedTime.value;
-    sch.day = +(schedEvery.value === "month" ? schedDayMonth.value : schedDayWeek.value);
-    schedDesc.textContent = describeSchedule(sch);
-    schedControls.forEach((c) => { c.disabled = !sch.on; });
-  };
-  schedOn.onchange = refreshSched;
-  schedEvery.onchange = () => { updateSchedShape(); refreshSched(); };
-  schedDayWeek.onchange = schedTime.onchange = refreshSched;
-  schedDayMonth.oninput = refreshSched;
-  updateSchedShape(); refreshSched();
+  const { toggle: schedOn, row: schedRow } = scheduleEditor(sch);
 
   const save = async () => {
     const r = await ctx.changing("Save the VM Backups plan.", (pw) => api("/api/vmbackup/plan", {
@@ -135,10 +176,74 @@ function planCard(ctx, v) {
       field("Between full backups, keep", steady, { help: "Full backups are always kept. This is which kind fills the time between them: incremental (smaller, but a restore replays every step since the last full) or differential (bigger over time, but a restore only ever needs the full plus the latest one)." })),
     h("div", { class: "stack", style: { gap: "8px", borderTop: "1px solid var(--line, #2a323d)", paddingTop: "10px" } },
       h("label", { class: "row", style: { gap: "8px", alignItems: "center", cursor: "pointer" } }, schedOn, h("b", {}, "Back up automatically on a schedule")),
-      h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } }, schedEvery, schedDayWeek, schedDayMonth, h("span", { class: "muted" }, "at"), schedTime, schedDesc),
+      schedRow,
       field("Start a fresh full backup automatically after", h("div", { class: "row", style: { gap: "6px", alignItems: "center" } }, newFullDays, h("span", { class: "muted" }, "days (0 = never)")),
         { help: "Keeps an incremental or differential chain from growing forever unattended. Applies to both the schedule above and “Back up now” -- either one starts a fresh full on its own once the last one is this old." })),
     h("div", {}, h("button", { class: "btn primary", type: "button", onclick: save }, icon("check", 16), "Save plan")));
+}
+
+// ---- guided setup ---------------------------------------------------------------------------------------------------------------------------------
+function setupWizard(ctx, v) {
+  const allowedDests = v.destinations.filter((d) => d.allowed);
+  const state = { machines: new Set(v.plan.machines), destination: v.plan.destination, keep_days: v.plan.keep_days || 30,
+    steady_type: v.plan.steady_type || "incremental", schedule: { ...v.plan.schedule }, new_full_days: v.plan.new_full_days || 0 };
+
+  const steps = [
+    { heading: "What these backups are",
+      build: () => h("div", { class: "stack", style: { gap: "10px" } },
+        h("p", { class: "muted", style: { margin: 0 } }, "A backup plan says which machines to copy, where to keep the copies, and how often. Here is what the different kinds mean:"),
+        h("div", { class: "stack", style: { gap: "6px" } },
+          ["full", "incremental", "differential"].map((t) => h("div", { class: "row", style: { gap: "8px", alignItems: "flex-start" } }, typeChip(t), h("span", {}, TYPE_HELP[t][1]))),
+          h("div", { class: "row", style: { gap: "8px", alignItems: "flex-start" } }, chip("New full", "lit"),
+            h("span", {}, "Starts a fresh chain and discards every earlier backup here -- by hand, or automatically after a number of days you choose.")))) },
+    { heading: "Which machines, and where",
+      build: () => h("div", { class: "stack", style: { gap: "14px" } },
+        h("div", {}, h("div", { class: "muted", style: { marginBottom: "4px" } }, "Machines to back up"),
+          v.machines.length ? h("div", { class: "stack", style: { gap: "4px" } }, v.machines.map((m) => h("label", { class: "row", style: { gap: "8px", alignItems: "center" } },
+            h("input", { type: "checkbox", checked: state.machines.has(m.id), onchange: (e) => { e.target.checked ? state.machines.add(m.id) : state.machines.delete(m.id); } }), h("span", {}, m.name)))) :
+            h("p", { class: "muted", style: { margin: 0 } }, "No machines yet.")),
+        allowedDests.length ? field("Destination", h("select", { class: "input", onchange: (e) => { state.destination = e.target.value; } },
+            [h("option", { value: "", selected: !state.destination }, "Choose a destination…"), ...allowedDests.map((d) => h("option", { value: d.id, selected: d.id === state.destination }, d.name))]),
+            { help: "Where backups are kept. Only destinations turned on, on this page, are offered." }) :
+          note("warn", "No backup destination is turned on yet. Cancel this wizard and turn one on under Destinations above, or set one up on the Storage page first.")),
+      validate: () => !state.machines.size ? "Pick at least one machine." : !state.destination ? "Choose a destination." : "" },
+    { heading: "How much to keep",
+      text: "Full backups are always kept. Between them, pick whichever kind suits you -- small and quick, or simpler to restore from.",
+      build: () => h("div", { class: "stack", style: { gap: "14px" } },
+        field("Keep backups for", h("div", { class: "row", style: { gap: "6px", alignItems: "center" } },
+            h("input", { class: "input", type: "number", min: 1, max: 3650, value: state.keep_days, style: { width: "100px" }, oninput: (e) => { state.keep_days = +e.target.value; } }), h("span", { class: "muted" }, "days")),
+          { help: "A retention policy: whole backup chains older than this are removed automatically after every run, except the newest, which is always kept." }),
+        field("Between full backups, keep", h("select", { class: "input", onchange: (e) => { state.steady_type = e.target.value; } },
+            [["incremental", "Incremental (small, quick)"], ["differential", "Differential (simpler restores)"]].map(([k, t]) => h("option", { value: k, selected: k === state.steady_type }, t))),
+          { help: "Incremental: smaller, but a restore replays every step since the last full. Differential: bigger over time, but a restore only ever needs the full plus the latest one." }),
+        field("Start a fresh full backup automatically after", h("div", { class: "row", style: { gap: "6px", alignItems: "center" } },
+            h("input", { class: "input", type: "number", min: 0, max: 3650, value: state.new_full_days, style: { width: "90px" }, oninput: (e) => { state.new_full_days = +e.target.value; } }), h("span", { class: "muted" }, "days (0 = never)")),
+          { help: "Keeps an incremental or differential chain from growing forever unattended." })) },
+    { heading: "Run it automatically?",
+      text: "Optional -- without a schedule, backups only happen when you press “Back up now”.",
+      build: () => { const { toggle, row } = scheduleEditor(state.schedule);
+        return h("div", { class: "stack", style: { gap: "10px" } }, h("label", { class: "row", style: { gap: "8px", alignItems: "center", cursor: "pointer" } }, toggle, h("b", {}, "Back up automatically on a schedule")), row); } },
+    { heading: "Review", finishLabel: "Save plan", finishIcon: "check",
+      build: () => { const names = v.machines.filter((m) => state.machines.has(m.id)).map((m) => m.name).join(", ");
+        const destName = (v.destinations.find((d) => d.id === state.destination) || {}).name || state.destination;
+        return h("div", { class: "stack", style: { gap: "6px" } },
+          h("p", {}, "Back up ", h("b", {}, names || "(no machines)"), " to ", h("b", {}, destName || "(no destination)"), "."),
+          h("p", {}, "Keep backups for ", h("b", {}, state.keep_days), " days, ", state.steady_type, " in between full backups."),
+          h("p", {}, state.new_full_days ? `Start a fresh full backup automatically every ${state.new_full_days} days.` : "Never start a fresh full backup automatically."),
+          h("p", {}, describeSchedule(state.schedule), "."));
+      },
+      onFinish: async () => {
+        const r = await ctx.changing("Save the VM Backups plan.", (pw) => api("/api/vmbackup/plan", {
+          admin_password: pw, machines: [...state.machines], destination: state.destination, keep_days: state.keep_days, steady_type: state.steady_type,
+          schedule: state.schedule, new_full_days: state.new_full_days,
+        }));
+        if (!r) return false;
+        toast("The VM Backups plan is saved.", "ok");
+        ctx.reload();
+        return true;
+      } },
+  ];
+  return stepWizard("Guided setup", steps);
 }
 
 // ---- per-machine backups and restore ------------------------------------------------------------------------------------------------------------------
@@ -190,4 +295,59 @@ function restoreDialog(ctx, vid, name, point, onDone) {
       } }],
   });
   return m;
+}
+
+// ---- guided restore ---------------------------------------------------------------------------------------------------------------------------------
+function restoreWizard(ctx, v) {
+  const names = Object.fromEntries(v.machines.map((m) => [m.id, m.name]));
+  const state = { vid: "", point: null, points: [], to: "existing", new_name: "" };
+
+  const steps = [
+    { heading: "Which machine to restore",
+      build: () => h("div", { class: "stack", style: { gap: "4px" } },
+        v.plan.machines.length ? v.plan.machines.map((vid) => h("label", { class: "row", style: { gap: "8px", alignItems: "center" } },
+          h("input", { type: "radio", name: "rw-vid", checked: state.vid === vid, onchange: () => { state.vid = vid; } }), h("span", {}, names[vid] || vid))) :
+          h("p", { class: "muted", style: { margin: 0 } }, "No machines are in the VM Backups plan yet.")),
+      validate: () => state.vid ? "" : "Pick a machine." },
+    { heading: "Which backup to restore",
+      build: () => {
+        const box = h("div", { class: "stack", style: { gap: "8px" } }, h("p", { class: "muted", style: { margin: 0 } }, "Loading backups…"));
+        api(`/api/vmbackup/${state.vid}/points`).then((r) => {
+          state.points = r.points.filter((p) => p.complete).slice().reverse();
+          clear(box).append(state.points.length ? h("div", { class: "stack", style: { gap: "8px" } }, state.points.map((p) => h("label", { class: "row", style: { gap: "8px", alignItems: "flex-start" } },
+            h("input", { type: "radio", name: "rw-point", checked: state.point === p.id, onchange: () => { state.point = p.id; } }),
+            h("div", {}, h("div", {}, icon("clock", 14), " ", ago(p.time), " ", typeChip(p.type)), h("div", { class: "muted", style: { fontSize: "13px" } }, (TYPE_HELP[p.type] || ["", ""])[1]))))) :
+            h("p", { class: "muted", style: { margin: 0 } }, "No backups for this machine yet."));
+        }).catch((e) => clear(box).append(note("bad", e.message)));
+        return box;
+      },
+      validate: () => state.point ? "" : "Pick a backup to restore." },
+    { heading: "Overwrite, or create a new machine?",
+      build: () => {
+        if (!state.new_name) state.new_name = `${names[state.vid] || state.vid} (restored)`;
+        const to = h("select", { class: "input" }, [["existing", `Overwrite ${names[state.vid] || state.vid} as it is`], ["new", "Create a new machine"]].map(([k, t]) => h("option", { value: k, selected: k === state.to }, t)));
+        const newName = h("input", { class: "input", type: "text", maxlength: 60, value: state.new_name, style: { display: state.to === "new" ? "" : "none" } });
+        to.onchange = () => { state.to = to.value; newName.style.display = to.value === "new" ? "" : "none"; };
+        newName.oninput = () => { state.new_name = newName.value; };
+        return h("div", { class: "stack", style: { gap: "14px" } },
+          field("Restore to", to, { help: "Overwriting needs the machine shut down first. Creating a new machine leaves the original untouched -- the usual way to test a backup, or to bring a machine back on a different server." }),
+          field("New machine's name", newName));
+      } },
+    { heading: "Review", finishLabel: "Restore", finishIcon: "download",
+      build: () => {
+        const p = state.points.find((x) => x.id === state.point) || {};
+        return h("div", { class: "stack", style: { gap: "8px" } },
+          h("p", {}, "About to restore ", h("b", {}, names[state.vid] || state.vid), "'s backup from ", ago(p.time || 0), " ", p.type ? typeChip(p.type) : null, "."),
+          h("p", {}, state.to === "new" ? `This creates a new machine named “${state.new_name}”.` : `This overwrites ${names[state.vid] || state.vid} as it is now -- that cannot be undone.`));
+      },
+      onFinish: async () => {
+        const r = await ctx.changing(state.to === "new" ? "Restore this backup as a new machine." : `Restore this backup over ${names[state.vid] || state.vid}, overwriting it.`,
+          (pw) => api(`/api/vmbackup/${state.vid}/restore`, { admin_password: pw, point: state.point, to: state.to, new_name: state.new_name }));
+        if (!r) return false;
+        toast(state.to === "new" ? "The new machine is ready." : "The machine was restored.", "ok");
+        ctx.reload();
+        return true;
+      } },
+  ];
+  return stepWizard("Guided restore", steps);
 }

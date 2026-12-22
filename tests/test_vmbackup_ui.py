@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-from demosite import Site                                               # noqa: E402
+from demosite import ADM, Site                                          # noqa: E402
 from test_dev_ui import browser, open_console                            # noqa: E402,F401
 from test_dir_people_ui import approve, until                            # noqa: E402
 
@@ -86,6 +86,73 @@ def test_the_schedule_and_new_full_cadence_save_and_survive_a_reload(browser, si
     assert pg.input_value("input[aria-label='Day of the month']") == "10"
     assert pg.input_value("input[aria-label=Time]") == "04:15"
     assert pg.input_value("input[aria-label='Start a fresh full backup automatically after this many days']") == "45"
+    assert not pg.errors
+
+
+def test_the_guided_setup_wizard_walks_through_and_saves_a_plan(browser, site):
+    pg = open_console(browser, site, route="vmbackup")
+    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.click("label:has-text(\"This server's main drive\") input[type=checkbox]")
+    approve(pg)
+    until(lambda: pg.locator("label:has-text(\"This server's main drive\") input[type=checkbox]").is_checked())
+
+    pg.click("button:has-text('Guided setup…')")
+    pg.wait_for_selector("dialog[open]")
+    pg.click("dialog[open] button:has-text('Next')")                                        # step 1: just the explanation
+
+    pg.click("dialog[open] label:has-text('Accounts desk') input[type=checkbox]")            # step 2: machines + destination
+    pg.select_option("dialog[open] select", label="This server's main drive")
+    pg.click("dialog[open] button:has-text('Next')")
+
+    pg.click("dialog[open] button:has-text('Next')")                                         # step 3: keep the defaults
+
+    pg.click("dialog[open] label:has-text('Back up automatically on a schedule') input[type=checkbox]")   # step 4: a weekly schedule
+    pg.select_option("dialog[open] select[aria-label='How often']", "week")
+    pg.select_option("dialog[open] select[aria-label='Day of the week']", "2")
+    pg.fill("dialog[open] input[aria-label=Time]", "05:00")
+    pg.click("dialog[open] button:has-text('Next')")
+
+    assert "Every Wednesday at 05:00" in pg.inner_text("dialog[open]")                        # step 5: review
+    pg.click("dialog[open] button:has-text('Save plan')")
+    approve(pg)
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+
+    plan = site.core.vmbk.plan_get()
+    assert plan["destination"] == "system" and plan["schedule"] == {"on": True, "every": "week", "day": 2, "time": "05:00"}
+    assert not pg.errors
+
+
+def test_the_guided_restore_wizard_walks_through_and_restores_as_a_new_machine(browser, site):
+    vid = next(v["id"] for v in site.core.index.vms() if v["name"] == "Accounts desk")
+    site.core.vmbk.set_allowed(ADM, "system", True)
+    site.core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    site.core._store(vid).write(0, bytes([9]) * 4096)
+    site.core.vmbk.run_now(ADM, vid)
+
+    pg = open_console(browser, site, route="vmbackup")
+    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.click("button:has-text('Guided restore…')")
+    pg.wait_for_selector("dialog[open]")
+
+    pg.click("dialog[open] label:has-text('Accounts desk') input[type=radio]")                # step 1: which machine
+    pg.click("dialog[open] button:has-text('Next')")
+
+    pg.wait_for_selector("dialog[open] input[type=radio]")                                    # step 2: which backup (loaded asynchronously)
+    pg.click("dialog[open] label:has-text('Full') input[type=radio]")
+    pg.click("dialog[open] button:has-text('Next')")
+
+    pg.select_option("dialog[open] select", "new")                                            # step 3: as a new machine
+    pg.fill("dialog[open] input[type=text]", "Accounts desk (from the wizard)")
+    pg.click("dialog[open] button:has-text('Next')")
+
+    assert "Accounts desk (from the wizard)" in pg.inner_text("dialog[open]")                 # step 4: review + restore
+    pg.click("dialog[open] button:has-text('Restore')")
+    approve(pg)
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+
+    until(lambda: any(v["name"] == "Accounts desk (from the wizard)" for v in site.core.index.vms()))
+    new_vid = next(v["id"] for v in site.core.index.vms() if v["name"] == "Accounts desk (from the wizard)")
+    assert site.core._store(new_vid).read(0, 4096) == bytes([9]) * 4096
     assert not pg.errors
 
 
