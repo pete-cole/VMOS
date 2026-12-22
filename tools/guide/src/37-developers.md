@@ -165,6 +165,21 @@ The card **Public Preview** lets you show Yado One to other people without givin
 
 This card works on the live site only. In the Hot Staging Zone you can look but not change.
 
+## Letting visitors join the Public Preview with their own e-mail address
+
+Sharing one password works for a handful of people. For more than that, the card **Join the Public Preview by e-mail** (below the Public Preview card) lets a visitor get in with an address of their own, no password from you needed.
+
+- **How a visitor joins.** On the Public Preview page, a visitor types their e-mail address and is sent a link. It works **once**, and only for **15 minutes**; opening it lets them choose their own password. Nothing secret is ever e-mailed, and the page says the same thing whether or not the address has been seen before, so it cannot be used to find out who has already joined. An address that already belongs to a visitor is sent a link to set a **new** password instead (their old one stops working the moment the new one is set).
+- **A way in from the sign-in page.** When sign-up by e-mail is available, the ordinary sign-in page (`/portal`) shows a **Create a Public Preview Account** button under the **Sign in** button, so a visitor who lands there first does not need to be told the separate address. It only appears once sign-up is actually working; see the chip below.
+- **What it needs.** The chip beside the card's title says **Working** or **Not working yet**. For it to work: the Public Preview itself must be on, the **Let visitors join by e-mail** switch on this card must be on, **this site's public address** must be saved below (the plain `https://` address visitors reach you at, used in the e-mailed link — never guessed from the request that happens to arrive), and a **mail account** that can send must be saved and working. Use **Send a test message** after saving the mail settings to make sure it really goes out; if nothing arrives, check the mail account's own settings with whoever runs it before assuming Yado One is at fault.
+- **Allow the shared Preview password.** Switched on by default. Turn it off to stop anyone signing in with the one password everyone knows, leaving only visitors with their own e-mail address; anyone still signed in that way is signed out at once.
+- **Access lasts.** How long a visitor's own password keeps working once they join or last set a new one — **24 hours** by default. Past it, they are signed out and their account is quietly removed, the same as if you had pressed **Remove** yourself; getting back in needs a fresh link from the e-mail page (the "known address" path above, not a new sign-up). Set it to **0** to turn this off and let a visitor's access last indefinitely, as it always used to.
+- **Visitors who joined.** Lists everyone who has joined this way, newest first, with their e-mail address and when. **Remove** deletes that one visitor's account on the spot; they can join again with a new link at any time.
+- **The portal sign-in page.** A separate switch, above this card: while it is **on**, `/portal` shows the ordinary sign-in form for everyone with an account (and, when e-mail sign-up is working, the button above). Turn it **off** and `/portal` and the main address go to the Public Preview page instead, with the ordinary sign-in form reachable only by administrators at `/admin`; every ordinary account is signed out when you do this, though Public Preview visitors (the shared password and anyone who joined by e-mail) are not affected.
+
+!!! note "If it was working and stops"
+    Nothing about this needs touching when you add other features to the site, so if it stops working, the chip above the card is the fastest way to see why: the Public Preview switched off, the e-mail switch itself off, the public address cleared, or the mail account no longer able to send (check it with **Send a test message**). None of these can change by themselves; something on this page, or the mail account outside Yado One, was changed.
+
 ## Move this setup to another server
 
 The card **Move this setup to another server** saves everything that makes this server *this* server in **one small file** on your own computer, and puts it back on a new server, so the new one is a copy and the old one can be thrown away.
