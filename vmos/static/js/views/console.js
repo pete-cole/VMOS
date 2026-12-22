@@ -9,10 +9,11 @@ import { fullScreen } from "../fullscreen.js";
 import { attachDrop } from "../drop.js";
 import { attachSoftKeys, wantsSoftKeys } from "../softkeys.js";
 import { openMachine, suspendActive, shutdownActive, forceOff } from "../actions.js";
+import { attachBurstQuality } from "../burstquality.js";
 
 export function mount() {
   const el = h("div", { class: "cwrap" });
-  let rfb = null, current = null, token = 0, paste = null, full = null, soft = null, drop = null;
+  let rfb = null, current = null, token = 0, paste = null, full = null, soft = null, drop = null, burstQ = null;
 
   let up = false, stopWatch = null, which = null;
   /** With several machines awake, a list to choose which one's screen is shown (the one in front is always listed). */
@@ -22,7 +23,7 @@ export function mount() {
     clear(which).append(...list.map((v) => h("option", { value: v.id }, v.name)));
     which.value = S.active || "";
   }
-  function teardown() { token++; if (drop) { drop.destroy(); drop = null; } if (soft) { soft.destroy(); soft = null; } if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (rfb) { try { rfb.disconnect(); } catch { /* already closed */ } } rfb = null; up = false; }
+  function teardown() { token++; if (drop) { drop.destroy(); drop = null; } if (soft) { soft.destroy(); soft = null; } if (full) { full.destroy(); full = null; } if (stopWatch) { stopWatch(); stopWatch = null; } if (paste) { paste.destroy(); paste = null; } if (burstQ) { burstQ(); burstQ = null; } if (rfb) { try { rfb.disconnect(); } catch { /* already closed */ } } rfb = null; up = false; }
 
   function empty() {
     teardown(); current = null;
@@ -60,7 +61,8 @@ export function mount() {
       say("Opening the link to the machine's display…"); stage = "opening the link to the machine's display";
       stopWatch = watchStall(25000, () => up, () => { if (my === token) cov("The screen is not answering", `It stopped while ${stage}. (${facts()})`, h("button", { class: "btn primary", onclick: () => connect(vm) }, icon("refresh", 16), "Try again")); });
       rfb = new RFB(screen, `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/console/ws?vm=${encodeURIComponent(vm.id)}`, { credentials: { password: con.password }, wsProtocols: ["binary"] });
-      rfb.scaleViewport = true; rfb.resizeSession = true; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 7; rfb.compressionLevel = 2;
+      rfb.scaleViewport = true; rfb.resizeSession = true; rfb.showDotCursor = true; rfb.focusOnClick = true; rfb.qualityLevel = 5; rfb.compressionLevel = 6;    // smaller pictures over the wire, not sharper ones: the server has spare processors to spend compressing, a slow or jittery link does not
+      burstQ = attachBurstQuality(rfb);    // a moment of rougher, smaller pictures only while a lot of the screen is changing at once; back to the setting above once it's quiet
       rfb.addEventListener("connect", () => { up = true; if (stopWatch) stopWatch(); cover.style.display = "none"; rfb.focus(); });
       rfb.addEventListener("credentialsrequired", () => { stage = "signing in to the machine's display"; say("Signing in to the machine's display…"); rfb.sendCredentials({ password: con.password }); });
       rfb.addEventListener("securityfailure", (e) => cov("The screen refused the connection", e.detail.reason || "Authentication failed.", h("button", { class: "btn primary", onclick: () => connect(vm) }, "Try again")));
