@@ -1,24 +1,16 @@
 {
- "id": "c-20261222-151235",
- "title": "Public Preview: the shared demo machine resets itself",
- "summary": "A machine you give to Preview now goes back to how it was when you gave it, on its own, about once a day, so visitors never build on what an earlier one left behind. The Set password field also explains itself when the shared password is switched off, and the Public Preview page is honest with visitors about the shared machine and how long their own access lasts.",
+ "id": "c-20261222-160256",
+ "title": "Remove the shared Preview password",
+ "summary": "Visitors now get into the Public Preview only by joining with their own e-mail address; the one shared password is gone.",
  "changes": [
-  "A machine given to Preview takes a restore point and rolls back to it automatically every 24 hours",
-  "Taking a machine back from Preview stops its automatic resets; giving it again starts a fresh cycle",
-  "The Developers page notes the automatic reset under \"Its machines\"",
-  "The \"Set password\" field explains itself instead of showing when the shared Preview password is switched off",
-  "The Public Preview page tells visitors they share one machine that resets itself and how long their own e-mail access lasts"
+  "The shared Preview password and its sign-in are gone: joining by e-mail is the only way in",
+  "Fixed three counts that undercounted e-mail visitors: Signed in now, Take back's signed-out count, and the operator's Users-and-groups overview, which could show a visitor's session"
  ],
  "pages": [
   {
    "title": "Developers",
    "route": "developers",
    "shot": "deploy/previews/developers.png"
-  },
-  {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
   }
  ]
 }
