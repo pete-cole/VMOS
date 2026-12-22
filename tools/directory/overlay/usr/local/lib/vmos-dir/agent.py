@@ -1072,6 +1072,19 @@ def cmd_dns_test(a, ev):
     return {"name": name, "type": rtype, "answers": answers, "ok": rc == 0 and bool(answers)}
 
 
+# ---- Advanced Services: Trust Relationships -------------------------------------------------------------------------------------
+# Only reading the trusts this domain already has: "samba-tool domain trust list" answers from the directory's own local record, the same way the LDAP-based
+# commands above do, with no administrator password to check. Creating a trust needs a real, interactive exchange with the OTHER domain (its own administrator's
+# password, then a new trust password to set) that does not fit this one-shot, no-prompts request/answer channel, so it is not done here at all: the host only
+# ever hands the administrator the exact command to run themselves (see diradvanced.py's trust_create_plan).
+def cmd_trust_list(a, ev):
+    need_running()
+    rc, o, e = run(["samba-tool", "domain", "trust", "list"], 20)
+    if rc != 0:
+        raise Failed("Samba refused the request: " + clean_err(e or o, 200))
+    return {"list": o}
+
+
 # ---- group policy objects -------------------------------------------------------------------------------------------------------
 # A policy is an object in the directory (its name, version, links and who it applies to) plus a folder in SYSVOL (the files Windows reads). The host sends the finished files;
 # this program only writes the four file names it knows, into the policy's own folder, and keeps the object, the version numbers and the file permissions in step.
@@ -1558,7 +1571,7 @@ COMMANDS = {"status": cmd_status, "provision": cmd_provision, "selftest": cmd_se
             "groups.list": cmd_groups_list, "groups.members": cmd_groups_members, "groups.change": cmd_groups_change, "groups.create": cmd_groups_create,
             "computers.list": cmd_computers_list, "computers.delete": cmd_computers_delete, "krbtgt.renew": cmd_krbtgt_renew, "shutdown": cmd_shutdown,
             "gpo.list": cmd_gpo_list, "gpo.read": cmd_gpo_read, "gpo.write": cmd_gpo_write, "gpo.link": cmd_gpo_link, "gpo.delete": cmd_gpo_delete,
-            "dns.zones": cmd_dns_zones, "dns.records": cmd_dns_records, "dns.test": cmd_dns_test}
+            "dns.zones": cmd_dns_zones, "dns.records": cmd_dns_records, "dns.test": cmd_dns_test, "trust.list": cmd_trust_list}
 
 
 # ---- the conversation with the host ----------------------------------------------------------------------------------------------

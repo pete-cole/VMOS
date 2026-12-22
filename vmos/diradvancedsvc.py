@@ -99,3 +99,19 @@ class AdvancedMixin:
         if self._demo():
             return {"kind": kind, "events": list(self.DEMO_EVENTS[kind]), "demo": True}
         return {"kind": kind, "events": self.logs(kind), "demo": False}
+
+    # ---- Trust Relationships & Boundaries -----------------------------------------------------------------------------------------
+    DEMO_TRUSTS = [{"type": "External", "transitive": "No", "direction": "BOTH", "name": "partner.example"}]
+
+    def trusts_list(self) -> dict:
+        """The trusts your domain already has. Read-only, and (like the other read-only commands) needs no domain Administrator password: it is answered from the
+        directory's own local record of its trusts, the same way `samba-tool domain trust list` is."""
+        if self._demo():
+            return {"trusts": list(self.DEMO_TRUSTS), "demo": True}
+        r = self._adv("trust.list")
+        return {"trusts": A.parse_trust_list(r.get("list", "")), "demo": False}
+
+    def trust_create_plan(self, domain: str, direction: str, remote_account: str) -> dict:
+        """Checks a "create a trust" wizard's answers and returns the exact command to run. Nothing is written here, and no password of either domain's ever
+        passes through Yado One: see diradvanced.py."""
+        return A.trust_create_plan(domain, direction, remote_account)

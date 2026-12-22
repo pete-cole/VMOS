@@ -193,6 +193,12 @@ class DnsZonePlanIn(BaseModel):
     reverse_of: str = Field("", max_length=64)
 
 
+class TrustCreatePlanIn(BaseModel):
+    domain: str = Field("", max_length=255)
+    direction: str = Field("both", max_length=10)
+    account: str = Field("", max_length=80)
+
+
 def register(app, core, S):
     def svc():
         if not core.directory:
@@ -460,3 +466,11 @@ def register(app, core, S):
     @app.get("/api/directory/advanced/auditing/{kind}", dependencies=S)
     def adv_auditing(kind: str):
         return svc().advanced_auditing(kind)
+
+    @app.get("/api/directory/advanced/trusts", dependencies=S)
+    def adv_trusts():
+        return svc().trusts_list()
+
+    @app.post("/api/directory/advanced/trusts/create-plan", dependencies=S)
+    def adv_trust_create_plan(b: TrustCreatePlanIn):
+        return svc().trust_create_plan(b.domain, b.direction, b.account)

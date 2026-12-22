@@ -60,7 +60,7 @@ export function mountAdvanced(host, { goDirectory } = {}) {
     const learn = c.learn ? h("p", {}, h("a", { href: c.learn.url, target: "_blank", rel: "noopener" }, c.learn.label, " ", icon("up", 13))) : null;
     const headCard = h("div", { class: "card" }, h("button", { class: "btn ghost sm", type: "button", onclick: () => { open = ""; draw(); scrollTo(0, 0); } }, "← Back to Advanced Services"),
       h("h2", {}, c.title), h("p", {}, c.detail), learn);
-    clear(root).append(headCard, c.id === "dns" ? dnsService() : c.id === "auditing" ? auditService() : h("div"));
+    clear(root).append(headCard, c.id === "dns" ? dnsService() : c.id === "auditing" ? auditService() : c.id === "trusts" ? trustsService() : h("div"));
   }
 
   // ---- DNS ------------------------------------------------------------------------------------------------------------------------
@@ -188,6 +188,52 @@ export function mountAdvanced(host, { goDirectory } = {}) {
       h("div", { class: "card" }, h("h3", {}, "Sign-ins and changes"),
         h("p", { class: "muted" }, "Every sign-in attempt, and every change to a user, group or computer, is already written here by your directory server. This page is for reading it comfortably — nothing is added or changed just by looking."),
         pills, out), manual);
+  }
+
+  // ---- Trust Relationships & Boundaries -----------------------------------------------------------------------------------------
+  function trustsService() {
+    const listOut = h("div");
+    const list = h("div", { class: "card" }, h("h3", {}, "Trusts you already have"), listOut);
+    async function loadTrusts() {
+      clear(listOut).append(note("info", "Reading your domain's trusts…"));
+      try {
+        const r = await api("/api/directory/advanced/trusts");
+        if (!r.trusts.length) { clear(listOut).append(note("ok", "Working — this domain has no trusts yet.")); return; }
+        clear(listOut).append(h("table", { class: "dir-table" }, h("thead", {}, h("tr", {}, ["Domain", "Type", "Direction", "Transitive"].map((x) => h("th", {}, x)))),
+          h("tbody", {}, r.trusts.map((t) => h("tr", {}, h("td", {}, h("b", {}, t.name)), h("td", {}, t.type), h("td", {}, t.direction), h("td", {}, t.transitive))))));
+      } catch (e) { clear(listOut).append(note("bad", e.message)); }
+    }
+    loadTrusts();
+
+    let domain = "", direction = "both", account = "";
+    const planOut = h("div");
+    const create = h("div", { class: "card" }, h("h3", {}, "Create a trust"),
+      h("p", { class: "muted" }, "Connects this domain to one other domain (an “external” trust — the kind Samba supports well). This needs an administrator of the "
+        + "OTHER domain at the moment it is made, so Yado One only gets the command right; running it, and answering its prompts, is up to you."),
+      note("warn", h("b", {}, "Direction is easy to get backwards. "), "Even experienced administrators find Microsoft's own “incoming” and “outgoing” confusing — read ",
+        h("a", { href: "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/cc771568(v=ws.10)", target: "_blank", rel: "noopener" }, "Microsoft's explanation of trust direction"),
+        " before choosing, and when unsure use “Two-way”."),
+      h("div", { class: "adv-row" },
+        field("The other domain's name", h("input", { class: "input", placeholder: "partner.example", oninput: (e) => { domain = e.target.value; } })),
+        field("Direction", selectEl(["both", "incoming", "outgoing"], direction, (v) => { direction = v; })),
+        field("The other domain's account (NETBIOS\\user)", h("input", { class: "input", placeholder: "PARTNER\\administrator", oninput: (e) => { account = e.target.value; } })),
+        h("button", { class: "btn", type: "button", onclick: planCreate }, "Get the command")),
+      planOut);
+    async function planCreate() {
+      try {
+        const r = await api("/api/directory/advanced/trusts/create-plan", { domain, direction, account });
+        clear(planOut).append(note("ok", "Run this on the directory server — the Developers page's web terminal works well. It will ask, in turn, for the other "
+          + "domain's administrator password, and then for you to set a new trust password:"), codeBlock(r.command));
+      } catch (e) { clear(planOut).append(note("bad", e.message)); }
+    }
+
+    const manual = h("div", { class: "card" }, h("h3", {}, "Manually configure"),
+      h("p", { class: "muted" }, "Prefer to do this yourself, with no wizard at all? These are the same commands, run directly on the directory server."),
+      h("ul", {},
+        h("li", {}, codeBlock("samba-tool domain trust list"), h("div", { class: "hint" }, "List the trusts this domain already has.")),
+        h("li", {}, codeBlock("samba-tool domain trust create <domain> --type=external --direction=both -U<NETBIOS>\\<user>"), h("div", { class: "hint" }, "Create an external trust."))));
+
+    return h("div", { class: "stack", style: { gap: "18px" } }, list, create, manual);
   }
 
   start();

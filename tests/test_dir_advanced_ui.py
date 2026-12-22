@@ -63,6 +63,7 @@ def test_the_catalog_shows_what_is_ready_and_why_the_rest_is_not(browser, site):
     assert tiles.count() >= 10
     assert pg.get_by_role("button", name="DNS (Active Directory-Integrated Zones)").count() == 1
     assert pg.get_by_role("button", name="Auditing & Directory Forensics").count() == 1
+    assert pg.get_by_role("button", name="Trust Relationships & Boundaries").count() == 1
     sites_tile = pg.locator(".adv-tile.off", has_text="Sites, Subnets & Replication Topology")
     pg.wait_for_selector(".adv-tile.off")
     assert sites_tile.count() == 1 and "domain controller" in sites_tile.inner_text()
@@ -103,4 +104,19 @@ def test_auditing_shows_sign_ins_and_changes(browser, site):
     assert "alice" in pg.inner_text(".dir-table")
     pg.click("button:has-text('Change log')")
     pg.wait_for_selector("text=Domain Admins")
+    assert pg.errors == []
+
+
+def test_trusts_lists_what_exists_and_builds_a_create_command(browser, site):
+    directory_ready(site)
+    pg = advanced_tab(browser, site)
+    pg.get_by_role("button", name="Trust Relationships & Boundaries").click()
+    pg.wait_for_selector(".dir-table")
+    assert "partner.example" in pg.inner_text(".dir-table")
+
+    inputs = pg.locator("div.card:has-text('Create a trust') input:not([type])")
+    inputs.nth(0).fill("other.example")
+    inputs.nth(1).fill("OTHER\\administrator")
+    pg.click("div.card:has-text('Create a trust') button:has-text('Get the command')")
+    pg.wait_for_selector("text=samba-tool domain trust create other.example")
     assert pg.errors == []

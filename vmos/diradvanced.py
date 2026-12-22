@@ -44,12 +44,14 @@ CATALOG: list[dict] = [
                "a wizard of its own rather than a quick setting, so it is coming in a future update.",
      "learn": {"label": "How delegation works in Active Directory", "url": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/delegating-administration"},
      "why": "Coming in a future update."},
-    {"id": "trusts", "title": "Trust Relationships & Boundaries", "status": SOON,
-     "summary": "Connect this domain to another domain or forest, so people from one can be given access in the other.",
+    {"id": "trusts", "title": "Trust Relationships & Boundaries", "status": LIVE,
+     "summary": "See the trusts your domain already has, and get the exact command to set up a new one with another domain.",
      "detail": "A trust lets people in one Active Directory domain sign in to resources in another, without duplicating every account. Samba supports the common, "
-               "simpler kind (an external trust to one other domain) well; the more elaborate kind (a full forest trust) is less reliable. Coming in a future update.",
-     "learn": {"label": "Trust relationships in Active Directory", "url": "https://wiki.samba.org/index.php/Setting_up_a_Domain_Trust"},
-     "why": "Coming in a future update."},
+               "simpler kind well — an “external” trust to one other domain — which is the only kind this page offers; the more elaborate kind (a full forest trust, "
+               "connecting whole collections of domains at once) is not reliable enough in Samba to offer here. Creating a trust is not something Yado One does for "
+               "you: it needs an administrator of the OTHER domain typing a password at the moment it is made, so this page gets the exact command right and leaves "
+               "running it to you.",
+     "learn": {"label": "Trust relationships in Active Directory", "url": "https://wiki.samba.org/index.php/Setting_up_a_Domain_Trust"}},
     {"id": "tiering", "title": "Privileged Access & Tiering", "status": SOON,
      "summary": "Keep your most powerful accounts away from everyday computers, following Microsoft's own advice for protecting administrators.",
      "detail": "The single biggest reason a domain gets fully taken over is an administrator's account being used, even once, on an everyday computer that later gets "
@@ -238,3 +240,46 @@ def parse_zone_records(text: str) -> list[dict]:
         if rm and rm.group(1) not in ("SOA", "NS"):
             out.append({"name": node, "type": rm.group(1), "value": rm.group(2).split(" (")[0].strip()})
     return out
+
+
+# ---- Trusts: only the kind Samba supports well, and only a command for the admin to run --------------------------------------------
+TRUST_DIRECTIONS = ("incoming", "outgoing", "both")
+RE_USER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+RE_NETBIOS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,14}$")
+
+
+def clean_remote_domain(name: str) -> str:
+    return clean_zone(name, "The other domain's name")
+
+
+def clean_remote_account(account: str) -> str:
+    """A NETBIOS\\username for the other domain's administrator — the form samba-tool itself expects for -U."""
+    account = str(account or "").strip()
+    if "\\" not in account:
+        raise DirError("Give the other domain's account as NETBIOS\\username, for example OTHERCORP\\administrator.")
+    dom, _, user = account.partition("\\")
+    if not RE_NETBIOS.match(dom):
+        raise DirError("The part before the backslash should be the other domain's short (NETBIOS) name, for example OTHERCORP.")
+    if not RE_USER.match(user):
+        raise DirError("The part after the backslash should be a plain account name, for example administrator.")
+    return f"{dom}\\{user}"
+
+
+def trust_create_plan(domain: str, direction: str, remote_account: str) -> dict:
+    """Checks a "create a trust" wizard's answers and returns the exact, external-trust-only samba-tool command to run. The command never carries a password:
+    samba-tool asks for the other domain's password, and then for a new trust password, interactively — both are typed by the administrator, not by Yado One."""
+    domain = clean_remote_domain(domain)
+    direction = str(direction or "").lower()
+    if direction not in TRUST_DIRECTIONS:
+        raise DirError("Choose a direction: two-way, one-way incoming, or one-way outgoing.")
+    account = clean_remote_account(remote_account)
+    command = f"samba-tool domain trust create {domain} --type=external --direction={direction} -U{account}"
+    return {"domain": domain, "direction": direction, "account": account, "command": command}
+
+
+_TRUST_LINE = re.compile(r"(?im)^\s*Type\[(.*?)\]\s*Transitive\[(.*?)\]\s*Direction\[(.*?)\]\s*Name\[(.*?)\]\s*$")
+
+
+def parse_trust_list(text: str) -> list[dict]:
+    """The trusts from `samba-tool domain trust list`'s one-line-per-trust answer, e.g. Type[External] Transitive[No] Direction[BOTH] Name[other.example]."""
+    return [{"type": m.group(1), "transitive": m.group(2), "direction": m.group(3), "name": m.group(4)} for m in _TRUST_LINE.finditer(text or "")]

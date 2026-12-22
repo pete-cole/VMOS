@@ -25,14 +25,14 @@ def test_the_catalog_is_consistent():
             assert c.get("why")
 
 
-def test_only_dns_and_auditing_are_live_today():
-    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing"}
+def test_only_dns_auditing_and_trusts_are_live_today():
+    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing", "trusts"}
 
 
 def test_public_catalog_marks_what_can_be_opened():
     pub = A.public_catalog()
     by = {c["id"]: c for c in pub}
-    assert by["dns"]["selectable"] and by["auditing"]["selectable"]
+    assert by["dns"]["selectable"] and by["auditing"]["selectable"] and by["trusts"]["selectable"]
     assert by["recovery"]["selectable"] is False and by["recovery"]["reason"]
     assert by["sites"]["selectable"] is False and "domain controller" in by["sites"]["reason"]
     assert json_safe(pub)
@@ -125,6 +125,33 @@ def test_parse_functions_degrade_quietly_on_unrecognised_text():
     assert A.parse_zone_records("nothing here either") == []
 
 
+# ---- Trusts ---------------------------------------------------------------------------------------------------------------------------
+def test_clean_remote_account_wants_netbios_backslash_user():
+    assert A.clean_remote_account("PARTNER\\administrator") == "PARTNER\\administrator"
+    for bad in ("", "administrator", "pa rtner\\x", "PARTNER\\", "\\administrator"):
+        with pytest.raises(DirError):
+            A.clean_remote_account(bad)
+
+
+def test_trust_create_plan_checks_everything_and_never_carries_a_password():
+    p = A.trust_create_plan("partner.example", "both", "PARTNER\\administrator")
+    assert p == {"domain": "partner.example", "direction": "both", "account": "PARTNER\\administrator",
+                 "command": "samba-tool domain trust create partner.example --type=external --direction=both -UPARTNER\\administrator"}
+    for field, value in (("domain", ""), ("direction", "sideways"), ("remote_account", "nope")):
+        kw = {"domain": "partner.example", "direction": "both", "remote_account": "PARTNER\\administrator"}
+        kw[field] = value
+        with pytest.raises(DirError):
+            A.trust_create_plan(**kw)
+    assert "password" not in A.trust_create_plan("partner.example", "incoming", "PARTNER\\administrator")["command"]
+
+
+def test_parse_trust_list_reads_one_line_per_trust():
+    text = "Type[External] Transitive[No] Direction[BOTH] Name[partner.example]\nType[External] Transitive[No] Direction[Incoming] Name[other.example]\n"
+    assert A.parse_trust_list(text) == [{"type": "External", "transitive": "No", "direction": "BOTH", "name": "partner.example"},
+                                         {"type": "External", "transitive": "No", "direction": "Incoming", "name": "other.example"}]
+    assert A.parse_trust_list("nothing here") == []
+
+
 # ---- the manager, in a preview --------------------------------------------------------------------------------------------------------
 def _ready_preview(preview):
     core, d = preview
@@ -156,7 +183,7 @@ def preview(cfg, tmp_path):
 def test_the_preview_shows_the_catalog_and_makes_up_dns_and_audit_data(preview):
     core, d = _ready_preview(preview)
     ov = d.advanced_catalog()
-    assert ov["demo"] is True and ov["needs_update"] is False and {c["id"] for c in ov["catalog"] if c["selectable"]} == {"dns", "auditing"}
+    assert ov["demo"] is True and ov["needs_update"] is False and {c["id"] for c in ov["catalog"] if c["selectable"]} == {"dns", "auditing", "trusts"}
     z = d.dns_zones("administrator", "")
     assert z["demo"] is True and "corp.local" in z["zones"]
     r = d.dns_records("corp.local", "administrator", "")
@@ -169,6 +196,10 @@ def test_the_preview_shows_the_catalog_and_makes_up_dns_and_audit_data(preview):
     assert chg["demo"] is True and chg["events"]
     with pytest.raises(DirError):
         d.advanced_auditing("nope")
+    trusts = d.trusts_list()
+    assert trusts["demo"] is True and trusts["trusts"][0]["name"] == "partner.example"
+    plan = d.trust_create_plan("partner.example", "both", "PARTNER\\administrator")
+    assert "samba-tool domain trust create partner.example" in plan["command"]
 
 
 def test_dns_zones_demands_the_domain_administrator_password_even_in_demo_mode_is_lenient_but_live_is_not(preview):
@@ -184,8 +215,10 @@ def _with_advanced_server(rig, agent=4):
     zonelist_text = "  pszZoneName              : corp.local\n"
     query_text = "  Name=dc1, Records=1, Children=0\n    A: 10.247.0.2 (flags=f0, serial=5, ttl=1200)\n"
 
+    trust_list_text = "Type[External] Transitive[No] Direction[BOTH] Name[partner.example]\n"
+
     def handle(cmd, args, on_event):
-        if cmd.startswith("dns."):
+        if cmd.startswith("dns.") or cmd == "trust.list":
             seen.append((cmd, args))
             if agent < 4:
                 raise ChanError("Unknown request", "failed")
@@ -195,6 +228,8 @@ def _with_advanced_server(rig, agent=4):
                 return {"zonelist": zonelist_text}
             if cmd == "dns.records":
                 return {"zone": args["zone"], "query": query_text}
+            if cmd == "trust.list":
+                return {"list": trust_list_text}
             return {"name": args["name"], "type": args["type"], "answers": ["10.247.0.2"], "ok": True}
         if cmd == "hello":
             return {**orig(cmd, args, on_event), "agent": agent}
@@ -222,6 +257,11 @@ def test_the_real_path_sends_the_right_commands_and_reads_the_answer(rig):
         d.dns_zones("administrator", "wrong")
     events = d.advanced_auditing("auth")
     assert events["demo"] is False and events["events"][0]["user"] == "alice"
+    trusts = d.trusts_list()
+    assert trusts == {"trusts": [{"type": "External", "transitive": "No", "direction": "BOTH", "name": "partner.example"}], "demo": False}
+    assert seen[-1] == ("trust.list", {})
+    plan = d.trust_create_plan("partner.example", "both", "PARTNER\\administrator")             # a pure check: no agent call at all
+    assert plan["command"].startswith("samba-tool domain trust create partner.example")
 
 
 def test_a_directory_server_with_an_older_system_disc_is_told_what_to_do(rig):
@@ -235,3 +275,5 @@ def test_a_directory_server_with_an_older_system_disc_is_told_what_to_do(rig):
         rig.d.dns_zones("administrator", "s3cret")
     with pytest.raises(DirError, match="newer system disc"):
         rig.d.dns_test("dc1.corp.local", "A")
+    with pytest.raises(DirError, match="newer system disc"):
+        rig.d.trusts_list()
