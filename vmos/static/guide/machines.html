@@ -168,6 +168,19 @@ footer.gfoot{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--mute
 <p><strong>The screen size.</strong> A new Windows machine starts with the standard display, which Windows cannot resize (it stays at 1024 x 768). When Windows has finished installing and starts from its own disk, press <strong>Improved display…</strong> on the machine's card (or set <strong>Display</strong> to <strong>Improved</strong> in its <strong>Settings</strong>). The next time the machine starts, <strong>Settings, System, Display</strong> in Windows lets you pick a bigger size. If the screen stays black after switching, set <strong>Display</strong> back to <strong>Standard</strong>. It is a separate step, on purpose: it only works once the drivers are inside Windows, and a black screen on a machine you have just built is worse than a small one.</p>
 <p><strong>Network and disk</strong> need no extra driver: Windows already has drivers for the machine's Intel network card and SATA disk, which is why they are kept. <strong>Speed</strong> comes mostly from hardware virtualization (KVM) being on, which the System page checks. <strong>A Windows that is already installed</strong> (made before this) can have the drivers too: in <strong>Settings</strong>, tick <strong>Windows drivers disc</strong>, set <strong>Display</strong> to <strong>Improved</strong>, save, and start the machine. Then press <strong>Install display driver…</strong> on its card and <strong>Send the helper into Windows</strong>: a small drive named <em>VMOS_DROP</em> appears in File Explorer. Double-click <strong>Install display driver</strong> on it, answer Yes, wait for the window to say it has finished, and restart Windows. From then on the screen follows the size of the Yado One window (and the full screen), and <strong>Settings, System, Display</strong> can change it as well. If it does not, <code>C:\Windows\Temp\vmos-drivers.log</code> inside Windows says why.</p>
 </div>
+<div class="admonition tip">
+<p class="admonition-title">Faster disk from the start (virtio-blk)</p>
+<p>A Windows machine's disk is on the ordinary, compatible controller by default, which Windows already has a driver for. Setting <strong>Disk</strong> to <strong>Faster (virtio-blk)</strong> in the machine's <strong>Settings</strong> <em>before its first start</em> means Windows Setup cannot see any disk to install onto at all until it is given that storage driver by hand -- the small setup disc that copies in every other driver automatically does not get the chance to run until Windows is already on the disk.</p>
+<ol>
+<li>In the new machine's <strong>Settings</strong>, before starting it for the first time: tick <strong>Drivers Disk (an extra CD drive, installs itself)</strong>, set <strong>Disk</strong> to <strong>Faster (virtio-blk)</strong>, and save.</li>
+<li>Start the machine. Windows Setup runs as usual until <strong>Where do you want to install Windows?</strong> shows no disk at all.</li>
+<li>Press <strong>Load driver</strong>, then <strong>Browse</strong>.</li>
+<li>Open the <strong>VMOS_DRIVERS</strong> drive, then <strong>viostor</strong>, then the folder for the Windows version being installed (<strong>w11</strong> for Windows 11, <strong>w10</strong> for Windows 10, and so on), then <strong>amd64</strong>.</li>
+<li>Press <strong>OK</strong>. Setup lists <strong>Red Hat VirtIO SCSI controller</strong> (the driver's own name, even though the folder is called <em>viostor</em>) -- select it and press <strong>Next</strong>.</li>
+<li>The machine's disk now appears. Continue the installation as usual.</li>
+</ol>
+<p>From here on nothing else needs to be done by hand: once Windows is installed, the same drivers disc's setup script still copies in the network, display and every other driver on its own, before anyone signs in.</p>
+</div>
 <h2>When the installer finishes</h2>
 <ol>
 <li>Let the installer finish and restart the machine from inside.</li>

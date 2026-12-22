@@ -55,6 +55,18 @@ Each card is one machine. A green dot means it is **awake**. A snowflake or "Fro
 
     **Network and disk** need no extra driver: Windows already has drivers for the machine's Intel network card and SATA disk, which is why they are kept. **Speed** comes mostly from hardware virtualization (KVM) being on, which the System page checks. **A Windows that is already installed** (made before this) can have the drivers too: in **Settings**, tick **Windows drivers disc**, set **Display** to **Improved**, save, and start the machine. Then press **Install display driver…** on its card and **Send the helper into Windows**: a small drive named *VMOS_DROP* appears in File Explorer. Double-click **Install display driver** on it, answer Yes, wait for the window to say it has finished, and restart Windows. From then on the screen follows the size of the Yado One window (and the full screen), and **Settings, System, Display** can change it as well. If it does not, `C:\Windows\Temp\vmos-drivers.log` inside Windows says why.
 
+!!! tip "Faster disk from the start (virtio-blk)"
+    A Windows machine's disk is on the ordinary, compatible controller by default, which Windows already has a driver for. Setting **Disk** to **Faster (virtio-blk)** in the machine's **Settings** *before its first start* means Windows Setup cannot see any disk to install onto at all until it is given that storage driver by hand -- the small setup disc that copies in every other driver automatically does not get the chance to run until Windows is already on the disk.
+
+    1. In the new machine's **Settings**, before starting it for the first time: tick **Drivers Disk (an extra CD drive, installs itself)**, set **Disk** to **Faster (virtio-blk)**, and save.
+    2. Start the machine. Windows Setup runs as usual until **Where do you want to install Windows?** shows no disk at all.
+    3. Press **Load driver**, then **Browse**.
+    4. Open the **VMOS_DRIVERS** drive, then **viostor**, then the folder for the Windows version being installed (**w11** for Windows 11, **w10** for Windows 10, and so on), then **amd64**.
+    5. Press **OK**. Setup lists **Red Hat VirtIO SCSI controller** (the driver's own name, even though the folder is called *viostor*) -- select it and press **Next**.
+    6. The machine's disk now appears. Continue the installation as usual.
+
+    From here on nothing else needs to be done by hand: once Windows is installed, the same drivers disc's setup script still copies in the network, display and every other driver on its own, before anyone signs in.
+
 ## When the installer finishes
 
 1. Let the installer finish and restart the machine from inside.
