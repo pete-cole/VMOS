@@ -425,3 +425,26 @@ def test_the_installer_disc_still_builds_from_a_raw_disc_with_no_joliet(cfg):   
     names = sorted(n for _, dirs, files in iso.walk(joliet_path="/") for n in (*dirs, *files))             # the built disc is always Joliet, whatever the source was
     iso.close()
     assert {"Install.bat", "vmos-drivers.ps1", "autorun.inf", "NetKVM", "viogpudo", "viostor", "Balloon"} <= set(names)
+
+
+def test_the_installer_disc_still_builds_when_a_folder_name_has_a_dot_in_it(cfg):          # the real disc names Windows 8.1's driver folder "w8.1", and a
+    d = drivers.Drivers(cfg)                                                               # bare directory identifier cannot carry a dot in ISO9660
+    d.dir.mkdir(parents=True, exist_ok=True)
+    iso = pycdlib.PyCdlib()
+    iso.new(interchange_level=3, rock_ridge="1.09", vol_ident="virtio-win")                # no Joliet: the same real-world case the previous test covers
+    iso.add_directory("/VIOSTOR", rr_name="viostor")
+    iso.add_directory("/VIOSTOR/W8_1", rr_name="w8.1")
+    data = b"driver content" * 120000                                      # over a megabyte: ready() never takes a smaller file for the real disc
+    iso.add_fp(io.BytesIO(data), len(data), "/VIOSTOR/W8_1/VIOSTOR.INF;1", rr_name="viostor.inf")
+    iso.write(str(d.path))
+    iso.close()
+    d.start_installer_build()
+    for t in __import__("threading").enumerate():
+        if t.name == "drivers-install-build":
+            t.join(20)
+    assert d.installer_status() == {"state": "ready", "error": "", "size": d.installer_path.stat().st_size}            # not "error" over the dot
+    iso = pycdlib.PyCdlib()
+    iso.open(str(d.installer_path))
+    names = sorted(n for _, dirs, files in iso.walk(joliet_path="/") for n in (*dirs, *files))
+    iso.close()
+    assert {"viostor", "w8.1", "viostor.inf"} <= set(names)

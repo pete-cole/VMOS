@@ -68,7 +68,7 @@ def _pack(src_dir: Path, extra: list, dest: Path):
             parent_iso, parent_joliet = iso_of[rel], joliet_of[rel]
             taken, joliet_taken = (root_taken, root_joliet_taken) if rel == "" else (set(), set())
             for d in sorted(dirs):
-                iso_path = parent_iso + "/" + _iso9660(d, taken)
+                iso_path = parent_iso + "/" + _iso9660(d, taken, is_dir=True)
                 joliet_path = parent_joliet + "/" + _joliet_unique(d, joliet_taken)
                 iso.add_directory(iso_path, rr_name=d, joliet_path=joliet_path)
                 iso_of[(rel + "/" + d) if rel else d] = iso_path

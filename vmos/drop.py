@@ -69,11 +69,17 @@ def _joliet_unique(name: str, taken: set) -> str:
     return j
 
 
-def _iso9660(name: str, taken: set) -> str:
-    """The plain 8.3-style name every reader falls back on; the numbers keep two long names that start alike apart."""
-    stem, dot, ext = name.rpartition(".") if "." in name[1:] else (name, "", "")
+def _iso9660(name: str, taken: set, is_dir: bool = False) -> str:
+    """The plain 8.3-style name every reader falls back on; the numbers keep two long names that start alike apart. A directory identifier has no
+    extension in ISO9660 at all, unlike a file's -- pass is_dir=True for one, or a real name with a dot in it (a Windows 8.1 driver folder is
+    conventionally named "w8.1") is split into a name and an "extension" that are rejoined with the dot still in it, which ISO9660 refuses outright
+    in a directory name."""
     clean = lambda t: re.sub(r"[^A-Z0-9_]", "_", t.upper())
-    base, e = clean(stem), (clean(ext)[:3] if dot else "")
+    if is_dir:
+        base, e = clean(name), ""
+    else:
+        stem, dot, ext = name.rpartition(".") if "." in name[1:] else (name, "", "")
+        base, e = clean(stem), (clean(ext)[:3] if dot else "")
     k = 0
     while True:
         tail = f"_{k}" if k else ""
