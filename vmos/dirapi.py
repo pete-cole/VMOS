@@ -474,3 +474,7 @@ def register(app, core, S):
     @app.post("/api/directory/advanced/trusts/create-plan", dependencies=S)
     def adv_trust_create_plan(b: TrustCreatePlanIn):
         return svc().trust_create_plan(b.domain, b.direction, b.account)
+
+    @app.get("/api/directory/advanced/privileged", dependencies=S)
+    def adv_privileged():
+        return svc().privileged_audit()

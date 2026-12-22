@@ -1085,6 +1085,33 @@ def cmd_trust_list(a, ev):
     return {"list": o}
 
 
+# ---- Advanced Services: Privileged Access & Tiering -----------------------------------------------------------------------------
+# Who is in the domain's most powerful built-in groups, read by asking each group directly rather than trusting the "adminCount"
+# flag (Samba does not run SDProp, the background job that keeps that flag stamped on privileged accounts, so it can be stale
+# or unset). A missing group (rc != 0) is left out of the answer entirely -- it means the group does not exist in this domain,
+# not that this request failed -- so every other group can still be reported. Each member found is then looked up once with
+# `samba-tool user show` for its own userAccountControl value (read-only; diradvanced.py pulls the risk flags out of it).
+PRIV_GROUPS = ("Domain Admins", "Enterprise Admins", "Schema Admins", "Administrators",
+               "Account Operators", "Backup Operators", "Server Operators", "Print Operators",
+               "Group Policy Creator Owners")
+
+
+def cmd_privileged_audit(a, ev):
+    need_running()
+    groups = {}
+    for g in PRIV_GROUPS:
+        rc, o, _e = run(["samba-tool", "group", "listmembers", g], 20)
+        if rc == 0:
+            groups[g] = [ln.strip() for ln in o.splitlines() if ln.strip()]
+    members = sorted({m for ms in groups.values() for m in ms})[:25]
+    users = {}
+    for u in members:
+        rc, o, _e = run(["samba-tool", "user", "show", u], 15)
+        if rc == 0:
+            users[u] = o
+    return {"groups": groups, "users": users}
+
+
 # ---- group policy objects -------------------------------------------------------------------------------------------------------
 # A policy is an object in the directory (its name, version, links and who it applies to) plus a folder in SYSVOL (the files Windows reads). The host sends the finished files;
 # this program only writes the four file names it knows, into the policy's own folder, and keeps the object, the version numbers and the file permissions in step.
@@ -1571,7 +1598,8 @@ COMMANDS = {"status": cmd_status, "provision": cmd_provision, "selftest": cmd_se
             "groups.list": cmd_groups_list, "groups.members": cmd_groups_members, "groups.change": cmd_groups_change, "groups.create": cmd_groups_create,
             "computers.list": cmd_computers_list, "computers.delete": cmd_computers_delete, "krbtgt.renew": cmd_krbtgt_renew, "shutdown": cmd_shutdown,
             "gpo.list": cmd_gpo_list, "gpo.read": cmd_gpo_read, "gpo.write": cmd_gpo_write, "gpo.link": cmd_gpo_link, "gpo.delete": cmd_gpo_delete,
-            "dns.zones": cmd_dns_zones, "dns.records": cmd_dns_records, "dns.test": cmd_dns_test, "trust.list": cmd_trust_list}
+            "dns.zones": cmd_dns_zones, "dns.records": cmd_dns_records, "dns.test": cmd_dns_test, "trust.list": cmd_trust_list,
+            "privileged.audit": cmd_privileged_audit}
 
 
 # ---- the conversation with the host ----------------------------------------------------------------------------------------------

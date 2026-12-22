@@ -60,7 +60,8 @@ export function mountAdvanced(host, { goDirectory } = {}) {
     const learn = c.learn ? h("p", {}, h("a", { href: c.learn.url, target: "_blank", rel: "noopener" }, c.learn.label, " ", icon("up", 13))) : null;
     const headCard = h("div", { class: "card" }, h("button", { class: "btn ghost sm", type: "button", onclick: () => { open = ""; draw(); scrollTo(0, 0); } }, "← Back to Advanced Services"),
       h("h2", {}, c.title), h("p", {}, c.detail), learn);
-    clear(root).append(headCard, c.id === "dns" ? dnsService() : c.id === "auditing" ? auditService() : c.id === "trusts" ? trustsService() : h("div"));
+    clear(root).append(headCard, c.id === "dns" ? dnsService() : c.id === "auditing" ? auditService() : c.id === "trusts" ? trustsService()
+      : c.id === "tiering" ? privilegedService() : h("div"));
   }
 
   // ---- DNS ------------------------------------------------------------------------------------------------------------------------
@@ -234,6 +235,53 @@ export function mountAdvanced(host, { goDirectory } = {}) {
         h("li", {}, codeBlock("samba-tool domain trust create <domain> --type=external --direction=both -U<NETBIOS>\\<user>"), h("div", { class: "hint" }, "Create an external trust."))));
 
     return h("div", { class: "stack", style: { gap: "18px" } }, list, create, manual);
+  }
+
+  // ---- Privileged Access & Tiering --------------------------------------------------------------------------------------------
+  function privilegedService() {
+    const out = h("div");
+    const list = h("div", { class: "card" }, h("h3", {}, "Who is in your most powerful groups"), out);
+
+    function flagNotes(u) {
+      const bits = [];
+      if (u.disabled) bits.push(note("ok", "Account is disabled"));
+      if (u.password_never_expires) bits.push(note("warn", "Password never expires"));
+      if (u.preauth_not_required) bits.push(note("warn", "Kerberos pre-authentication not required"));
+      if (!bits.length) bits.push(note("ok", "No risk flags"));
+      return h("div", { class: "stack", style: { gap: "4px" } }, ...bits);
+    }
+
+    async function load() {
+      clear(out).append(note("info", "Checking your domain's privileged groups… this looks at several groups in turn, so it can take a little while."));
+      try {
+        const r = await api("/api/directory/advanced/privileged");
+        const parts = [];
+        if (r.groups_absent.length) parts.push(note("info", "Not in this domain, so nothing to check: ", h("b", {}, r.groups_absent.join(", ")), "."));
+        if (!r.users.length) {
+          parts.push(note("ok", "Working — no accounts found in any of the groups this page checks."));
+        } else {
+          parts.push(h("table", { class: "dir-table" },
+            h("thead", {}, h("tr", {}, ["Account", "Member of", "Risk flags"].map((x) => h("th", {}, x)))),
+            h("tbody", {}, r.users.map((u) => h("tr", {},
+              h("td", {}, h("b", {}, u.user)), h("td", {}, u.groups.join(", ")), h("td", {}, flagNotes(u)))))));
+        }
+        clear(out).append(...parts);
+      } catch (e) { clear(out).append(note("bad", e.message)); }
+    }
+    load();
+
+    const why = h("div", { class: "card" }, h("h3", {}, "Why this reads group membership, not “adminCount”"),
+      h("p", { class: "muted" }, "The usual shortcut Windows tools use to spot privileged accounts is a flag called “adminCount”, kept up to date by a background "
+        + "job (“SDProp”) that Samba does not run. That flag can end up stale, or never get set at all — trusting it here could quietly miss a real administrator. "
+        + "This page reads who is actually in each powerful group instead, which cannot go stale the same way."));
+
+    const manual = h("div", { class: "card" }, h("h3", {}, "Manually configure"),
+      h("p", { class: "muted" }, "The same checks, run directly on the directory server."),
+      h("ul", {},
+        h("li", {}, codeBlock('samba-tool group listmembers "Domain Admins"'), h("div", { class: "hint" }, "List members of any of the groups this page checks (Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Backup Operators, Server Operators, Print Operators, Group Policy Creator Owners).")),
+        h("li", {}, codeBlock("samba-tool user show <account>"), h("div", { class: "hint" }, "See an account's own settings, including whether its password ever expires."))));
+
+    return h("div", { class: "stack", style: { gap: "18px" } }, list, why, manual);
   }
 
   start();

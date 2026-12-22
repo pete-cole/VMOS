@@ -52,12 +52,15 @@ CATALOG: list[dict] = [
                "you: it needs an administrator of the OTHER domain typing a password at the moment it is made, so this page gets the exact command right and leaves "
                "running it to you.",
      "learn": {"label": "Trust relationships in Active Directory", "url": "https://wiki.samba.org/index.php/Setting_up_a_Domain_Trust"}},
-    {"id": "tiering", "title": "Privileged Access & Tiering", "status": SOON,
-     "summary": "Keep your most powerful accounts away from everyday computers, following Microsoft's own advice for protecting administrators.",
-     "detail": "The single biggest reason a domain gets fully taken over is an administrator's account being used, even once, on an everyday computer that later gets "
-               "infected. Tiering keeps domain-wide administrator accounts off everyday machines entirely. Coming in a future update.",
-     "learn": {"label": "Microsoft's privileged access model", "url": "https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model"},
-     "why": "Coming in a future update."},
+    {"id": "tiering", "title": "Privileged Access & Tiering", "status": LIVE,
+     "summary": "See exactly who is in your most powerful groups, and flag accounts with a couple of well-known risky settings.",
+     "detail": "The single biggest reason a domain gets fully taken over is an administrator's account being used, even once, on an everyday computer that later "
+               "gets infected. The first step is simply knowing who your privileged accounts actually are. Windows tools normally use a shortcut for that (a flag "
+               "called “adminCount”), but Samba does not keep it reliably up to date, so this page reads real membership of your most powerful built-in groups "
+               "directly instead, and checks each account's own settings for two well-known risk signs: a password that never expires, and Kerberos sign-in "
+               "that skips a security check (“pre-authentication”). Keeping those accounts off everyday machines entirely — true tiering — is a bigger, "
+               "organizational change this page can explain but cannot make for you.",
+     "learn": {"label": "Microsoft's privileged access model", "url": "https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model"}},
     {"id": "schema", "title": "Schema Management", "status": SOON,
      "summary": "See the building blocks Active Directory is made from, and add a custom one if an application needs it.",
      "detail": "The schema is the list of every kind of information Active Directory can hold. Almost nobody needs to change it, and a mistake here affects the "
@@ -283,3 +286,47 @@ _TRUST_LINE = re.compile(r"(?im)^\s*Type\[(.*?)\]\s*Transitive\[(.*?)\]\s*Direct
 def parse_trust_list(text: str) -> list[dict]:
     """The trusts from `samba-tool domain trust list`'s one-line-per-trust answer, e.g. Type[External] Transitive[No] Direction[BOTH] Name[other.example]."""
     return [{"type": m.group(1), "transitive": m.group(2), "direction": m.group(3), "name": m.group(4)} for m in _TRUST_LINE.finditer(text or "")]
+
+
+# ---- Privileged Access & Tiering: real group membership, not the "adminCount" shortcut --------------------------------------------
+# Samba does not run SDProp, the background job Windows uses to keep "adminCount" stamped on privileged accounts (see
+# https://bugzilla.samba.org/show_bug.cgi?id=13954): an account added to one of these groups may never get the flag set, so a
+# page that trusted adminCount could quietly miss a real administrator. Reading who is actually in each group avoids that
+# gap entirely, at the cost of needing the group names themselves rather than one flag.
+PRIV_GROUPS = ("Domain Admins", "Enterprise Admins", "Schema Admins", "Administrators",
+               "Account Operators", "Backup Operators", "Server Operators", "Print Operators",
+               "Group Policy Creator Owners")
+
+# userAccountControl bits this page looks for (the same bits Windows itself uses; Samba keeps this one attribute reliably,
+# since it is read and written directly on the account, not propagated by SDProp).
+UF_ACCOUNTDISABLE = 0x0002
+UF_DONT_EXPIRE_PASSWD = 0x10000
+UF_DONT_REQUIRE_PREAUTH = 0x400000
+
+_UAC_LINE = re.compile(r"(?im)^\s*userAccountControl\s*:\s*(\d+)\s*$")
+
+
+def parse_user_flags(ldif_text: str) -> dict:
+    """The risk flags this page cares about, read from `samba-tool user show`'s LDIF answer."""
+    m = _UAC_LINE.search(ldif_text or "")
+    if not m:
+        return {"disabled": None, "password_never_expires": None, "preauth_not_required": None}
+    uac = int(m.group(1))
+    return {"disabled": bool(uac & UF_ACCOUNTDISABLE),
+            "password_never_expires": bool(uac & UF_DONT_EXPIRE_PASSWD),
+            "preauth_not_required": bool(uac & UF_DONT_REQUIRE_PREAUTH)}
+
+
+def build_privileged_report(groups: dict, users: dict) -> dict:
+    """Turns the agent's raw {groups: {name: [members]}, users: {name: ldif}} into the page's shape: one row per privileged
+    account, which of the groups above put it on this list, and its risk flags. A group absent from `groups` means the
+    group itself does not exist in this domain (not that it has no members -- an existing, empty group still gets a key)."""
+    by_user: dict[str, list[str]] = {}
+    for group, members in (groups or {}).items():
+        for m in members:
+            by_user.setdefault(m, []).append(group)
+    rows = [{"user": user, "groups": sorted(member_of), **parse_user_flags((users or {}).get(user, ""))}
+            for user, member_of in sorted(by_user.items())]
+    present = {g for g in (groups or {})}
+    return {"users": rows, "groups_present": sorted(g for g in PRIV_GROUPS if g in present),
+            "groups_absent": sorted(g for g in PRIV_GROUPS if g not in present)}

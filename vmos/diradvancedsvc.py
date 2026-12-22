@@ -115,3 +115,23 @@ class AdvancedMixin:
         """Checks a "create a trust" wizard's answers and returns the exact command to run. Nothing is written here, and no password of either domain's ever
         passes through Yado One: see diradvanced.py."""
         return A.trust_create_plan(domain, direction, remote_account)
+
+    # ---- Privileged Access & Tiering ------------------------------------------------------------------------------------------------
+    DEMO_PRIV_GROUPS = {"Domain Admins": ["administrator", "j.chen"], "Enterprise Admins": ["administrator"],
+                        "Schema Admins": ["administrator"], "Administrators": ["administrator"],
+                        "Account Operators": [], "Backup Operators": [], "Server Operators": [], "Print Operators": [],
+                        "Group Policy Creator Owners": ["administrator"]}
+    DEMO_PRIV_USERS = {"administrator": "userAccountControl: 66048\n", "j.chen": "userAccountControl: 4260352\n"}
+
+    def privileged_audit(self) -> dict:
+        """Who is in your domain's most powerful groups, and two risk flags read straight off each account's own record. Read-only, and needs no domain
+        Administrator password -- like the other read-only commands, it is answered from the directory's own local record. See diradvanced.py for why this
+        reads real group membership rather than the usual "adminCount" shortcut."""
+        if self._demo():
+            report = A.build_privileged_report(self.DEMO_PRIV_GROUPS, self.DEMO_PRIV_USERS)
+            return {**report, "demo": True}
+        # Unlike the other advanced commands, this one runs several samba-tool calls in turn on the guest (one per group, then
+        # one per account found), so it gets a longer timeout than the default single-call budget.
+        r = self._adv("privileged.audit", timeout=120)
+        report = A.build_privileged_report(r.get("groups", {}), r.get("users", {}))
+        return {**report, "demo": False}

@@ -64,6 +64,7 @@ def test_the_catalog_shows_what_is_ready_and_why_the_rest_is_not(browser, site):
     assert pg.get_by_role("button", name="DNS (Active Directory-Integrated Zones)").count() == 1
     assert pg.get_by_role("button", name="Auditing & Directory Forensics").count() == 1
     assert pg.get_by_role("button", name="Trust Relationships & Boundaries").count() == 1
+    assert pg.get_by_role("button", name="Privileged Access & Tiering").count() == 1
     sites_tile = pg.locator(".adv-tile.off", has_text="Sites, Subnets & Replication Topology")
     pg.wait_for_selector(".adv-tile.off")
     assert sites_tile.count() == 1 and "domain controller" in sites_tile.inner_text()
@@ -119,4 +120,17 @@ def test_trusts_lists_what_exists_and_builds_a_create_command(browser, site):
     inputs.nth(1).fill("OTHER\\administrator")
     pg.click("div.card:has-text('Create a trust') button:has-text('Get the command')")
     pg.wait_for_selector("text=samba-tool domain trust create other.example")
+    assert pg.errors == []
+
+
+def test_tiering_lists_privileged_accounts_and_their_risk_flags(browser, site):
+    directory_ready(site)
+    pg = advanced_tab(browser, site)
+    pg.get_by_role("button", name="Privileged Access & Tiering").click()
+    pg.wait_for_selector(".dir-table")
+    body = pg.inner_text(".dir-table")
+    assert "administrator" in body and "j.chen" in body
+    assert "Password never expires" in pg.inner_text("body")
+    assert "Kerberos pre-authentication not required" in pg.inner_text("body")
+    assert "adminCount" in pg.inner_text("body")
     assert pg.errors == []

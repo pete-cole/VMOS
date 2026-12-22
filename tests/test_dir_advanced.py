@@ -25,14 +25,14 @@ def test_the_catalog_is_consistent():
             assert c.get("why")
 
 
-def test_only_dns_auditing_and_trusts_are_live_today():
-    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing", "trusts"}
+def test_only_dns_auditing_trusts_and_tiering_are_live_today():
+    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing", "trusts", "tiering"}
 
 
 def test_public_catalog_marks_what_can_be_opened():
     pub = A.public_catalog()
     by = {c["id"]: c for c in pub}
-    assert by["dns"]["selectable"] and by["auditing"]["selectable"] and by["trusts"]["selectable"]
+    assert by["dns"]["selectable"] and by["auditing"]["selectable"] and by["trusts"]["selectable"] and by["tiering"]["selectable"]
     assert by["recovery"]["selectable"] is False and by["recovery"]["reason"]
     assert by["sites"]["selectable"] is False and "domain controller" in by["sites"]["reason"]
     assert json_safe(pub)
@@ -152,6 +152,32 @@ def test_parse_trust_list_reads_one_line_per_trust():
     assert A.parse_trust_list("nothing here") == []
 
 
+# ---- Privileged Access & Tiering --------------------------------------------------------------------------------------------------
+def test_parse_user_flags_reads_the_risk_bits_out_of_useraccountcontrol():
+    assert A.parse_user_flags("userAccountControl: 512\n") == {"disabled": False, "password_never_expires": False, "preauth_not_required": False}
+    assert A.parse_user_flags("userAccountControl: 66048\n") == {"disabled": False, "password_never_expires": True, "preauth_not_required": False}
+    assert A.parse_user_flags("userAccountControl: 514\n") == {"disabled": True, "password_never_expires": False, "preauth_not_required": False}
+    assert A.parse_user_flags("userAccountControl: 4260352\n")["preauth_not_required"] is True        # 512 + 65536 + 4194304
+    assert A.parse_user_flags("nothing useful here") == {"disabled": None, "password_never_expires": None, "preauth_not_required": None}
+
+
+def test_build_privileged_report_merges_group_membership_and_flags_and_notes_missing_groups():
+    groups = {"Domain Admins": ["administrator", "j.chen"], "Schema Admins": ["administrator"], "Account Operators": []}
+    users = {"administrator": "userAccountControl: 66048\n", "j.chen": "userAccountControl: 4260352\n"}
+    report = A.build_privileged_report(groups, users)
+    assert report["users"] == [
+        {"user": "administrator", "groups": ["Domain Admins", "Schema Admins"], "disabled": False, "password_never_expires": True, "preauth_not_required": False},
+        {"user": "j.chen", "groups": ["Domain Admins"], "disabled": False, "password_never_expires": True, "preauth_not_required": True},
+    ]
+    assert report["groups_present"] == ["Account Operators", "Domain Admins", "Schema Admins"]
+    assert "Enterprise Admins" in report["groups_absent"] and "Account Operators" not in report["groups_absent"]
+
+
+def test_build_privileged_report_is_quiet_about_nothing_found():
+    report = A.build_privileged_report({}, {})
+    assert report["users"] == [] and report["groups_present"] == [] and set(report["groups_absent"]) == set(A.PRIV_GROUPS)
+
+
 # ---- the manager, in a preview --------------------------------------------------------------------------------------------------------
 def _ready_preview(preview):
     core, d = preview
@@ -183,7 +209,7 @@ def preview(cfg, tmp_path):
 def test_the_preview_shows_the_catalog_and_makes_up_dns_and_audit_data(preview):
     core, d = _ready_preview(preview)
     ov = d.advanced_catalog()
-    assert ov["demo"] is True and ov["needs_update"] is False and {c["id"] for c in ov["catalog"] if c["selectable"]} == {"dns", "auditing", "trusts"}
+    assert ov["demo"] is True and ov["needs_update"] is False and {c["id"] for c in ov["catalog"] if c["selectable"]} == {"dns", "auditing", "trusts", "tiering"}
     z = d.dns_zones("administrator", "")
     assert z["demo"] is True and "corp.local" in z["zones"]
     r = d.dns_records("corp.local", "administrator", "")
@@ -200,6 +226,10 @@ def test_the_preview_shows_the_catalog_and_makes_up_dns_and_audit_data(preview):
     assert trusts["demo"] is True and trusts["trusts"][0]["name"] == "partner.example"
     plan = d.trust_create_plan("partner.example", "both", "PARTNER\\administrator")
     assert "samba-tool domain trust create partner.example" in plan["command"]
+    priv = d.privileged_audit()
+    assert priv["demo"] is True
+    assert {u["user"] for u in priv["users"]} == {"administrator", "j.chen"}
+    assert next(u for u in priv["users"] if u["user"] == "j.chen")["preauth_not_required"] is True
 
 
 def test_dns_zones_demands_the_domain_administrator_password_even_in_demo_mode_is_lenient_but_live_is_not(preview):
@@ -216,9 +246,11 @@ def _with_advanced_server(rig, agent=4):
     query_text = "  Name=dc1, Records=1, Children=0\n    A: 10.247.0.2 (flags=f0, serial=5, ttl=1200)\n"
 
     trust_list_text = "Type[External] Transitive[No] Direction[BOTH] Name[partner.example]\n"
+    priv_answer = {"groups": {"Domain Admins": ["administrator"], "Schema Admins": []},
+                   "users": {"administrator": "userAccountControl: 66048\n"}}
 
     def handle(cmd, args, on_event):
-        if cmd.startswith("dns.") or cmd == "trust.list":
+        if cmd.startswith("dns.") or cmd in ("trust.list", "privileged.audit"):
             seen.append((cmd, args))
             if agent < 4:
                 raise ChanError("Unknown request", "failed")
@@ -230,6 +262,8 @@ def _with_advanced_server(rig, agent=4):
                 return {"zone": args["zone"], "query": query_text}
             if cmd == "trust.list":
                 return {"list": trust_list_text}
+            if cmd == "privileged.audit":
+                return priv_answer
             return {"name": args["name"], "type": args["type"], "answers": ["10.247.0.2"], "ok": True}
         if cmd == "hello":
             return {**orig(cmd, args, on_event), "agent": agent}
@@ -262,6 +296,11 @@ def test_the_real_path_sends_the_right_commands_and_reads_the_answer(rig):
     assert seen[-1] == ("trust.list", {})
     plan = d.trust_create_plan("partner.example", "both", "PARTNER\\administrator")             # a pure check: no agent call at all
     assert plan["command"].startswith("samba-tool domain trust create partner.example")
+    priv = d.privileged_audit()
+    assert priv == {"users": [{"user": "administrator", "groups": ["Domain Admins"], "disabled": False, "password_never_expires": True, "preauth_not_required": False}],
+                     "groups_present": ["Domain Admins", "Schema Admins"],
+                     "groups_absent": sorted(g for g in A.PRIV_GROUPS if g not in ("Domain Admins", "Schema Admins")), "demo": False}
+    assert seen[-1] == ("privileged.audit", {})
 
 
 def test_a_directory_server_with_an_older_system_disc_is_told_what_to_do(rig):
@@ -277,3 +316,5 @@ def test_a_directory_server_with_an_older_system_disc_is_told_what_to_do(rig):
         rig.d.dns_test("dc1.corp.local", "A")
     with pytest.raises(DirError, match="newer system disc"):
         rig.d.trusts_list()
+    with pytest.raises(DirError, match="newer system disc"):
+        rig.d.privileged_audit()
