@@ -78,6 +78,19 @@ def test_the_mail_holds_a_link_with_no_password_and_uses_the_saved_address_not_t
     assert "Auto-Submitted" in m
 
 
+def test_the_mail_says_how_long_the_password_lasts(su):
+    c, app, core, s = su
+    v = visitor(app)
+    v.post("/api/preview/signup", json={"email": "a@example.com"})
+    assert "it works for 24 hours; after that you will need to ask for a new link" in s.sent[-1].get_content()
+    s.set_settings(True, None, ttl_hours=1)
+    v.post("/api/preview/signup", json={"email": "b@example.com"})
+    assert "it works for 1 hour;" in s.sent[-1].get_content()                                # singular, not "1 hours"
+    s.set_settings(True, None, ttl_hours=0)
+    v.post("/api/preview/signup", json={"email": "c@example.com"})
+    assert "ask for a new link" not in s.sent[-1].get_content()                              # never expires: nothing said about it
+
+
 def test_nothing_is_sent_when_sign_up_is_off_or_mail_is_not_set_up_and_the_answer_does_not_change(su):
     c, app, core, s = su
     v = visitor(app)

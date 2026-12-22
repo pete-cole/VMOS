@@ -79,5 +79,7 @@ function fromLink() {
 window.addEventListener("hashchange", fromLink);                                           // a link opened in a tab that already shows this page
 (async function boot() {
   try { info = await api("/api/preview/page"); } catch { /* the page still draws; the server says why when something is tried */ }
-  if (!fromLink()) home();
+  if (fromLink()) return;
+  if (location.hash === "#join") return join();        // a link that means to land straight on "Join the Public Preview" (the portal page's button); no secret here, so the hash stays
+  home();
 })();

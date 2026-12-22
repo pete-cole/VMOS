@@ -69,7 +69,7 @@ function login() {
   setTimeout(() => name.focus(), 30);
   getAppCard().then((c) => { if (c && view === "login" && !$(".getapp", root)) $(".lockcard", root).append(c); });          // the apps for Windows and Ubuntu, if this server has made them
   // Just looking around, no account yet? Only shown once e-mail sign-up is actually open -- fetched after the fact so a closed or unreachable Preview never shows a dead button.
-  api("/api/preview/page").then((p) => { if (p.signup && view === "login") clear(pvJoin).append(h("a", { class: "btn ghost block", href: "/preview", style: { marginTop: "10px" } }, icon("key", 16), "Create a Public Preview Account")); }).catch(() => {});
+  api("/api/preview/page").then((p) => { if (p.signup && view === "login") clear(pvJoin).append(h("a", { class: "btn ghost block", href: "/preview#join", style: { marginTop: "10px" } }, icon("key", 16), "Create a Public Preview Account")); }).catch(() => {});
 }
 /* A new person's first sign-in: choose their own password. Nothing else is open until they do. */
 function first(st) {

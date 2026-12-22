@@ -5,7 +5,8 @@ chooses their own password (nothing secret is ever e-mailed). The password is ne
 page answers the same words whether or not the address is already known, so it cannot be used to find out who has signed up. A known address gets a link that sets a new password instead.
 
 A visitor's own password keeps working for the access window set on the Developers page (24 hours by default; 0 turns this off). Past it, the scheduler drops them the same way the administrator's
-own Remove button does -- their session ends and the account is gone -- so getting back in needs a fresh link, the same "known address" path as changing a forgotten password.
+own Remove button does -- their session ends and the account is gone -- so getting back in needs a fresh link, the same "known address" path as changing a forgotten password. The e-mailed link
+says so too (unless the window is off), so a visitor is not caught out days later by a password that has quietly stopped working.
 
 Protection for a page that anyone on the internet can use:
   * the answer never depends on the e-mail address (same words, and the mail is sent in the background so the time does not tell either);
@@ -57,6 +58,12 @@ def member_name(email: str) -> str:
 
 def _h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _hours_text(hours: float) -> str:
+    """"24 hours", "1 hour", "1.5 hours" -- plain words for the e-mail, never "24.0"."""
+    n = int(hours) if hours == int(hours) else hours
+    return f"{n} hour" + ("" if n == 1 else "s")
 
 
 class Signup:
@@ -187,8 +194,10 @@ class Signup:
 
     def _send(self, e: str, base: str, token: str, known: bool):
         what = "set a new password for your" if known else "join the"
+        ttl = self.ttl_hours()
+        expiry = f" Once you sign in, it works for {_hours_text(ttl)}; after that you will need to ask for a new link the same way." if ttl else ""
         text = (f"Hello,\n\nSomeone asked to {what} Yado One Public Preview with this e-mail address. If that was you, open this link within 15 minutes and choose your own password:\n\n"
-                f"{base}/preview#t={token}\n\nThe link works once. Nothing was changed yet, and no password is in this message. If it was not you, ignore this e-mail: nothing happens without the link.\n\n"
+                f"{base}/preview#t={token}\n\nThe link works once. Nothing was changed yet, and no password is in this message.{expiry} If it was not you, ignore this e-mail: nothing happens without the link.\n\n"
                 "Yado One\n")
         try:
             self.mail.send(e, "Your Yado One Public Preview link", text)

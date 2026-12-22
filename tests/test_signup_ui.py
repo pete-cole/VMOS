@@ -82,10 +82,11 @@ def test_the_sign_in_page_offers_a_way_to_join_the_public_preview(browser, site)
     pg = page(browser, site, "/portal")
     pg.wait_for_selector("h1:has-text('Sign in')")
     pg.wait_for_selector("a:has-text('Create a Public Preview Account')")
-    assert pg.get_attribute("a:has-text('Create a Public Preview Account')", "href") == "/preview"
+    assert pg.get_attribute("a:has-text('Create a Public Preview Account')", "href") == "/preview#join"
     pg.click("a:has-text('Create a Public Preview Account')")
-    pg.wait_for_url("**/preview")
-    pg.wait_for_selector("h1:has-text('Yado One Public Preview')")
+    pg.wait_for_url("**/preview#join")
+    pg.wait_for_selector("h1:has-text('Join the Public Preview')")                          # straight to the e-mail form, not the sign-in page first
+    assert pg.locator("input[aria-label='E-mail address']").count() == 1
     assert pg.errors == []
 
 
