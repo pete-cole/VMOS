@@ -1,11 +1,10 @@
 {
- "id": "c-20261222-170148",
- "title": "Screen: smaller pictures by default, and a hardened burst-quality watcher",
- "summary": "Two more pieces aimed at the bytes a screen burst has to carry, not just timing or message count -- please test this one carefully before publishing.",
+ "id": "c-20261222-181134",
+ "title": "Disk: switch to virtio-blk on its own",
+ "summary": "A machine's own disk can now move to the faster virtio-blk device independently of its profile, so an existing Windows can keep its network card while its disk gets the speed upgrade.",
  "changes": [
-  "Smaller, slightly less sharp pictures by default (one-time setting, no risk)",
-  "A quality-dropping watcher for big bursts is back, but with a moderate step down and a circuit breaker that disables it if it ever switches too often",
-  "Watch for the picture staying degraded instead of recovering during testing -- that's the exact failure this is guarding against"
+  "New Disk setting in Machine Settings (Compatible (SATA) / Faster (virtio-blk))",
+  "A temporary Volume can now be made virtio-blk too, which is needed to safely pre-stage the driver before switching an already-installed Windows"
  ],
  "pages": [
   {
