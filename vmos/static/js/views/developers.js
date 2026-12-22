@@ -2,6 +2,7 @@
 import { h, icon, clear, toast, copyText, modal, editing, confirmDialog } from "../dom.js";
 import { api } from "../api.js";
 import { devWithPhone } from "../phoneapprove.js";
+import { mount as mountRoles } from "./roles.js";
 
 const fmtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "unknown time");
 const fmtStamp = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" }) : "unknown time");      // date and time with seconds, for the visitor log
@@ -59,6 +60,8 @@ export function mount() {
   const el = h("div", { class: "stack dv", style: { gap: "22px" } });
   let st = null, timer = null, watch = null, dead = false, refreshing = false, testResult = null;
   let addr = null;                                                            // the Hot Staging address box: its text and the last check
+  let rolesView = null;                                                       // Roles, mounted once and kept: the standalone Roles screen now lives here
+  function rolesSection() { if (!rolesView) rolesView = mountRoles(); return rolesView.el; }
   let stopping = false;                                                       // the awake machines are being shut down from the note at the top
   let term = null, termForm = null, termResult = null;                       // the open terminal (kept across redraws), the login boxes' text, and the last connection check
   const termHost = h("div", { class: "dv-term", role: "region", "aria-label": "Terminal on this server" });
@@ -762,7 +765,7 @@ export function mount() {
         (st.running || []).length ? h("div", { style: { marginTop: "10px" } }, h("button", { class: "btn", disabled: stopping, onclick: stopRunning }, icon("power", 17), stopping ? "Shutting down…" : `Shut down ${st.running.length === 1 ? "this machine" : `these ${st.running.length} machines`}`)) : null)) : null,
       h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
         st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
-      progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), termCard(), historyCard(), keyCard());
+      progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), rolesSection(), termCard(), historyCard(), keyCard());
     if (!pv && !pvLoading) pvLoad();
     if (!su && !suLoading) suLoad();
     if (term && term.state !== "closed") requestAnimationFrame(() => { try { term.fit.fit(); } catch { /* hidden */ } });
@@ -822,5 +825,5 @@ export function mount() {
   clear(el).append(h("div", { class: "row muted" }, h("span", { class: "spin" }), "Opening…"));
   api("/api/dev/gate").then((g) => (g.open ? load() : gate())).catch(err);
   const poll = setInterval(() => { if (!dead && st && !watch && !term && !document.hidden && !document.querySelector("dialog[open]") && !editing(el)) { load(false, true); pvLoad(true); suLoad(); } }, 30000);
-  return { el, destroy() { dead = true; clearInterval(timer); clearInterval(poll); clearTimeout(pvTimer); closeTerm(); } };
+  return { el, destroy() { dead = true; clearInterval(timer); clearInterval(poll); clearTimeout(pvTimer); closeTerm(); rolesView && rolesView.destroy && rolesView.destroy(); } };
 }

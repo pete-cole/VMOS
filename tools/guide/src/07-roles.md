@@ -4,6 +4,8 @@ lead: A role decides what a person gets: their kind of access, their machine, th
 
 ![Roles](shot:14-roles)
 
+Reached from the [Developers](topic:developers) page (admin password), as one of the cards on it, rather than its own place in the menu.
+
 Built-in roles can be edited but not removed. You can add your own.
 
 ## Make or change a role

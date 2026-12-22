@@ -209,6 +209,10 @@ The card **Move this setup to another server** saves everything that makes this 
     * If the new server has a different address from the old one, the certificate still names the old address: a browser may warn about the name. Phones check the certificate itself, so they carry on. Run the installer with `--new-cert` if you want a certificate for the new address (phones will have to be paired again).
     * Not tried on two real servers: this was written from the program and its tests.
 
+## Roles
+
+The **Roles** card is the same [Roles](topic:roles) screen that used to have its own place in the menu — it now lives here instead, so changing or removing one goes through this page like everything else on it.
+
 ## A terminal on the server, inside the page
 
 The **Terminal on this server** card opens a black box with light blue text **inside this page** (not in a new window or tab), connected to the Ubuntu server Yado One runs on. Use it to run commands, look at logs or fix something without a separate SSH program.

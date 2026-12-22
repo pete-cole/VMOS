@@ -10,7 +10,7 @@ import { windowButton } from "./adminwin.js";
 import { maybeAlert } from "./valert.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
-const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["directory", "Directory Services", "key"], ["roles", "Roles", "sliders"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["databases", "Databases", "db"], ["storage", "Storage", "drive"], ["vmbackup", "VM Backups & Disaster Recovery", "disc"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
+const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["directory", "Directory Services", "key"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Share & network", "share"], ["databases", "Databases", "db"], ["storage", "Storage", "drive"], ["vmbackup", "VM Backups & Disaster Recovery", "disc"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["performance", "Performance", "chip"], ["system", "System", "pulse"], ["help", "Help", "help"]];
 let shown = ROUTES;                                                                         // the menu: the Public Preview gets it without the Databases, Storage and VM Backups pages (it asks for the admin password)
 /** Screens that are not in the menu: reached from a button in the top bar. */
 const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"], ["developers", "Developers", "terminal"]];
@@ -83,7 +83,7 @@ function paintBadge() {
   for (const id of ["nav-badge", "tab-badge"]) { const b = document.getElementById(id); if (!b) continue; b.hidden = !t; b.textContent = t > 99 ? "99+" : String(t); b.className = `nbadge ${k}`; b.title = n ? `${n} being exploited or critical` : `${m} to patch or restart`; }
 }
 /* ---- the other screens are loaded ahead of the click: one at a time while the browser is idle (the Security screen first, it is the biggest), and at once when the pointer, a finger or the keyboard reaches a menu item ---- */
-const LATER = ["security", "directory", "databases", "home", "machines", "console", "share", "storage", "vmbackup", "files", "restore", "performance", "system", "roles", "templates", "help", "app", "transfer", "developers"];
+const LATER = ["security", "directory", "databases", "home", "machines", "console", "share", "storage", "vmbackup", "files", "restore", "performance", "system", "templates", "help", "app", "transfer", "developers"];
 const loading = new Map();
 function preload(id) {
   if (!loading.has(id)) loading.set(id, import(`./views/${id}.js`).catch(() => { loading.delete(id); return null; }));
@@ -106,6 +106,7 @@ function intent(e) {
 for (const ev of ["pointerover", "focusin", "touchstart"]) addEventListener(ev, intent, { passive: true });
 async function route() {
   if (here() === "people") { try { sessionStorage.setItem("vmos.dir.section", "people"); } catch { /* private window */ } location.replace("#/directory"); return; }      // the People page is now Users and groups on the Directory page
+  if (here() === "roles") { location.replace("#/developers"); return; }      // Roles moved onto the Developers page
   if (mode.preview && here() === "developers") { location.replace("#/home"); return; }              // the Public Preview never gets the Developers page
   const all = shown.concat(EXTRA), id = all.find((r) => r[0] === here()) ? here() : "home";
   setHowto(ROUTE_GUIDE[id], all.find((r) => r[0] === id)[1]);

@@ -44,14 +44,16 @@ function networkSection(cx, r) {
     value: () => (on.i.checked ? { zone: zone.value, internet: internet.value, peers: peers.value, local: rows.map((o) => ({ dst: o.a.value, service: o.v.value, zone: o.z.value })), vpn: { mode: vmode.value, service: vsvc.value, internet: vnet.value } } : {}) };
 }
 
+/** Mounted on the Developers page (the standalone Roles screen moved there): a section, not a full page, so its own heading is lighter than a page-head. */
 export function mount() {
   const list = h("div", { class: "grid gauto" });
   let data = { roles: [], templates: [], kiosk: null };
-  const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Roles"),
-      h("p", {}, "A role decides what a person gets: which kind of person they are, which machine is built for them, how big it is, how long before they are locked out, and which software and folders they should have. Roles never hold a key to anyone's machine.")),
+  const el = h("div", { id: "dv-roles" }, h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Roles"),
     h("button", { class: "btn primary", onclick: () => edit(null) }, icon("plus", 18), "New role")),
-    h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon("info", 20), h("div", {},
-      h("b", {}, "What is applied today"), h("p", { class: "hint", style: { marginTop: "4px" } }, "Applied now: the kind of person, the machine built for them (template, memory, CPUs), and their idle lock and longest session. Recorded for later: the software list and the folder access. Installing software and mounting shared folders into machines is the next phase, so those two are listed on the role and shown to people but not enforced yet."))), ), list);
+    h("p", { class: "lead", style: { marginTop: "6px" } }, "A role decides what a person gets: which kind of person they are, which machine is built for them, how big it is, how long before they are locked out, and which software and folders they should have. Roles never hold a key to anyone's machine."),
+    h("div", { class: "dv-note", style: { marginTop: "12px" } }, icon("info", 16), h("div", {},
+      h("b", {}, "What is applied today. "), "the kind of person, the machine built for them (template, memory, CPUs), and their idle lock and longest session. Recorded for later: the software list and the folder access. Installing software and mounting shared folders into machines is the next phase, so those two are listed on the role and shown to people but not enforced yet.")),
+    list);
 
   function card(r) {
     const tpl = r.machine === "kiosk" ? `Browser only${r.mem ? ` · ${fmtMem(r.mem)}` : ""} · ${r.sites.length} site${r.sites.length === 1 ? "" : "s"} to choose from${r.restrict ? ` · nothing else can be opened${r.allow?.length ? `, except ${r.allow.length} more address${r.allow.length === 1 ? "" : "es"}` : ""}` : ""}` : r.template ? `${r.template_label || "template"}${r.mem ? ` · ${fmtMem(r.mem)}` : ""}${r.cpus ? ` · ${r.cpus} CPU${r.cpus > 1 ? "s" : ""}` : ""}` : (r.kind === "user" ? "none: people are added without a machine" : "none");

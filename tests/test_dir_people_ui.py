@@ -118,7 +118,7 @@ def test_directory_services_sits_where_people_was_in_the_menu(browser, site):
     pg = open_console(browser, site, route="home")
     pg.wait_for_selector("a[href='#/machines']")
     labels = list(dict.fromkeys(t.strip() for t in pg.locator("a.nav").all_inner_texts()))             # the menu may be drawn twice (side and narrow screens)
-    assert labels[:5] == ["Home", "Machines", "Directory Services", "Roles", "Templates"], labels
+    assert labels[:5] == ["Home", "Machines", "Directory Services", "Templates", "Screen"], labels
     assert "People" not in labels and "Directory" not in labels
     pg.click("a[href='#/directory']")
     pg.wait_for_selector(".dir-head h1")
