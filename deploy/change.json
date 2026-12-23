@@ -1,11 +1,11 @@
 {
- "id": "c-20261223-141930",
- "title": "File recovery: a real tree view, and search fixed",
- "summary": "Browse files now opens quickly and shows a real folder tree with checkboxes and one Download button; Find a file across backups works again.",
+ "id": "c-20261223-143918",
+ "title": "File Level Restore: renamed, with clearer dates",
+ "summary": "The file-recovery button is now called File Level Restore, backups show their real date and time, and search results can be downloaded by checkbox.",
  "changes": [
-  "Browse files: a tree view with checkboxes for files and folders, and one Download button (folders zip their whole contents)",
-  "Browse files opens in the background instead of trying to load the whole machine first",
-  "Find a file across backups: fixed the blank error box; it now runs in the background too"
+  "'Browse files…' renamed to 'File Level Restore…', and the backup list is now headed 'Existing Backups'",
+  "Each backup in the list shows its actual date and time, not just how long ago it ran",
+  "Find a file across backups: each match now has a checkbox, with a per-backup 'Download selected' button, and backups are shown by their actual date"
  ],
  "pages": [
   {
