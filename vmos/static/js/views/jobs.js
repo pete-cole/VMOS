@@ -62,7 +62,9 @@ export function mount() {
     const weekday = h("select", { class: "input" }, WEEKDAYS.map((w, i) => h("option", { value: String(i) }, w)));
     weekday.value = String(j.schedule.weekday ?? 6);
     const day = h("input", { class: "input", type: "number", min: 1, max: 28, value: j.schedule.day || 1 });
-    const notify = h("input", { class: "input", type: "email", placeholder: "you@example.com", value: j.notify || "" });
+    // The pen test job's e-mail address now lives in its own "Set up"/Connection dialog instead, so it has no field here -- and this
+    // dialog must not send "notify" at all for it, or saving just the schedule would silently blank out what was set there.
+    const notify = j.kind === "ssh-vm" ? null : h("input", { class: "input", type: "email", placeholder: "you@example.com", value: j.notify || "" });
     const extra = h("div", {});
     const sync = () => {
       clear(extra);
@@ -73,14 +75,16 @@ export function mount() {
     modal({ title: `Edit: ${j.name}`, kind: "admin", body: [
       h("div", { class: "field" }, h("label", {}, "How often"), freq), extra,
       h("div", { class: "field" }, h("label", {}, "Time of day"), time, h("span", { class: "hint" }, "This server's own clock.")),
-      h("div", { class: "field" }, h("label", {}, "E-mail the result to (optional)"), notify),
+      notify ? h("div", { class: "field" }, h("label", {}, "E-mail the result to (optional)"), notify) : null,
     ], actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save", kind: "admin", icon: "check", close: false, onclick: async () => {
       const pw = await askAdmin("Save this job's schedule?");
       if (pw == null) return false;
       const schedule = { freq: freq.value, time: time.value };
       if (freq.value === "weekly") schedule.weekday = +weekday.value;
       if (freq.value === "monthly") schedule.day = +day.value;
-      try { await api(`/api/jobs/${j.id}/schedule`, { admin_password: pw, schedule, notify: notify.value.trim() }); toast("Saved.", "ok"); load(); }
+      const body = { admin_password: pw, schedule };
+      if (notify) body.notify = notify.value.trim();
+      try { await api(`/api/jobs/${j.id}/schedule`, body); toast("Saved.", "ok"); load(); }
       catch (e) { toast(e.message, "error"); return false; }
     } }] });
   }
@@ -91,6 +95,9 @@ export function mount() {
     vm.value = j.vm_id || j.suggested_vm_id || "";
     const user = h("input", { class: "input", value: j.ssh_user || "kali", placeholder: "kali" });
     const port = h("input", { class: "input", type: "number", min: 1, max: 65535, value: j.ssh_port || 22 });
+    // This job's own e-mail field: it lives here now, not in the generic "Edit schedule" dialog, so changing it never disturbs the
+    // connection's checked/enabled state unless the machine, login or port actually changed too (see set_pentest_setup).
+    const notify = h("input", { class: "input", type: "email", placeholder: "you@example.com", value: j.notify || "" });
     const keyBox = h("div", {});
     const paintKey = () => {
       clear(keyBox);
@@ -127,19 +134,20 @@ export function mount() {
       h("div", { class: "g2" },
         h("div", { class: "field" }, h("label", {}, "Login name on Kali"), user, h("span", { class: "hint" }, "Not root.")),
         h("div", { class: "field" }, h("label", {}, "SSH port"), port)),
+      h("div", { class: "field" }, h("label", {}, "E-mail the result to (optional)"), notify),
       checked,
     ], actions: [{ label: "Close", kind: "ghost" },
       { label: "Save", kind: "", icon: "check", close: false, onclick: async () => {
         const pw = await askAdmin("Save this machine and login?");
         if (pw == null) return false;
-        try { await api("/api/jobs/pentest/setup", { admin_password: pw, vm_id: vm.value, user: user.value.trim(), port: +port.value }); toast("Saved.", "ok"); load(); }
+        try { await api("/api/jobs/pentest/setup", { admin_password: pw, vm_id: vm.value, user: user.value.trim(), port: +port.value, notify: notify.value.trim() }); toast("Saved.", "ok"); load(); }
         catch (e) { toast(e.message, "error"); return false; }
       } },
       { label: "Check connection", kind: "admin", icon: "refresh", close: false, onclick: async () => {
         const pw = await askAdmin("Boot Kali and check the connection now? Kali goes back to sleep afterwards if this wakes it. This can take a minute or two.");
         if (pw == null) return false;
         try {
-          await api("/api/jobs/pentest/setup", { admin_password: pw, vm_id: vm.value, user: user.value.trim(), port: +port.value });
+          await api("/api/jobs/pentest/setup", { admin_password: pw, vm_id: vm.value, user: user.value.trim(), port: +port.value, notify: notify.value.trim() });
           toast("Checking the connection…", "info");
           const r = await api("/api/jobs/pentest/check", { admin_password: pw });
           paintChecked(r.checked); toast("Connected.", "ok"); load();

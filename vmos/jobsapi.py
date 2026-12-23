@@ -19,7 +19,9 @@ class ScheduleIn(BaseModel):
 class SetScheduleIn(BaseModel):
     admin_password: str = PW
     schedule: ScheduleIn
-    notify: str = Field("", max_length=200)
+    # None (the field left out of the request body) leaves the stored e-mail alone -- the pen test job's "Edit schedule" no longer sends
+    # this at all, since its e-mail now lives in the Connection dialog instead; the other jobs still send a string (even "") to set/clear it.
+    notify: str | None = Field(None, max_length=200)
 
 
 class SetEnabledIn(BaseModel):
@@ -36,6 +38,7 @@ class PentestSetupIn(BaseModel):
     vm_id: str = Field("", max_length=40)
     user: str = Field("", max_length=40)
     port: int = 22
+    notify: str | None = Field(None, max_length=200)
 
 
 def register(app, core, S):
@@ -66,7 +69,7 @@ def register(app, core, S):
 
     @app.post("/api/jobs/pentest/setup", dependencies=S)
     def jobs_pentest_setup(b: PentestSetupIn):
-        return svc().set_pentest_setup(b.admin_password, b.vm_id, b.user, b.port)
+        return svc().set_pentest_setup(b.admin_password, b.vm_id, b.user, b.port, b.notify)
 
     @app.post("/api/jobs/pentest/check", dependencies=S)
     def jobs_pentest_check(b: RunIn):

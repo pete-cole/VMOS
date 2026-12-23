@@ -332,16 +332,21 @@ class Jobs:
             out["day"] = d
         return out
 
-    def set_schedule(self, jid, admin_pw, schedule, notify=""):
+    def set_schedule(self, jid, admin_pw, schedule, notify=None):
+        """`notify=None` (the default) leaves the stored e-mail address alone -- the pen test job keeps its own in its Set up/Connection
+        dialog instead, and saving its schedule here must not silently blank that out. Pass a string (even "") to set or clear it."""
         self.c.admin(admin_pw, "jobs.schedule", job=jid)
         if jid not in self.BY_ID:
             raise VMOSError("There is no such job.")
         sched = self._validate_schedule(schedule)
-        notify = (notify or "").strip()
-        if notify and not ADDR_RE.match(notify):
-            raise VMOSError("That is not an e-mail address.")
-        self._put(jid, schedule=sched, notify=notify)
-        self.c.audit.log("jobs.schedule", job=jid, freq=sched["freq"], notify=bool(notify))
+        ch = {"schedule": sched}
+        if notify is not None:
+            notify = notify.strip()
+            if notify and not ADDR_RE.match(notify):
+                raise VMOSError("That is not an e-mail address.")
+            ch["notify"] = notify
+        self._put(jid, **ch)
+        self.c.audit.log("jobs.schedule", job=jid, freq=sched["freq"], notify=bool(self.get(jid)["notify"]))
         return self.get(jid)
 
     def set_enabled(self, jid, admin_pw, on):
@@ -381,7 +386,11 @@ class Jobs:
         self.c.audit.log("jobs.ssh.key.created", fingerprint=_fingerprint(pub))
         return self.ssh_key_info()
 
-    def set_pentest_setup(self, admin_pw, vm_id, user, port):
+    def set_pentest_setup(self, admin_pw, vm_id, user, port, notify=None):
+        """The pentest job's one "Set up"/Connection dialog now also carries its e-mail address, so this is the only place that job's notify
+        is set (its "Edit schedule" dialog no longer offers the field). `notify=None` (the default) leaves it untouched. Changing only the
+        e-mail, with the same machine/login/port as before, does not force a fresh "Check connection" -- only an actual connection-detail
+        change does that, same as before this field moved in."""
         self.c.admin(admin_pw, "jobs.ssh.setup")
         vm_id = (vm_id or "").strip()
         if vm_id and not self._vm_exists(vm_id):
@@ -393,8 +402,18 @@ class Jobs:
             raise VMOSError("Use a normal login, not root -- the script can use sudo inside Kali if a tool needs it.")
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise VMOSError("The SSH port is a number from 1 to 65535 (normally 22).")
-        self._put("pentest-kali", vm_id=vm_id, ssh_user=user, ssh_port=port, checked=None, enabled=False)
-        self.c.audit.log("jobs.ssh.setup", vm=vm_id, user=user, port=port)
+        prior = self._kv("pentest-kali") or {}
+        changed = (prior.get("vm_id") or "") != vm_id or prior.get("ssh_user") != user or prior.get("ssh_port") != port
+        ch = {"vm_id": vm_id, "ssh_user": user, "ssh_port": port}
+        if changed:
+            ch.update(checked=None, enabled=False)
+        if notify is not None:
+            notify = notify.strip()
+            if notify and not ADDR_RE.match(notify):
+                raise VMOSError("That is not an e-mail address.")
+            ch["notify"] = notify
+        self._put("pentest-kali", **ch)
+        self.c.audit.log("jobs.ssh.setup", vm=vm_id, user=user, port=port, notify=bool(self.get("pentest-kali")["notify"]))
         return self.get("pentest-kali")
 
     def _ssh_login(self, d):
