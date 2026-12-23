@@ -1,11 +1,9 @@
 {
- "id": "c-20261223-223713",
- "title": "Pen Test PDF report: dark mode, branded",
- "summary": "The Pen Test's e-mailed PDF report now looks like a real report: dark mode, the Yado One mark, a status badge, and colour-coded scorecards.",
+ "id": "c-20261224-004925",
+ "title": "Pen Test: e-mail field moved",
+ "summary": "The Pen Test's e-mail-the-result address now lives in its own Set up/Connection dialog instead of the generic Edit schedule dialog.",
  "changes": [
-  "Dark-themed, branded PDF: logo and wordmark in the header, a status badge on the cover",
-  "A KPI scorecard per target (open ports, headers set, nikto/nuclei findings)",
-  "Each plain-English point is colour-coded by severity instead of a flat bullet list"
+  "Pen Test's e-mail address is set in its Set up/Connection dialog, not Edit schedule"
  ],
  "pages": [
   {
