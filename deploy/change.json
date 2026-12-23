@@ -1,10 +1,10 @@
 {
- "id": "c-20261223-150745",
- "title": "Smarter, faster file search",
- "summary": "Find a file across your backups now finds system files too, and runs faster.",
+ "id": "c-20261223-153317",
+ "title": "Faster downloads, and a real file name for the zip",
+ "summary": "Downloading files you just found with search no longer re-reads the whole backup, and the zip is named sensibly.",
  "changes": [
-  "notepad, and any other file inside Windows's own folders (System32, Program Files, ProgramData), is now found by name",
-  "several backups are searched at once instead of one at a time, so results come back faster"
+  "Download selected right after a search reuses that search's own work instead of decrypting the backup all over again",
+  "the downloaded zip is named after the machine, the backup's date and time, and the file (e.g. Preview_2026-12-23_13-46-05_notepad.zip)"
  ],
  "pages": [
   {
