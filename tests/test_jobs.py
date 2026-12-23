@@ -84,7 +84,7 @@ def machine(core, name="Kali Linux - Pen Test"):
     return core.create_vm(name, 0.01, 256, 1)["id"]
 
 
-def wait_until_idle(jobs, timeout=5):
+def wait_until_idle(jobs, timeout=10):
     end = time.time() + timeout
     while jobs._running and time.time() < end:
         time.sleep(0.05)

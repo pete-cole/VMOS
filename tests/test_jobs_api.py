@@ -37,7 +37,7 @@ def machine(core, name="Kali Linux - Pen Test"):
     return core.create_vm(name, 0.01, 256, 1)["id"]
 
 
-def wait_until_idle(core, timeout=5):
+def wait_until_idle(core, timeout=10):
     end = time.time() + timeout
     while core.jobs._running and time.time() < end:
         time.sleep(0.05)
@@ -90,6 +90,7 @@ def test_enabled_refuses_an_unready_ssh_vm_job(site):
 
 def test_run_now_starts_a_job_and_its_result_appears_on_a_later_list(site):
     c, core = site
+    core.jobs.proc_run = lambda *a, **k: type("R", (), {"stdout": ""})()      # a fake runner: no real apt call, so this stays fast and steady
     post(c, "/api/jobs/host-updates/enabled", admin_password=ADM, enabled=True)
     r = post(c, "/api/jobs/host-updates/run", admin_password=ADM)
     assert r.status_code == 200

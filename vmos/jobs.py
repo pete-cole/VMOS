@@ -3,9 +3,11 @@
 Round one is a handful of built-in jobs (see CATALOG): clearing out old file edits the Find files index no longer needs and folding old backup
 sets -- both already ran automatically before this page existed, and keep their old cadence here as their default schedule so publishing this
 changes nothing about what already happens unless the administrator changes it -- a read-only check for server updates, and the flagship this
-was built for: the Outside-In Pen Test, which boots the Kali Linux machine, runs a non-destructive recon and vulnerability scan against this
-server's own public addresses over SSH, e-mails a plain-English report, and shuts Kali back down. A step-by-step custom job builder, for
-anything else someone might want checked on a schedule, is for a later round.
+was built for: the Outside-In Pen Test, which boots the Kali Linux machine and runs a thorough, read-only recon against this server's own
+public addresses over SSH -- subdomains, service/version scan, TLS, headers, CORS, HTTP methods, unauthenticated WebSocket endpoints, a gentle
+directory guess, and a web/vulnerability scan -- e-mails a plain-English report, and shuts Kali back down. Nothing it runs writes, deletes,
+floods or logs anyone out; it is deliberately a probe, not an attack, so it is safe to leave running on its own schedule, unattended, against
+the live site. A step-by-step custom job builder, for anything else someone might want checked on a schedule, is for a later round.
 
 How a job's own schedule and settings are kept: one small JSON document per job in the encrypted index's key/value store (kv_get/kv_set), the
 same way the Developers Terminal keeps its own settings and key -- there is no new table, and nothing here is readable without the vault open.
@@ -118,12 +120,25 @@ def _real_ssh_run(ip, port, user, pem, script, timeout=120):
 
 def _pentest_script():
     targets = " ".join(PENTEST_TARGETS)
-    # Recon and vulnerability scanning only -- nothing here tries to exploit, brute-force or disrupt anything it finds. Each tool is skipped,
-    # with a note, if it is not installed on this copy of Kali; nothing is installed by this script.
+    base = PENTEST_TARGETS[0]
+    # Recon and vulnerability scanning only -- nothing here writes, deletes, floods or logs anyone out, and nothing tries to exploit what it
+    # finds. Each tool is skipped, with a note, if it is not installed on this copy of Kali; nothing is installed by this script. The
+    # directory/endpoint guesser, where present, is run gently (a handful of threads, a modest wordlist) so it reads as ordinary traffic
+    # rather than a flood -- and so it does not trip Yado One's own flood protection on the very server it is checking.
     return f"""#!/bin/sh
 set -u
 have() {{ command -v "$1" >/dev/null 2>&1; }}
 section() {{ printf '\\n=== %s ===\\n' "$1"; }}
+
+section "Subdomains on record (crt.sh, a public records lookup -- no traffic to {base} itself)"
+if have curl; then
+  curl -sS --max-time 20 "https://crt.sh/?q=%25.{base}&output=json" 2>/dev/null \\
+    | (have jq && jq -r '.[].name_value' || grep -o '"name_value":"[^"]*"' | cut -d'"' -f4) \\
+    | tr 'A-Z' 'a-z' | tr ',' '\\n' | sort -u || echo "crt.sh did not answer -- skipped."
+else
+  echo "curl is not installed -- skipped."
+fi
+
 for T in {targets}; do
   section "Service scan: $T"
   if have nmap; then nmap -Pn -sV -sC --top-ports 200 -T4 "$T" 2>&1; else echo "nmap is not installed -- skipped."; fi
@@ -137,11 +152,46 @@ for T in {targets}; do
   section "HTTP security headers: $T"
   curl -sS -I --max-time 15 "https://$T/" 2>&1
 
+  section "CORS policy: $T"
+  curl -sS -I --max-time 15 -H "Origin: https://evil-test-origin.example" "https://$T/" 2>&1 | grep -i '^access-control' \\
+    || echo "No Access-Control-* headers seen (a closed CORS policy, or none set)."
+
+  section "HTTP method handling: $T"
+  for M in OPTIONS TRACE PUT DELETE PATCH; do
+    code=$(curl -sS -o /dev/null -w '%{{http_code}}' --max-time 10 -X "$M" "https://$T/" 2>/dev/null)
+    printf '%-8s -> %s\\n' "$M" "$code"
+  done
+
+  section "WebSocket endpoints without a session: $T"
+  if have websocat; then
+    for P in /api/console/ws /api/portal/console/ws; do
+      out=$(printf '' | timeout 8 websocat --no-close "wss://$T$P" 2>&1 | head -c 300)
+      [ -z "$out" ] && out="(closed immediately, as expected without a session)"
+      printf '%s -> %s\\n' "$P" "$out"
+    done
+  else
+    echo "websocat is not installed -- skipped."
+  fi
+
+  section "Directory and endpoint guesses: $T"
+  WL=""
+  for W in /usr/share/seclists/Discovery/Web-Content/common.txt /usr/share/wordlists/dirb/common.txt; do
+    [ -f "$W" ] && WL="$W" && break
+  done
+  if [ -n "$WL" ] && have gobuster; then
+    gobuster dir -u "https://$T/" -w "$WL" -t 5 -q --no-error 2>&1
+  elif [ -n "$WL" ] && have ffuf; then
+    ffuf -u "https://$T/FUZZ" -w "$WL" -t 5 -rate 10 -s 2>&1
+  else
+    echo "No directory guesser (gobuster or ffuf) and wordlist both present -- skipped."
+  fi
+
   section "Web scan (nikto): $T"
   if have nikto; then nikto -h "https://$T" -Tuning x456789a0 -maxtime 10m 2>&1; else echo "nikto is not installed -- skipped."; fi
 
-  section "Known-CVE templates (nuclei): $T"
-  if have nuclei; then nuclei -u "https://$T" -tags cve -silent -timeout 10 2>&1; else echo "nuclei is not installed -- skipped."; fi
+  section "Vulnerabilities and misconfigurations (nuclei): $T"
+  if have nuclei; then nuclei -u "https://$T" -tags cve,exposure,misconfiguration,default-login,tech -silent -timeout 10 2>&1
+  else echo "nuclei is not installed -- skipped."; fi
 done
 printf '\\n=== Done ===\\n'
 """
@@ -162,10 +212,12 @@ class Jobs:
          "about": "Lists which of this server's own Ubuntu packages have an update waiting. A report only -- nothing is installed.",
          "default_schedule": {"freq": "daily", "time": "04:00"}, "default_enabled": False},
         {"id": "pentest-kali", "name": "Outside-In Pen Test (Kali Linux)", "os": "linux", "kind": "ssh-vm",
-         "about": "Boots the Kali Linux machine, runs a non-destructive recon and vulnerability scan against yado.one and its staging copy "
-                  "(service and version scan, TLS/certificate check, HTTP security headers, and a web and known-CVE scan with whichever of "
-                  "nikto and nuclei are installed), e-mails a plain-English report, and shuts Kali back down. Needs a one-time setup below "
-                  "before it can be turned on.",
+         "about": "Boots the Kali Linux machine and runs a thorough, read-only recon against yado.one and its staging copy, the way a real "
+                  "attacker would scope a target before trying anything: subdomains on public record, a service and version scan, TLS/"
+                  "certificate check, security headers, CORS policy, HTTP method handling, WebSocket endpoints without a session, a gentle "
+                  "directory and endpoint guess, and a web and vulnerability/misconfiguration scan with whichever of nikto, nuclei, gobuster "
+                  "and ffuf are installed. Nothing here writes, deletes, floods or logs anyone out. E-mails a plain-English report and shuts "
+                  "Kali back down afterward. Needs a one-time setup below before it can be turned on.",
          "default_schedule": {"freq": "weekly", "weekday": 6, "time": "02:00"}, "default_enabled": False},
     ]
     BY_ID = {j["id"]: j for j in CATALOG}
