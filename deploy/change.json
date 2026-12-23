@@ -1,10 +1,9 @@
 {
- "id": "c-20261223-114924",
- "title": "Backups no longer time out",
- "summary": "Backing up a machine to a cloud or network destination no longer shows a blank error if it takes a while.",
+ "id": "c-20261223-120827",
+ "title": "A visible progress bar while a backup runs",
+ "summary": "The machine card now shows a moving bar while a backup is in progress, so it's obvious one is already running.",
  "changes": [
-  "Back up now starts the backup and shows Backing up... while it runs, instead of waiting on one long request",
-  "A finished or failed backup is announced once it's done, even if you've moved to another page and back"
+  "A sliding progress bar appears on the machine's card while its backup is running"
  ],
  "pages": [
   {
