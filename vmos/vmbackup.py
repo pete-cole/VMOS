@@ -27,6 +27,7 @@ import os
 import re
 import shutil
 import struct
+import threading
 import time
 from pathlib import Path
 
@@ -48,6 +49,43 @@ VID_RE = re.compile(r"^[0-9a-f]{10}$")                    # exactly how core.py 
 class VMBackupError(PolicyError):
     """Something to say to the administrator as it stands. A PolicyError, like Storage's own errors, so the API layer's existing handler turns it
     into a plain 400 with this message, with nothing extra to wire up."""
+
+
+class BackupCancelled(VMBackupError):
+    """Raised from inside a Progress object once its cancel() has been called. run_backup's own cleanup (discarding the half-made point, below)
+    handles this exactly like any other failure partway through -- nothing extra to add there."""
+    def __init__(self):
+        super().__init__("Cancelled.")
+
+
+class Progress:
+    """How much of a running backup has been written, against a total estimated before the slow part starts (see run_backup), and a way to stop
+    it. One of these is shared between the background thread doing the actual work (which calls update() every megabyte or so) and whoever is
+    watching progress or asking it to cancel (vmbackupsvc.py, from the request-handling thread) -- every method here is safe from either thread."""
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.done = 0
+        self.total = 0
+        self._cancel = threading.Event()
+
+    def add_total(self, n: int) -> None:
+        with self._lock:
+            self.total += n
+
+    def update(self, n: int) -> None:
+        """Called by the slow work itself, with bytes just written. Raises BackupCancelled if cancel() was called meanwhile -- the caller does
+        nothing special with that; it just propagates like any other error during the backup."""
+        with self._lock:
+            self.done += n
+        if self._cancel.is_set():
+            raise BackupCancelled()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def snapshot(self) -> tuple[int, int]:
+        with self._lock:
+            return self.done, self.total
 
 
 # ---- destinations -----------------------------------------------------------------------------------------------------------------------------------
@@ -81,9 +119,13 @@ def any_allowed(destinations: list[dict]) -> bool:
 
 
 # ---- the compressed, encrypted container ------------------------------------------------------------------------------------------------------------
-def pack_encrypted(src_path: Path, dst_path: Path, key: bytes, aad: bytes) -> int:
+def pack_encrypted(src_path: Path, dst_path: Path, key: bytes, aad: bytes, progress: "Progress | None" = None) -> int:
     """Compress src_path (a plain file) and encrypt it under key, in CHUNK_PLAIN-sized pieces so a large disk is never held whole in memory, writing
-    dst_path. Returns the number of bytes written. A chunk's own gzip header costs a little ratio at the boundary; for 16 MiB chunks that is negligible."""
+    dst_path. Returns the number of bytes written. A chunk's own gzip header costs a little ratio at the boundary; for 16 MiB chunks that is negligible.
+
+    progress, if given, has update() called with each plaintext chunk's size as it's read -- this is usually the slowest part of a backup to a
+    cloud or NAS destination, since dst_path is written there directly. update() may raise to stop early; the file this leaves behind is never a
+    valid one, and the caller's own cleanup discards it along with everything else in that backup point."""
     n = 0
     with open(src_path, "rb") as f, open(dst_path, "wb") as out:
         out.write(PACK_MAGIC)
@@ -96,6 +138,8 @@ def pack_encrypted(src_path: Path, dst_path: Path, key: bytes, aad: bytes) -> in
             out.write(struct.pack(">I", len(blob)))
             out.write(blob)
             n += 4 + len(blob)
+            if progress:
+                progress.update(len(chunk))
     return n
 
 
@@ -130,11 +174,32 @@ def merge_plain(newest_first_paths: list[Path], out_path: Path) -> int:
 
 
 # ---- points (one machine's backups at one destination) -----------------------------------------------------------------------------------------------
-def new_point_name() -> str:
-    """Like backups.py's own set names: the moment this point was started, to the microsecond, so points sort by name. run_backup still retries on
-    a collision (two points asked for within the same microsecond), belt and braces."""
+_FOLDER_UNSAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def point_timestamp(t: float) -> str:
+    """A time.time()-style moment, formatted the one way everywhere a backup's own time is shown or built into a name: in a point's own folder
+    name (new_point_name, below) and in the name a restore suggests by default (vmbackupsvc.py's restore_now), so the two agree at a glance -- the
+    backup folder ..._2026-12-23_11-49-13..._Preview and the machine it restores to by default, Preview_2026-12-23_11-49-13, name the same moment."""
+    return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(t))
+
+
+def _folder_safe(name: str) -> str:
+    """A machine's name, made safe to use as part of a folder name on any destination -- Dropbox, a NAS, S3 and the rest all differ on what
+    they'll take verbatim: runs of anything but letters, digits, dot, dash and underscore become a single underscore, and the result is capped at
+    40 characters, so a point's own folder name (the fixed 26-character timestamp, an underscore, then this) never grows past 67 characters --
+    vmbackupapi.py's own point field allows a clear margin over that."""
+    return _FOLDER_UNSAFE_RE.sub("_", name.strip()).strip("_")[:40] or "machine"
+
+
+def new_point_name(machine_name: str = "") -> str:
+    """Like backups.py's own set names: the moment this point was started, to the microsecond, so points still sort oldest-first by name exactly
+    as before the timestamp was ever shown this way -- which is why it leads here, with the machine's own name (made folder-safe) trailing behind
+    it when one is given, so a backup is recognizable from its folder name alone at the destination, not just the hex machine id one level up.
+    run_backup still retries on a collision (two points asked for within the same microsecond), belt and braces."""
     ns = time.time_ns()
-    return time.strftime("%Y%m%d-%H%M%S", time.localtime(ns / 1e9)) + f"-{(ns // 1000) % 1000000:06d}"
+    stamp = point_timestamp(ns / 1e9) + f"-{(ns // 1000) % 1000000:06d}"
+    return f"{stamp}_{_folder_safe(machine_name)}" if machine_name else stamp
 
 
 def is_complete(p: Path) -> bool:
@@ -337,11 +402,18 @@ def clean_machine_name(name) -> str:
 
 
 # ---- running a backup ----------------------------------------------------------------------------------------------------------------------------
-def run_backup(root: Path, disks: dict, key: bytes, vm_meta: dict, requested_type: str, source_vm_id: str) -> dict:
+def run_backup(root: Path, disks: dict, key: bytes, vm_meta: dict, requested_type: str, source_vm_id: str, progress: "Progress | None" = None) -> dict:
     """Make one backup point of `disks` (name -> an already-open DiskStore for this machine) under `root` (this machine's own folder at one
     destination), of `requested_type` ("full", "incremental", "differential", or "new_full" to discard every earlier point first and start a fresh
     chain). Returns the finished point's own record (as list_points would show it). Raises VMBackupError if the requested type does not fit the
-    existing chain (an incremental or differential with no full yet, or a steady-state type that does not match the chain's own)."""
+    existing chain (an incremental or differential with no full yet, or a steady-state type that does not match the chain's own).
+
+    progress, if given, has its total set up front (each disk's full_export_bytes() or dirty_bytes(), whichever this run needs) before any disk's
+    own work starts, so a percentage is available from the very first moment rather than only once the first disk's size happens to be known --
+    and is shared by every disk here, not reset between them. For a differential with something to merge, the total only covers this run's own new
+    changes and the final pack-and-encrypt, not the extra read-and-merge of the previous differential, so progress can look a little ahead of
+    itself during that one step. If progress.update() raises (cancel() was called), the backup point started here is discarded below, like any
+    other failure partway through -- nothing it already wrote anywhere is left behind."""
     if requested_type not in (*TYPES, "new_full"):
         raise VMBackupError(f"Unknown backup type: {requested_type}")
     root = Path(root)
@@ -360,7 +432,7 @@ def run_backup(root: Path, disks: dict, key: bytes, vm_meta: dict, requested_typ
         raise VMBackupError(f"The backups here so far are {last['type']}; a {requested_type} cannot follow that without a new full backup first.")
 
     for _ in range(5):
-        point_dir = root / new_point_name()
+        point_dir = root / new_point_name(vm_meta.get("name", ""))
         try:
             point_dir.mkdir()
             break
@@ -369,24 +441,34 @@ def run_backup(root: Path, disks: dict, key: bytes, vm_meta: dict, requested_typ
     else:
         raise VMBackupError("Could not start a new backup point (names collided repeatedly); try again.")
     try:
+        if progress:
+            for store in disks.values():
+                # Every disk's data is read twice before it's finally at the destination: once to export its sectors to a plain file (export_full_plain
+                # /export_diff_plain), again to compress and encrypt that file into its real .pack (pack_encrypted) -- both report to the same total, so
+                # it's counted twice here too. full_export_bytes() and dirty_bytes() are each a reasonable guess at that doubled figure, not an exact
+                # one (a record's own few bytes of overhead -- an 8-byte sector number and a MAC -- aren't costed the same way on both sides), so the
+                # real total done can land a little either side of this estimate; that's also why pct is capped at 99 until the point is actually
+                # finished, in jobs() below.
+                bytes_per_pass = store.full_export_bytes() if requested_type == "full" else store.dirty_bytes()
+                progress.add_total(2 * bytes_per_pass)
         disk_info = {}
         for name, store in disks.items():
             aad = f"vmbk:{source_vm_id}:{name}".encode()
             if requested_type == "full":
                 tmp = point_dir / f".{name}.plain"
-                n = store.export_full_plain(tmp)
+                n = store.export_full_plain(tmp, progress=progress.update if progress else None)
                 disk_info[name] = {"records": n}
-                pack_encrypted(tmp, point_dir / f"{name}.pack", key, aad)
+                pack_encrypted(tmp, point_dir / f"{name}.pack", key, aad, progress=progress)
                 tmp.unlink()
             elif requested_type == "incremental":
                 tmp = point_dir / f".{name}.plain"
-                n = store.export_diff_plain(tmp)
+                n = store.export_diff_plain(tmp, progress=progress.update if progress else None)
                 disk_info[name] = {"records": n}
-                pack_encrypted(tmp, point_dir / f"{name}.pack", key, aad)
+                pack_encrypted(tmp, point_dir / f"{name}.pack", key, aad, progress=progress)
                 tmp.unlink()
             else:                                                     # differential: merge this run's changes into the running differential
                 tmp_new = point_dir / f".{name}.new"
-                n_new = store.export_diff_plain(tmp_new)
+                n_new = store.export_diff_plain(tmp_new, progress=progress.update if progress else None)
                 prev = next((p for p in reversed(points) if p["complete"] and (p["path"] / f"{name}.pack").exists()), None)
                 if prev is None or prev["type"] == "full":
                     tmp_new.rename(point_dir / f".{name}.plain")
@@ -399,7 +481,7 @@ def run_backup(root: Path, disks: dict, key: bytes, vm_meta: dict, requested_typ
                     disk_info[name] = {"records": n}
                     tmp_new.unlink()
                     tmp_prev.unlink()
-                pack_encrypted(point_dir / f".{name}.plain", point_dir / f"{name}.pack", key, aad)
+                pack_encrypted(point_dir / f".{name}.plain", point_dir / f"{name}.pack", key, aad, progress=progress)
                 (point_dir / f".{name}.plain").unlink()
         record = {"id": point_dir.name, "time": time.time(), "type": requested_type, "vm_meta": vm_meta, "disks": disk_info}
         (point_dir / POINT_MARKER).write_text(json.dumps(record))

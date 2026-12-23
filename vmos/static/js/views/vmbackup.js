@@ -1,13 +1,26 @@
 // VM Backups & Disaster Recovery: full, incremental, differential and "new full" backups of whole machines -- compressed, encrypted under the volume
 // password, and kept on whichever Storage pools, NAS or cloud connections are turned on below. A restore can overwrite a machine as it is, or create a
 // new one, so a backup is also how a machine gets to a different server (restore the server's own Backup/Restore Config there first, then this).
-import { h, icon, clear, toast, modal, askAdmin, ago, fmtBytes } from "../dom.js";
+import { h, icon, clear, toast, modal, askAdmin, confirmDialog, ago, fmtBytes } from "../dom.js";
 import { api } from "../api.js";
 import { go } from "../nav.js";
 import { note, chip, field } from "./storui.js";
 
 const qs = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
 const joinPath = (dir, name) => (dir === "/" ? "" : dir) + "/" + name;
+
+// A backup point's own time, formatted the one way it shows up everywhere: in its folder name at the destination (server-side, vmbackup.py's own
+// point_timestamp) and in the name a restore suggests by default, below -- so the two read as the same moment at a glance.
+function fmtPointStamp(t) {
+  const d = new Date(t * 1000), pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
+}
+// The name a restore suggests by default: the machine's own name plus the backup's own moment, trimmed so it always fits the 60-character limit
+// a machine's name has everywhere else, the same way vmbackupsvc.py's own fallback does.
+function fmtRestoreName(name, t) {
+  const stamp = fmtPointStamp(t);
+  return `${(name || "Machine").slice(0, 59 - stamp.length)}_${stamp}`;
+}
 
 const TYPE_HELP = {
   full: ["Full", "Every bit of the machine's disks, kept on its own. The slowest and biggest backup, but the only kind a restore can start from."],
@@ -102,17 +115,18 @@ export function mount() {
       const s = await api("/api/vmbackup");
       const k = JSON.stringify(s);
       v = s;
-      const fresh = (s.jobs || []).filter((j) => j.status !== "running" && !seenJobs.has(j.id));
+      const fresh = (s.jobs || []).filter((j) => j.status !== "running" && j.status !== "cancelling" && !seenJobs.has(j.id));
       fresh.forEach((j) => seenJobs.add(j.id));
       for (const j of fresh) {
         if (j.status === "done") toast(`${TYPE_HELP[j.type] ? TYPE_HELP[j.type][0] : j.type} backup of ${j.vm_name} finished.`, "ok");
+        else if (j.status === "cancelled") toast(`Backup of ${j.vm_name} was cancelled. What it had already written there is deleted.`, "info", 7000);
         else toast(`${j.vm_name}: ${j.error}`, "error");
       }
       if (force || k !== sig || fresh.length) { sig = k; draw(); }
     } catch (e) { if (!v) clear(el).append(note("bad", e.message)); } finally { busy = false; }
     clearTimeout(timer);
     if (again) { again = false; return load(true); }
-    if (!dead) timer = setTimeout(() => load(), v && (v.jobs || []).some((j) => j.status === "running") ? 1500 : 5000);
+    if (!dead) timer = setTimeout(() => load(), v && (v.jobs || []).some((j) => j.status === "running" || j.status === "cancelling") ? 1500 : 5000);
   }
 
   function draw() {
@@ -257,26 +271,45 @@ function setupWizard(ctx, v) {
   return stepWizard("Guided setup", steps);
 }
 
+function fmtElapsed(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 // ---- per-machine backups and restore ------------------------------------------------------------------------------------------------------------------
 function machineCard(ctx, v, vid) {
   const name = (v.machines.find((m) => m.id === vid) || {}).name || vid;
-  const job = (v.jobs || []).find((j) => j.vid === vid && j.status === "running");
+  const job = (v.jobs || []).find((j) => j.vid === vid && (j.status === "running" || j.status === "cancelling"));
   const box = h("div", { class: "stack", style: { gap: "8px" } }, h("p", { class: "muted", style: { margin: 0 } }, "Loading backups…"));
   const run = async (kind) => {
     const r = await ctx.changing(kind === "new_full" ? "Start a fresh full backup of this machine, and remove its earlier backups here." : "Back up this machine now.",
       (pw) => api(`/api/vmbackup/${vid}/run`, { admin_password: pw, kind }));
     if (r) { toast(`${TYPE_HELP[r.type] ? TYPE_HELP[r.type][0] : r.type} backup has started. This can take a while for a large disk or a slow destination -- you can leave this page, or come back later.`, "ok", 7000); ctx.reload(); }
   };
+  const cancel = async (j) => {
+    if (!(await confirmDialog({ title: "Cancel this backup?", confirm: "Cancel backup", danger: true,
+      message: "The part of it made so far at this destination is deleted. Backups you already have there from earlier runs are not touched." }))) return;
+    const apw = await askAdmin("Cancelling a backup needs your admin password."); if (!apw) return;
+    try { await api(`/api/vmbackup/jobs/${j.id}/cancel`, { admin_password: apw }); toast("Cancelling -- this finishes once the part it's doing right now stops.", "info", 6000); ctx.reload(); }
+    catch (e) { toast(e.message, "error"); }
+  };
   if (!job) loadPoints(ctx, vid, box, name);
   const destName = (v.destinations.find((d) => d.id === (job || {}).destination) || {}).name || (job || {}).destination;
+  const cancelling = job && job.status === "cancelling";
+  const pctKnown = job && job.pct != null;
   return h("div", { class: "card stack", style: { gap: "10px" } },
     h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } }, icon("cube", 20), h("b", { style: { fontSize: "16px" } }, name), h("span", { style: { flex: 1 } }),
-      job ? chip("Backing up…", "") : h("div", { class: "row", style: { gap: "10px" } },
+      job ? chip(cancelling ? "Cancelling…" : "Backing up…", "") : h("div", { class: "row", style: { gap: "10px" } },
         h("button", { class: "btn sm", type: "button", onclick: () => run() }, icon("upload", 14), "Back up now"),
         h("button", { class: "btn sm ghost", type: "button", title: "Starts a fresh full backup and removes this machine's earlier backups here.", onclick: () => run("new_full") }, icon("refresh", 14), "New full (destroy earlier backups)"))),
     job ? h("div", { class: "stack", style: { gap: "6px" } },
-      h("div", { class: "meter indeterminate", role: "progressbar", "aria-label": "Backup progress" }, h("i", {})),
-      h("p", { class: "muted", style: { margin: 0 } }, `Backing up to ${destName}, started ${ago(job.started)} -- this can take a while for a large disk or a slow destination.`)) : box);
+      h("div", { class: `meter${pctKnown ? "" : " indeterminate"}`, role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, ...(pctKnown ? { "aria-valuenow": job.pct } : {}), "aria-label": "Backup progress" },
+        h("i", pctKnown ? { style: { width: `${Math.max(3, job.pct)}%` } } : {})),
+      h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } },
+        h("p", { class: "muted", style: { margin: 0, flex: 1 } },
+          cancelling ? `Cancelling the backup to ${destName}…` : pctKnown ? `${job.pct}% complete -- backing up to ${destName}.` : `Backing up to ${destName} -- working out what to send.`),
+        h("span", { class: "hint" }, `${fmtElapsed(Date.now() / 1000 - job.started)} elapsed`),
+        cancelling ? null : h("button", { class: "btn sm ghost", type: "button", onclick: () => cancel(job) }, icon("x", 14), "Cancel"))) : box);
 }
 
 async function loadPoints(ctx, vid, box, name) {
@@ -343,7 +376,7 @@ function browseDialog(vid, name, point) {
 
 function restoreDialog(ctx, vid, name, point, onDone) {
   const to = h("select", { class: "input", "aria-label": "Restore to" }, [["existing", `Overwrite ${name} as it is`], ["new", "Create a new machine"]].map(([k, t]) => h("option", { value: k }, t)));
-  const newName = h("input", { class: "input", type: "text", maxlength: 60, value: `${name} (restored)`, "aria-label": "New machine's name", style: { display: "none" } });
+  const newName = h("input", { class: "input", type: "text", maxlength: 60, value: fmtRestoreName(name, point.time), "aria-label": "New machine's name", style: { display: "none" } });
   to.onchange = () => { newName.style.display = to.value === "new" ? "" : "none"; };
   const kind = (TYPE_HELP[point.type] || [point.type])[0].toLowerCase();
   const m = modal({
@@ -391,7 +424,10 @@ function restoreWizard(ctx, v) {
       validate: () => state.point ? "" : "Pick a backup to restore." },
     { heading: "Overwrite, or create a new machine?",
       build: () => {
-        if (!state.new_name) state.new_name = `${names[state.vid] || state.vid} (restored)`;
+        if (!state.new_name) {
+          const chosen = state.points.find((x) => x.id === state.point) || {};
+          state.new_name = fmtRestoreName(names[state.vid] || state.vid, chosen.time || Date.now() / 1000);
+        }
         const to = h("select", { class: "input" }, [["existing", `Overwrite ${names[state.vid] || state.vid} as it is`], ["new", "Create a new machine"]].map(([k, t]) => h("option", { value: k, selected: k === state.to }, t)));
         const newName = h("input", { class: "input", type: "text", maxlength: 60, value: state.new_name, style: { display: state.to === "new" ? "" : "none" } });
         to.onchange = () => { state.to = to.value; newName.style.display = to.value === "new" ? "" : "none"; };

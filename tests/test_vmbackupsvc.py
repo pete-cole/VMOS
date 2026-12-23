@@ -104,6 +104,46 @@ def test_run_now_wait_false_runs_in_the_background_and_refuses_a_second_run_mean
     assert core.vmbk.jobs() == []
 
 
+def test_cancel_job_stops_a_running_backup_and_discards_the_partial_point(core, monkeypatch):
+    """Cancelling asks the background thread to stop at its next chance (inside Progress.update, in vmbackup.py) rather than killing it outright, so
+    the job sits as "cancelling" until that actually happens -- then the point it was writing is gone, same as any other failure partway through,
+    and nothing from an earlier, completed backup is touched."""
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([6]) * 4096)
+
+    started, release = threading.Event(), threading.Event()
+    real_run_backup = vmbackupsvc.V.run_backup
+
+    def slow_run_backup(*a, **kw):
+        started.set()
+        release.wait(5)
+        return real_run_backup(*a, **kw)
+
+    monkeypatch.setattr(vmbackupsvc.V, "run_backup", slow_run_backup)
+    job = core.vmbk.run_now(ADM, vid, wait=False)
+    assert started.wait(5)
+
+    core.vmbk.cancel_job(ADM, job["id"])
+    assert [j["status"] for j in core.vmbk.jobs() if j["id"] == job["id"]] == ["cancelling"]
+
+    release.set()
+    row = None
+    for _ in range(200):
+        row = next(j for j in core.vmbk.jobs() if j["id"] == job["id"])
+        if row["status"] != "cancelling":
+            break
+        time.sleep(0.02)
+    assert row["status"] == "cancelled"
+    assert core.vmbk.points(vid, "system") == []                       # nothing was left behind
+
+
+def test_cancel_job_refuses_a_job_that_is_not_running(core):
+    with pytest.raises(VMBackupError):
+        core.vmbk.cancel_job(ADM, "no-such-job")
+
+
 def test_full_then_incremental_backup_and_restore_round_trip(core):
     vid = machine(core)
     core.vmbk.set_allowed(ADM, "system", True)
@@ -122,6 +162,21 @@ def test_full_then_incremental_backup_and_restore_round_trip(core):
     assert core._store(new_vid).read(0, 4096) == bytes([1]) * 4096
     assert core._store(new_vid).read(4096, 4096) == bytes([2]) * 4096
     assert core.index.vm(new_vid)["name"] == "Restored copy"
+
+
+def test_restoring_as_a_new_machine_with_no_name_given_names_it_after_the_backup(core):
+    """With no new_name from the caller (the restore dialog pre-fills one client-side, but the API itself must still cope with none), the new
+    machine is named after the source machine and the backup point's own moment -- the same MachineName_Date_TimeStamp convention Dropbox shows the
+    backup's own folder under, so the two are recognizable as the same thing."""
+    vid = machine(core, name="Front desk")
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([7]) * 4096)
+    full = core.vmbk.run_now(ADM, vid)
+
+    created = core.vmbk.restore_now(ADM, vid, "system", full["id"], to="new")
+    stamp = vmbackupsvc.V.point_timestamp(full["time"])
+    assert core.index.vm(created["vm"])["name"] == f"Front desk_{stamp}"
 
 
 def test_restore_overwrite_refuses_while_the_machine_is_running(core, monkeypatch):

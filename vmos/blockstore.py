@@ -377,6 +377,12 @@ class DiskStore:
         with self.lock:
             return int.from_bytes(self.dirty, "little").bit_count() * REC
 
+    def full_export_bytes(self):
+        """Roughly how big the next full backup of this disk will be: its data extents, before the all-zero sectors inside them are skipped (cheap --
+        just the extent map, no data read) -- so the real figure export_full_plain ends up writing can be a little smaller than this."""
+        with self.lock:
+            return sum(end - start for start, end in self.data_extents())
+
     def export_diff(self, out):
         with self.lock:
             self.flush()
@@ -417,12 +423,16 @@ class DiskStore:
     # are this disk's PLAINTEXT, not its own ciphertext: plaintext compresses, ciphertext (being indistinguishable from random) does not. A VM
     # Backup compresses and then encrypts the finished, merged file as one piece, under its own key, so a backup is not tied to this disk's keys
     # and can be restored into a different machine, or on a different server, as long as the backup's own key can be found again (vmbackup.py).
-    def export_diff_plain(self, out):
+    def export_diff_plain(self, out, progress=None):
         """Like export_diff: every sector changed since the last export (full or incremental), and resets the dirty map. Held sectors that became
-        all zero are still written (a sector the guest explicitly zeroed is still a change), exactly as export_diff already does."""
+        all zero are still written (a sector the guest explicitly zeroed is still a change), exactly as export_diff already does.
+
+        progress, if given, is called every megabyte or so with the number of plaintext bytes just written, and may raise to stop the export
+        early -- the caller's own cleanup then discards whatever this wrote. Cancelled partway, the dirty map is deliberately NOT reset below, so
+        these sectors are still seen as changed next time."""
         with self.lock:
             self.flush()
-            n_done = 0
+            n_done, batched = 0, 0
             with open(out, "wb") as f:
                 f.write(b"VMOSBK1\n" + json.dumps({"size": self.size}).encode() + b"\n")
                 for n in range(self.size // SECTOR):
@@ -430,13 +440,23 @@ class DiskStore:
                         rec = struct.pack("<Q", n) + self._get(n)
                         f.write(rec + mac(self.mk, b"bk", rec))
                         n_done += 1
+                        if progress:
+                            batched += SECTOR
+                            if batched >= (1 << 20):
+                                progress(batched)
+                                batched = 0
+                if progress and batched:
+                    progress(batched)
             self.reset_dirty()
             return n_done
 
-    def export_full_plain(self, out):
+    def export_full_plain(self, out, progress=None):
         """Every sector this disk holds (its data extents), skipping any that are in fact all zero -- a VM Backup's "full" baseline. Resets the
         dirty map too, so the very next export_diff_plain is a true incremental from this point. Reads in large batches, like rekey_into, not a
-        sector at a time, since a full backup walks the whole disk rather than just what changed."""
+        sector at a time, since a full backup walks the whole disk rather than just what changed.
+
+        progress, if given, is called once per batch (about a megabyte) with the bytes just read, and may raise to stop the export early -- see
+        export_diff_plain for what that leaves behind."""
         with self.lock:
             self.flush()
             n_done = 0
@@ -456,5 +476,7 @@ class DiskStore:
                                 f.write(rec + mac(self.mk, b"bk", rec))
                                 n_done += 1
                         off += take
+                        if progress:
+                            progress(take)
             self.reset_dirty()
             return n_done

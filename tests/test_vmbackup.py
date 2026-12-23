@@ -1,13 +1,15 @@
 """VM Backup & Disaster Recovery: full/incremental/differential/new-full, and restoring a point onto a different disk (a different machine, or a
 different server) under different keys -- that is the whole point of a VM Backup over an ordinary restore point."""
 import json
+import re
 import time
 
 import pytest
 
 from vmos.blockstore import SECTOR, DiskStore
-from vmos.vmbackup import (VMBackupError, any_allowed, apply_restore, apply_retention, chains, clean_keep_days, clean_new_full_days, clean_schedule,
-                            describe_schedule, destination_list, eligible_destination, list_points, next_run, restore_plan, run_backup, vm_meta_snapshot)
+from vmos.vmbackup import (BackupCancelled, Progress, VMBackupError, any_allowed, apply_restore, apply_retention, chains, clean_keep_days,
+                            clean_new_full_days, clean_schedule, describe_schedule, destination_list, eligible_destination, list_points, new_point_name,
+                            next_run, point_timestamp, restore_plan, run_backup, vm_meta_snapshot)
 
 
 def make(tmp_path, vault, name, sectors=16):
@@ -20,6 +22,33 @@ def sec(tag):
 
 
 VM_META = {"name": "vm1", "mem_mb": 2048, "cpus": 2, "profile": "virtio", "net": "nat", "size": 16 * SECTOR}
+
+
+def test_a_points_folder_name_carries_the_machine_name_but_still_sorts_chronologically():
+    names = [new_point_name("Front desk") for _ in range(20)]
+    assert names == sorted(names)                              # list_points relies on this: the folder name alone says the order
+    assert all(n.endswith("_Front_desk") for n in names)        # a space isn't safe in every destination's folder names
+    assert len(set(names)) == len(names)                        # no two collided
+
+
+def test_a_points_folder_name_falls_back_to_the_bare_timestamp_with_no_machine_name():
+    name = new_point_name()
+    assert re.match(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{6}$", name)
+    assert name.startswith(point_timestamp(time.time())[:10])  # at least the date part lines up with "now"
+
+
+def test_an_unsafe_machine_name_is_made_safe_for_a_destination_folder():
+    name = new_point_name("Accounts / Payroll: Q4?")
+    suffix = name[27:]                                          # the stamp is a fixed 26 characters, then "_", then the safe name
+    assert "/" not in suffix and ":" not in suffix and "?" not in suffix
+
+
+def test_a_full_backups_point_folder_on_disk_carries_the_machine_name(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "full", "vm1")
+    folders = [p.name for p in (tmp_path / "dest").iterdir()]
+    assert folders and all(f.endswith("_vm1") for f in folders)
 
 
 def test_full_backup_restores_onto_a_disk_with_different_keys(tmp_path, vault):
@@ -46,6 +75,50 @@ def test_full_backup_skips_zero_sectors_but_restore_still_zero_fills(tmp_path, v
     apply_restore(tmp_path / "dest", {"disk0": tgt}, p["id"], key, "vm1", tmp_path / "scratch")
     assert tgt.read(5 * SECTOR, SECTOR) == sec(9)
     assert tgt.read(0, SECTOR) == bytes(SECTOR)
+
+
+def test_progress_reaches_its_own_total_on_a_full_backup(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    src.write(0, sec(1)); src.write(3 * SECTOR, sec(2))
+    key = vault.subkey("vmbk:vm1", 32)
+    progress = Progress()
+    run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "full", "vm1", progress=progress)
+    done, total = progress.snapshot()
+    # Nothing was cancelled, so every byte either phase reported was counted -- but total is only an estimate (full_export_bytes/dirty_bytes aren't
+    # on quite the same basis as what each phase actually reports a sector as costing: see run_backup's own comment on this), so done lands close
+    # to total rather than exactly on it.
+    assert total > 0 and 0.9 * total <= done <= 1.1 * total
+
+
+def test_progress_reaches_its_own_total_on_an_incremental_backup(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "full", "vm1")             # not tracked -- only the incremental below is
+    src.write(0, sec(3))
+    progress = Progress()
+    run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "incremental", "vm1", progress=progress)
+    done, total = progress.snapshot()
+    assert total > 0 and 0.9 * total <= done <= 1.1 * total
+
+
+def test_cancelling_partway_discards_only_the_new_point_and_keeps_the_dirty_map(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    src.write(0, sec(1))
+    key = vault.subkey("vmbk:vm1", 32)
+    first = run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "full", "vm1")      # an earlier, completed point
+
+    src.write(3 * SECTOR, sec(2))
+    progress = Progress()
+    progress.cancel()                                                  # cancelled before it starts: its very first update() call raises
+    with pytest.raises(BackupCancelled):
+        run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "incremental", "vm1", progress=progress)
+
+    points = list_points(tmp_path / "dest")
+    assert [p["id"] for p in points if p["complete"]] == [first["id"]]  # the cancelled attempt never shows up; the earlier point is untouched
+
+    # the disk's own dirty tracking was never reset by the cancelled attempt, so an ordinary incremental afterwards still sees that same change
+    again = run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "incremental", "vm1")
+    assert again["disks"]["disk0"]["records"] == 1
 
 
 def test_incremental_chain_restores_to_any_point_in_its_history(tmp_path, vault):

@@ -38,10 +38,14 @@ class RunIn(BaseModel):
     kind: str | None = Field(None, max_length=16)
 
 
+class CancelIn(BaseModel):
+    admin_password: str = PW
+
+
 class RestoreIn(BaseModel):
     admin_password: str = PW
     destination: str = Field("", max_length=64)
-    point: str = Field(..., max_length=32)
+    point: str = Field(..., max_length=100)        # a timestamp, plus "_" and a machine name folder-safed to 40 characters -- see new_point_name
     to: str = Field("existing", pattern="^(existing|new)$")
     new_name: str = Field("", max_length=60)
 
@@ -53,7 +57,7 @@ class ForgetIn(BaseModel):
 
 class BrowseIn(BaseModel):
     destination: str = Field("", max_length=64)
-    point: str = Field(..., max_length=32)
+    point: str = Field(..., max_length=100)
 
 
 def register(app, core, S):
@@ -90,6 +94,11 @@ def register(app, core, S):
     @app.post("/api/vmbackup/jobs/{jid}/dismiss", dependencies=S)
     def vmbackup_job_dismiss(jid: str):
         svc().dismiss_job(jid)
+        return {"ok": True}
+
+    @app.post("/api/vmbackup/jobs/{jid}/cancel", dependencies=S)
+    def vmbackup_job_cancel(jid: str, b: CancelIn):
+        svc().cancel_job(b.admin_password, jid)
         return {"ok": True}
 
     @app.get("/api/vmbackup/{vid}/restore-plan/{point}", dependencies=S)

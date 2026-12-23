@@ -159,7 +159,7 @@ class VMBackupManager:
             raise V.VMBackupError("No backup destination is set up yet.")
         if not self.c.key_is_loaded(vid):
             raise V.VMBackupError("This machine is locked. Only the person it belongs to can back it up, by signing in.")
-        if any(j["status"] == "running" and j["vid"] == vid for j in self._jobs.values()):
+        if any(j["status"] in ("running", "cancelling") and j["vid"] == vid for j in self._jobs.values()):
             raise V.VMBackupError("This machine is already being backed up. Wait for that to finish.")
         vm = self.c.index.vm(vid)
         root = self._dest_root(plan["destination"]) / vid
@@ -178,8 +178,8 @@ class VMBackupManager:
         else:
             self.c.audit.log("vmbackup.run", vm=vm["name"], type=requested, destination=plan["destination"], source=source)
 
-        def do_run():
-            point = V.run_backup(root, self._disks_for(vid), self._key_for(vid), V.vm_meta_snapshot(vm), requested, vid)
+        def do_run(progress=None):
+            point = V.run_backup(root, self._disks_for(vid), self._key_for(vid), V.vm_meta_snapshot(vm), requested, vid, progress=progress)
             removed = V.apply_retention(root, plan["keep_days"])
             self.c.audit.log("vmbackup.done", vm=vid, type=point["type"], destination=plan["destination"], removed=len(removed["removed"]), source=source)
             return {k: v for k, v in point.items() if k != "path"}
@@ -188,14 +188,21 @@ class VMBackupManager:
             return do_run()
 
         jid = uuid.uuid4().hex[:8]
+        progress = V.Progress()
         job = {"id": jid, "vid": vid, "vm_name": vm["name"], "type": requested, "destination": plan["destination"],
-               "status": "running", "point": None, "error": "", "started": time.time(), "finished": 0}
+               "status": "running", "point": None, "error": "", "started": time.time(), "finished": 0, "_progress": progress}
         self._jobs[jid] = job
 
         def body():
             try:
-                job["point"] = do_run()
+                job["point"] = do_run(progress)
                 job["status"] = "done"
+            except V.BackupCancelled:
+                job["status"] = "cancelled"
+                try:
+                    self.c.audit.log("vmbackup.cancelled", vm=vid, destination=plan["destination"])
+                except Exception:
+                    pass
             except Exception as e:
                 job["status"] = "error"
                 job["error"] = str(e) if isinstance(e, V.VMBackupError) else "The backup could not be finished. Try again."
@@ -208,19 +215,39 @@ class VMBackupManager:
                 job["finished"] = time.time()
 
         threading.Thread(target=body, daemon=True, name="vmos-vmbackup").start()
-        return dict(job)
+        return {k: v for k, v in job.items() if k != "_progress"}
 
     def jobs(self) -> list[dict]:
-        """Backups started from the "Back up now" button: running now, or finished within the last hour (so the page can say what happened)."""
+        """Backups started from the "Back up now" button: running (or being cancelled) now, or finished within the last hour (so the page can say
+        what happened). A running or cancelling job also carries pct (0-99, or null if a total isn't known yet) and the bytes_done/bytes_total it
+        is based on -- see Progress in vmbackup.py for what that total does and doesn't cover."""
         now = time.time()
-        for k in [k for k, j in self._jobs.items() if j["status"] in ("done", "error") and now - j["finished"] > 3600]:
+        for k in [k for k, j in self._jobs.items() if j["status"] in ("done", "error", "cancelled") and now - j["finished"] > 3600]:
             self._jobs.pop(k, None)
-        return sorted(self._jobs.values(), key=lambda j: j["started"])
+        out = []
+        for j in sorted(self._jobs.values(), key=lambda j: j["started"]):
+            row = {k: v for k, v in j.items() if k != "_progress"}
+            if j["status"] in ("running", "cancelling"):
+                done, total = j["_progress"].snapshot()
+                row["bytes_done"], row["bytes_total"] = done, total
+                row["pct"] = min(99, round(done * 100 / total)) if total else None
+            out.append(row)
+        return out
 
     def dismiss_job(self, jid) -> None:
         j = self._jobs.get(jid)
-        if j and j["status"] in ("done", "error"):
+        if j and j["status"] in ("done", "error", "cancelled"):
             self._jobs.pop(jid, None)
+
+    def cancel_job(self, admin_pw, jid) -> None:
+        """Stops a running backup (started with wait=False) as soon as the chunk it is in the middle of finishes, and discards the partial point --
+        see Progress.update and run_backup's own cleanup in vmbackup.py. Backups already at this destination from earlier runs are untouched."""
+        job = self._jobs.get(jid)
+        if not job or job["status"] != "running":
+            raise V.VMBackupError("That backup is not running any more.")
+        self.c.admin(admin_pw, "vmbackup.cancel", vm=job["vm_name"], destination=job["destination"])
+        job["status"] = "cancelling"
+        job["_progress"].cancel()
 
     def _set_next(self, nxt) -> None:
         try:
@@ -269,7 +296,9 @@ class VMBackupManager:
         key = self._key_for(vid)
         vm_meta = target.get("vm_meta") or {}
         if to == "new":
-            name = V.clean_machine_name(new_name or f"{vm_meta.get('name', 'Machine')} (restored)")
+            stamp = V.point_timestamp(target.get("time") or time.time())
+            base = (vm_meta.get("name") or "Machine")[:59 - len(stamp)]        # leaves room for "<base>_<stamp>" to still fit clean_machine_name's own limit
+            name = V.clean_machine_name(new_name or f"{base}_{stamp}")
             self.c.admin(admin_pw, "vmbackup.restore", vm=vid, destination=dest_id, point=point_id, to="a new machine", name=name)
             created = self.c.create_vm(name, size_gb=max(1, -(-int(vm_meta.get("size", 1 << 30)) // (1 << 30))),
                                         mem_mb=vm_meta.get("mem_mb", 2048), cpus=vm_meta.get("cpus", 2),
