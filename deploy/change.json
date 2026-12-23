@@ -1,10 +1,10 @@
 {
- "id": "c-20261223-153317",
- "title": "Faster downloads, and a real file name for the zip",
- "summary": "Downloading files you just found with search no longer re-reads the whole backup, and the zip is named sensibly.",
+ "id": "c-20261223-162232",
+ "title": "Fix: downloads stopped working after repeated searches",
+ "summary": "Repeated searches were quietly using up the limit on open backup previews, so downloads (and File Level Restore) eventually stopped working until things were given half an hour to time out.",
  "changes": [
-  "Download selected right after a search reuses that search's own work instead of decrypting the backup all over again",
-  "the downloaded zip is named after the machine, the backup's date and time, and the file (e.g. Preview_2026-12-23_13-46-05_notepad.zip)"
+  "a search now reuses an already-open backup preview for a point instead of opening another one for it every time",
+  "closing a shared preview no longer risks closing it out from under something else still using it"
  ],
  "pages": [
   {
