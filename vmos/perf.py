@@ -77,11 +77,13 @@ def read_procs(proc="/proc"):
     return out
 
 
-def breakdown(procs, used, me, machines):
+def breakdown(procs, used, me, machines, index=None):
     """Who holds the memory that is in use. Rows biggest first: {key, label, kind, bytes, count} and, for a machine, `given` (what it was allowed).
 
     me        the pid of VMOS itself; the programs it started (not the machines) are added up as "VMOS helpers"
     machines  {pid: {"name", "given"}} of the awake machine(s)
+    index     Index.stats()'s own answer, if there is one: added to Yado One's own row as `index`, since /proc can say how big that process is
+              but nothing about what is inside it -- the one thing on this list a person could actually do something about.
     """
     kids = {}
     for pid, (_, ppid, _) in procs.items():
@@ -99,7 +101,10 @@ def breakdown(procs, used, me, machines):
             mc = machines[pid]
             rows.append({"key": f"vm:{pid}", "label": mc["name"], "kind": "machine", "bytes": b, "count": 1, "given": mc.get("given", 0)})
         elif pid == me:
-            rows.append({"key": "vmos", "label": "Yado One", "kind": "vmos", "bytes": b, "count": 1})
+            row = {"key": "vmos", "label": "Yado One", "kind": "vmos", "bytes": b, "count": 1}
+            if index:
+                row["index"] = index
+            rows.append(row)
         elif pid in helpers:
             g = groups.setdefault("\0helpers", {"key": "helpers", "label": "Yado One helpers", "kind": "helper", "bytes": 0, "count": 0})
             g["bytes"] += b
@@ -178,7 +183,7 @@ class Perf:
         with self.mu:
             return [[r["t"], r["cpu"], r["used"], r["available"]] for r in self.hist if r["t"] > since]
 
-    def view(self, me, machines, since=0.0, now=None):
+    def view(self, me, machines, since=0.0, now=None, index=None):
         """Everything the Performance page shows, in one answer. `since` is the time of the last point the page already has."""
         row = self.sample(now)
         mem = read_mem(self.proc)
@@ -188,4 +193,4 @@ class Perf:
             load = []
         return {"time": row["t"], "interval": EVERY,
                 "cpu": {"cores": row["cores"], "busy": row["cpu"], "load": load, "model": self.model, "count": len(row["cores"])},
-                "memory": mem, "uses": breakdown(read_procs(self.proc), mem["used"], me, machines), "history": self.history(since)}
+                "memory": mem, "uses": breakdown(read_procs(self.proc), mem["used"], me, machines, index), "history": self.history(since)}

@@ -1,5 +1,4 @@
 """Master File Index: SQLite (+FTS5) held in RAM, persisted only as an AES-256-GCM blob."""
-import hashlib
 import os
 import re
 import sqlite3
@@ -251,3 +250,33 @@ class Index:
         return self.q("""SELECT o.rowid AS id, o.vm_id, o.path, o.version, o.status, o.detail, o.created, v.name AS vm_name FROM overlay o
                          LEFT JOIN vms v ON v.id=o.vm_id WHERE o.version=(SELECT MAX(version) FROM overlay WHERE vm_id=o.vm_id AND path=o.path)
                          ORDER BY o.created DESC LIMIT 100""")
+
+    _PRUNABLE_OVERLAY = """status='applied' OR version < (SELECT MAX(version) FROM overlay o2 WHERE o2.vm_id=overlay.vm_id AND o2.path=overlay.path)"""
+
+    def prune_overlay(self) -> list[tuple]:
+        """Removes overlay rows nothing will ever read again: an edit a later one has since replaced at the same path (no code ever looks past
+        the latest version -- overlay_latest/overlay_pending/overlay_all_latest all filter to it), or one already written into its machine's
+        disk ("applied", so there is nothing left pending for it). A "conflict", "unmapped" or "error" latest row is left alone -- those still
+        need the person's attention, tracked by core.py's own pending-edits count. Returns [(vm_id, blob, size), ...] for every row removed, so
+        the caller (core.py, which owns the actual encrypted files on disk -- this class only ever sees their names) can delete each one's own
+        file; only the row here is this method's job. Also reclaims the space VACUUM would otherwise leave sitting unused."""
+        with self.lock:
+            rows = self.q(f"SELECT vm_id, blob, size FROM overlay WHERE {self._PRUNABLE_OVERLAY}")
+            if rows:
+                self.x(f"DELETE FROM overlay WHERE {self._PRUNABLE_OVERLAY}")
+            removed = [(r["vm_id"], r["blob"], r["size"]) for r in rows]
+        if removed:
+            self._compact(0)
+        return removed
+
+    def stats(self) -> dict:
+        """A snapshot of what this in-memory index actually holds right now -- for the Performance page's own "what's using the memory" list,
+        and to gauge what prune_overlay() above would reclaim before running it. db_bytes is this database's real footprint (SQLite
+        page_count * page_size, the same number VACUUM would shrink); counts are per table; overlay_prunable and overlay_prunable_bytes are how
+        many overlay rows prune_overlay() would remove, and their recorded file sizes added up, without actually removing them."""
+        with self.lock:
+            ps = self.db.execute("PRAGMA page_size").fetchone()[0]
+            pages = self.db.execute("PRAGMA page_count").fetchone()[0]
+            tables = {t: self.q(f"SELECT COUNT(*) n FROM {t}")[0]["n"] for t in ("vms", "files", "fts", "favorites", "overlay", "keywraps", "templates")}
+            p = self.q(f"SELECT COUNT(*) n, COALESCE(SUM(size),0) b FROM overlay WHERE {self._PRUNABLE_OVERLAY}")[0]
+        return {"db_bytes": ps * pages, "tables": tables, "overlay_prunable": p["n"], "overlay_prunable_bytes": p["b"]}

@@ -117,6 +117,29 @@ def test_no_system_line_when_the_programs_already_account_for_everything(proc):
     assert [r["key"] for r in rows] == ["p:big"]
 
 
+def test_yado_ones_own_row_carries_the_file_indexs_footprint_when_there_is_one(proc):
+    """/proc can say how big the Yado One process itself is, but nothing about what is inside it -- that comes from index.stats(), passed
+    through as the "index" field of its own row, and only its own row."""
+    me = 500
+    add_proc(proc, me, "python3", anon_mb=400, ppid=1)
+    add_proc(proc, 700, "gnome-shell", anon_mb=500)
+    stats = {"db_bytes": 150 * MB, "tables": {"files": 9000}, "overlay_prunable": 42, "overlay_prunable_bytes": 3 * MB}
+    by = {r["key"]: r for r in perf.breakdown(perf.read_procs(str(proc)), 1000 * MB, me, {}, index=stats)}
+    assert by["vmos"]["index"] == stats
+    assert "index" not in by["p:gnome-shell"]                                       # nobody else's row gets it
+
+    without = {r["key"]: r for r in perf.breakdown(perf.read_procs(str(proc)), 1000 * MB, me, {})}
+    assert "index" not in without["vmos"]                                          # and it's left out entirely when there is nothing to show
+
+
+def test_the_view_passes_the_file_indexs_stats_through_to_vmos_own_row(proc, monkeypatch):
+    monkeypatch.setattr(perf.time, "sleep", lambda s: None)
+    add_proc(proc, 9999, "python3", anon_mb=400)
+    stats = {"db_bytes": 1024, "tables": {}, "overlay_prunable": 0, "overlay_prunable_bytes": 0}
+    v = perf.Perf(str(proc)).view(9999, {}, now=1000.0, index=stats)
+    assert v["uses"][0]["index"] == stats
+
+
 # ---- sampling --------------------------------------------------------------------------------------------------------------------
 def test_a_core_is_as_busy_as_it_was_between_two_readings(proc, monkeypatch):
     monkeypatch.setattr(perf.time, "sleep", lambda s: write_stat(proc, [(150, 0, 100, 900, 50, 0, 0, 0), (300, 0, 150, 650, 100, 0, 0, 0)]))   # the first look needs a second reading

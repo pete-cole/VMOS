@@ -64,6 +64,7 @@ class VMOS:
         self.maint = Maintenance(self)                 # changes to a machine that is switched off (updates, files), made from the host
         self.perf = Perf()                             # how busy the processor cores and the memory are, and a short history of both (the Performance page)
         self._tidy_mu = threading.Lock()                # one folding of old backup sets at a time
+        self._prune_mu = threading.Lock()               # one cleanup of the file index's own leftovers at a time
         self.storage = Storage(self)                   # how full the disk is, what is using it, and what can be cleared (the Performance page)
         self._waiting_mu = threading.Lock()            # one write of waiting files at a time
         self.consoles: dict[str, dict] = {}            # machine id -> how to reach its screen, for every machine that is awake
@@ -2024,8 +2025,9 @@ class VMOS:
         return out
 
     def performance(self, since=0.0):
-        """How busy the server is: each core, the memory and who holds it, and the readings since `since` (see perf.py)."""
-        return self.perf.view(os.getpid(), self._perf_machines(), since)
+        """How busy the server is: each core, the memory and who holds it, and the readings since `since` (see perf.py). Yado One's own row
+        there gets the file index's own footprint added, since that's the one thing /proc cannot say anything about on its own."""
+        return self.perf.view(os.getpid(), self._perf_machines(), since, index=self.index.stats() if self.index else None)
 
     def journey(self):
         vms = self.index.vms()
@@ -2074,6 +2076,42 @@ class VMOS:
             finally:
                 self._tidy_mu.release()
         threading.Thread(target=run, name="backup-tidy", daemon=True).start()
+
+    def _prune_overlays(self) -> dict:
+        """Best-practice housekeeping for the file index: an edited file's queued write is only ever read back by its latest, still-pending row
+        (index.overlay_latest/overlay_pending), so once a newer edit has replaced one, or it has already been written into its machine's disk,
+        the old row -- and the small encrypted file on disk that held its own copy of the data -- serve no further purpose. Removes both, then
+        reclaims the space that would otherwise sit unused in the in-memory index. Safe to run at any time, awake machines included: it only
+        ever touches overlay rows the rest of the system has already finished with (see index.py's own prune_overlay for exactly which)."""
+        if not self.index:
+            return {"rows": 0, "bytes": 0}
+        removed = self.index.prune_overlay()
+        freed = 0
+        for vid, blob, size in removed:
+            try:
+                (self._vmdir(vid) / "overlay" / blob).unlink(missing_ok=True)
+                freed += size or 0
+            except OSError:
+                pass
+        if removed:
+            self.index.save()
+            self.audit.log("index.pruned", rows=len(removed), bytes=freed)
+        return {"rows": len(removed), "bytes": freed}
+
+    def _prune_overlays_in_background(self):
+        """One at a time, off the scheduler's thread, the same reason _tidy_in_background is: deleting however many on-disk files a
+        long-neglected index has built up can take a moment."""
+        if not self._prune_mu.acquire(blocking=False):
+            return
+        def run():
+            try:
+                self._prune_overlays()
+            except Exception as e:
+                if self.audit:
+                    self.audit.log("index.prune_failed", err=str(e)[:300])
+            finally:
+                self._prune_mu.release()
+        threading.Thread(target=run, name="index-prune", daemon=True).start()
 
     def _backup_need(self, only=None):
         """About how much room the next backup will take: the changed sectors of every disk, plus the restore-point logs, edited-file copies and the index."""
@@ -2469,7 +2507,7 @@ class VMOS:
 
     def _scheduler(self):
         last_save = time.time()
-        last_fw = last_vuln = last_tidy = last_signup = last_pvreset = 0.0
+        last_fw = last_vuln = last_tidy = last_signup = last_pvreset = last_prune = 0.0
         while not self._stop.wait(5):
             try:
                 if self.vuln and self.cfg.vuln_auto and time.time() - last_vuln >= 30:      # the daily vulnerability check, and reading the awake machine now and then
@@ -2517,6 +2555,9 @@ class VMOS:
                     if now - last_tidy >= 3600:
                         last_tidy = now
                         self._tidy_in_background()
+                    if now - last_prune >= 86400:            # daily: file edits a newer one replaced, or already written into their machine, left over in the index
+                        last_prune = now
+                        self._prune_overlays_in_background()
             except RotationBlocked as e:
                 self.audit.log("snapshot.rotation_blocked", snap=e.snap_id)   # needs admin attention; never silently drops
             except Exception as e:
