@@ -526,6 +526,22 @@ def test_search_finds_a_file_everywhere_or_narrowed_to_one_machine(core):
     assert list(scratch.iterdir()) == []
 
 
+def test_search_finds_files_inside_a_windows_disks_own_folders(core):
+    """The cross-backup search must not quietly leave out a Windows disk's own Windows/Program Files folders the way the live search index does
+    (see test_find_also_searches_a_windows_disks_own_folders in test_index_prefetch.py for the direct prefetch.find() case) -- a file like
+    notepad.exe, deep in System32, is exactly the kind of thing someone doing a file-level restore is looking for."""
+    needs_fs()
+    vid = machine(core, size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    ext4_point(core, vid, {"Windows/System32/notepad.exe": "x", "Program Files/Vendor/app.exe": "y", "Users/pete/notes.txt": "z"})
+
+    r = search(core, "system", "notepad")
+    assert len(r["results"]) == 1 and r["results"][0]["vid"] == vid
+    assert {m["path"] for m in r["results"][0]["matches"]} == {"/Windows/System32/notepad.exe"}
+    assert r["errors"] == []
+
+
 def test_search_can_be_narrowed_to_a_date_range(core):
     import json
     needs_fs()

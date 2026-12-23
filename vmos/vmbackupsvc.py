@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from . import prefetch
@@ -26,8 +27,11 @@ STEADY_TYPES = ("incremental", "differential")
 BROWSE_TTL = 1800            # a browse session left open with nothing asked of it this long is reaped: it is scratch space, not a restore
 MAX_BROWSE_SESSIONS = 8      # a reconstructed backup is real scratch disk space on the destination; this bounds how many can be open at once
 MAX_SEARCH_POINTS = 12       # how many backup points one search looks through, newest first -- a hard cap so "everywhere" cannot reconstruct the whole history
-SEARCH_VOLUME_BUDGET = 6.0   # seconds to spend walking one file system before moving on
-SEARCH_OVERALL_BUDGET = 30.0  # seconds the whole search is allowed before it stops and says it stopped early, rather than quietly skipping backups
+SEARCH_WORKERS = 4           # backup points searched at once: each one spends most of its time waiting on the destination (and, in ChainDisk's own
+                             # decrypt, in C code that releases the GIL), so this many run well in parallel even on a modest box
+SEARCH_VOLUME_BUDGET = 20.0  # seconds to spend walking one file system before moving on -- generous now that find() also covers a Windows disk's
+                             # own huge folders (see prefetch.find), and that this whole search is already a background job with nothing waiting on it
+SEARCH_OVERALL_BUDGET = 90.0  # seconds the whole search is allowed before it stops and says it stopped early, rather than quietly skipping backups
 SEARCH_MAX_MATCHES_PER_POINT = 100
 SEARCH_MAX_MATCHES_TOTAL = 300
 MAX_ZIP_FILES = 20000         # a selection this large almost certainly means "the whole disk" was meant, not a deliberate pick of files to recover
@@ -568,11 +572,47 @@ class VMBackupManager:
             return self._search_body(dest_id, query, vid, since, until)
         return self._jobs2.start({"kind": "search", "query": query[:120], "scope": vid or "everywhere"}, fn)
 
+    def _search_one(self, dest_id, v, p, query, names):
+        """Reconstruct and search one backup point -- the unit of work _search_body hands to its thread pool, several running at once. Most of
+        the time here is spent waiting on the destination (a NAS or the cloud) or inside ChainDisk's own decrypt, which like any real crypto
+        library releases the GIL while it works, so this genuinely overlaps across threads rather than just taking turns. Returns
+        (result_dict_or_None, [error_dicts], stopped_early)."""
+        try:
+            store, scratch_dir, target = self._reconstruct(v, dest_id, p["id"], uuid.uuid4().hex[:12])
+        except V.VMBackupError as e:
+            return None, [{"vid": v, "point": p["id"], "message": str(e)}], False
+        matches, errors, stopped = [], [], False
+        try:
+            for vol in prefetch.volumes(store):
+                try:
+                    found = prefetch.find(store, vol["id"], query, limit=SEARCH_MAX_MATCHES_PER_POINT - len(matches), budget=SEARCH_VOLUME_BUDGET)
+                except prefetch.DiskError as e:
+                    errors.append({"vid": v, "point": p["id"], "message": str(e)})
+                    continue
+                matches.extend({**m, "volume": vol["id"]} for m in found["matches"])
+                if found["truncated"]:
+                    stopped = True
+                if len(matches) >= SEARCH_MAX_MATCHES_PER_POINT:
+                    break
+        except prefetch.DiskError as e:                         # e.g. volumes() itself could not make sense of this one point's disk
+            errors.append({"vid": v, "point": p["id"], "message": str(e)})
+        finally:
+            store.close()
+            shutil.rmtree(scratch_dir, ignore_errors=True)
+        result = None
+        if matches:
+            result = {"vid": v, "vm_name": names.get(v) or (target.get("vm_meta") or {}).get("name") or v,
+                      "point_id": p["id"], "point_time": p["time"], "point_type": p["type"], "matches": matches}
+        return result, errors, stopped
+
     def _search_body(self, dest_id, query, vid=None, since=None, until=None) -> dict:
         """Files or folders whose name holds `query` (case-insensitive), in complete backup points at `dest_id`: every machine that has backups
         there (vid=None, "everywhere"), or just one (vid). since/until (epoch seconds) narrow it to points made in that span; given neither, the
-        newest points are searched first. A search is bounded on purpose -- MAX_SEARCH_POINTS points at most, SEARCH_OVERALL_BUDGET seconds at
-        most -- and says in the result when it stopped early, rather than silently leaving some backups unsearched."""
+        newest points are searched first. Up to SEARCH_WORKERS backup points are reconstructed and searched at once, in newest-first batches,
+        rather than one at a time -- each one is mostly waiting on the destination or on its own decrypt, so this genuinely speeds a search up
+        rather than just doing the same work in a different order. A search is still bounded on purpose -- MAX_SEARCH_POINTS points at most,
+        SEARCH_OVERALL_BUDGET seconds at most, checked between batches -- and says in the result when it stopped early, rather than silently
+        leaving some backups unsearched."""
         root = self._dest_root(dest_id)
         vids = [vid] if vid else V.list_machines(root)
         names = {m["id"]: m["name"] for m in self.machines()}
@@ -590,46 +630,27 @@ class VMBackupManager:
         points_available = len(candidates)
         candidates = candidates[:MAX_SEARCH_POINTS]
         deadline = time.time() + SEARCH_OVERALL_BUDGET
-        results, errors, total_matches = [], [], 0
+        results, errors, total_matches, searched = [], [], 0, 0
         stopped_early = points_available > len(candidates)
-        for v, p in candidates:
-            if time.time() >= deadline:
-                stopped_early = True
-                break
-            try:
-                store, scratch_dir, target = self._reconstruct(v, dest_id, p["id"], uuid.uuid4().hex[:12])
-            except V.VMBackupError as e:
-                errors.append({"vid": v, "point": p["id"], "message": str(e)})
-                continue
-            matches = []
-            try:
-                for vol in prefetch.volumes(store):
-                    if time.time() >= deadline:
-                        stopped_early = True
-                        break
-                    try:
-                        found = prefetch.find(store, vol["id"], query, limit=SEARCH_MAX_MATCHES_PER_POINT - len(matches), budget=SEARCH_VOLUME_BUDGET)
-                    except prefetch.DiskError as e:
-                        errors.append({"vid": v, "point": p["id"], "message": str(e)})
-                        continue
-                    matches.extend({**m, "volume": vol["id"]} for m in found["matches"])
-                    if found["truncated"]:
-                        stopped_early = True
-                    if len(matches) >= SEARCH_MAX_MATCHES_PER_POINT:
-                        break
-            except prefetch.DiskError as e:                     # e.g. volumes() itself could not make sense of this one point's disk
-                errors.append({"vid": v, "point": p["id"], "message": str(e)})
-            finally:
-                store.close()
-                shutil.rmtree(scratch_dir, ignore_errors=True)
-            if matches:
-                total_matches += len(matches)
-                results.append({"vid": v, "vm_name": names.get(v) or (target.get("vm_meta") or {}).get("name") or v,
-                                 "point_id": p["id"], "point_time": p["time"], "point_type": p["type"], "matches": matches})
-            if total_matches >= SEARCH_MAX_MATCHES_TOTAL:
-                stopped_early = True
-                break
-        self.c.audit.log("vmbackup.search", query=query[:120], scope=(vid or "everywhere"), points=len(results) + len(errors))
+        pending = list(candidates)
+        with ThreadPoolExecutor(max_workers=SEARCH_WORKERS) as ex:
+            while pending:
+                if time.time() >= deadline or total_matches >= SEARCH_MAX_MATCHES_TOTAL:
+                    stopped_early = True
+                    break
+                batch, pending = pending[:SEARCH_WORKERS], pending[SEARCH_WORKERS:]
+                for fut in as_completed([ex.submit(self._search_one, dest_id, v, p, query, names) for v, p in batch]):
+                    result, errs, stopped = fut.result()
+                    searched += 1
+                    errors.extend(errs)
+                    stopped_early = stopped_early or stopped
+                    if result:
+                        total_matches += len(result["matches"])
+                        results.append(result)
+        if pending:
+            stopped_early = True
+        results.sort(key=lambda r: r["point_time"], reverse=True)   # batches can finish out of order; keep the newest-first promise regardless
+        self.c.audit.log("vmbackup.search", query=query[:120], scope=(vid or "everywhere"), points=searched)
         return {"results": results, "errors": errors, "points_searched": len(candidates), "points_available": points_available, "truncated": stopped_early}
 
     def forget(self, admin_pw, vid, dest_id) -> None:

@@ -77,6 +77,37 @@ def test_find_looks_for_files_and_folders_by_name(tmp_path, vault):
         prefetch.find(st, vol, "   ")
 
 
+@pytest.mark.skipif(not prefetch.available() or not shutil.which("mkfs.ext4"), reason="needs pytsk3 + mkfs.ext4")
+def test_find_also_searches_a_windows_disks_own_folders(tmp_path, vault):
+    """scan() (the live-machine search index) skips a Windows disk's own Windows/Program Files/ProgramData folders to keep its in-memory index
+    small -- but find() (cross-backup, file-level-restore search) must not: someone recovering a file is exactly as likely to be looking for a
+    system file like notepad.exe, deep in Windows\\System32, as for one of their own documents. _windows_root() only looks at top-level folder
+    NAMES, so an ordinary ext4 image with folders literally named Windows/Program Files/Users is enough to trigger the same "this is a Windows
+    disk" detection find() itself checks -- no real NTFS volume needed for this one."""
+    src = tmp_path / "root"
+    (src / "Windows" / "System32").mkdir(parents=True)
+    (src / "Windows" / "System32" / "notepad.exe").write_text("x")
+    (src / "Program Files" / "Vendor").mkdir(parents=True)
+    (src / "Users" / "pete").mkdir(parents=True)
+    (src / "Users" / "pete" / "notes.txt").write_text("y")
+    img = tmp_path / "g3.img"
+    subprocess.run(["truncate", "-s", "16M", img], check=True)
+    subprocess.run(["mkfs.ext4", "-q", "-d", str(src), str(img)], check=True)
+    st = DiskStore.create(tmp_path / "vmw", "vmw", 16 << 20, vault.subkey("disk:vmw", 64), vault.subkey("mac:vmw"), vault.subkey("meta:vmw"), vault.admin_pub)
+    with open(img, "rb") as f:
+        off = 0
+        while chunk := f.read(1 << 20):
+            st.write(off, chunk); off += len(chunk)
+    vols = prefetch.volumes(st)
+    assert vols and vols[0]["system"] == "windows"                 # confirms this is detected as a Windows disk -- the same gate find() checks
+    vol = vols[0]["id"]
+
+    hit = prefetch.find(st, vol, "notepad")
+    assert {m["path"] for m in hit["matches"]} == {"/Windows/System32/notepad.exe"}
+    assert not hit["truncated"]
+    assert {m["path"] for m in prefetch.find(st, vol, "notes")["matches"]} == {"/Users/pete/notes.txt"}  # an ordinary folder is still found too
+
+
 # ---------------------------------------------------------------------------------------------------------------------- the index lives in memory: keep it small
 def _ntfs_store(tmp_path, vault, files):
     """A real NTFS volume (made with libguestfs) copied into a DiskStore. files: {path: bytes}"""

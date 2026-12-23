@@ -16,9 +16,13 @@ except ImportError:  # pragma: no cover
 TEXT_EXT = {".txt", ".md", ".csv", ".json", ".log", ".py", ".js", ".html", ".xml", ".yml", ".yaml", ".ini", ".conf", ".cfg", ".sh", ".c", ".h", ".rs", ".go", ".java", ".sql", ".tex", ".rtf"}
 MAX_INDEX_READ, MAX_FILES = 1 << 20, 200_000
 MAX_TEXT_FILE, MAX_TEXT_TOTAL = 256 << 10, 128 << 20          # the search index lives in memory: at most this much text per file and per machine
-# A Windows system disk: its own folders hold hundreds of thousands of files nobody searches for (logs, manifests, ...) and made the index several GB. Skipped at the top of the volume.
+# A Windows system disk's own folders hold hundreds of thousands of files nobody searches for (logs, manifests, ...) and made scan()'s in-memory
+# index several GB, so scan() skips them at the top of the volume. find() (cross-backup, file-level-restore search) does NOT use this: someone
+# recovering a file may be looking for exactly a file living in one of these folders (a missing notepad.exe, a vendor's own Program Files folder),
+# and a plain filename walk carries none of scan()'s per-file text-extraction cost, so there is no index-size reason to leave them out there.
 WINDOWS_OWN = {"windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information", "perflogs", "recovery", "windows.old", "$windows.~bt", "$windows.~ws"}
 WINDOWS_OWN_LIKE = ("/Windows/%", "/Program Files/%", "/Program Files (x86)/%", "/ProgramData/%", "/$Recycle.Bin/%", "/System Volume Information/%", "/PerfLogs/%", "/Recovery/%", "/Windows.old/%")
+FIND_MAX_WALKED = 3_000_000    # find()'s own, much higher walked-file cap: unlike scan() it now covers a Windows disk's own huge folders too
 
 
 def available():
@@ -248,17 +252,19 @@ def open_path(store, volume, path):
 
 
 def find(store, volume, query, limit=200, budget=15.0):
-    """Walk every folder of one volume looking for files or folders whose name holds `query` (case-insensitive, substring). Returns
-    {"matches": [{"path", "type" ("file" or "dir"), "size", "mtime"}], "truncated": bool} -- stopped early once `limit` matches are found, or
-    `budget` seconds have passed: a disk can hold millions of names, and this is for an interactive search, not a full index (see scan() for
-    that)."""
+    """Walk every folder of one volume, Windows's own huge Windows/Program Files/ProgramData folders included, looking for files or folders
+    whose name holds `query` (case-insensitive, substring, matched anywhere in the name -- "notepad" finds "notepad.exe" just as it finds a
+    folder literally called "notepad"). Returns {"matches": [{"path", "type" ("file" or "dir"), "size", "mtime"}], "truncated": bool} -- stopped
+    early once `limit` matches are found, or `budget` seconds have passed, or FIND_MAX_WALKED entries have been looked at: a disk can hold
+    millions of names, and this is for an interactive search, not a full index (see scan() for that). Unlike scan(), this never leaves out a
+    Windows disk's own folders: file-level restore is exactly when someone is looking for a system file, a vendor's own program, or anything
+    else that happens to live there."""
     query = (query or "").strip().lower()
     if not query:
         raise DiskError("Type something to search for.")
     fs = _open_volume(store, volume)
     deadline = time.monotonic() + budget
     matches, truncated, walked = [], False, 0
-    skip = WINDOWS_OWN if _windows_root(fs) else set()
     seen, stack = set(), [(fs.open_dir(path="/"), "")]
     while stack:
         if time.monotonic() > deadline:
@@ -280,8 +286,6 @@ def find(store, volume, query, limit=200, budget=15.0):
             walked += 1
             full = f"{base}/{name}"
             if m.type == pytsk3.TSK_FS_META_TYPE_DIR:
-                if base == "" and name.lower() in skip:
-                    continue
                 seen.add(m.addr)
                 try:
                     stack.append((e.as_directory(), full))
@@ -294,7 +298,7 @@ def find(store, volume, query, limit=200, budget=15.0):
             if len(matches) >= limit:
                 truncated = True
                 break
-            if walked >= MAX_FILES:
+            if walked >= FIND_MAX_WALKED:
                 truncated = True
                 break
         if truncated:
