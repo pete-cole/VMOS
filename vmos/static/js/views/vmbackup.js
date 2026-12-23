@@ -25,6 +25,21 @@ function fmtRestoreName(name, t) {
   return `${(name || "Machine").slice(0, 59 - stamp.length)}_${stamp}`;
 }
 
+const FILENAME_UNSAFE_RE = /[^A-Za-z0-9._-]+/g;
+const safeFileName = (s, max = 60) => (String(s || "").trim().replace(FILENAME_UNSAFE_RE, "_").replace(/^_+|_+$/g, "") || "file").slice(0, max);
+// The suggested name for a "Download selected" zip: the machine, the backup's own moment, and -- when exactly one item was picked -- that
+// item's own name, its extension dropped (the zip's own .zip extension replaces it): "notepad.exe" from "Preview"'s backup suggests
+// "Preview_2026-12-23_13-46-05_notepad.zip" rather than the meaningless "selected-files.zip". Several items picked at once get a plain
+// "_files.zip" tail instead, since no single name would describe the lot of them.
+function zipFileName(machineName, pointTime, items) {
+  const base = `${safeFileName(machineName)}_${fmtPointStamp(pointTime)}`;
+  if (items.length === 1) {
+    const leaf = (items[0].path.split("/").pop() || "file").replace(/\.[^.]+$/, "");
+    return `${base}_${safeFileName(leaf)}.zip`;
+  }
+  return `${base}_files.zip`;
+}
+
 const TYPE_HELP = {
   full: ["Full", "Every bit of the machine's disks, kept on its own. The slowest and biggest backup, but the only kind a restore can start from."],
   incremental: ["Incremental", "Only what changed since the last backup of any kind. Small and quick, but restoring a later one means replaying the full backup and every incremental after it, in order."],
@@ -437,7 +452,7 @@ function browseDialog(vid, name, point) {
       const r = await waitJob2(started);
       if (!alive) return;
       if (r.cut_short) toast("The selection held more files than could be zipped at once -- only the first ones are included.", "info", 7000);
-      const a = h("a", { href: `/api/vmbackup/browse/${handle}/download-zip`, download: "selected-files.zip" });
+      const a = h("a", { href: `/api/vmbackup/browse/${handle}/download-zip`, download: zipFileName(name, point.time, items) });
       document.body.append(a); a.click(); a.remove();
     } catch (e) { if (alive) toast(e.message, "error"); }
     finally { zipping = false; if (alive) updateDlBtn(); }
@@ -568,6 +583,10 @@ function searchDialog(ctx, v) {
   function groupKey(grp) { return `${grp.vid}:${grp.point_id}`; }
   async function ensureHandle(grp) {
     const gk = groupKey(grp);
+    // the search itself already decrypted this point to look inside it, and kept that open as a real browse session (grp.bid) rather than
+    // throwing it away -- reuse it so downloading right after a search doesn't pay to decrypt the whole backup all over again. Only fall back
+    // to opening a fresh one if the search didn't keep one open (too many were already open at once) or this came from an older search result.
+    if (grp.bid && !handles.has(gk)) handles.set(gk, Promise.resolve(grp.bid));
     if (!handles.has(gk)) handles.set(gk, api(`/api/vmbackup/${grp.vid}/browse`, { point: grp.point_id }).then((started) => waitJob2(started).then((r) => r.bid)).catch((e) => { handles.delete(gk); throw e; }));
     return handles.get(gk);
   }
@@ -606,7 +625,7 @@ function searchDialog(ctx, v) {
       const r = await waitJob2(started);
       if (!alive) return;
       if (r.cut_short) toast("The selection held more files than could be zipped at once -- only the first ones are included.", "info", 7000);
-      const a = h("a", { href: `/api/vmbackup/browse/${handle}/download-zip`, download: "selected-files.zip" });
+      const a = h("a", { href: `/api/vmbackup/browse/${handle}/download-zip`, download: zipFileName(grp.vm_name, grp.point_time, items) });
       document.body.append(a); a.click(); a.remove();
     } catch (e) { if (alive) toast(e.message, "error"); }
     finally { if (alive) updateGroupButton(gk); }

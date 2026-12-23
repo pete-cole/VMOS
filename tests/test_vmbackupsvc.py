@@ -514,14 +514,62 @@ def test_search_finds_a_file_everywhere_or_narrowed_to_one_machine(core):
     assert everywhere["results"][0]["vm_name"] == "Desk 1"
     assert any(m["path"] == "/docs/march_invoice.pdf" for m in everywhere["results"][0]["matches"])
     assert everywhere["truncated"] is False and everywhere["errors"] == []
+    assert everywhere["results"][0]["bid"] in core.vmbk._browse   # kept open: a "Download selected" click right after reuses it, no reconstructing again
 
     just_v2 = search(core, "system", "invoice", vid=v2)
-    assert just_v2["results"] == []                              # v2 has no file matching "invoice"
+    assert just_v2["results"] == []                              # v2 has no file matching "invoice" -- nothing kept open for it
 
     nothing_everywhere = search(core, "system", "todo")
     assert {r["vid"] for r in nothing_everywhere["results"]} == {v2}
+    assert nothing_everywhere["results"][0]["bid"] in core.vmbk._browse
 
-    # every scratch disk made along the way was cleaned up again
+    # a point that matched nothing had its scratch disk cleaned up at once; a point that matched something stays open until closed
+    for r in everywhere["results"] + nothing_everywhere["results"]:
+        core.vmbk.browse_close(r["bid"])
+    scratch = core.vmbk._scratch_dir("system")
+    assert list(scratch.iterdir()) == []
+
+
+def test_search_results_keep_their_reconstruction_open_for_an_immediate_download(core):
+    """The whole point of keeping a match's reconstruction open: "Download selected" right after a search must not have to decrypt the whole
+    backup chain all over again -- the search already did that once to look inside it. A result's own "bid" is a real, already-open browse
+    session, usable right away with no second browse_open_start/_reconstruct needed."""
+    needs_fs()
+    vid = machine(core, size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    ext4_point(core, vid, {"docs/march_invoice.pdf": "x"})
+
+    r = search(core, "system", "invoice")
+    bid = r["results"][0]["bid"]
+    assert bid in core.vmbk._browse                               # already open -- no browse_open_start call needed to use it
+
+    vols = core.vmbk.browse_volumes(bid)                           # works immediately, straight off the search's own reconstruction
+    assert vols and vols[0]["type"] == "ext4"
+    jid = core.vmbk.browse_download_selected(bid, [{"volume": vols[0]["id"], "path": "/docs/march_invoice.pdf", "type": "file"}])["id"]
+    result = wait_job(core, jid)
+    assert result["files"] == 1
+    with zipfile.ZipFile(core.vmbk.browse_zip_path(bid)) as z:
+        assert z.read("docs/march_invoice.pdf") == b"x"
+
+    core.vmbk.browse_close(bid)
+    with pytest.raises(VMBackupError):
+        core.vmbk.browse_volumes(bid)                              # closed like any other browse session
+
+
+def test_search_falls_back_to_closing_its_reconstruction_once_too_many_browse_sessions_are_open(core, monkeypatch):
+    """When there's no room to keep a match's reconstruction open (MAX_BROWSE_SESSIONS already reached by other open previews), a search still
+    finds and reports the match -- it just can't offer an instant download for it, so its scratch disk is cleaned up at once instead, same as a
+    point that matched nothing. A later download of that file simply reconstructs fresh, same as it always has."""
+    needs_fs()
+    monkeypatch.setattr(vmbackupsvc, "MAX_BROWSE_SESSIONS", 0)
+    vid = machine(core, size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    ext4_point(core, vid, {"docs/march_invoice.pdf": "x"})
+
+    r = search(core, "system", "invoice")
+    assert r["results"][0]["bid"] is None
     scratch = core.vmbk._scratch_dir("system")
     assert list(scratch.iterdir()) == []
 

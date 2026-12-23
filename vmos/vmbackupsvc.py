@@ -94,6 +94,7 @@ class VMBackupManager:
     def __init__(self, core):
         self.c = core
         self._browse = {}        # handle -> {store, dir, t, vid, point}: open "look inside a backup" sessions, each its own throwaway disk
+        self._browse_lock = threading.Lock()   # guards the check-then-insert on _browse: search registers sessions from several worker threads at once
         self._last_tick = 0.0
         self._jobs = {}           # jid -> {id, vid, vm_name, type, destination, status, point, error, started, finished}: backups started with
                                    # wait=False (the "Back up now" button), running in the background or finished within the last hour
@@ -405,8 +406,9 @@ class VMBackupManager:
             raise V.VMBackupError("This server cannot read machine disks (the pytsk3 package is missing).")
         vid = V.clean_vid(vid)
         self._browse_gc()
-        if len(self._browse) >= MAX_BROWSE_SESSIONS:
-            raise V.VMBackupError("Too many backup previews are open at once. Close one first, then try again.")
+        with self._browse_lock:
+            if len(self._browse) >= MAX_BROWSE_SESSIONS:
+                raise V.VMBackupError("Too many backup previews are open at once. Close one first, then try again.")
         root = self._dest_root(dest_id) / vid
         if not next((p for p in V.list_points(root) if p["id"] == point_id and p["complete"]), None):
             raise V.VMBackupError("That backup point was not found.")
@@ -426,7 +428,8 @@ class VMBackupManager:
                 store.close()
                 shutil.rmtree(scratch_dir, ignore_errors=True)
                 raise
-            self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id, "destination": dest_id}
+            with self._browse_lock:
+                self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id, "destination": dest_id}
             self.c.audit.log("vmbackup.browse_opened", vm=vid, destination=dest_id, point=point_id)
             return {"bid": bid, "volumes": vols}
 
@@ -531,15 +534,18 @@ class VMBackupManager:
         return p
 
     def browse_close(self, bid) -> None:
-        h = self._browse.pop(bid, None)
+        with self._browse_lock:
+            h = self._browse.pop(bid, None)
         if h:
             self._browse_discard(h)
 
     def close_all_browse(self) -> None:
         """Called as the vault locks: a scratch disk is plain data on disk, not something the vault protects, so it is cleaned up here rather than
         left for the next unlock to find."""
-        for bid in list(self._browse):
-            self._browse_discard(self._browse.pop(bid))
+        with self._browse_lock:
+            taken = [self._browse.pop(bid) for bid in list(self._browse)]
+        for h in taken:
+            self._browse_discard(h)
 
     def _browse_discard(self, h) -> None:
         try:
@@ -549,9 +555,10 @@ class VMBackupManager:
         shutil.rmtree(h["dir"], ignore_errors=True)
 
     def _browse_gc(self) -> None:
-        stale = [bid for bid, h in self._browse.items() if time.time() - h["t"] > BROWSE_TTL]
-        for bid in stale:
-            self._browse_discard(self._browse.pop(bid))
+        with self._browse_lock:
+            taken = [self._browse.pop(bid) for bid, h in list(self._browse.items()) if time.time() - h["t"] > BROWSE_TTL]
+        for h in taken:
+            self._browse_discard(h)
 
     # ---- cross-backup search: find a file by name, everywhere or on one machine, across a date or a date range --------------------------------
     def search_start(self, dest_id, query, vid=None, since=None, until=None) -> dict:
@@ -572,11 +579,28 @@ class VMBackupManager:
             return self._search_body(dest_id, query, vid, since, until)
         return self._jobs2.start({"kind": "search", "query": query[:120], "scope": vid or "everywhere"}, fn)
 
+    def _keep_as_browse_session(self, store, scratch_dir, vid, dest_id, point_id):
+        """Register an already-built reconstruction as a real browse session -- the same bookkeeping browse_open_start itself uses -- so that a
+        "Download selected" click right after a search that matched this point can zip straight out of it instead of reconstructing the whole
+        backup all over again: decrypting the chain is the slow part here, not the search, so paying it twice for the same point would double
+        the wait for nothing. Bounded by the same MAX_BROWSE_SESSIONS as any other open preview; returns the new bid, or None if that cap is
+        already reached, in which case the caller tears the reconstruction down itself and a later download just reconstructs fresh, same as
+        it always has."""
+        with self._browse_lock:
+            if len(self._browse) >= MAX_BROWSE_SESSIONS:
+                return None
+            bid = uuid.uuid4().hex[:12]
+            self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id, "destination": dest_id}
+        self.c.audit.log("vmbackup.browse_opened", vm=vid, destination=dest_id, point=point_id)
+        return bid
+
     def _search_one(self, dest_id, v, p, query, names):
         """Reconstruct and search one backup point -- the unit of work _search_body hands to its thread pool, several running at once. Most of
         the time here is spent waiting on the destination (a NAS or the cloud) or inside ChainDisk's own decrypt, which like any real crypto
         library releases the GIL while it works, so this genuinely overlaps across threads rather than just taking turns. Returns
-        (result_dict_or_None, [error_dicts], stopped_early)."""
+        (result_dict_or_None, [error_dicts], stopped_early). A point that turns up a match keeps its reconstruction open as a real browse
+        session (see _keep_as_browse_session) and the result carries that session's "bid", so the frontend can download straight from it; a
+        point with nothing found has its scratch disk torn down at once, same as before."""
         try:
             store, scratch_dir, target = self._reconstruct(v, dest_id, p["id"], uuid.uuid4().hex[:12])
         except V.VMBackupError as e:
@@ -596,13 +620,14 @@ class VMBackupManager:
                     break
         except prefetch.DiskError as e:                         # e.g. volumes() itself could not make sense of this one point's disk
             errors.append({"vid": v, "point": p["id"], "message": str(e)})
-        finally:
+        bid = self._keep_as_browse_session(store, scratch_dir, v, dest_id, p["id"]) if matches else None
+        if bid is None:
             store.close()
             shutil.rmtree(scratch_dir, ignore_errors=True)
         result = None
         if matches:
             result = {"vid": v, "vm_name": names.get(v) or (target.get("vm_meta") or {}).get("name") or v,
-                      "point_id": p["id"], "point_time": p["time"], "point_type": p["type"], "matches": matches}
+                      "point_id": p["id"], "point_time": p["time"], "point_type": p["type"], "matches": matches, "bid": bid}
         return result, errors, stopped
 
     def _search_body(self, dest_id, query, vid=None, since=None, until=None) -> dict:
