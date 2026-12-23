@@ -8,6 +8,9 @@ import { note, chip, field } from "./storui.js";
 
 const qs = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
 const joinPath = (dir, name) => (dir === "/" ? "" : dir) + "/" + name;
+// A backup point's own moment, as a plain calendar date and clock time (the same convention other pages use for a fixed moment) -- ago() alone
+// ("35 min ago") says how long ago but not which day, which matters once there is more than a day or two of backups to tell apart.
+const fmtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "–");
 
 // A backup point's own time, formatted the one way it shows up everywhere: in its folder name at the destination (server-side, vmbackup.py's own
 // point_timestamp) and in the name a restore suggests by default, below -- so the two read as the same moment at a glance.
@@ -335,11 +338,12 @@ async function loadPoints(ctx, vid, box, name) {
   let r;
   try { r = await api(`/api/vmbackup/${vid}/points`); } catch (e) { clear(box).append(note("bad", e.message)); return; }
   const points = r.points.filter((p) => p.complete).slice().reverse();
-  clear(box).append(points.length ? h("table", { class: "dir-table", style: { width: "100%" } },
+  clear(box).append(h("div", { class: "muted", style: { fontSize: "13px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.02em" } }, "Existing Backups"),
+    points.length ? h("table", { class: "dir-table", style: { width: "100%" } },
     h("tbody", {}, points.map((p) => h("tr", {},
-      h("td", {}, icon("clock", 14), " ", ago(p.time)), h("td", {}, typeChip(p.type)),
+      h("td", {}, icon("clock", 14), " ", h("span", { title: ago(p.time) }, fmtDate(p.time))), h("td", {}, typeChip(p.type)),
       h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
-        h("button", { class: "btn sm ghost", type: "button", onclick: () => browseDialog(vid, name, p) }, icon("folder", 14), "Browse files…"), " ",
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => browseDialog(vid, name, p) }, icon("folder", 14), "File Level Restore…"), " ",
         h("button", { class: "btn sm ghost", type: "button", onclick: () => restoreDialog(ctx, vid, name, p, () => loadPoints(ctx, vid, box, name)) }, icon("download", 14), "Restore…")))))) :
     h("p", { class: "muted", style: { margin: 0 } }, "No backups yet."));
 }
@@ -352,7 +356,7 @@ function browseDialog(vid, name, point) {
   const selected = new Map();    // "vol:path" -> {volume, path, type}: the tree view's own checkboxes
   const body = h("div", { class: "stack", style: { gap: "10px" } }, h("p", { class: "muted row", style: { margin: 0, gap: "8px" } }, h("span", { class: "spin" }), "Opening the backup…"));
   const dlBtn = h("button", { class: "btn sm primary", type: "button", disabled: true, onclick: downloadSelected }, icon("download", 14), "Download selected");
-  const m = modal({ title: `Browse files -- ${name}`, wide: true, body: [body], actions: [{ label: "Close", kind: "ghost", value: "no" }] });
+  const m = modal({ title: `File Level Restore -- ${name}`, wide: true, body: [body], actions: [{ label: "Close", kind: "ghost", value: "no" }] });
   m.done.then(async () => {
     alive = false;
     for (let i = 0; i < 20 && zipping; i++) await new Promise((res) => setTimeout(res, 300));   // let a zip already building finish first, briefly
@@ -545,7 +549,9 @@ function restoreWizard(ctx, v) {
 // ---- cross-backup search: a file by name, everywhere or on one machine, across a date or a date range -------------------------------------------
 function searchDialog(ctx, v) {
   const names = Object.fromEntries(v.machines.map((m) => [m.id, m.name]));
-  const handles = new Map();                                     // "vid:point" -> Promise<handle>, opened the first time a file from that point is downloaded
+  const handles = new Map();                                     // "vid:point" -> Promise<bid>, opened the first time a file from that point is downloaded
+  const selected = new Map();                                    // "vid:point" -> Map("volume:path" -> {volume, path, type}): that backup's own checked matches
+  const groupButtons = new Map();                                // "vid:point" -> its own "Download selected" button, updated in place (no full redraw)
   let alive = true;
 
   const scopeEverywhere = h("input", { type: "radio", name: "vmbk-search-scope", checked: true });
@@ -559,24 +565,67 @@ function searchDialog(ctx, v) {
   const q = h("input", { class: "input", type: "text", placeholder: "File or folder name" });
   const results = h("div", { class: "stack", style: { gap: "12px" } });
 
+  function groupKey(grp) { return `${grp.vid}:${grp.point_id}`; }
+  async function ensureHandle(grp) {
+    const gk = groupKey(grp);
+    if (!handles.has(gk)) handles.set(gk, api(`/api/vmbackup/${grp.vid}/browse`, { point: grp.point_id }).then((started) => waitJob2(started).then((r) => r.bid)).catch((e) => { handles.delete(gk); throw e; }));
+    return handles.get(gk);
+  }
+
   async function download(grp, mt) {
-    const key = `${grp.vid}:${grp.point_id}`;
-    if (!handles.has(key)) handles.set(key, api(`/api/vmbackup/${grp.vid}/browse`, { point: grp.point_id }).then((started) => waitJob2(started).then((r) => r.bid)).catch((e) => { handles.delete(key); throw e; }));
     let handle;
-    try { handle = await handles.get(key); } catch (e) { toast(e.message, "error"); return; }
+    try { handle = await ensureHandle(grp); } catch (e) { toast(e.message, "error"); return; }
     if (!alive) return;
     const a = h("a", { href: `/api/vmbackup/browse/${handle}/download?${qs({ volume: mt.volume, path: mt.path })}`, download: mt.path.split("/").pop() || "file" });
     document.body.append(a); a.click(); a.remove();
   }
 
+  function updateGroupButton(gk) {
+    const btn = groupButtons.get(gk);
+    if (!btn) return;
+    const n = (selected.get(gk) || new Map()).size;
+    btn.disabled = n === 0;
+    btn.replaceChildren(icon("download", 14), n ? `Download selected (${n})` : "Download selected");
+  }
+  function toggleSelect(grp, mt, checked) {
+    const gk = groupKey(grp);
+    if (!selected.has(gk)) selected.set(gk, new Map());
+    const m = selected.get(gk);
+    const ik = `${mt.volume}:${mt.path}`;
+    if (checked) m.set(ik, { volume: mt.volume, path: mt.path, type: mt.type }); else m.delete(ik);
+    updateGroupButton(gk);
+  }
+  async function downloadSelectedGroup(grp) {
+    const gk = groupKey(grp), btn = groupButtons.get(gk);
+    const items = [...(selected.get(gk) || new Map()).values()];
+    if (!items.length) return;
+    if (btn) { btn.disabled = true; btn.replaceChildren(icon("download", 14), "Zipping…"); }
+    try {
+      const handle = await ensureHandle(grp);
+      const started = await api(`/api/vmbackup/browse/${handle}/download-selected`, { items });
+      const r = await waitJob2(started);
+      if (!alive) return;
+      if (r.cut_short) toast("The selection held more files than could be zipped at once -- only the first ones are included.", "info", 7000);
+      const a = h("a", { href: `/api/vmbackup/browse/${handle}/download-zip`, download: "selected-files.zip" });
+      document.body.append(a); a.click(); a.remove();
+    } catch (e) { if (alive) toast(e.message, "error"); }
+    finally { if (alive) updateGroupButton(gk); }
+  }
+
   function drawResults(r) {
     clear(results);
+    groupButtons.clear();
     if (r.errors.length) results.append(note("warn", `${r.errors.length} backup${r.errors.length === 1 ? "" : "s"} could not be read and ${r.errors.length === 1 ? "was" : "were"} skipped.`));
     if (!r.results.length) { results.append(h("p", { class: "muted" }, "No matches.")); return; }
     for (const grp of r.results) {
+      const gk = groupKey(grp);
+      const dlBtn = h("button", { class: "btn sm ghost", type: "button", disabled: true, onclick: () => downloadSelectedGroup(grp) }, icon("download", 14), "Download selected");
+      groupButtons.set(gk, dlBtn);
       results.append(h("div", { class: "card", style: { padding: "12px" } },
-        h("div", { class: "row", style: { gap: "8px", alignItems: "center", flexWrap: "wrap" } }, icon("cube", 16), h("b", {}, grp.vm_name), typeChip(grp.point_type), h("span", { class: "muted" }, ago(grp.point_time))),
+        h("div", { class: "row", style: { gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+          icon("cube", 16), h("b", {}, grp.vm_name), typeChip(grp.point_type), h("span", { class: "muted" }, fmtDate(grp.point_time)), h("span", { style: { flex: 1 } }), dlBtn),
         h("table", { class: "dir-table", style: { width: "100%", marginTop: "8px" } }, h("tbody", {}, grp.matches.map((mt) => h("tr", {},
+          h("td", { style: { width: "26px" } }, h("input", { type: "checkbox", "aria-label": `Select ${mt.path}`, onchange: (ev) => toggleSelect(grp, mt, ev.target.checked) })),
           h("td", {}, icon(mt.type === "dir" ? "folder" : "file", 14), " ", mt.path),
           h("td", {}, mt.type === "file" ? fmtBytes(mt.size) : ""),
           h("td", { style: { textAlign: "right" } }, mt.type === "file" ? h("button", { class: "btn sm ghost", type: "button", onclick: () => download(grp, mt) }, icon("download", 14), "Download") : null)))))));

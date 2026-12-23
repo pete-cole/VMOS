@@ -47,7 +47,7 @@ def test_opt_in_plan_backup_and_restore_on_its_own_page(browser, site):
 
     # 4. look inside the backup (the demo machine's disk holds no real file system, so this just checks the dialog opens, says so plainly, and
     # closes cleanly -- a real file system is exercised at the service and API layers in test_vmbackupsvc.py and test_vmbackupapi.py)
-    card.locator("button:has-text('Browse files…')").click()
+    card.locator("button:has-text('File Level Restore…')").click()
     pg.wait_for_selector("dialog[open]")
     until(lambda: "Opening the backup" not in pg.inner_text("dialog[open]"))
     assert "no file system" in pg.inner_text("dialog[open]")
@@ -65,7 +65,7 @@ def test_opt_in_plan_backup_and_restore_on_its_own_page(browser, site):
     until(lambda: pg.locator("dialog[open]").count() == 0)
 
     # 6. restore it as a new machine
-    card.locator("button:has-text('Restore…')").click()
+    card.get_by_role("button", name="Restore…", exact=True).click()
     pg.wait_for_selector("dialog[open]")
     pg.select_option("dialog[open] select", label="Create a new machine")
     pg.fill("dialog[open] input[aria-label=\"New machine's name\"]", "Accounts desk (from backup)")
