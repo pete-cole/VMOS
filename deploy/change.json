@@ -1,11 +1,10 @@
 {
- "id": "c-20261223-143918",
- "title": "File Level Restore: renamed, with clearer dates",
- "summary": "The file-recovery button is now called File Level Restore, backups show their real date and time, and search results can be downloaded by checkbox.",
+ "id": "c-20261223-150745",
+ "title": "Smarter, faster file search",
+ "summary": "Find a file across your backups now finds system files too, and runs faster.",
  "changes": [
-  "'Browse files…' renamed to 'File Level Restore…', and the backup list is now headed 'Existing Backups'",
-  "Each backup in the list shows its actual date and time, not just how long ago it ran",
-  "Find a file across backups: each match now has a checkbox, with a per-backup 'Download selected' button, and backups are shown by their actual date"
+  "notepad, and any other file inside Windows's own folders (System32, Program Files, ProgramData), is now found by name",
+  "several backups are searched at once instead of one at a time, so results come back faster"
  ],
  "pages": [
   {
