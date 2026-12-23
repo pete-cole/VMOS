@@ -1,9 +1,10 @@
 {
- "id": "c-20261223-211333",
- "title": "Fix: Jobs actions were demanding a fresh password",
- "summary": "Every action on the Jobs page (making the connection key, saving the pen-test setup, checking the connection, scheduling, running) was wrongly ignoring an already-open admin window and asking for the password again, which could surface as the confusing Type the admin password error.",
+ "id": "c-20261223-213530",
+ "title": "Paste into a machine now defaults to the slow, reliable speed",
+ "summary": "Pasting text into any machine's screen (Ctrl+V, the paste box, all of it) now types at the slow, one-key-at-a-time pace by default, confirmed reliable live against Kali; the faster pace is still there to pick for a machine known to keep up.",
  "changes": [
-  "Jobs actions now honor an open admin window the same way every other admin-gated page already does"
+  "Every paste path defaults to the slow typing speed instead of the faster one",
+  "The speed options are relabelled: Slow (the default) and Fast (for a machine known to keep up)"
  ],
  "pages": [
   {
