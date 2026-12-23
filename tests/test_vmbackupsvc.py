@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import threading
 import time
+import zipfile
 
 import pytest
 
@@ -223,6 +224,30 @@ def needs_fs():
         pytest.skip(NEEDS_FS)
 
 
+def wait_job(core, jid, timeout=10.0):
+    """browse_open_start, search_start and browse_download_selected all start a background job and hand back its row at once, the same shape
+    run_now's own wait=False does -- this is the test-side equivalent of the frontend's own polling loop: wait for jobs2() to show it finished,
+    then return its result (or raise its error, same as the call used to raise directly when these were synchronous)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        job = next((j for j in core.vmbk.jobs2() if j["id"] == jid), None)
+        assert job is not None
+        if job["status"] != "running":
+            if job["status"] == "error":
+                raise VMBackupError(job["error"])
+            return job["result"]
+        time.sleep(0.02)
+    raise AssertionError("background job did not finish in time")
+
+
+def browse_open(core, vid, dest_id, point_id):
+    return wait_job(core, core.vmbk.browse_open_start(vid, dest_id, point_id)["id"])["bid"]
+
+
+def search(core, dest_id, query, **kw):
+    return wait_job(core, core.vmbk.search_start(dest_id, query, **kw)["id"])
+
+
 def test_browse_open_reconstructs_a_point_and_lists_its_files(core):
     needs_fs()
     vid = machine(core, size_gb=1)
@@ -230,7 +255,7 @@ def test_browse_open_reconstructs_a_point_and_lists_its_files(core):
     core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
     point = ext4_point(core, vid, {"docs/report.txt": "Q3 figures"})
 
-    bid = core.vmbk.browse_open(vid, "system", point["id"])
+    bid = browse_open(core, vid, "system", point["id"])
     try:
         vols = core.vmbk.browse_volumes(bid)
         assert vols and vols[0]["type"] == "ext4"
@@ -243,6 +268,31 @@ def test_browse_open_reconstructs_a_point_and_lists_its_files(core):
     assert bid not in core.vmbk._browse
 
 
+def test_downloading_a_selected_folder_zips_every_file_under_it(core):
+    """browse_download_selected's own folder case: a {"type": "dir"} item expands to every file under it, recursively (prefetch.walk_files), not
+    just the folder's own direct children -- the one path test_vmbackupapi.py's round-trip test doesn't reach, since it only ever selects a single
+    file."""
+    needs_fs()
+    vid = machine(core, size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    point = ext4_point(core, vid, {"docs/report.txt": "Q3 figures", "docs/sub/notes.txt": "deeper", "other/skip.txt": "not selected"})
+
+    bid = browse_open(core, vid, "system", point["id"])
+    try:
+        vol = core.vmbk.browse_volumes(bid)[0]["id"]
+        jid = core.vmbk.browse_download_selected(bid, [{"volume": vol, "path": "/docs", "type": "dir"}])["id"]
+        result = wait_job(core, jid)
+        assert result["files"] == 2 and not result["cut_short"]
+        zpath = core.vmbk.browse_zip_path(bid)
+        with zipfile.ZipFile(zpath) as z:
+            assert set(z.namelist()) == {"docs/report.txt", "docs/sub/notes.txt"}
+            assert z.read("docs/report.txt") == b"Q3 figures"
+            assert z.read("docs/sub/notes.txt") == b"deeper"
+    finally:
+        core.vmbk.browse_close(bid)
+
+
 def test_browsing_a_backup_does_not_touch_the_live_machines_own_disk(core):
     """The whole point of reconstructing onto a scratch disk: looking inside an old backup must not change, or even open, the real machine's disk."""
     needs_fs()
@@ -252,7 +302,7 @@ def test_browsing_a_backup_does_not_touch_the_live_machines_own_disk(core):
     point = ext4_point(core, vid, {"a.txt": "one"})
     before = core._store(vid).read(0, 4096)
 
-    bid = core.vmbk.browse_open(vid, "system", point["id"])
+    bid = browse_open(core, vid, "system", point["id"])
     core.vmbk.browse_list(bid, core.vmbk.browse_volumes(bid)[0]["id"], "/")
     core.vmbk.browse_close(bid)
     assert core._store(vid).read(0, 4096) == before
@@ -262,7 +312,7 @@ def test_browse_open_rejects_an_unknown_point(core):
     vid = machine(core)
     core.vmbk.set_allowed(ADM, "system", True)
     with pytest.raises(VMBackupError):
-        core.vmbk.browse_open(vid, "system", "no-such-point")
+        browse_open(core, vid, "system", "no-such-point")
 
 
 def test_a_closed_browse_handle_is_refused(core):
@@ -271,7 +321,7 @@ def test_a_closed_browse_handle_is_refused(core):
     core.vmbk.set_allowed(ADM, "system", True)
     core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
     point = ext4_point(core, vid, {"a.txt": "one"})
-    bid = core.vmbk.browse_open(vid, "system", point["id"])
+    bid = browse_open(core, vid, "system", point["id"])
     core.vmbk.browse_close(bid)
     with pytest.raises(VMBackupError):
         core.vmbk.browse_volumes(bid)
@@ -283,7 +333,7 @@ def test_locking_the_vault_cleans_up_any_open_browse_sessions(core):
     core.vmbk.set_allowed(ADM, "system", True)
     core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
     point = ext4_point(core, vid, {"a.txt": "one"})
-    bid = core.vmbk.browse_open(vid, "system", point["id"])
+    bid = browse_open(core, vid, "system", point["id"])
     scratch_dir = core.vmbk._browse[bid]["dir"]
     assert scratch_dir.exists()
     core.lock()
@@ -415,7 +465,7 @@ def test_a_machine_id_that_is_not_the_real_shape_is_rejected_everywhere(core):
         with pytest.raises(VMBackupError):
             core.vmbk.restore_now(ADM, bad, "system", "20260101-000000-000000")
         with pytest.raises(VMBackupError):
-            core.vmbk.browse_open(bad, "system", "20260101-000000-000000")
+            browse_open(core, bad, "system", "20260101-000000-000000")
         with pytest.raises(VMBackupError):
             core.vmbk.forget(ADM, bad, "system")
 
@@ -426,7 +476,7 @@ def test_browse_open_and_download_are_both_written_to_the_audit_log(core):
     core.vmbk.set_allowed(ADM, "system", True)
     core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
     point = ext4_point(core, vid, {"a.txt": "one"})
-    bid = core.vmbk.browse_open(vid, "system", point["id"])
+    bid = browse_open(core, vid, "system", point["id"])
     vol = core.vmbk.browse_volumes(bid)[0]["id"]
     core.vmbk.browse_file(bid, vol, "/a.txt")
     core.vmbk.browse_close(bid)
@@ -442,11 +492,11 @@ def test_too_many_open_previews_are_refused_until_one_is_closed(core):
     core.vmbk.set_allowed(ADM, "system", True)
     core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
     point = ext4_point(core, vid, {"a.txt": "one"})
-    handles = [core.vmbk.browse_open(vid, "system", point["id"]) for _ in range(vmbackupsvc.MAX_BROWSE_SESSIONS)]
+    handles = [browse_open(core, vid, "system", point["id"]) for _ in range(vmbackupsvc.MAX_BROWSE_SESSIONS)]
     with pytest.raises(VMBackupError):
-        core.vmbk.browse_open(vid, "system", point["id"])
+        browse_open(core, vid, "system", point["id"])
     core.vmbk.browse_close(handles[0])
-    core.vmbk.browse_open(vid, "system", point["id"])            # room for one more now
+    browse_open(core, vid, "system", point["id"])            # room for one more now
     for h in list(core.vmbk._browse):
         core.vmbk.browse_close(h)
 
@@ -459,16 +509,16 @@ def test_search_finds_a_file_everywhere_or_narrowed_to_one_machine(core):
     ext4_point(core, v1, {"docs/march_invoice.pdf": "x"})
     ext4_point(core, v2, {"notes/todo.txt": "y"})
 
-    everywhere = core.vmbk.search("system", "invoice")
+    everywhere = search(core, "system", "invoice")
     assert {r["vid"] for r in everywhere["results"]} == {v1}
     assert everywhere["results"][0]["vm_name"] == "Desk 1"
     assert any(m["path"] == "/docs/march_invoice.pdf" for m in everywhere["results"][0]["matches"])
     assert everywhere["truncated"] is False and everywhere["errors"] == []
 
-    just_v2 = core.vmbk.search("system", "invoice", vid=v2)
+    just_v2 = search(core, "system", "invoice", vid=v2)
     assert just_v2["results"] == []                              # v2 has no file matching "invoice"
 
-    nothing_everywhere = core.vmbk.search("system", "todo")
+    nothing_everywhere = search(core, "system", "todo")
     assert {r["vid"] for r in nothing_everywhere["results"]} == {v2}
 
     # every scratch disk made along the way was cleaned up again
@@ -489,14 +539,14 @@ def test_search_can_be_narrowed_to_a_date_range(core):
     (root / old["id"] / "point.json").write_text(json.dumps(row))
     new = ext4_point(core, vid, {"new_invoice.txt": "y"})
 
-    everything = core.vmbk.search("system", "invoice")
+    everything = search(core, "system", "invoice")
     assert everything["points_searched"] == 2
 
-    recent_only = core.vmbk.search("system", "invoice", since=time.time() - 86400)
+    recent_only = search(core, "system", "invoice", since=time.time() - 86400)
     assert recent_only["points_searched"] == 1
     assert recent_only["results"][0]["point_id"] == new["id"]
 
-    old_only = core.vmbk.search("system", "invoice", until=time.time() - 10 * 86400)
+    old_only = search(core, "system", "invoice", until=time.time() - 10 * 86400)
     assert old_only["points_searched"] == 1
     assert old_only["results"][0]["point_id"] == old["id"]
 
@@ -504,9 +554,9 @@ def test_search_can_be_narrowed_to_a_date_range(core):
 def test_search_rejects_an_empty_query_and_an_unknown_machine(core):
     core.vmbk.set_allowed(ADM, "system", True)
     with pytest.raises(VMBackupError):
-        core.vmbk.search("system", "   ")
+        search(core, "system", "   ")
     with pytest.raises(VMBackupError):
-        core.vmbk.search("system", "x", vid="not-a-real-id")
+        search(core, "system", "x", vid="not-a-real-id")
 
 
 def test_search_stops_early_and_says_so_once_too_many_points_match(core, monkeypatch):
@@ -518,5 +568,5 @@ def test_search_stops_early_and_says_so_once_too_many_points_match(core, monkeyp
     for i in range(3):
         core._store(vid).write(i * 4096, bytes([i + 1]) * 4096)
         core.vmbk.run_now(ADM, vid)                              # full, then two incrementals on top -- three points in the one chain
-    r = core.vmbk.search("system", "whatever-nothing-matches-this")
+    r = search(core, "system", "whatever-nothing-matches-this")
     assert r["points_available"] == 3 and r["points_searched"] == 2 and r["truncated"] is True

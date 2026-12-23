@@ -28,6 +28,17 @@ def wait_for_job(c, jid, timeout=5.0):
     raise AssertionError(f"job {jid} did not finish within {timeout}s")
 
 
+def wait_for_job2(c, jid, timeout=5.0):
+    """Same as wait_for_job, but for the separate jobs2 list -- browse-open, search and zip-a-selection (see vmbackupsvc.py's own _Jobs)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        job = next((j for j in c.get("/api/vmbackup/jobs2", headers=H).json()["jobs"] if j["id"] == jid), None)
+        if job and job["status"] != "running":
+            return job
+        time.sleep(0.02)
+    raise AssertionError(f"job {jid} did not finish within {timeout}s")
+
+
 @pytest.fixture
 def site(cfg):
     core = VMOS(cfg)
@@ -132,6 +143,15 @@ def ext4_point(core, vid, files):
     return core.vmbk.run_now(ADM, vid)
 
 
+def browse_open(c, vid, point_id):
+    """Starts browse_open's own background job through the API and waits for it (see wait_for_job2) -- returns its (handle, volumes)."""
+    r = c.post(f"/api/vmbackup/{vid}/browse", json={"point": point_id}, headers=H)
+    assert r.status_code == 200
+    job = wait_for_job2(c, r.json()["id"])
+    assert job["status"] == "done", job
+    return job["result"]["bid"], job["result"]["volumes"]
+
+
 @NEEDS_FS
 def test_browse_open_list_download_and_close_round_trip_through_the_api(site):
     c, core = site
@@ -140,10 +160,7 @@ def test_browse_open_list_download_and_close_round_trip_through_the_api(site):
     c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30, "steady_type": "incremental"}, headers=H)
     point = ext4_point(core, vid, {"docs/report.txt": "Q3 figures"})
 
-    r = c.post(f"/api/vmbackup/{vid}/browse", json={"point": point["id"]}, headers=H)
-    assert r.status_code == 200
-    body = r.json()
-    handle, volumes = body["handle"], body["volumes"]
+    handle, volumes = browse_open(c, vid, point["id"])
     assert volumes and volumes[0]["type"] == "ext4"
     vol = volumes[0]["id"]
 
@@ -153,6 +170,18 @@ def test_browse_open_list_download_and_close_round_trip_through_the_api(site):
     r = c.get(f"/api/vmbackup/browse/{handle}/download", params={"volume": vol, "path": "/docs/report.txt"}, headers=H)
     assert r.status_code == 200 and r.content == b"Q3 figures"
     assert "report.txt" in r.headers["content-disposition"]
+
+    r = c.post(f"/api/vmbackup/browse/{handle}/download-selected", json={"items": [{"volume": vol, "path": "/docs/report.txt", "type": "file"}]}, headers=H)
+    assert r.status_code == 200
+    zjob = wait_for_job2(c, r.json()["id"])
+    assert zjob["status"] == "done" and zjob["result"]["files"] == 1
+
+    r = c.get(f"/api/vmbackup/browse/{handle}/download-zip", headers=H)
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    import io
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        assert z.read("docs/report.txt") == b"Q3 figures"
 
     r = c.post(f"/api/vmbackup/browse/{handle}/close", headers=H)
     assert r.status_code == 200
@@ -168,8 +197,8 @@ def test_browse_download_refuses_a_path_traversal_attempt(site):
     c.post("/api/vmbackup/destinations/system", json={"admin_password": ADM, "on": True}, headers=H)
     c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30, "steady_type": "incremental"}, headers=H)
     point = ext4_point(core, vid, {"a.txt": "one"})
-    r = c.post(f"/api/vmbackup/{vid}/browse", json={"point": point["id"]}, headers=H)
-    handle, vol = r.json()["handle"], r.json()["volumes"][0]["id"]
+    handle, volumes = browse_open(c, vid, point["id"])
+    vol = volumes[0]["id"]
 
     r = c.get(f"/api/vmbackup/browse/{handle}/download", params={"volume": vol, "path": "/../../../etc/passwd"}, headers=H)
     assert r.status_code == 400
@@ -201,12 +230,14 @@ def test_search_finds_a_file_through_the_api(site):
 
     r = c.get("/api/vmbackup/search", params={"q": "invoice"}, headers=H)
     assert r.status_code == 200
-    body = r.json()
+    job = wait_for_job2(c, r.json()["id"])
+    assert job["status"] == "done"
+    body = job["result"]
     assert body["results"] and body["results"][0]["vid"] == vid
     assert any(m["path"] == "/march_invoice.pdf" for m in body["results"][0]["matches"])
 
     r = c.get("/api/vmbackup/search", params={"q": "invoice", "vid": vid}, headers=H)
-    assert r.status_code == 200 and r.json()["results"]
+    assert wait_for_job2(c, r.json()["id"])["result"]["results"]
 
     r = c.get("/api/vmbackup/search", params={"q": "   "}, headers=H)
     assert r.status_code == 400
@@ -215,4 +246,7 @@ def test_search_finds_a_file_through_the_api(site):
 def test_search_with_no_destination_set_up_yet_returns_quietly_empty(site):
     c, _ = site
     r = c.get("/api/vmbackup/search", params={"q": "anything"}, headers=H)
-    assert r.status_code == 200 and r.json() == {"results": [], "errors": [], "points_searched": 0, "points_available": 0, "truncated": False}
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "done"
+    assert body["result"] == {"results": [], "errors": [], "points_searched": 0, "points_available": 0, "truncated": False}

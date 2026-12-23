@@ -276,6 +276,25 @@ function fmtElapsed(seconds) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+// Opening a backup's files, a cross-backup search, and zipping a tree-view selection all start a background job and hand back its row at once --
+// reconstructing a chain, even without apply_restore's own re-encrypt pass, can take a while against a slow destination, long enough that a plain
+// request would time out before an answer came back (the same reason "Back up now" got its own background job earlier). This polls jobs2() the
+// same way the page's own top-level poll loop watches backup-run jobs, and resolves with the finished job's result, or throws its error.
+async function waitJob2(started, onTick) {
+  let job = started;
+  for (;;) {
+    if (onTick) onTick(job);
+    if (job.status !== "running") {
+      if (job.status === "error") throw new Error(job.error || "That could not be finished.");
+      return job.result;
+    }
+    await new Promise((res) => setTimeout(res, 600));
+    const r = await api("/api/vmbackup/jobs2");
+    job = (r.jobs || []).find((j) => j.id === started.id);
+    if (!job) throw new Error("That preview has gone -- try again.");
+  }
+}
+
 // ---- per-machine backups and restore ------------------------------------------------------------------------------------------------------------------
 function machineCard(ctx, v, vid) {
   const name = (v.machines.find((m) => m.id === vid) || {}).name || vid;
@@ -325,51 +344,119 @@ async function loadPoints(ctx, vid, box, name) {
     h("p", { class: "muted", style: { margin: 0 } }, "No backups yet."));
 }
 
-// ---- file-level recovery: look inside one backup point without restoring the whole machine -------------------------------------------------------
+// ---- file-level recovery: a tree view of one backup point's files, with checkboxes and one download button -------------------------------------
 function browseDialog(vid, name, point) {
-  let handle = null, vols = [], vol = null, path = "/", listing = null, alive = true, seq = 0;
+  let handle = null, vols = [], vol = null, alive = true, zipping = false;
+  const dirCache = new Map();    // "vol:path" -> {entries, truncated} once loaded, or "loading" while a browse_list call for it is in flight
+  const expanded = new Set();    // "vol:path" of folders (below the root) the person has opened
+  const selected = new Map();    // "vol:path" -> {volume, path, type}: the tree view's own checkboxes
   const body = h("div", { class: "stack", style: { gap: "10px" } }, h("p", { class: "muted row", style: { margin: 0, gap: "8px" } }, h("span", { class: "spin" }), "Opening the backup…"));
+  const dlBtn = h("button", { class: "btn sm primary", type: "button", disabled: true, onclick: downloadSelected }, icon("download", 14), "Download selected");
   const m = modal({ title: `Browse files -- ${name}`, wide: true, body: [body], actions: [{ label: "Close", kind: "ghost", value: "no" }] });
-  m.done.then(() => { alive = false; if (handle) api(`/api/vmbackup/browse/${handle}/close`, {}).catch(() => {}); });
+  m.done.then(async () => {
+    alive = false;
+    for (let i = 0; i < 20 && zipping; i++) await new Promise((res) => setTimeout(res, 300));   // let a zip already building finish first, briefly
+    if (handle) api(`/api/vmbackup/browse/${handle}/close`, {}).catch(() => {});
+  });
 
   function volLabel(v, i) { return v.system === "windows" ? "Windows" : v.system === "linux" ? "Linux" : `Disk ${i + 1}`; }
+  function key(volId, path) { return `${volId}:${path}`; }
+
+  function updateDlBtn() {
+    dlBtn.disabled = selected.size === 0 || zipping;
+    dlBtn.replaceChildren(icon("download", 14), zipping ? "Zipping…" : selected.size ? `Download selected (${selected.size})` : "Download selected");
+  }
+
+  function toggleSelect(k, volume, path, type, checked) {
+    if (checked) selected.set(k, { volume, path, type }); else selected.delete(k);
+    updateDlBtn();
+  }
+
+  function toggleExpand(k, path) {
+    if (expanded.has(k)) { expanded.delete(k); draw(); return; }
+    expanded.add(k);
+    if (!dirCache.has(k)) loadDir(vol.id, path);
+    else draw();
+  }
+
+  async function loadDir(volId, path) {
+    const k = key(volId, path);
+    dirCache.set(k, "loading");
+    if (k === key(vol.id, path)) draw();
+    let r;
+    try { r = await api(`/api/vmbackup/browse/${handle}/list?${qs({ volume: volId, path })}`); }
+    catch (e) { if (!alive) return; dirCache.set(k, { entries: [], truncated: false }); if (vol && volId === vol.id) { toast(e.message, "error"); draw(); } return; }
+    if (!alive) return;
+    dirCache.set(k, r);
+    if (vol && volId === vol.id) draw();
+  }
+
+  function rowsFor(path, depth) {
+    const k = key(vol.id, path);
+    const got = dirCache.get(k);
+    if (got === undefined) { loadDir(vol.id, path); return [h("p", { class: "muted", style: { margin: 0, paddingLeft: `${depth * 18 + 26}px` } }, "Loading…")]; }
+    if (got === "loading") return [h("p", { class: "muted", style: { margin: 0, paddingLeft: `${depth * 18 + 26}px` } }, "Loading…")];
+    if (!got.entries.length) return [h("p", { class: "muted", style: { margin: 0, paddingLeft: `${depth * 18 + 26}px` } }, "This folder is empty.")];
+    const out = [];
+    for (const e of got.entries) {
+      const p = joinPath(path, e.name), ek = key(vol.id, p), isDir = e.type === "dir", isOpen = expanded.has(ek);
+      out.push(h("div", { class: "row", style: { gap: "6px", alignItems: "center", paddingLeft: `${depth * 18}px` } },
+        isDir ? h("button", { class: "icon-btn sm", type: "button", "aria-label": isOpen ? `Collapse ${e.name}` : `Expand ${e.name}`, onclick: () => toggleExpand(ek, p) }, icon(isOpen ? "down" : "right", 14)) :
+          h("span", { style: { width: "32px", display: "inline-block" } }),
+        h("input", { type: "checkbox", checked: selected.has(ek), "aria-label": `Select ${e.name}`, onchange: (ev) => toggleSelect(ek, vol.id, p, e.type, ev.target.checked) }),
+        icon(isDir ? "folder" : "file", 15), h("span", { style: { flex: 1 } }, e.name),
+        h("span", { class: "muted", style: { fontSize: "12px", whiteSpace: "nowrap" } }, e.type === "file" ? fmtBytes(e.size) : ""),
+        h("span", { class: "muted", style: { fontSize: "12px", whiteSpace: "nowrap" } }, e.mtime ? ago(e.mtime) : ""),
+        e.type === "file" ? h("a", { class: "icon-btn sm", "aria-label": `Download ${e.name}`, title: "Download just this file", href: `/api/vmbackup/browse/${handle}/download?${qs({ volume: vol.id, path: p })}`, download: e.name }, icon("download", 14)) : null));
+      if (isDir && isOpen) out.push(...rowsFor(p, depth + 1));
+    }
+    if (got.truncated) out.push(h("p", { class: "muted", style: { fontSize: "13px", paddingLeft: `${depth * 18 + 26}px` } }, "This folder holds a lot of items -- only the first ones are shown."));
+    return out;
+  }
+
   function draw() {
     if (!alive) return;
     if (!vols.length) { clear(body).append(h("p", { class: "muted", style: { margin: 0 } }, "Yado One found no file system it could read in this backup.")); return; }
-    const parts = path.split("/").filter(Boolean);
-    const crumbs = h("nav", { class: "crumbs" }, h("button", { class: "crumb", type: "button", onclick: () => open("/") }, icon("folder", 15), "This disk"));
-    let acc = "";
-    for (const p of parts) { acc += "/" + p; const to = acc; crumbs.append(h("span", { class: "sep" }, "/"), h("button", { class: "crumb", type: "button", onclick: () => open(to) }, p)); }
     const volRow = vols.length > 1 ? h("div", { class: "row", style: { gap: "8px" } }, vols.map((v, i) =>
-      h("button", { class: `btn sm ${v.id === vol.id ? "" : "ghost"}`, type: "button", onclick: () => { vol = v; path = "/"; load(); } }, volLabel(v, i)))) : null;
-    const rows = !listing ? [h("p", { class: "muted" }, "Loading…")] : !listing.entries.length ? [h("p", { class: "muted" }, "This folder is empty.")] :
-      [h("table", { class: "dir-table", style: { width: "100%" } }, h("tbody", {}, listing.entries.map((e) => h("tr", {},
-        h("td", {}, e.type === "dir" ? h("button", { class: "linkbtn", type: "button", onclick: () => open(joinPath(path, e.name)) }, icon("folder", 15), e.name) :
-          h("span", { class: "fname" }, icon("file", 15), e.name)),
-        h("td", {}, e.type === "file" ? fmtBytes(e.size) : ""), h("td", {}, e.mtime ? ago(e.mtime) : ""),
-        h("td", { style: { textAlign: "right" } }, e.type === "file" ?
-          h("a", { class: "btn sm ghost", href: `/api/vmbackup/browse/${handle}/download?${qs({ volume: vol.id, path: joinPath(path, e.name) })}`, download: e.name }, icon("download", 14), "Download") : null)))))];
-    if (listing && listing.truncated) rows.push(h("p", { class: "muted", style: { fontSize: "13px" } }, "This folder holds a lot of items -- only the first ones are shown."));
-    clear(body).append(...(volRow ? [volRow] : []), crumbs, ...rows);
+      h("button", { class: `btn sm ${v.id === vol.id ? "" : "ghost"}`, type: "button", onclick: () => { vol = v; draw(); } }, volLabel(v, i)))) : null;
+    clear(body).append(...(volRow ? [volRow] : []),
+      h("div", { style: { marginBottom: "4px" } }, dlBtn),
+      h("div", { class: "stack", style: { gap: "2px" } }, rowsFor("/", 0)));
   }
-  async function load() {
-    const my = ++seq; listing = null; draw();
-    let r;
-    try { r = await api(`/api/vmbackup/browse/${handle}/list?${qs({ volume: vol.id, path })}`); }
-    catch (e) { if (my !== seq || !alive) return; toast(e.message, "error"); listing = { entries: [], truncated: false }; draw(); return; }
-    if (my !== seq || !alive) return;
-    listing = r; draw();
+
+  async function downloadSelected() {
+    if (!selected.size || zipping) return;
+    zipping = true; updateDlBtn();
+    try {
+      const items = [...selected.values()];
+      const started = await api(`/api/vmbackup/browse/${handle}/download-selected`, { items });
+      const r = await waitJob2(started);
+      if (!alive) return;
+      if (r.cut_short) toast("The selection held more files than could be zipped at once -- only the first ones are included.", "info", 7000);
+      const a = h("a", { href: `/api/vmbackup/browse/${handle}/download-zip`, download: "selected-files.zip" });
+      document.body.append(a); a.click(); a.remove();
+    } catch (e) { if (alive) toast(e.message, "error"); }
+    finally { zipping = false; if (alive) updateDlBtn(); }
   }
-  function open(p) { path = p; load(); }
 
   (async () => {
-    let r;
-    try { r = await api(`/api/vmbackup/${vid}/browse`, { point: point.id }); }
+    let started;
+    try { started = await api(`/api/vmbackup/${vid}/browse`, { point: point.id }); }
     catch (e) { if (alive) clear(body).append(note("bad", e.message)); return; }
-    if (!alive) { api(`/api/vmbackup/browse/${r.handle}/close`, {}).catch(() => {}); return; }
-    handle = r.handle; vols = r.volumes; vol = vols[0] || null;
+    let r;
+    try {
+      r = await waitJob2(started, (job) => {
+        if (!alive || job.status !== "running") return;
+        const pctKnown = job.pct != null;
+        clear(body).append(h("div", { class: "stack", style: { gap: "8px" } },
+          h("div", { class: `meter${pctKnown ? "" : " indeterminate"}`, role: "progressbar", "aria-label": "Opening the backup" },
+            h("i", pctKnown ? { style: { width: `${Math.max(3, job.pct)}%` } } : {})),
+          h("p", { class: "muted", style: { margin: 0 } }, pctKnown ? `${job.pct}% complete -- opening the backup.` : "Opening the backup…")));
+      });
+    } catch (e) { if (alive) clear(body).append(note("bad", e.message)); return; }
+    if (!alive) { api(`/api/vmbackup/browse/${r.bid}/close`, {}).catch(() => {}); return; }
+    handle = r.bid; vols = r.volumes; vol = vols[0] || null;
     draw();
-    if (vol) load();
   })();
   return m;
 }
@@ -474,7 +561,7 @@ function searchDialog(ctx, v) {
 
   async function download(grp, mt) {
     const key = `${grp.vid}:${grp.point_id}`;
-    if (!handles.has(key)) handles.set(key, api(`/api/vmbackup/${grp.vid}/browse`, { point: grp.point_id }).then((r) => r.handle).catch((e) => { handles.delete(key); throw e; }));
+    if (!handles.has(key)) handles.set(key, api(`/api/vmbackup/${grp.vid}/browse`, { point: grp.point_id }).then((started) => waitJob2(started).then((r) => r.bid)).catch((e) => { handles.delete(key); throw e; }));
     let handle;
     try { handle = await handles.get(key); } catch (e) { toast(e.message, "error"); return; }
     if (!alive) return;
@@ -505,8 +592,14 @@ function searchDialog(ctx, v) {
     if (!scopeEverywhere.checked) params.vid = vidSelect.value;
     if (from.value) params.since = Math.floor(new Date(`${from.value}T00:00:00`).getTime() / 1000);
     if (to.value) params.until = Math.floor(new Date(`${to.value}T23:59:59`).getTime() / 1000);
+    let started;
+    try { started = await api(`/api/vmbackup/search?${qs(params)}`); } catch (e) { if (alive) clear(results).append(note("bad", e.message)); return; }
     let r;
-    try { r = await api(`/api/vmbackup/search?${qs(params)}`); } catch (e) { if (alive) clear(results).append(note("bad", e.message)); return; }
+    try {
+      r = await waitJob2(started, (job) => {
+        if (alive && job.status === "running") clear(results).append(h("p", { class: "muted row", style: { margin: 0, gap: "8px" } }, h("span", { class: "spin" }), "Searching…"));
+      });
+    } catch (e) { if (alive) clear(results).append(note("bad", e.message)); return; }
     if (alive) drawResults(r);
   }
   q.onkeydown = (e) => { if (e.key === "Enter") run(); };

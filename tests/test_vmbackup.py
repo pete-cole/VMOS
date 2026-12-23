@@ -7,7 +7,7 @@ import time
 import pytest
 
 from vmos.blockstore import SECTOR, DiskStore
-from vmos.vmbackup import (BackupCancelled, Progress, VMBackupError, any_allowed, apply_restore, apply_retention, chains, clean_keep_days,
+from vmos.vmbackup import (BackupCancelled, ChainDisk, Progress, VMBackupError, any_allowed, apply_restore, apply_retention, chains, clean_keep_days,
                             clean_new_full_days, clean_schedule, describe_schedule, destination_list, eligible_destination, list_points, new_point_name,
                             next_run, point_timestamp, restore_plan, run_backup, vm_meta_snapshot)
 
@@ -173,6 +173,78 @@ def test_differential_chain_needs_only_the_full_and_the_latest_differential(tmp_
     tgt = make(tmp_path, vault, "vm2")
     apply_restore(dest, {"disk0": tgt}, diff2["id"], key, "vm1", tmp_path / "scratch")
     assert tgt.read(0, SECTOR) == sec(2) and tgt.read(SECTOR, SECTOR) == sec(5)
+
+
+def test_chain_disk_matches_a_real_restore_across_an_incremental_chain(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    src.write(0, sec(1))
+    full = run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    src.write(0, sec(2)); src.write(SECTOR, sec(2))
+    inc1 = run_backup(dest, {"disk0": src}, key, VM_META, "incremental", "vm1")
+    src.write(0, sec(3)); src.write(2 * SECTOR, sec(3))
+    inc2 = run_backup(dest, {"disk0": src}, key, VM_META, "incremental", "vm1")
+
+    for point, want in ((full, {0: 1}), (inc1, {0: 2, 1: 2}), (inc2, {0: 3, 1: 2, 2: 3})):
+        tgt = make(tmp_path, vault, f"restore-{point['id']}")
+        apply_restore(dest, {"disk0": tgt}, point["id"], key, "vm1", tmp_path / "scratch")
+        cd = ChainDisk(dest, point["id"], key, "vm1", tmp_path / f"browse-{point['id']}")
+        try:
+            assert cd.size == tgt.size
+            for n in range(tgt.size // SECTOR):
+                assert cd.read(n * SECTOR, SECTOR) == tgt.read(n * SECTOR, SECTOR), f"point {point['id']} sector {n}"
+        finally:
+            cd.close()
+
+
+def test_chain_disk_matches_a_real_restore_across_a_differential_chain(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    src.write(0, sec(1))
+    run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    src.write(0, sec(2))
+    run_backup(dest, {"disk0": src}, key, VM_META, "differential", "vm1")
+    src.write(SECTOR, sec(5))
+    diff2 = run_backup(dest, {"disk0": src}, key, VM_META, "differential", "vm1")
+
+    tgt = make(tmp_path, vault, "vm2")
+    apply_restore(dest, {"disk0": tgt}, diff2["id"], key, "vm1", tmp_path / "scratch")
+    cd = ChainDisk(dest, diff2["id"], key, "vm1", tmp_path / "browse")
+    try:
+        for n in range(tgt.size // SECTOR):
+            assert cd.read(n * SECTOR, SECTOR) == tgt.read(n * SECTOR, SECTOR)
+    finally:
+        cd.close()
+
+
+def test_chain_disk_handles_reads_that_span_several_sectors_and_are_not_sector_aligned(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    src.write(0, sec(1)); src.write(SECTOR, sec(2)); src.write(2 * SECTOR, sec(3))
+    full = run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    cd = ChainDisk(dest, full["id"], key, "vm1", tmp_path / "browse")
+    try:
+        assert cd.read(0, 3 * SECTOR) == sec(1) + sec(2) + sec(3)
+        assert cd.read(SECTOR // 2, SECTOR) == (sec(1) + sec(2))[SECTOR // 2:SECTOR // 2 + SECTOR]
+        assert cd.read(4 * SECTOR, SECTOR) == bytes(SECTOR)              # never written: reads as zero, same as a real restore
+    finally:
+        cd.close()
+
+
+def test_chain_disk_close_removes_its_own_scratch_files(tmp_path, vault):
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    dest = tmp_path / "dest"
+    src.write(0, sec(1))
+    full = run_backup(dest, {"disk0": src}, key, VM_META, "full", "vm1")
+    scratch = tmp_path / "browse"
+    cd = ChainDisk(dest, full["id"], key, "vm1", scratch)
+    assert any(scratch.iterdir())
+    cd.close()
+    assert not any(scratch.iterdir())
 
 
 def test_mixing_incremental_and_differential_in_one_chain_is_rejected(tmp_path, vault):

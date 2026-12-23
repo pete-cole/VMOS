@@ -143,9 +143,12 @@ def pack_encrypted(src_path: Path, dst_path: Path, key: bytes, aad: bytes, progr
     return n
 
 
-def unpack_encrypted(src_path: Path, dst_path: Path, key: bytes, aad: bytes) -> None:
+def unpack_encrypted(src_path: Path, dst_path: Path, key: bytes, aad: bytes, progress: "Progress | None" = None) -> None:
     """Reverse of pack_encrypted. Raises VMBackupError if the file is not one of ours, is cut short, or does not decrypt under key -- a wrong volume
-    password, a backup made for a different machine, or a damaged file all look the same here: wrong key or damaged data."""
+    password, a backup made for a different machine, or a damaged file all look the same here: wrong key or damaged data. progress, if given, has
+    update() called with the number of bytes just read from src_path (the chunk's 4-byte length prefix included), one call per chunk -- same
+    convention as pack_encrypted's own progress, so a caller sizing a total off src_path's own size on disk (cheap -- just a stat, no need to open
+    and decrypt it first) sees it reached in full."""
     with open(src_path, "rb") as f, open(dst_path, "wb") as out:
         if f.read(len(PACK_MAGIC)) != PACK_MAGIC:
             raise VMBackupError(f"{Path(src_path).name} is not a VM Backup file")
@@ -165,6 +168,8 @@ def unpack_encrypted(src_path: Path, dst_path: Path, key: bytes, aad: bytes) -> 
                 raise VMBackupError(f"{Path(src_path).name} could not be opened: the wrong volume password, or a backup made for a different machine") from None
             except OSError:
                 raise VMBackupError(f"{Path(src_path).name} is damaged (it did not decompress)") from None
+            if progress:
+                progress.update(4 + n)
 
 
 def merge_plain(newest_first_paths: list[Path], out_path: Path) -> int:
@@ -490,6 +495,97 @@ def run_backup(root: Path, disks: dict, key: bytes, vm_meta: dict, requested_typ
         raise
     record["complete"], record["path"] = True, point_dir
     return record
+
+
+def chain_pack_bytes(root: Path, target_id: str, disk_name: str = "disk0") -> int:
+    """How much of target_id's chain ChainDisk will have to decrypt for disk_name: the sum of each plan point's own pack file size on disk (a cheap
+    stat each, no need to open or decrypt any of them) -- a reasonable total for a progress indicator while one is built, in the same spirit as
+    run_backup's own estimated total."""
+    plan = restore_plan(list_points(root), target_id)
+    total = 0
+    for point in plan:
+        pack = point["path"] / f"{disk_name}.pack"
+        if pack.exists():
+            total += pack.stat().st_size
+    return total
+
+
+class ChainDisk:
+    """A read-only stand-in for a DiskStore, built straight from a backup chain's own records, for looking inside a backup (browsing its files in
+    vmbackupsvc.py's browse_open, or searching across several in its search) without really restoring it. apply_restore writes every one of a
+    disk's sectors into a fresh, real DiskStore, re-encrypting all of it again under a throwaway key -- the right thing for putting a backup back
+    onto a machine, but needless work for a quick look inside one, and (for a destination that's slow to reach, like a NAS or the cloud) a second
+    pass over however much of the chain there is, on top of the first. This decrypts each point in the chain once -- the very same unpack_encrypted
+    step apply_restore itself does, so the base cost of actually reading the backup data is unchanged -- and then serves reads straight out of
+    those plain files, through a sector index built the same pass, with nothing written to a new disk at all. prefetch.py (file recovery's own
+    reader) only ever calls read(offset, length) and looks at size, the same as it would on a real DiskStore, so this is a drop-in stand-in for
+    its purposes alone.
+
+    Call close() once done with it -- it closes and removes the plain files this kept on scratch disk. Never used to put a backup back onto a real
+    machine; that stays apply_restore's job, which writes to a real, persistent DiskStore instead."""
+
+    def __init__(self, root: Path, target_id: str, key: bytes, source_vm_id: str, tmp_dir: Path, disk_name: str = "disk0", progress=None):
+        plan = restore_plan(list_points(root), target_id)
+        self.size = int((plan[-1].get("vm_meta") or {}).get("size") or (1 << 30))
+        self._index: dict[int, tuple[int, int]] = {}      # sector -> (index into self._files, byte offset of its plaintext body in that file)
+        self._files: list[tuple] = []                      # (open file handle, its path), in the order _index points into; closed/removed together
+        tmp_dir = Path(tmp_dir)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            for point in plan:                              # oldest first, so a later point's own record for a sector simply overwrites an earlier
+                pack = point["path"] / f"{disk_name}.pack"    # one's in self._index below -- exactly the precedence apply_restore gets from writing
+                if not pack.exists():                         # its own disk in this same order
+                    continue
+                plain = tmp_dir / f"browse-{disk_name}-{point['id']}-{os.urandom(4).hex()}.plain"
+                # the decrypt is the one slow, crypto-heavy step; progress is reported against it (sized off each pack's own file size, which the
+                # caller can add up across the whole plan with nothing more than a stat), not against the index build below, which is just reading
+                # the plain file back off disk a moment later
+                unpack_encrypted(pack, plain, key, f"vmbk:{source_vm_id}:{disk_name}".encode(), progress=progress)
+                f = open(plain, "rb")
+                try:
+                    assert f.readline() == b"VMOSBK1\n"
+                    f.readline()
+                except BaseException:
+                    f.close()
+                    plain.unlink(missing_ok=True)
+                    raise
+                fi = len(self._files)
+                self._files.append((f, plain))
+                while len(b := f.read(REC)) == REC:          # a record cut short at the end (a backup that was killed) is ignored, same as apply_restore
+                    n = int.from_bytes(b[:8], "little")
+                    self._index[n] = (fi, f.tell() - REC + 8)
+        except BaseException:
+            self.close()
+            raise
+
+    def read(self, off: int, ln: int) -> bytes:
+        if off < 0 or ln < 0 or off + ln > self.size:
+            raise ValueError("read out of range")
+        if not ln:
+            return b""
+        first, last = off // SECTOR, (off + ln - 1) // SECTOR
+        out = bytearray()
+        for n in range(first, last + 1):
+            loc = self._index.get(n)
+            if loc is None:
+                out += bytes(SECTOR)                          # never written in this chain (or a full backup that skipped an all-zero sector)
+                continue
+            fi, pos = loc
+            f, _ = self._files[fi]
+            f.seek(pos)
+            got = f.read(SECTOR)
+            out += got if len(got) == SECTOR else got + bytes(SECTOR - len(got))
+        skip = off - first * SECTOR
+        return bytes(out[skip:skip + ln])
+
+    def close(self) -> None:
+        for f, path in self._files:
+            try:
+                f.close()
+            except Exception:
+                pass
+            path.unlink(missing_ok=True)
+        self._files = []
 
 
 def apply_restore(root: Path, disks: dict, target_id: str, key: bytes, source_vm_id: str, tmp_dir: Path) -> None:

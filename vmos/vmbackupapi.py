@@ -18,6 +18,12 @@ from .crypto import PolicyError
 PW = Field("", max_length=200)
 
 
+def _stream_file(path, chunk=1 << 20):
+    with open(path, "rb") as f:
+        while b := f.read(chunk):
+            yield b
+
+
 class DestIn(BaseModel):
     admin_password: str = PW
     on: bool = True
@@ -58,6 +64,16 @@ class ForgetIn(BaseModel):
 class BrowseIn(BaseModel):
     destination: str = Field("", max_length=64)
     point: str = Field(..., max_length=100)
+
+
+class SelectedItem(BaseModel):
+    volume: str = Field(..., max_length=32)
+    path: str = Field(..., max_length=4096)
+    type: str = Field("file", pattern="^(file|dir)$")
+
+
+class DownloadSelectedIn(BaseModel):
+    items: list[SelectedItem] = Field(default_factory=list, max_length=500)
 
 
 def register(app, core, S):
@@ -123,10 +139,20 @@ def register(app, core, S):
     # ---- File-level recovery: look inside a backup point without restoring the whole machine ---------------------------------------------------
     @app.post("/api/vmbackup/{vid}/browse", dependencies=S)
     def vmbackup_browse_open(vid: str, b: BrowseIn):
+        """Starts reconstructing the point and returns its job at once -- see browse_open_start's own docstring for why. Watch it with
+        GET /api/vmbackup/jobs2; once status is "done", its result holds {"bid", "volumes"}."""
         s = svc()
         dest = b.destination or s.plan_get()["destination"]
-        handle = s.browse_open(vid, dest, b.point)
-        return {"handle": handle, "volumes": s.browse_volumes(handle)}
+        return s.browse_open_start(vid, dest, b.point)
+
+    @app.get("/api/vmbackup/jobs2", dependencies=S)
+    def vmbackup_jobs2():
+        return {"jobs": svc().jobs2()}
+
+    @app.post("/api/vmbackup/jobs2/{jid}/dismiss", dependencies=S)
+    def vmbackup_job2_dismiss(jid: str):
+        svc().dismiss_job2(jid)
+        return {"ok": True}
 
     @app.get("/api/vmbackup/browse/{handle}/list", dependencies=S)
     def vmbackup_browse_list(handle: str, volume: str = Query(..., max_length=32), path: str = Query("/", max_length=4096)):
@@ -138,6 +164,18 @@ def register(app, core, S):
         return StreamingResponse(chunks, media_type="application/octet-stream",
                                   headers={"Content-Length": str(size), "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name)})
 
+    @app.post("/api/vmbackup/browse/{handle}/download-selected", dependencies=S)
+    def vmbackup_browse_download_selected(handle: str, b: DownloadSelectedIn):
+        """Starts zipping a tree-view selection in the background and returns its job at once -- watch it with GET /api/vmbackup/jobs2; once
+        done, fetch the file from /api/vmbackup/browse/{handle}/download-zip."""
+        return svc().browse_download_selected(handle, [i.model_dump() for i in b.items])
+
+    @app.get("/api/vmbackup/browse/{handle}/download-zip", dependencies=S)
+    def vmbackup_browse_download_zip(handle: str):
+        path = svc().browse_zip_path(handle)
+        return StreamingResponse(_stream_file(path), media_type="application/zip",
+                                  headers={"Content-Length": str(path.stat().st_size), "Content-Disposition": "attachment; filename*=UTF-8''selected-files.zip"})
+
     @app.post("/api/vmbackup/browse/{handle}/close", dependencies=S)
     def vmbackup_browse_close(handle: str):
         svc().browse_close(handle)
@@ -147,8 +185,11 @@ def register(app, core, S):
     @app.get("/api/vmbackup/search", dependencies=S)
     def vmbackup_search(q: str = Query(..., max_length=200), vid: str = Query("", max_length=16), dest: str = Query("", max_length=64),
                          since: float | None = Query(None), until: float | None = Query(None)):
+        """Starts a cross-backup search in the background and returns its job at once -- see search_start's own docstring for why. Watch it
+        with GET /api/vmbackup/jobs2; once status is "done", its result is the {"results", "errors", ...} shape the search itself produces."""
         s = svc()
         dest = dest or s.plan_get()["destination"]
         if not dest:
-            return {"results": [], "errors": [], "points_searched": 0, "points_available": 0, "truncated": False}
-        return s.search(dest, q, vid or None, since, until)
+            return {"id": "", "status": "done", "error": "", "started": 0, "finished": 0,
+                     "result": {"results": [], "errors": [], "points_searched": 0, "points_available": 0, "truncated": False}}
+        return s.search_start(dest, q, vid or None, since, until)

@@ -302,6 +302,45 @@ def find(store, volume, query, limit=200, budget=15.0):
     return {"matches": matches, "truncated": truncated}
 
 
+def walk_files(store, volume, path="/", limit=MAX_FILES):
+    """Every regular file's path under `path`, including subfolders, depth first -- for zipping a folder someone picked in the tree view. Capped
+    at `limit` files (MAX_FILES by default, the same bound scan() and find() use): a folder on a disk can hold far more files than anyone means
+    to select in one go."""
+    path = clean_path(path)
+    fs = _open_volume(store, volume)
+    try:
+        root_dir = fs.open_dir(path=path)
+    except IOError:
+        raise DiskError("That folder could not be opened. It may have been removed, or the disk may be in the middle of a change.")
+    seen, stack, count = set(), [(root_dir, path.rstrip("/"))], 0
+    while stack:
+        d, base = stack.pop()
+        try:
+            entries = list(d)
+        except IOError:
+            continue
+        for e in entries:
+            try:
+                name = e.info.name.name.decode("utf-8", "replace")
+                m = e.info.meta
+                if name in (".", "..") or m is None or (m.addr in seen and m.type == pytsk3.TSK_FS_META_TYPE_DIR):
+                    continue
+            except (IOError, UnicodeError):
+                continue
+            full = f"{base}/{name}"
+            if m.type == pytsk3.TSK_FS_META_TYPE_DIR:
+                seen.add(m.addr)
+                try:
+                    stack.append((e.as_directory(), full))
+                except IOError:
+                    pass
+            elif m.type == pytsk3.TSK_FS_META_TYPE_REG and (e.info.name.flags & pytsk3.TSK_FS_NAME_FLAG_ALLOC):
+                yield full
+                count += 1
+                if count >= limit:
+                    return
+
+
 def read_file(store, loc, cap=64 << 20):
     off, inode = (int(x) for x in loc.split(":"))
     fs = pytsk3.FS_Info(_Img(store), offset=off)

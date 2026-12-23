@@ -9,16 +9,15 @@ vmos/stor/manager.py (self.c = core, admin-gated writes through core.admin, stat
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import threading
 import time
 import uuid
+import zipfile
 from pathlib import Path
 
 from . import prefetch
 from . import vmbackup as V
-from .blockstore import DiskStore
 from .stor import cmds as C
 
 ALLOWED_KEY = "vmbk:allowed"
@@ -31,6 +30,60 @@ SEARCH_VOLUME_BUDGET = 6.0   # seconds to spend walking one file system before m
 SEARCH_OVERALL_BUDGET = 30.0  # seconds the whole search is allowed before it stops and says it stopped early, rather than quietly skipping backups
 SEARCH_MAX_MATCHES_PER_POINT = 100
 SEARCH_MAX_MATCHES_TOTAL = 300
+MAX_ZIP_FILES = 20000         # a selection this large almost certainly means "the whole disk" was meant, not a deliberate pick of files to recover
+
+
+class _Jobs:
+    """A small, generic background-job tracker for an operation slow enough that an HTTP request should not wait on it synchronously -- the same
+    shape "Back up now" already proved out (run_now's wait=False, VMBackupManager._jobs, jobs()), but kept as its own, separate mechanism here
+    (browse-open, search and zip-selection each get their own _Jobs instance) rather than folded into that already-shipped, already-tested dict,
+    so none of this risks it. Each job is {id, status: "running"|"done"|"error", error, result, started, finished, <meta...>}; start() hands back
+    the job's own row (its _progress, if any, left out) so a caller can return it straight from an API call, and list() is the polling view."""
+
+    def __init__(self, ttl=3600):
+        self._jobs = {}
+        self._ttl = ttl
+
+    def start(self, meta: dict, fn, progress=None) -> dict:
+        jid = uuid.uuid4().hex[:8]
+        job = {"id": jid, "status": "running", "error": "", "result": None, "started": time.time(), "finished": 0, "_progress": progress, **meta}
+        self._jobs[jid] = job
+
+        def body():
+            try:
+                job["result"] = fn()
+                job["status"] = "done"
+            except V.VMBackupError as e:
+                job["status"], job["error"] = "error", str(e)
+            except Exception:
+                job["status"], job["error"] = "error", "That could not be finished. Try again."
+            finally:
+                job["finished"] = time.time()
+
+        threading.Thread(target=body, daemon=True, name="vmos-vmbackup-job").start()
+        return {k: v for k, v in job.items() if k != "_progress"}
+
+    def list(self) -> list[dict]:
+        now = time.time()
+        for k in [k for k, j in self._jobs.items() if j["status"] != "running" and now - j["finished"] > self._ttl]:
+            self._jobs.pop(k, None)
+        out = []
+        for j in sorted(self._jobs.values(), key=lambda j: j["started"]):
+            row = {k: v for k, v in j.items() if k != "_progress"}
+            if j["status"] == "running" and j.get("_progress"):
+                done, total = j["_progress"].snapshot()
+                row["bytes_done"], row["bytes_total"] = done, total
+                row["pct"] = min(99, round(done * 100 / total)) if total else None
+            out.append(row)
+        return out
+
+    def get(self, jid):
+        return self._jobs.get(jid)
+
+    def dismiss(self, jid) -> None:
+        j = self._jobs.get(jid)
+        if j and j["status"] != "running":
+            self._jobs.pop(jid, None)
 
 
 class VMBackupManager:
@@ -40,6 +93,8 @@ class VMBackupManager:
         self._last_tick = 0.0
         self._jobs = {}           # jid -> {id, vid, vm_name, type, destination, status, point, error, started, finished}: backups started with
                                    # wait=False (the "Back up now" button), running in the background or finished within the last hour
+        self._jobs2 = _Jobs()     # opening a backup's files, a cross-backup search, and zipping a selection -- all slow enough to need the same
+                                  # background-job treatment, kept apart from the backup-run jobs above (see _Jobs' own docstring)
 
     # ---- destinations -----------------------------------------------------------------------------------------------------------------------
     def _allowed(self) -> set:
@@ -321,42 +376,64 @@ class VMBackupManager:
         return {"vm": vid}
 
     # ---- file-level recovery: look inside a backup point without restoring the whole machine ---------------------------------------------------
-    def _reconstruct(self, vid, dest_id, point_id, tag):
-        """Build a throwaway scratch DiskStore holding one backup point's disk0, fully reconstructed and ready to read -- the one piece of real
-        work both browse_open (keeps it open for a while, under its own handle) and search (reads it once and discards it immediately) share.
-        The scratch disk is never a real machine: it is not in self.c.index.vms(), its keys are random and kept only in memory. The caller owns
-        the returned store and directory and must clean both up itself (store.close(), then shutil.rmtree)."""
+    def _reconstruct(self, vid, dest_id, point_id, tag, progress=None):
+        """A ChainDisk over one backup point's disk0, decrypted and ready to read -- the one piece of real work both browse_open (keeps it open for
+        a while, under its own handle) and search (reads it once and discards it immediately) share. Unlike a real restore, nothing is written to a
+        fresh encrypted disk here -- see ChainDisk's own docstring in vmbackup.py for why that's not needed just to look inside a backup. The
+        caller owns the returned ChainDisk and scratch directory and must clean both up itself (chain.close(), then shutil.rmtree)."""
         vid = V.clean_vid(vid)
         root = self._dest_root(dest_id) / vid
         target = next((p for p in V.list_points(root) if p["id"] == point_id and p["complete"]), None)
         if not target:
             raise V.VMBackupError("That backup point was not found.")
         scratch_dir = self._scratch_dir(dest_id) / f"browse-{tag}"
-        size = int((target.get("vm_meta") or {}).get("size") or (1 << 30))
-        store = DiskStore.create(scratch_dir, f"vmbk-browse-{tag}", size, os.urandom(64), os.urandom(32), os.urandom(32),
-                                  self.c.vault.admin_pub, name="disk0", max_snaps=0)
-        try:
-            V.apply_restore(root, {"disk0": store}, point_id, self._key_for(vid), vid, scratch_dir)
-        except BaseException:
-            store.close()
-            shutil.rmtree(scratch_dir, ignore_errors=True)
-            raise
-        return store, scratch_dir, target
+        chain = V.ChainDisk(root, point_id, self._key_for(vid), vid, scratch_dir, progress=progress)
+        return chain, scratch_dir, target
 
-    def browse_open(self, vid, dest_id, point_id) -> str:
-        """Reconstruct a backup point's disk0 and return a handle for browse_volumes/browse_list/browse_file/browse_close. Its scratch files are
-        deleted when the handle is closed, or reaped after being left open too long (BROWSE_TTL) or at vault lock (close_all_browse)."""
+    def browse_open_start(self, vid, dest_id, point_id) -> dict:
+        """Start reconstructing a backup point's disk0 in the background and hand back a job at once -- watch it with jobs2(). Building a
+        ChainDisk over a long chain, against a destination that's slow to reach (a NAS or the cloud), can take a while, the same reason
+        run_now's own wait=False exists: a reverse proxy in front of this page (Cloudflare Tunnel, say) will not hold the request open for it.
+        The browse handle itself (for browse_volumes/browse_list/browse_file/browse_close) is only usable once the job's status is "done"; its
+        result then holds {"bid", "volumes"}. Its scratch files are deleted when the handle is closed, or reaped after being left open too long
+        (BROWSE_TTL) or at vault lock (close_all_browse)."""
         if not prefetch.available():
             raise V.VMBackupError("This server cannot read machine disks (the pytsk3 package is missing).")
         vid = V.clean_vid(vid)
         self._browse_gc()
         if len(self._browse) >= MAX_BROWSE_SESSIONS:
             raise V.VMBackupError("Too many backup previews are open at once. Close one first, then try again.")
+        root = self._dest_root(dest_id) / vid
+        if not next((p for p in V.list_points(root) if p["id"] == point_id and p["complete"]), None):
+            raise V.VMBackupError("That backup point was not found.")
         bid = uuid.uuid4().hex[:12]
-        store, scratch_dir, _ = self._reconstruct(vid, dest_id, point_id, bid)
-        self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id, "destination": dest_id}
-        self.c.audit.log("vmbackup.browse_opened", vm=vid, destination=dest_id, point=point_id)
-        return bid
+        progress = V.Progress()
+        progress.add_total(V.chain_pack_bytes(root, point_id))
+
+        def fn():
+            store, scratch_dir, _ = self._reconstruct(vid, dest_id, point_id, bid, progress=progress)
+            try:
+                vols = prefetch.volumes(store)
+            except prefetch.DiskError as e:
+                store.close()
+                shutil.rmtree(scratch_dir, ignore_errors=True)
+                raise V.VMBackupError(str(e)) from None
+            except BaseException:
+                store.close()
+                shutil.rmtree(scratch_dir, ignore_errors=True)
+                raise
+            self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id, "destination": dest_id}
+            self.c.audit.log("vmbackup.browse_opened", vm=vid, destination=dest_id, point=point_id)
+            return {"bid": bid, "volumes": vols}
+
+        return self._jobs2.start({"kind": "browse_open", "vid": vid, "point": point_id}, fn, progress=progress)
+
+    def jobs2(self) -> list[dict]:
+        """The poll view for browse_open_start, search_start and browse_zip_start -- see _Jobs.list()."""
+        return self._jobs2.list()
+
+    def dismiss_job2(self, jid) -> None:
+        self._jobs2.dismiss(jid)
 
     def _browse_handle(self, bid) -> dict:
         h = self._browse.get(bid)
@@ -389,6 +466,66 @@ class VMBackupManager:
                           path=prefetch.clean_path(path), bytes=size)
         return name, size, chunks
 
+    def browse_download_selected(self, bid, items: list[dict]) -> dict:
+        """Start zipping the chosen files and folders (each {"volume", "path", "type"}, as the tree view's own checkboxes carry them) from an
+        open browse session, in the background -- watch it with jobs2(). Walking a folder and reading everything out of a backup can take a
+        while, the same reason browse_open_start is a job too; once the job's status is "done", get the file with browse_zip_path(bid)."""
+        h = self._browse_handle(bid)
+        if not items:
+            raise V.VMBackupError("Nothing is selected to download.")
+
+        def fn():
+            zpath = h["dir"] / "selection.zip"
+            zpath.unlink(missing_ok=True)
+            count, cut_short = 0, False
+            with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+                for it in items:
+                    if count >= MAX_ZIP_FILES:
+                        cut_short = True
+                        break
+                    vol, kind = str(it.get("volume", "")), it.get("type")
+                    try:
+                        path = prefetch.clean_path(it.get("path", "/"))
+                    except prefetch.DiskError:
+                        continue
+                    try:
+                        paths = [path] if kind == "file" else prefetch.walk_files(h["store"], vol, path, limit=MAX_ZIP_FILES - count)
+                        for fpath in paths:
+                            if self._zip_one_file(z, h["store"], vol, fpath):
+                                count += 1
+                            if count >= MAX_ZIP_FILES:
+                                cut_short = True
+                                break
+                    except prefetch.DiskError:
+                        continue
+            size = zpath.stat().st_size
+            self.c.audit.log("vmbackup.file_downloaded", vm=h["vid"], destination=h.get("destination", ""), point=h["point"], volume="(selection)",
+                              path=f"{count} file(s) from {len(items)} selected item(s)", bytes=size)
+            return {"files": count, "size": size, "cut_short": cut_short}
+
+        return self._jobs2.start({"kind": "zip", "bid": bid}, fn)
+
+    @staticmethod
+    def _zip_one_file(z, store, vol, path) -> bool:
+        try:
+            size, chunks = prefetch.open_path(store, vol, path)
+        except prefetch.DiskError:
+            return False
+        arc = path.lstrip("/") or "file"
+        with z.open(arc, "w") as out:
+            for chunk in chunks:
+                out.write(chunk)
+        return True
+
+    def browse_zip_path(self, bid) -> Path:
+        """Where browse_download_selected's own zip file landed, once its job is done -- for the download endpoint to stream. Raises
+        VMBackupError if the browse session has since closed, or nothing has been zipped yet (zip it again first)."""
+        h = self._browse_handle(bid)
+        p = h["dir"] / "selection.zip"
+        if not p.exists():
+            raise V.VMBackupError("Nothing has been zipped for this preview yet.")
+        return p
+
     def browse_close(self, bid) -> None:
         h = self._browse.pop(bid, None)
         if h:
@@ -413,18 +550,31 @@ class VMBackupManager:
             self._browse_discard(self._browse.pop(bid))
 
     # ---- cross-backup search: find a file by name, everywhere or on one machine, across a date or a date range --------------------------------
-    def search(self, dest_id, query, vid=None, since=None, until=None) -> dict:
-        """Files or folders whose name holds `query` (case-insensitive), in complete backup points at `dest_id`: every machine that has backups
-        there (vid=None, "everywhere"), or just one (vid). since/until (epoch seconds) narrow it to points made in that span; given neither, the
-        newest points are searched first. A search is bounded on purpose -- MAX_SEARCH_POINTS points at most, SEARCH_OVERALL_BUDGET seconds at
-        most -- and says in the result when it stopped early, rather than silently leaving some backups unsearched."""
+    def search_start(self, dest_id, query, vid=None, since=None, until=None) -> dict:
+        """Start a cross-backup search in the background and hand back a job at once -- watch it with jobs2(); its result, once status is
+        "done", is the {"results", "errors", "points_searched", "points_available", "truncated"} shape _search_body returns. Reconstructing up
+        to MAX_SEARCH_POINTS points in turn, even with ChainDisk's lighter decrypt-only reconstruction, can still add up to longer than a reverse
+        proxy in front of this page will hold a plain request open for -- the same reason run_now and browse_open_start are jobs too. The cheap
+        checks (is a query even given, is pytsk3 installed, is vid real) stay synchronous, so a bad request fails at once rather than after a
+        trip through the job list."""
         if not prefetch.available():
             raise V.VMBackupError("This server cannot read machine disks (the pytsk3 package is missing).")
         query = (query or "").strip()
         if not query:
             raise V.VMBackupError("Type something to search for.")
+        vid = V.clean_vid(vid) if vid else None
+
+        def fn():
+            return self._search_body(dest_id, query, vid, since, until)
+        return self._jobs2.start({"kind": "search", "query": query[:120], "scope": vid or "everywhere"}, fn)
+
+    def _search_body(self, dest_id, query, vid=None, since=None, until=None) -> dict:
+        """Files or folders whose name holds `query` (case-insensitive), in complete backup points at `dest_id`: every machine that has backups
+        there (vid=None, "everywhere"), or just one (vid). since/until (epoch seconds) narrow it to points made in that span; given neither, the
+        newest points are searched first. A search is bounded on purpose -- MAX_SEARCH_POINTS points at most, SEARCH_OVERALL_BUDGET seconds at
+        most -- and says in the result when it stopped early, rather than silently leaving some backups unsearched."""
         root = self._dest_root(dest_id)
-        vids = [V.clean_vid(vid)] if vid else V.list_machines(root)
+        vids = [vid] if vid else V.list_machines(root)
         names = {m["id"]: m["name"] for m in self.machines()}
         candidates = []
         for v in vids:
