@@ -1,11 +1,11 @@
 {
- "id": "c-20261223-221841",
- "title": "Pen Test: live tail, friendly PDF e-mail, readable results",
- "summary": "The Outside-In Pen Test job is easier to watch and to read about afterward.",
+ "id": "c-20261223-223713",
+ "title": "Pen Test PDF report: dark mode, branded",
+ "summary": "The Pen Test's e-mailed PDF report now looks like a real report: dark mode, the Yado One mark, a status badge, and colour-coded scorecards.",
  "changes": [
-  "Jobs page shows the last few lines of output while a job runs, instead of a bare Running now...",
-  "The Pen Test's e-mail now carries a plain-English PDF report, not a raw technical dump",
-  "The View last result dialog is readable again (it had collapsed to under two lines)"
+  "Dark-themed, branded PDF: logo and wordmark in the header, a status badge on the cover",
+  "A KPI scorecard per target (open ports, headers set, nikto/nuclei findings)",
+  "Each plain-English point is colour-coded by severity instead of a flat bullet list"
  ],
  "pages": [
   {
