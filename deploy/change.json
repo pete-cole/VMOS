@@ -1,12 +1,11 @@
 {
- "id": "c-20261223-125129",
- "title": "Backup progress, cancel, and friendlier names",
- "summary": "A running backup shows a real percentage and timer, can be safely cancelled, and backup/restore names are easier to recognize.",
+ "id": "c-20261223-141930",
+ "title": "File recovery: a real tree view, and search fixed",
+ "summary": "Browse files now opens quickly and shows a real folder tree with checkboxes and one Download button; Find a file across backups works again.",
  "changes": [
-  "A percentage and elapsed timer replace the moving stripe while a backup runs",
-  "A Cancel button stops a backup safely, discarding only the part it was writing",
-  "Backups at the destination (e.g. Dropbox) are now named MachineName_Date_TimeStamp",
-  "A restore defaults to that same name instead of \"Machine (restored)\""
+  "Browse files: a tree view with checkboxes for files and folders, and one Download button (folders zip their whole contents)",
+  "Browse files opens in the background instead of trying to load the whole machine first",
+  "Find a file across backups: fixed the blank error box; it now runs in the background too"
  ],
  "pages": [
   {
