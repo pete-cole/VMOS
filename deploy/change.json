@@ -1,13 +1,9 @@
 {
- "id": "c-20261223-204250",
- "title": "Pen Test: much deeper recon",
- "summary": "The Outside-In Pen Test job now scopes yado.one the way a real attacker would before trying anything -- more thorough, still entirely read-only.",
+ "id": "c-20261223-211333",
+ "title": "Fix: Jobs actions were demanding a fresh password",
+ "summary": "Every action on the Jobs page (making the connection key, saving the pen-test setup, checking the connection, scheduling, running) was wrongly ignoring an already-open admin window and asking for the password again, which could surface as the confusing Type the admin password error.",
  "changes": [
-  "Looks up subdomains on public record (a passive certificate-log lookup, no traffic to the site itself)",
-  "Checks CORS policy and how unusual HTTP methods (TRACE, PUT, DELETE, PATCH) are handled",
-  "Tries the console and portal WebSocket endpoints without a session, to confirm they refuse one",
-  "Gently guesses at directories and endpoints (a handful of threads, so it reads as ordinary traffic)",
-  "Broadens the vulnerability scan beyond known CVEs to exposed panels, misconfigurations, default logins and tech fingerprinting"
+  "Jobs actions now honor an open admin window the same way every other admin-gated page already does"
  ],
  "pages": [
   {
