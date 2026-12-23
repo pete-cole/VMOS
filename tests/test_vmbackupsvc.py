@@ -574,6 +574,51 @@ def test_search_falls_back_to_closing_its_reconstruction_once_too_many_browse_se
     assert list(scratch.iterdir()) == []
 
 
+def test_a_search_reuses_an_already_open_browse_session_for_the_same_point_and_both_must_close_it(core):
+    """Search must not duplicate or disturb a point someone already has a "File Level Restore" dialog open on -- it searches straight off that
+    same reconstruction instead of building another, and the session is only actually torn down once every holder (the dialog, and this
+    search's own result) has released it. Without this, a search landing on an already-open point would either waste a second reconstruction
+    on it or, worse, risk the two holders closing out from under each other."""
+    needs_fs()
+    vid = machine(core, size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    point = ext4_point(core, vid, {"docs/march_invoice.pdf": "x"})
+
+    bid = browse_open(core, vid, "system", point["id"])          # a "File Level Restore" dialog, already open on this exact point
+    before = len(core.vmbk._browse)
+
+    r = search(core, "system", "invoice")
+    assert r["results"][0]["bid"] == bid                          # reused, not a second reconstruction of the same point
+    assert len(core.vmbk._browse) == before                       # no new session was created for it
+
+    core.vmbk.browse_close(bid)                                   # the search result above still holds its own reference to the same session
+    assert bid in core.vmbk._browse
+    core.vmbk.browse_volumes(bid)                                 # so it's still usable
+
+    core.vmbk.browse_close(bid)                                   # now every holder has let go
+    with pytest.raises(VMBackupError):
+        core.vmbk.browse_volumes(bid)
+
+
+def test_a_reused_session_that_matches_nothing_picks_up_no_extra_reference(core):
+    """Search touches an already-open point to look inside it, but if nothing there matches, it must not leave behind a reference that was
+    never handed to anyone to release -- the point's original opener closing it once must still be enough on its own."""
+    needs_fs()
+    vid = machine(core, size_gb=1)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    point = ext4_point(core, vid, {"docs/report.txt": "x"})
+
+    bid = browse_open(core, vid, "system", point["id"])
+    r = search(core, "system", "zzz-nothing-matches-this")
+    assert r["results"] == []
+
+    core.vmbk.browse_close(bid)                                   # one close from the original opener is enough -- no extra reference was added
+    with pytest.raises(VMBackupError):
+        core.vmbk.browse_volumes(bid)
+
+
 def test_search_finds_files_inside_a_windows_disks_own_folders(core):
     """The cross-backup search must not quietly leave out a Windows disk's own Windows/Program Files folders the way the live search index does
     (see test_find_also_searches_a_windows_disks_own_folders in test_index_prefetch.py for the direct prefetch.find() case) -- a file like
