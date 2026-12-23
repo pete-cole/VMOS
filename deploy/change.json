@@ -1,22 +1,19 @@
 {
- "id": "c-20261223-185705",
- "title": "Jobs: best-practice maintenance + the Outside-In Pen Test",
- "summary": "A new Jobs page: turn best-practice maintenance on or off, run it now, or watch it happen on its own schedule.",
+ "id": "c-20261223-204250",
+ "title": "Pen Test: much deeper recon",
+ "summary": "The Outside-In Pen Test job now scopes yado.one the way a real attacker would before trying anything -- more thorough, still entirely read-only.",
  "changes": [
-  "Clearing out old file edits and folding old backup sets now show up here too, switchable and schedulable (they already ran automatically before)",
-  "A read-only check for server updates",
-  "The Outside-In Pen Test: boots Kali Linux, scans yado.one and staging for vulnerabilities, e-mails a plain-English report, shuts Kali back down (needs a one-time connection setup first)"
+  "Looks up subdomains on public record (a passive certificate-log lookup, no traffic to the site itself)",
+  "Checks CORS policy and how unusual HTTP methods (TRACE, PUT, DELETE, PATCH) are handled",
+  "Tries the console and portal WebSocket endpoints without a session, to confirm they refuse one",
+  "Gently guesses at directories and endpoints (a handful of threads, so it reads as ordinary traffic)",
+  "Broadens the vulnerability scan beyond known CVEs to exposed panels, misconfigurations, default logins and tech fingerprinting"
  ],
  "pages": [
   {
    "title": "Jobs",
    "route": "jobs",
    "shot": "deploy/previews/jobs.png"
-  },
-  {
-   "title": "Performance",
-   "route": "performance",
-   "shot": "deploy/previews/performance.png"
   }
  ]
 }
