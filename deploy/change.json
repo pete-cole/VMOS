@@ -1,10 +1,9 @@
 {
- "id": "c-20261223-162232",
- "title": "Fix: downloads stopped working after repeated searches",
- "summary": "Repeated searches were quietly using up the limit on open backup previews, so downloads (and File Level Restore) eventually stopped working until things were given half an hour to time out.",
+ "id": "c-20261223-171746",
+ "title": "Fix: the downloaded zip still wasn't named right",
+ "summary": "The zip was still saving as selected-files.zip no matter what -- the server was quietly overriding whatever name the page suggested.",
  "changes": [
-  "a search now reuses an already-open backup preview for a point instead of opening another one for it every time",
-  "closing a shared preview no longer risks closing it out from under something else still using it"
+  "the downloaded zip is now actually named after the machine, the backup date, and the file (or files) you picked"
  ],
  "pages": [
   {
