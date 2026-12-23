@@ -8,7 +8,11 @@
 //                                   the machine, so copying and pasting inside it works as it would on a real one
 //   Ctrl+Shift+V, Shift+Insert      always types what is on your computer's clipboard
 //   Ctrl+Alt+V                      always sends a real Ctrl+V to the machine
-//   Ctrl+Alt+Shift+V                a box to paste into first, with a slower speed for a machine that drops letters
+//   Ctrl+Alt+Shift+V                a box to paste into first, with a choice of speed
+//
+// Every paste, including a plain Ctrl+V, types at the slow, one-key-at-a-time pace by default: testing against a real machine showed even a
+// short paste can drop or misread a character at the faster pace, so slow is the safe default and fast is the one to opt into (remembered
+// per browser, in the box's Speed field) for a machine known to keep up.
 // There are no buttons for this on a computer. On a phone the key strip has a Paste key (hold it for the box) and Ctrl then V does the same as Ctrl+V.
 //
 // The keyboard is assumed to be a US keyboard (that is what the machine's virtual keyboard is). Characters that are not on one are
@@ -34,7 +38,7 @@ export function attachPaste({ host, getRfb, onFiles = null }) {
   function status(done, total) { pill.hidden = false; label.textContent = `Typing ${done.toLocaleString()} of ${total.toLocaleString()}…`; }
   function stop() { if (busy) busy.stopped = true; }
 
-  async function send(text, speed = store.get("vmos.paste.speed", "normal")) {
+  async function send(text, speed = store.get("vmos.paste.speed", "slow")) {
     const rfb = getRfb();
     if (!rfb) { toast("The screen is not connected yet.", "error"); return; }
     if (busy) { toast("Still typing the last paste. Press Esc to stop it.", "info"); return; }
@@ -42,7 +46,7 @@ export function attachPaste({ host, getRfb, onFiles = null }) {
     if (!steps.length) { toast("The clipboard has no text to type.", "info"); return; }
     if (steps.length > MAX_CHARS) { toast(`That is ${steps.length.toLocaleString()} characters. Yado One types up to ${MAX_CHARS.toLocaleString()} at a time; put the rest in a file instead.`, "error"); return; }
     if (steps.length > ASK_ABOVE) {
-      const secs = Math.ceil(steps.length / (SPEEDS[speed] || SPEEDS.normal).burst * (SPEEDS[speed] || SPEEDS.normal).gap / 1000);
+      const secs = Math.ceil(steps.length / (SPEEDS[speed] || SPEEDS.slow).burst * (SPEEDS[speed] || SPEEDS.slow).gap / 1000);
       if (!(await confirmDialog({ title: "Type a lot of text?", message: `${steps.length.toLocaleString()} characters will be typed into whatever is selected inside the machine. That takes about ${secs < 90 ? secs + " seconds" : Math.round(secs / 60) + " minutes"}.`, confirm: "Type it" }))) return;
       if (!getRfb()) return;
     }
@@ -72,7 +76,7 @@ export function attachPaste({ host, getRfb, onFiles = null }) {
 
   function dialog(note) {
     const t = h("textarea", { class: "input", rows: 8, placeholder: "Paste or type the text here", style: { width: "100%", fontFamily: "ui-monospace,monospace" } });
-    const sp = h("select", { class: "input", "aria-label": "Typing speed" }, Object.entries(SPEEDS).map(([k, v]) => h("option", { value: k, selected: k === store.get("vmos.paste.speed", "normal") }, v.label)));
+    const sp = h("select", { class: "input", "aria-label": "Typing speed" }, Object.entries(SPEEDS).map(([k, v]) => h("option", { value: k, selected: k === store.get("vmos.paste.speed", "slow") }, v.label)));
     modal({ title: "Paste text into the machine", wide: true,
       body: [h("p", { class: "muted", style: { marginBottom: "10px" } }, typeof note === "string" ? note : "The text is typed into the machine as if you typed it, so click where it should go inside the machine first. Nothing has to be installed in the machine."), t,
         h("label", { class: "muted", style: { display: "block", marginTop: "10px" } }, "Speed ", sp)],

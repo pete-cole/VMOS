@@ -1,7 +1,7 @@
 // Turning text into key presses, and sending them to a screen at a pace the machine can keep up with. No page or browser needed, so it can be tried on its own.
 export const MAX_CHARS = 100000;
 export const ASK_ABOVE = 3000;
-export const SPEEDS = { normal: { burst: 2, gap: 12, label: "Normal" }, slow: { burst: 1, gap: 45, label: "Slow (for a machine that drops letters)" } };
+export const SPEEDS = { slow: { burst: 1, gap: 45, label: "Slow (the default -- safest for every machine)" }, normal: { burst: 2, gap: 12, label: "Fast (for a machine known to keep up)" } };
 const SHIFTED = "~!@#$%^&*()_+{}|:\"<>?";
 const X = { Return: 0xff0d, Tab: 0xff09, Shift: 0xffe1, Caps: 0xffe5 };
 const RELEASE = [[0xffe3, "ControlLeft"], [0xffe4, "ControlRight"], [0xffe9, "AltLeft"], [0xffea, "AltRight"], [0xffe1, "ShiftLeft"], [0xffe2, "ShiftRight"],
@@ -52,8 +52,8 @@ export function releaseModifiers(rfb) { for (const [sym, code] of RELEASE) rfb.s
 
 /** Types the steps. Small bursts with a short gap: a machine that is busy (or slow, or being emulated) drops keys sent faster than it can read them.
  *  ctl.stopped = true ends it early. Resolves to how many were typed. */
-export async function typeSteps(rfb, steps, { speed = "normal", ctl = {}, progress = () => {} } = {}) {
-  const sp = SPEEDS[speed] || SPEEDS.normal;
+export async function typeSteps(rfb, steps, { speed = "slow", ctl = {}, progress = () => {} } = {}) {
+  const sp = SPEEDS[speed] || SPEEDS.slow;
   releaseModifiers(rfb);
   const flip = rfb._remoteCapsLock === true;                      // the machine has Caps Lock on: letters would come out the wrong way round
   if (flip) rfb.sendKey(X.Caps, "CapsLock");
