@@ -308,7 +308,7 @@ class Jobs:
         return out
 
     def set_schedule(self, jid, admin_pw, schedule, notify=""):
-        self.c.admin(admin_pw, "jobs.schedule", strict=True, job=jid)
+        self.c.admin(admin_pw, "jobs.schedule", job=jid)
         if jid not in self.BY_ID:
             raise VMOSError("There is no such job.")
         sched = self._validate_schedule(schedule)
@@ -320,7 +320,7 @@ class Jobs:
         return self.get(jid)
 
     def set_enabled(self, jid, admin_pw, on):
-        self.c.admin(admin_pw, "jobs.enable" if on else "jobs.disable", strict=True, job=jid)
+        self.c.admin(admin_pw, "jobs.enable" if on else "jobs.disable", job=jid)
         if jid not in self.BY_ID:
             raise VMOSError("There is no such job.")
         if on and self.BY_ID[jid]["kind"] == "ssh-vm" and not self._ssh_ready(jid):
@@ -344,7 +344,7 @@ class Jobs:
         return f"mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '{KEY_OPTIONS} {pub}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
 
     def make_ssh_key(self, admin_pw):
-        self.c.admin(admin_pw, "jobs.ssh.key.make", strict=True)
+        self.c.admin(admin_pw, "jobs.ssh.key.make")
         from cryptography.hazmat.primitives import serialization as S
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         k = Ed25519PrivateKey.generate()
@@ -357,7 +357,7 @@ class Jobs:
         return self.ssh_key_info()
 
     def set_pentest_setup(self, admin_pw, vm_id, user, port):
-        self.c.admin(admin_pw, "jobs.ssh.setup", strict=True)
+        self.c.admin(admin_pw, "jobs.ssh.setup")
         vm_id = (vm_id or "").strip()
         if vm_id and not self._vm_exists(vm_id):
             raise VMOSError("That machine does not exist.")
@@ -395,7 +395,7 @@ class Jobs:
         raise VMOSError(f"Kali did not answer over SSH in time ({last_err}). Check it has finished booting and that its SSH server is running.")
 
     def check_pentest_connection(self, admin_pw):
-        self.c.admin(admin_pw, "jobs.ssh.check", strict=True)
+        self.c.admin(admin_pw, "jobs.ssh.check")
         d = self._kv("pentest-kali") or {}
         vm_id = d.get("vm_id")
         if not vm_id:
@@ -439,7 +439,7 @@ class Jobs:
                 self._start(j["id"])
 
     def run_now(self, jid, admin_pw):
-        self.c.admin(admin_pw, "jobs.run", strict=True, job=jid)
+        self.c.admin(admin_pw, "jobs.run", job=jid)
         if jid not in self.BY_ID:
             raise VMOSError("There is no such job.")
         if jid in self._running:
