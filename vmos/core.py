@@ -48,7 +48,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Pool(self.cfg)           # a Pool: several machines may be awake at once (a single Runtime, as some tests give, keeps the older one-at-a-time way)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.stor = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = self.vmbk = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.stor = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = self.vmbk = self.jobs = None
         self.previewer = Previewer(self)               # the Public Preview person and its comments (vmos/previewer.py)
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
@@ -167,6 +167,8 @@ class VMOS:
         self.stor = StorageManager(self)                   # drives, pools and the volumes machines can be given (vmos/stor/); the Hot Staging Zone gets made-up drives
         from .vmbackupsvc import VMBackupManager
         self.vmbk = VMBackupManager(self)                   # VM Backup & Disaster Recovery: full/incremental/differential backups of machines to Storage (vmos/vmbackup.py)
+        from .jobs import Jobs
+        self.jobs = Jobs(self)                              # scheduled maintenance jobs (vmos/jobs.py): each one's own settings live in the index, like the Developers Terminal's own
         self._assigning = {}
         self._finish_handovers()
         if c.staging:
@@ -219,6 +221,8 @@ class VMOS:
         v = self.vuln
         if v and v.patching():
             raise VMOSError("Patches are being installed right now. Locking now would freeze a machine halfway through. Wait for it to finish, or cancel it from Security and Vulnerabilities.")
+        if self.jobs and self.jobs._running:
+            raise VMOSError("A job is running right now. Locking now could leave it halfway, or shut Kali down mid-scan. Wait for it to finish.")
         self.vuln = None
         self.health = None
         self.domacc = None
@@ -248,7 +252,7 @@ class VMOS:
                 self.index.save()
             self.windows.clear("locked")                   # windows end with the lock, and their key is forgotten
             self.vault.lock()
-            self.stores = self.index = self.nbd = self.accounts = self.stor = self.vmbk = None
+            self.stores = self.index = self.nbd = self.accounts = self.stor = self.vmbk = self.jobs = None
 
     # ---- helpers ----------------------------------------------------------------------------------------------------
     def _vmdir(self, vid):
@@ -2507,7 +2511,7 @@ class VMOS:
 
     def _scheduler(self):
         last_save = time.time()
-        last_fw = last_vuln = last_tidy = last_signup = last_pvreset = last_prune = 0.0
+        last_fw = last_vuln = last_signup = last_pvreset = 0.0
         while not self._stop.wait(5):
             try:
                 if self.vuln and self.cfg.vuln_auto and time.time() - last_vuln >= 30:      # the daily vulnerability check, and reading the awake machine now and then
@@ -2552,12 +2556,8 @@ class VMOS:
                     vb = self.vmbk
                     if vb:                                                   # the VM Backups plan's own schedule, if the administrator set one
                         vb.tick(now)
-                    if now - last_tidy >= 3600:
-                        last_tidy = now
-                        self._tidy_in_background()
-                    if now - last_prune >= 86400:            # daily: file edits a newer one replaced, or already written into their machine, left over in the index
-                        last_prune = now
-                        self._prune_overlays_in_background()
+                    if self.jobs:                            # the Jobs page's own schedules: folding old backup sets, clearing old file edits, and whatever else is enabled there
+                        self.jobs.tick(now)
             except RotationBlocked as e:
                 self.audit.log("snapshot.rotation_blocked", snap=e.snap_id)   # needs admin attention; never silently drops
             except Exception as e:
