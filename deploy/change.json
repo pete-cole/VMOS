@@ -1,15 +1,16 @@
 {
- "id": "c-20261223-171746",
- "title": "Fix: the downloaded zip still wasn't named right",
- "summary": "The zip was still saving as selected-files.zip no matter what -- the server was quietly overriding whatever name the page suggested.",
+ "id": "c-20261223-180644",
+ "title": "Find files index cleanup",
+ "summary": "The Find files index clears out old file edits on its own and shows its own size on the Performance page.",
  "changes": [
-  "the downloaded zip is now actually named after the machine, the backup date, and the file (or files) you picked"
+  "Old or already-applied file edits waiting to be written into a machine are now cleared out automatically, once a day",
+  "The Performance page's Yado One row now shows how big the Find files index is"
  ],
  "pages": [
   {
-   "title": "VM Backups & Disaster Recovery",
-   "route": "vmbackup",
-   "shot": "deploy/previews/vmbackup.png"
+   "title": "Performance",
+   "route": "performance",
+   "shot": "deploy/previews/performance.png"
   }
  ]
 }
