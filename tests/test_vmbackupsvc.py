@@ -11,7 +11,7 @@ import pytest
 
 from conftest import ADM, VOL
 from vmos.core import VMOS, VMOSError
-from vmos.vmbackup import VMBackupError
+from vmos.vmbackup import VMBackupError, point_timestamp
 import vmos.vmbackupsvc as vmbackupsvc
 
 NEEDS_FS = "needs pytsk3, mke2fs and a static busybox"
@@ -555,6 +555,31 @@ def test_search_results_keep_their_reconstruction_open_for_an_immediate_download
     core.vmbk.browse_close(bid)
     with pytest.raises(VMBackupError):
         core.vmbk.browse_volumes(bid)                              # closed like any other browse session
+
+
+def test_the_zip_gets_a_real_name_not_selected_files(core):
+    """The zip's suggested name is worked out here, server-side, and sent in the download's own Content-Disposition header -- the only thing a
+    browser actually goes by for the saved file's name. Computing a nicer name only on the frontend, the first attempt at this, changed nothing
+    a person could see: the browser kept using whatever this server told it to, every time."""
+    needs_fs()
+    vid = machine(core, size_gb=1)                                 # name="Desk" by default
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    point = ext4_point(core, vid, {"docs/march_invoice.pdf": "x", "docs/notes.txt": "y"})
+    stamp = point_timestamp(point["time"])
+
+    bid = browse_open(core, vid, "system", point["id"])
+    vols = core.vmbk.browse_volumes(bid)
+    jid = core.vmbk.browse_download_selected(bid, [{"volume": vols[0]["id"], "path": "/docs/march_invoice.pdf", "type": "file"}])["id"]
+    wait_job(core, jid)
+    assert core.vmbk.browse_zip_name(bid) == f"Desk_{stamp}_march_invoice.zip"       # one item: named after it, extension dropped
+
+    jid = core.vmbk.browse_download_selected(bid, [{"volume": vols[0]["id"], "path": "/docs/march_invoice.pdf", "type": "file"},
+                                                     {"volume": vols[0]["id"], "path": "/docs/notes.txt", "type": "file"}])["id"]
+    wait_job(core, jid)
+    assert core.vmbk.browse_zip_name(bid) == f"Desk_{stamp}_files.zip"               # more than one item: no single name describes the lot
+
+    core.vmbk.browse_close(bid)
 
 
 def test_search_falls_back_to_closing_its_reconstruction_once_too_many_browse_sessions_are_open(core, monkeypatch):

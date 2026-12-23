@@ -172,9 +172,11 @@ def register(app, core, S):
 
     @app.get("/api/vmbackup/browse/{handle}/download-zip", dependencies=S)
     def vmbackup_browse_download_zip(handle: str):
-        path = svc().browse_zip_path(handle)
+        s = svc()
+        path = s.browse_zip_path(handle)
+        name = s.browse_zip_name(handle)
         return StreamingResponse(_stream_file(path), media_type="application/zip",
-                                  headers={"Content-Length": str(path.stat().st_size), "Content-Disposition": "attachment; filename*=UTF-8''selected-files.zip"})
+                                  headers={"Content-Length": str(path.stat().st_size), "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name)})
 
     @app.post("/api/vmbackup/browse/{handle}/close", dependencies=S)
     def vmbackup_browse_close(handle: str):

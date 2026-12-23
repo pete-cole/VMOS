@@ -417,7 +417,7 @@ class VMBackupManager:
         progress.add_total(V.chain_pack_bytes(root, point_id))
 
         def fn():
-            store, scratch_dir, _ = self._reconstruct(vid, dest_id, point_id, bid, progress=progress)
+            store, scratch_dir, target = self._reconstruct(vid, dest_id, point_id, bid, progress=progress)
             try:
                 vols = prefetch.volumes(store)
             except prefetch.DiskError as e:
@@ -429,7 +429,8 @@ class VMBackupManager:
                 shutil.rmtree(scratch_dir, ignore_errors=True)
                 raise
             with self._browse_lock:
-                self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id, "destination": dest_id, "refs": 1}
+                self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id, "destination": dest_id,
+                                      "point_time": target["time"], "refs": 1}
             self.c.audit.log("vmbackup.browse_opened", vm=vid, destination=dest_id, point=point_id)
             return {"bid": bid, "volumes": vols}
 
@@ -473,13 +474,32 @@ class VMBackupManager:
                           path=prefetch.clean_path(path), bytes=size)
         return name, size, chunks
 
+    def _zip_file_name(self, vid, point_time, items) -> str:
+        """The suggested name for a "Download selected" zip -- the machine's current name, the backup's own moment (the same point_timestamp
+        used for a point's own folder name and a restore's suggested name, so all three agree), and -- when exactly one item was picked --
+        that item's own name with its extension dropped (the zip's own .zip extension replaces it): "notepad.exe" from "Preview"'s backup
+        suggests "Preview_2026-12-23_13-46-05_notepad.zip" rather than the meaningless "selected-files.zip". Several items picked at once get a
+        plain "_files" tail instead, since no single name would describe the lot of them. This is what the download-zip endpoint actually sends
+        as the file's name (its Content-Disposition header) -- a browser uses that over whatever name the page itself might have suggested, so
+        computing this only on the frontend, as the first attempt at this did, had no visible effect at all."""
+        name = next((m["name"] for m in self.machines() if m["id"] == vid), vid)
+        base = f"{V._folder_safe(name)}_{V.point_timestamp(point_time or time.time())}"
+        if len(items) == 1:
+            leaf = (items[0].get("path") or "").rstrip("/").rsplit("/", 1)[-1] or "file"
+            if "." in leaf:
+                leaf = leaf.rsplit(".", 1)[0]
+            return f"{base}_{V._folder_safe(leaf)}.zip"
+        return f"{base}_files.zip"
+
     def browse_download_selected(self, bid, items: list[dict]) -> dict:
         """Start zipping the chosen files and folders (each {"volume", "path", "type"}, as the tree view's own checkboxes carry them) from an
         open browse session, in the background -- watch it with jobs2(). Walking a folder and reading everything out of a backup can take a
-        while, the same reason browse_open_start is a job too; once the job's status is "done", get the file with browse_zip_path(bid)."""
+        while, the same reason browse_open_start is a job too; once the job's status is "done", get the file with browse_zip_path(bid), and its
+        suggested name with browse_zip_name(bid)."""
         h = self._browse_handle(bid)
         if not items:
             raise V.VMBackupError("Nothing is selected to download.")
+        h["zip_name"] = self._zip_file_name(h["vid"], h.get("point_time"), items)
 
         def fn():
             zpath = h["dir"] / "selection.zip"
@@ -532,6 +552,11 @@ class VMBackupManager:
         if not p.exists():
             raise V.VMBackupError("Nothing has been zipped for this preview yet.")
         return p
+
+    def browse_zip_name(self, bid) -> str:
+        """The name browse_download_selected worked out for this zip -- for the download endpoint's Content-Disposition header, which is what a
+        browser actually names the saved file by (it wins over whatever name the page itself suggests)."""
+        return self._browse_handle(bid).get("zip_name") or "selected-files.zip"
 
     def browse_close(self, bid) -> None:
         """One caller is done with this session. A session a search kept open can be handed out to more than one caller at once (see
@@ -613,7 +638,7 @@ class VMBackupManager:
             if h is not None:
                 h["refs"] = h.get("refs", 1) + 1
 
-    def _keep_as_browse_session(self, store, scratch_dir, vid, dest_id, point_id):
+    def _keep_as_browse_session(self, store, scratch_dir, vid, dest_id, point_id, point_time):
         """Register a freshly-built reconstruction as a real browse session -- the same bookkeeping browse_open_start itself uses, with its own
         first reference already counted -- so that a "Download selected" click right after a search that matched this point can zip straight
         out of it instead of reconstructing the whole backup all over again: decrypting the chain is the slow part here, not the search, so
@@ -625,7 +650,8 @@ class VMBackupManager:
             if len(self._browse) >= MAX_BROWSE_SESSIONS:
                 return None
             bid = uuid.uuid4().hex[:12]
-            self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id, "destination": dest_id, "refs": 1}
+            self._browse[bid] = {"store": store, "dir": scratch_dir, "t": time.time(), "vid": vid, "point": point_id, "destination": dest_id,
+                                  "point_time": point_time, "refs": 1}
         self.c.audit.log("vmbackup.browse_opened", vm=vid, destination=dest_id, point=point_id)
         return bid
 
@@ -668,7 +694,7 @@ class VMBackupManager:
             if reused:
                 self._bump_browse_ref(bid)
             else:
-                bid = self._keep_as_browse_session(store, scratch_dir, v, dest_id, p["id"])
+                bid = self._keep_as_browse_session(store, scratch_dir, v, dest_id, p["id"], p["time"])
                 if bid is None:
                     store.close()
                     shutil.rmtree(scratch_dir, ignore_errors=True)
