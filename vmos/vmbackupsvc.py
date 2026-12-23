@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -37,6 +38,8 @@ class VMBackupManager:
         self.c = core
         self._browse = {}        # handle -> {store, dir, t, vid, point}: open "look inside a backup" sessions, each its own throwaway disk
         self._last_tick = 0.0
+        self._jobs = {}           # jid -> {id, vid, vm_name, type, destination, status, point, error, started, finished}: backups started with
+                                   # wait=False (the "Back up now" button), running in the background or finished within the last hour
 
     # ---- destinations -----------------------------------------------------------------------------------------------------------------------
     def _allowed(self) -> set:
@@ -138,9 +141,16 @@ class VMBackupManager:
         vid = V.clean_vid(vid)
         return [{k: v for k, v in p.items() if k != "path"} for p in V.list_points(self._dest_root(dest_id) / vid)]
 
-    def run_now(self, admin_pw, vid, kind=None, source="manual") -> dict:
+    def run_now(self, admin_pw, vid, kind=None, source="manual", wait=True) -> dict:
         """source="manual": a person pressed the button, admin_pw is checked. source="schedule": the plan's own schedule fired it -- no password
-        is asked (the administrator already chose the schedule with one), but the run is still audited with this source."""
+        is asked (the administrator already chose the schedule with one), but the run is still audited with this source.
+
+        wait=True (the default -- what the schedule, and every direct caller in this codebase's tests, use): run the backup on this thread and
+        return the finished point, exactly as before. wait=False: validate and start the backup now, but hand back its job at once (watch it
+        with jobs()) and do the slow part -- writing the whole backup through to its destination, which can take minutes against a NAS or cloud
+        connection -- on a background thread instead. This is what the "Back up now" button's own API call asks for: the page is reached as a
+        plain HTTP request, and a reverse proxy in front of it (Cloudflare Tunnel, say) will not hold one open for minutes, so the request has to
+        return almost at once regardless of how long the actual backup takes."""
         vid = V.clean_vid(vid)
         plan = self.plan_get()
         if vid not in plan["machines"]:
@@ -149,6 +159,8 @@ class VMBackupManager:
             raise V.VMBackupError("No backup destination is set up yet.")
         if not self.c.key_is_loaded(vid):
             raise V.VMBackupError("This machine is locked. Only the person it belongs to can back it up, by signing in.")
+        if any(j["status"] == "running" and j["vid"] == vid for j in self._jobs.values()):
+            raise V.VMBackupError("This machine is already being backed up. Wait for that to finish.")
         vm = self.c.index.vm(vid)
         root = self._dest_root(plan["destination"]) / vid
         points_so_far = V.list_points(root)
@@ -165,10 +177,50 @@ class VMBackupManager:
             self.c.admin(admin_pw, "vmbackup.run", vm=vm["name"], type=requested, destination=plan["destination"])
         else:
             self.c.audit.log("vmbackup.run", vm=vm["name"], type=requested, destination=plan["destination"], source=source)
-        point = V.run_backup(root, self._disks_for(vid), self._key_for(vid), V.vm_meta_snapshot(vm), requested, vid)
-        removed = V.apply_retention(root, plan["keep_days"])
-        self.c.audit.log("vmbackup.done", vm=vid, type=point["type"], destination=plan["destination"], removed=len(removed["removed"]), source=source)
-        return {k: v for k, v in point.items() if k != "path"}
+
+        def do_run():
+            point = V.run_backup(root, self._disks_for(vid), self._key_for(vid), V.vm_meta_snapshot(vm), requested, vid)
+            removed = V.apply_retention(root, plan["keep_days"])
+            self.c.audit.log("vmbackup.done", vm=vid, type=point["type"], destination=plan["destination"], removed=len(removed["removed"]), source=source)
+            return {k: v for k, v in point.items() if k != "path"}
+
+        if wait:
+            return do_run()
+
+        jid = uuid.uuid4().hex[:8]
+        job = {"id": jid, "vid": vid, "vm_name": vm["name"], "type": requested, "destination": plan["destination"],
+               "status": "running", "point": None, "error": "", "started": time.time(), "finished": 0}
+        self._jobs[jid] = job
+
+        def body():
+            try:
+                job["point"] = do_run()
+                job["status"] = "done"
+            except Exception as e:
+                job["status"] = "error"
+                job["error"] = str(e) if isinstance(e, V.VMBackupError) else "The backup could not be finished. Try again."
+                if not isinstance(e, V.VMBackupError):
+                    try:
+                        self.c.audit.log("vmbackup.failed", vm=vid, destination=plan["destination"], error=str(e)[:200])
+                    except Exception:
+                        pass
+            finally:
+                job["finished"] = time.time()
+
+        threading.Thread(target=body, daemon=True, name="vmos-vmbackup").start()
+        return dict(job)
+
+    def jobs(self) -> list[dict]:
+        """Backups started from the "Back up now" button: running now, or finished within the last hour (so the page can say what happened)."""
+        now = time.time()
+        for k in [k for k, j in self._jobs.items() if j["status"] in ("done", "error") and now - j["finished"] > 3600]:
+            self._jobs.pop(k, None)
+        return sorted(self._jobs.values(), key=lambda j: j["started"])
+
+    def dismiss_job(self, jid) -> None:
+        j = self._jobs.get(jid)
+        if j and j["status"] in ("done", "error"):
+            self._jobs.pop(jid, None)
 
     def _set_next(self, nxt) -> None:
         try:

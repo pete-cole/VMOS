@@ -65,7 +65,7 @@ def register(app, core, S):
     @app.get("/api/vmbackup", dependencies=S)
     def vmbackup_overview():
         s = svc()
-        return {"destinations": s.destinations(), "plan": s.plan_get(), "machines": s.machines(), "ready": s.ready()}
+        return {"destinations": s.destinations(), "plan": s.plan_get(), "machines": s.machines(), "ready": s.ready(), "jobs": s.jobs()}
 
     @app.post("/api/vmbackup/destinations/{did}", dependencies=S)
     def vmbackup_destination(did: str, b: DestIn):
@@ -83,7 +83,14 @@ def register(app, core, S):
 
     @app.post("/api/vmbackup/{vid}/run", dependencies=S)
     def vmbackup_run(vid: str, b: RunIn):
-        return svc().run_now(b.admin_password, vid, b.kind)
+        """Starts a backup and returns its job at once -- see run_now's own wait=False for why. Watch it in the "jobs" list the overview (GET
+        /api/vmbackup) carries, or dismiss a finished one below."""
+        return svc().run_now(b.admin_password, vid, b.kind, wait=False)
+
+    @app.post("/api/vmbackup/jobs/{jid}/dismiss", dependencies=S)
+    def vmbackup_job_dismiss(jid: str):
+        svc().dismiss_job(jid)
+        return {"ok": True}
 
     @app.get("/api/vmbackup/{vid}/restore-plan/{point}", dependencies=S)
     def vmbackup_restore_plan(vid: str, point: str, dest: str = Query("", max_length=64)):

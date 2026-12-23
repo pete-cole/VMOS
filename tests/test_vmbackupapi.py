@@ -2,6 +2,7 @@
 -- the actual backup/restore logic has its own tests in test_vmbackupsvc.py and test_vmbackup.py."""
 import shutil
 import subprocess
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +14,18 @@ from vmos.core import VMOS
 
 H = {"X-VMOS": "1"}
 NEEDS_FS = pytest.mark.skipif(not prefetch.available() or not shutil.which("mke2fs"), reason="needs pytsk3 and mke2fs")
+
+
+def wait_for_job(c, jid, timeout=5.0):
+    """The "Back up now" button's own endpoint hands back a running job at once (see run_now's wait=False) rather than blocking the request for
+    as long as the backup itself takes -- this waits for it to finish, the way the page's own polling does."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        job = next((j for j in c.get("/api/vmbackup", headers=H).json()["jobs"] if j["id"] == jid), None)
+        if job and job["status"] != "running":
+            return job
+        time.sleep(0.02)
+    raise AssertionError(f"job {jid} did not finish within {timeout}s")
 
 
 @pytest.fixture
@@ -52,8 +65,10 @@ def test_opt_in_then_plan_then_run_and_restore_through_the_api(site):
 
     core._store(vid).write(0, bytes([1]) * 4096)
     r = c.post(f"/api/vmbackup/{vid}/run", json={"admin_password": ADM}, headers=H)
-    assert r.status_code == 200 and r.json()["type"] == "full"
-    point_id = r.json()["id"]
+    assert r.status_code == 200 and r.json()["status"] == "running" and r.json()["type"] == "full"
+    job = wait_for_job(c, r.json()["id"])
+    assert job["status"] == "done"
+    point_id = job["point"]["id"]
 
     r = c.get(f"/api/vmbackup/{vid}/points", headers=H)
     assert r.status_code == 200 and [p["id"] for p in r.json()["points"]] == [point_id]

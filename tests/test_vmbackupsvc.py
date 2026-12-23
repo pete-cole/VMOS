@@ -3,6 +3,7 @@ through core (real disk encryption, real keys resolved the way every other per-m
 import os
 import shutil
 import subprocess
+import threading
 import time
 
 import pytest
@@ -62,6 +63,45 @@ def test_run_now_requires_the_machine_to_be_in_the_plan_and_a_destination_set(co
     core.vmbk.plan_set(ADM, [], "system", 30, "incremental")    # a plan, but this machine is not in it
     with pytest.raises(VMBackupError):
         core.vmbk.run_now(ADM, vid)
+
+
+def test_run_now_wait_false_runs_in_the_background_and_refuses_a_second_run_meanwhile(core, monkeypatch):
+    """The "Back up now" button's own API call uses wait=False so the HTTP request returns at once, however long the backup itself takes --
+    watched instead through jobs(). A second run of the same machine while one is still going is refused outright, the same as before it was
+    given anywhere to look for jobs: it must not write into the same destination folder at the same time as the one already in progress."""
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([5]) * 4096)
+
+    started, release = threading.Event(), threading.Event()
+    real_run_backup = vmbackupsvc.V.run_backup
+
+    def slow_run_backup(*a, **kw):
+        started.set()
+        release.wait(5)
+        return real_run_backup(*a, **kw)
+
+    monkeypatch.setattr(vmbackupsvc.V, "run_backup", slow_run_backup)
+    job = core.vmbk.run_now(ADM, vid, wait=False)
+    assert job["status"] == "running" and job["vid"] == vid and job["type"] == "full"
+    assert started.wait(5)
+
+    with pytest.raises(VMBackupError):
+        core.vmbk.run_now(ADM, vid, wait=False)                         # already running -- refused before touching anything
+    assert [j["id"] for j in core.vmbk.jobs()] == [job["id"]]            # ...and the refused attempt left no second job behind
+
+    release.set()
+    for _ in range(200):
+        jobs = core.vmbk.jobs()
+        if jobs[0]["status"] != "running":
+            break
+        time.sleep(0.02)
+    assert jobs[0]["status"] == "done" and jobs[0]["point"]["type"] == "full"
+    assert [p["id"] for p in core.vmbk.points(vid, "system")] == [jobs[0]["point"]["id"]]
+
+    core.vmbk.dismiss_job(job["id"])
+    assert core.vmbk.jobs() == []
 
 
 def test_full_then_incremental_backup_and_restore_round_trip(core):

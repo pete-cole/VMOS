@@ -85,6 +85,7 @@ function stepWizard(title, steps) {
 export function mount() {
   const el = h("div", { class: "stack dir", style: { gap: "20px" } });
   let v = null, timer = null, dead = false, busy = false, again = false, sig = "";
+  const seenJobs = new Set();                                    // finished backups already announced, so each is announced once
 
   const changing = async (why, fn) => {
     const pw = await askAdmin(why);
@@ -101,11 +102,17 @@ export function mount() {
       const s = await api("/api/vmbackup");
       const k = JSON.stringify(s);
       v = s;
-      if (force || k !== sig) { sig = k; draw(); }
+      const fresh = (s.jobs || []).filter((j) => j.status !== "running" && !seenJobs.has(j.id));
+      fresh.forEach((j) => seenJobs.add(j.id));
+      for (const j of fresh) {
+        if (j.status === "done") toast(`${TYPE_HELP[j.type] ? TYPE_HELP[j.type][0] : j.type} backup of ${j.vm_name} finished.`, "ok");
+        else toast(`${j.vm_name}: ${j.error}`, "error");
+      }
+      if (force || k !== sig || fresh.length) { sig = k; draw(); }
     } catch (e) { if (!v) clear(el).append(note("bad", e.message)); } finally { busy = false; }
     clearTimeout(timer);
     if (again) { again = false; return load(true); }
-    if (!dead) timer = setTimeout(() => load(), 5000);
+    if (!dead) timer = setTimeout(() => load(), v && (v.jobs || []).some((j) => j.status === "running") ? 1500 : 5000);
   }
 
   function draw() {
@@ -253,18 +260,22 @@ function setupWizard(ctx, v) {
 // ---- per-machine backups and restore ------------------------------------------------------------------------------------------------------------------
 function machineCard(ctx, v, vid) {
   const name = (v.machines.find((m) => m.id === vid) || {}).name || vid;
+  const job = (v.jobs || []).find((j) => j.vid === vid && j.status === "running");
   const box = h("div", { class: "stack", style: { gap: "8px" } }, h("p", { class: "muted", style: { margin: 0 } }, "Loading backups…"));
   const run = async (kind) => {
     const r = await ctx.changing(kind === "new_full" ? "Start a fresh full backup of this machine, and remove its earlier backups here." : "Back up this machine now.",
       (pw) => api(`/api/vmbackup/${vid}/run`, { admin_password: pw, kind }));
-    if (r) { toast(`${TYPE_HELP[r.type] ? TYPE_HELP[r.type][0] : r.type} backup finished.`, "ok"); loadPoints(ctx, vid, box, name); }
+    if (r) { toast(`${TYPE_HELP[r.type] ? TYPE_HELP[r.type][0] : r.type} backup has started. This can take a while for a large disk or a slow destination -- you can leave this page, or come back later.`, "ok", 7000); ctx.reload(); }
   };
-  loadPoints(ctx, vid, box, name);
+  if (!job) loadPoints(ctx, vid, box, name);
+  const destName = (v.destinations.find((d) => d.id === (job || {}).destination) || {}).name || (job || {}).destination;
   return h("div", { class: "card stack", style: { gap: "10px" } },
     h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } }, icon("cube", 20), h("b", { style: { fontSize: "16px" } }, name), h("span", { style: { flex: 1 } }),
-      h("button", { class: "btn sm", type: "button", onclick: () => run() }, icon("upload", 14), "Back up now"),
-      h("button", { class: "btn sm ghost", type: "button", title: "Starts a fresh full backup and removes this machine's earlier backups here.", onclick: () => run("new_full") }, icon("refresh", 14), "New full (destroy earlier backups)")),
-    box);
+      job ? chip("Backing up…", "") : h("div", { class: "row", style: { gap: "10px" } },
+        h("button", { class: "btn sm", type: "button", onclick: () => run() }, icon("upload", 14), "Back up now"),
+        h("button", { class: "btn sm ghost", type: "button", title: "Starts a fresh full backup and removes this machine's earlier backups here.", onclick: () => run("new_full") }, icon("refresh", 14), "New full (destroy earlier backups)"))),
+    job ? h("p", { class: "muted row", style: { margin: 0, gap: "8px" } }, h("span", { class: "spin" }),
+      `Backing up to ${destName}, started ${ago(job.started)} -- this can take a while for a large disk or a slow destination.`) : box);
 }
 
 async function loadPoints(ctx, vid, box, name) {
