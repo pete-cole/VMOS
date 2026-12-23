@@ -47,7 +47,9 @@ export function mount() {
   function outputDialog(j) {
     modal({ title: `${j.name} — last result`, wide: true, closable: true, body: [
       h("p", { class: "muted" }, j.last_summary || "(no summary)"),
-      h("pre", { class: "input", style: { whiteSpace: "pre-wrap", maxHeight: "50vh", overflow: "auto", fontFamily: "monospace", fontSize: "13px" } }, j.last_output || "(no output kept)"),
+      // .input's own CSS fixes height at 44px (right for a one-line field, wrong here) -- height: "auto" below overrides that so this box
+      // actually grows with its content, up to maxHeight, instead of the plain 44px slit text had to be scrolled inside sideways.
+      h("pre", { class: "input", style: { whiteSpace: "pre-wrap", height: "auto", maxHeight: "50vh", overflow: "auto", fontFamily: "monospace", fontSize: "13px" } }, j.last_output || "(no output kept)"),
     ], actions: [{ label: "Close", kind: "ghost" }] });
   }
 
@@ -156,6 +158,10 @@ export function mount() {
         h("label", { class: "row", style: { gap: "8px", fontSize: "13px" }, title: j.enabled ? "Turn off" : "Turn on" }, toggle, j.enabled ? "On" : "Off")),
       h("p", { class: "muted", style: { margin: "6px 0 8px" } }, j.about),
       h("p", { class: "hint" }, j.schedule_text, " · ", statusText, j.notify ? ` · e-mails ${j.notify}` : ""),
+      j.running && j.tail && j.tail.length ? h("pre", { style: {
+        margin: "6px 0 0", padding: "7px 10px", background: "rgba(255,255,255,0.04)", border: "1px solid var(--line)", borderRadius: "8px",
+        fontFamily: "monospace", fontSize: "11.5px", lineHeight: "1.5", color: "var(--muted)", whiteSpace: "pre-wrap", wordBreak: "break-all",
+      } }, j.tail.join("\n")) : null,
       j.kind === "ssh-vm" && !j.ready ? h("p", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "8px 10px", marginTop: "8px" } },
         icon("alert", 15), "Needs the one-time connection set up below before it can run.") : null,
       h("div", { class: "row", style: { gap: "8px", marginTop: "12px", flexWrap: "wrap" } },

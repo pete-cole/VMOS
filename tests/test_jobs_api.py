@@ -112,7 +112,7 @@ def test_pentest_setup_and_check_round_trip_over_http(site):
     assert r.status_code == 200 and r.json()["vm_id"] == vid
     # a real connection needs a real Kali and real asyncssh network access, neither of which this test has -- stand in a fake transport,
     # the way test_jobs.py does, so this checks the HTTP wiring without waiting on a real (and here, unreachable) SSH connection
-    core.jobs.ssh = lambda ip, port, user, pem, script, timeout=120: (0, "ok")
+    core.jobs.ssh = lambda ip, port, user, pem, script, timeout=120, on_line=None: (0, "ok")
     r = post(c, "/api/jobs/pentest/check", admin_password=ADM)
     assert r.status_code == 200 and r.json()["checked"]["ok"] is True
     assert not core.is_running(vid)                                             # Kali was woken for the check and put back to sleep either way

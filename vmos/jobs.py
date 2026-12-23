@@ -27,6 +27,7 @@ import subprocess
 import threading
 import time
 
+from . import pentestreport
 from .core import VMOSError
 from .dev import _fingerprint
 from .mailer import ADDR_RE, MailError, Mailer
@@ -102,7 +103,7 @@ def _ssh_lib():
         return None
 
 
-async def _ssh_run_async(ip, port, user, pem, script, timeout):
+async def _ssh_run_async(ip, port, user, pem, script, timeout, on_line=None):
     asyncssh = _ssh_lib()
     if not asyncssh:
         raise VMOSError("The SSH library Yado One needs for this is not installed yet. Run the update command on the server once, and it will be.")
@@ -110,12 +111,26 @@ async def _ssh_run_async(ip, port, user, pem, script, timeout):
     # known_hosts=None: this talks to a machine on Yado One's own internal network, by the fixed address the firewall gave it, not over the
     # open internet -- there is no meaningful host key to pin the way the Developers Terminal pins this server's own.
     async with asyncssh.connect(ip, port=port, username=user, client_keys=[key], known_hosts=None, connect_timeout=15) as conn:
-        r = await asyncio.wait_for(conn.run("bash -s", input=script, check=False), timeout=timeout)
-        return r.exit_status, (r.stdout or "") + (r.stderr or "")
+        if on_line is None:
+            r = await asyncio.wait_for(conn.run("bash -s", input=script, check=False), timeout=timeout)
+            return r.exit_status, (r.stdout or "") + (r.stderr or "")
+
+        # on_line is given: read the script's combined stdout/stderr as it arrives (not just once it is all over), calling on_line(text)
+        # for each line, so a caller can show a live tail while this runs -- used for the Pen Test job, which can run for many minutes.
+        async def stream():
+            chunks = []
+            async with conn.create_process("bash -s", input=script, stderr=asyncssh.STDOUT) as proc:
+                async for line in proc.stdout:
+                    chunks.append(line)
+                    on_line(line.rstrip("\n"))
+                await proc.wait()
+                status = proc.exit_status
+            return status, "".join(chunks)
+        return await asyncio.wait_for(stream(), timeout=timeout)
 
 
-def _real_ssh_run(ip, port, user, pem, script, timeout=120):
-    return asyncio.run(_ssh_run_async(ip, port, user, pem, script, timeout))
+def _real_ssh_run(ip, port, user, pem, script, timeout=120, on_line=None):
+    return asyncio.run(_ssh_run_async(ip, port, user, pem, script, timeout, on_line))
 
 
 def _pentest_script():
@@ -129,6 +144,10 @@ def _pentest_script():
 set -u
 have() {{ command -v "$1" >/dev/null 2>&1; }}
 section() {{ printf '\\n=== %s ===\\n' "$1"; }}
+# A command piped over SSH (not a terminal) normally block-buffers its own stdout, so a slow scan's output would all arrive at once, right at
+# the end -- exactly when someone watching it run wants to see the opposite. "run" asks for line buffering instead, when the tool to do that
+# (stdbuf, from GNU coreutils) is there; otherwise it just runs the command as-is.
+run() {{ if have stdbuf; then stdbuf -oL -eL "$@"; else "$@"; fi; }}
 
 section "Subdomains on record (crt.sh, a public records lookup -- no traffic to {base} itself)"
 if have curl; then
@@ -141,16 +160,19 @@ fi
 
 for T in {targets}; do
   section "Service scan: $T"
-  if have nmap; then nmap -Pn -sV -sC --top-ports 200 -T4 "$T" 2>&1; else echo "nmap is not installed -- skipped."; fi
+  if have nmap; then run nmap -Pn -sV -sC --top-ports 200 -T4 "$T" 2>&1; else echo "nmap is not installed -- skipped."; fi
 
   section "TLS/certificate check: $T"
-  if have testssl.sh; then testssl.sh --quiet --color 0 "$T:443" 2>&1
-  elif have testssl; then testssl --quiet --color 0 "$T:443" 2>&1
+  if have testssl.sh; then run testssl.sh --quiet --color 0 "$T:443" 2>&1
+  elif have testssl; then run testssl --quiet --color 0 "$T:443" 2>&1
   else echo | openssl s_client -connect "$T:443" -servername "$T" 2>/dev/null | openssl x509 -noout -dates -subject -issuer 2>&1 || echo "Could not check the certificate."
   fi
 
   section "HTTP security headers: $T"
-  curl -sS -I --max-time 15 "https://$T/" 2>&1
+  # Whether a cookie is set, and its own flags (Secure, HttpOnly, SameSite), are a real security question; the cookie's own value is not --
+  # it can be a live session token, and this report is read on screen, e-mailed and kept on the Jobs page, so it is blanked out here, at the
+  # one place it is captured, rather than trusted to be handled carefully by everything that later reads this output.
+  curl -sS -I --max-time 15 "https://$T/" 2>&1 | sed -E 's/^([Ss]et-[Cc]ookie: *[^=]+)=[^;]*/\\1=[value not kept]/'
 
   section "CORS policy: $T"
   curl -sS -I --max-time 15 -H "Origin: https://evil-test-origin.example" "https://$T/" 2>&1 | grep -i '^access-control' \\
@@ -179,18 +201,18 @@ for T in {targets}; do
     [ -f "$W" ] && WL="$W" && break
   done
   if [ -n "$WL" ] && have gobuster; then
-    gobuster dir -u "https://$T/" -w "$WL" -t 5 -q --no-error 2>&1
+    run gobuster dir -u "https://$T/" -w "$WL" -t 5 -q --no-error 2>&1
   elif [ -n "$WL" ] && have ffuf; then
-    ffuf -u "https://$T/FUZZ" -w "$WL" -t 5 -rate 10 -s 2>&1
+    run ffuf -u "https://$T/FUZZ" -w "$WL" -t 5 -rate 10 -s 2>&1
   else
     echo "No directory guesser (gobuster or ffuf) and wordlist both present -- skipped."
   fi
 
   section "Web scan (nikto): $T"
-  if have nikto; then nikto -h "https://$T" -Tuning x456789a0 -maxtime 10m 2>&1; else echo "nikto is not installed -- skipped."; fi
+  if have nikto; then run nikto -h "https://$T" -Tuning x456789a0 -maxtime 10m 2>&1; else echo "nikto is not installed -- skipped."; fi
 
   section "Vulnerabilities and misconfigurations (nuclei): $T"
-  if have nuclei; then nuclei -u "https://$T" -tags cve,exposure,misconfiguration,default-login,tech -silent -timeout 10 2>&1
+  if have nuclei; then run nuclei -u "https://$T" -tags cve,exposure,misconfiguration,default-login,tech -silent -timeout 10 2>&1
   else echo "nuclei is not installed -- skipped."; fi
 done
 printf '\\n=== Done ===\\n'
@@ -229,6 +251,8 @@ class Jobs:
         self.proc_run = proc_run
         self._running = set()
         self._mu = threading.Lock()
+        self._live = {}                                    # jid -> last few lines of output seen so far, while it runs (see _note_line)
+        self._live_mu = threading.Lock()
 
     # ---- storage (one small JSON document per job, in the encrypted index's kv store) -------------------------------------------
     def _kv(self, jid):
@@ -269,6 +293,7 @@ class Jobs:
                "schedule_text": "", "notify": d.get("notify", ""),
                "running": jid in self._running, "last_run": d.get("last_run", 0), "last_status": d.get("last_status", ""),
                "last_summary": d.get("last_summary", ""), "last_output": d.get("last_output", "")}
+        out["tail"] = self._live_tail(jid) if out["running"] else []
         out["schedule_text"] = describe_schedule(out["schedule"])
         if spec["kind"] == "ssh-vm":
             out["vm_id"] = d.get("vm_id", "")
@@ -454,6 +479,8 @@ class Jobs:
             if jid in self._running:
                 return
             self._running.add(jid)
+        with self._live_mu:
+            self._live[jid] = []
 
         def go():
             t0 = time.time()
@@ -465,17 +492,43 @@ class Jobs:
             finally:
                 with self._mu:
                     self._running.discard(jid)
+                with self._live_mu:
+                    self._live.pop(jid, None)
         threading.Thread(target=go, name=f"job-{jid}", daemon=True).start()
+
+    def _note_line(self, jid, line):
+        """Remembers the last few lines of a running job's output, for the Jobs page to show as a live tail while it runs."""
+        with self._live_mu:
+            lines = self._live.setdefault(jid, [])
+            lines.append(line[:300])
+            del lines[:-3]
+
+    def _live_tail(self, jid):
+        with self._live_mu:
+            return list(self._live.get(jid, []))
 
     def _finish(self, jid, started, status, summary, output):
         self._put(jid, last_run=started, last_status=status, last_summary=(summary or "")[:300], last_output=(output or "")[-MAX_OUTPUT:])
         self.c.audit.log("jobs.ran", job=jid, status=status, summary=(summary or "")[:200])
         j = self.get(jid)
         if j["notify"]:
+            verb = "finished" if status == "ok" else "failed"
+            body = f"{j['name']}\n\n{summary}\n\n{'-' * 40}\n{(output or '').strip() or '(no further detail)'}"
+            attachment = None
+            if jid == "pentest-kali" and output:
+                try:
+                    # build the PDF first: only once it exists do body and attachment change together, so a failure here
+                    # can never leave the e-mail claiming a PDF is attached when none is
+                    pdf_bytes = pentestreport.build_pdf(j["name"], started, list(PENTEST_TARGETS), output)
+                    headline, _flags, _per_target = pentestreport.overall_summary(pentestreport.parse(output, list(PENTEST_TARGETS)))
+                    body = (f"{j['name']}: {verb}.\n\n{headline}\n\n"
+                            "The attached PDF has the full plain-English, target-by-target report, with the raw technical output "
+                            "underneath it.")
+                    attachment = ("pen-test-report.pdf", "application/pdf", pdf_bytes)
+                except Exception:
+                    self.c.audit.log("jobs.pentest_report_failed")  # the plain e-mail above still goes out if the PDF itself fails
             try:
-                verb = "finished" if status == "ok" else "failed"
-                body = f"{j['name']}\n\n{summary}\n\n{'-' * 40}\n{(output or '').strip() or '(no further detail)'}"
-                self.mail.send(j["notify"], f"Yado One \u2014 {j['name']}: {verb}", body)
+                self.mail.send(j["notify"], f"Yado One \u2014 {j['name']}: {verb}", body, attachment=attachment)
             except MailError:
                 pass                                        # the result is still on the Jobs page even if the e-mail could not go out
 
@@ -520,7 +573,8 @@ class Jobs:
         try:
             ip = self.c.fw.ensure(vm_id)["ip"]
             self._wait_ssh(ip, login["port"], login["user"], key["private"])
-            status, out = self.ssh(ip, login["port"], login["user"], key["private"], _pentest_script(), 1800)
+            status, out = self.ssh(ip, login["port"], login["user"], key["private"], _pentest_script(), 1800,
+                                    on_line=lambda ln: self._note_line("pentest-kali", ln))
         finally:
             if not was_running:
                 try:

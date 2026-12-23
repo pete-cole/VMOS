@@ -2,6 +2,7 @@
 runner, so no real network, Kali VM or asyncssh server is needed) the Outside-In Pen Test job's one-time connection setup and its run.
 The two always-on jobs just call core's own existing maintenance (already tested in test_index_maintenance.py and test_backups.py) -- this
 file only checks that Jobs schedules, gates and records them correctly. The web API is tested in test_jobs_api.py."""
+import threading
 import time
 
 import pytest
@@ -173,7 +174,7 @@ def test_disabled_jobs_are_never_started_by_tick(core):
 
 # ---- the pen test job's one-time setup, and its run, with a fake SSH transport ----------------------------------------------------------
 
-def fake_ssh_ok(ip, port, user, pem, script, timeout=120):
+def fake_ssh_ok(ip, port, user, pem, script, timeout=120, on_line=None):
     return 0, f"ran on {ip}:{port} as {user}, script was {len(script)} bytes"
 
 
@@ -254,7 +255,7 @@ def test_pentest_job_can_be_enabled_once_ready_and_runs_over_ssh_then_shuts_kali
 
 
 def test_pentest_run_still_shuts_kali_down_when_the_script_itself_fails(core):
-    core.jobs.ssh = lambda ip, port, user, pem, script, timeout=120: (3, "nmap: command not found")
+    core.jobs.ssh = lambda ip, port, user, pem, script, timeout=120, on_line=None: (3, "nmap: command not found")
     core.jobs.make_ssh_key(ADM)
     vid = machine(core)
     core.jobs.set_pentest_setup(ADM, vid, "kali", 22)
@@ -266,3 +267,92 @@ def test_pentest_run_still_shuts_kali_down_when_the_script_itself_fails(core):
     assert j["last_status"] == "ok"                                              # a bad exit status is not a Python crash
     assert "error" in j["last_summary"].lower()
     assert not core.is_running(vid)
+
+
+def test_pentest_run_shows_a_live_tail_while_it_runs_then_clears_it(core):
+    sent_lines, released = threading.Event(), threading.Event()
+
+    def fake_stream(ip, port, user, pem, script, timeout=120, on_line=None):
+        if on_line:                                        # the connection-check's own "true" probe passes no on_line -- ignore that call
+            for ln in ("one", "two", "three", "four"):
+                on_line(ln)
+            sent_lines.set()
+            released.wait(5)
+        return 0, "done"
+
+    core.jobs.ssh = fake_stream
+    core.jobs.make_ssh_key(ADM)
+    vid = machine(core)
+    core.jobs.set_pentest_setup(ADM, vid, "kali", 22)
+    core.jobs.check_pentest_connection(ADM)
+    core.jobs.set_enabled("pentest-kali", ADM, True)
+    assert core.jobs.get("pentest-kali")["tail"] == []      # nothing while it is not running
+    core.jobs.run_now("pentest-kali", ADM)
+    try:
+        assert sent_lines.wait(5)
+        j = core.jobs.get("pentest-kali")
+        assert j["running"] is True
+        assert j["tail"] == ["two", "three", "four"]        # only the last 3 lines are kept
+    finally:
+        released.set()
+    wait_until_idle(core.jobs)
+    assert core.jobs.get("pentest-kali")["tail"] == []       # cleared once the run is over
+
+
+def test_pentest_notify_mail_carries_a_friendly_pdf_report(core):
+    core.jobs.ssh = fake_ssh_ok
+    core.jobs.make_ssh_key(ADM)
+    vid = machine(core)
+    core.jobs.set_pentest_setup(ADM, vid, "kali", 22)
+    core.jobs.check_pentest_connection(ADM)
+    core.jobs.set_schedule("pentest-kali", ADM, {"freq": "weekly", "weekday": 6, "time": "02:00"}, notify="pete@example.com")
+    core.jobs.set_enabled("pentest-kali", ADM, True)
+    core.jobs.mail.save("smtp.example.net", 587, "starttls", "yado@yado.one", "mail-pass-secret", "yado@yado.one", "Yado One")
+    sent = []
+    core.jobs.mail.transport = lambda cfg, pw, msg: sent.append(msg)
+    core.jobs.run_now("pentest-kali", ADM)
+    wait_until_idle(core.jobs)
+    assert len(sent) == 1
+    msg = sent[0]
+    body = msg.get_body(("plain",)).get_content()
+    assert "pen-test-report.pdf" not in body and "attached PDF" in body   # the body is the friendly headline, not the raw dump
+    attachments = list(msg.iter_attachments())
+    assert len(attachments) == 1
+    att = attachments[0]
+    assert att.get_filename() == "pen-test-report.pdf" and att.get_content_type() == "application/pdf"
+    assert att.get_content()[:5] == b"%PDF-"
+
+
+def test_pentest_notify_mail_still_goes_out_in_plain_text_if_the_pdf_itself_cannot_be_built(core, monkeypatch):
+    core.jobs.ssh = fake_ssh_ok
+    core.jobs.make_ssh_key(ADM)
+    vid = machine(core)
+    core.jobs.set_pentest_setup(ADM, vid, "kali", 22)
+    core.jobs.check_pentest_connection(ADM)
+    core.jobs.set_schedule("pentest-kali", ADM, {"freq": "weekly", "weekday": 6, "time": "02:00"}, notify="pete@example.com")
+    core.jobs.set_enabled("pentest-kali", ADM, True)
+    core.jobs.mail.save("smtp.example.net", 587, "starttls", "yado@yado.one", "mail-pass-secret", "yado@yado.one", "Yado One")
+    sent = []
+    core.jobs.mail.transport = lambda cfg, pw, msg: sent.append(msg)
+
+    def boom(*a, **k):
+        raise ValueError("synthetic failure")
+
+    monkeypatch.setattr("vmos.jobs.pentestreport.build_pdf", boom)
+    core.jobs.run_now("pentest-kali", ADM)
+    wait_until_idle(core.jobs)
+    assert len(sent) == 1
+    msg = sent[0]
+    assert list(msg.iter_attachments()) == []
+    assert "ran on" in msg.get_body(("plain",)).get_content()             # falls back to the plain summary/output body
+
+
+def test_other_jobs_notify_mail_is_unchanged_by_the_pentest_report_work(core):
+    core.jobs.mail.save("smtp.example.net", 587, "starttls", "yado@yado.one", "mail-pass-secret", "yado@yado.one", "Yado One")
+    sent = []
+    core.jobs.mail.transport = lambda cfg, pw, msg: sent.append(msg)
+    core.jobs.set_schedule("tidy-backups", ADM, {"freq": "daily", "time": "03:00"}, notify="pete@example.com")
+    core.jobs.run_now("tidy-backups", ADM)
+    wait_until_idle(core.jobs)
+    assert len(sent) == 1
+    assert list(sent[0].iter_attachments()) == []

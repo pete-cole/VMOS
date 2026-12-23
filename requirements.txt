@@ -6,6 +6,7 @@ websockets>=12          # REQUIRED: the in-browser machine screen is a WebSocket
 pydantic>=2
 pytsk3>=20240101
 pypdf>=4
+reportlab>=4          # builds the Outside-In Pen Test's plain-English PDF report
 # tests only: pytest httpx playwright
 # building the How-To Guide (tools/build_guide.py), not needed to run VMOS: markdown pillow playwright
 pycdlib>=1.14          # builds the tiny Windows 11 setup disc

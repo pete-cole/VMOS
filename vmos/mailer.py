@@ -79,7 +79,8 @@ class Mailer:
             self.c.index.kv_set("mail:pw", password)
         self.c.index.save()
 
-    def send(self, to: str, subject: str, text: str):
+    def send(self, to: str, subject: str, text: str, attachment: tuple[str, str, bytes] | None = None):
+        """attachment, if given, is (filename, mime type e.g. "application/pdf", the file's bytes)."""
         cfg = self._cfg()
         if not self.ready():
             raise MailError("Mail is not set up yet.")
@@ -91,6 +92,10 @@ class Mailer:
         msg["Message-ID"] = make_msgid(domain=cfg["from_addr"].split("@")[1])
         msg["Auto-Submitted"] = "auto-generated"
         msg.set_content(text)
+        if attachment:
+            filename, mime_type, data = attachment
+            maintype, _, subtype = mime_type.partition("/")
+            msg.add_attachment(data, maintype=maintype, subtype=subtype or "octet-stream", filename=filename)
         try:
             self.transport(cfg, self.c.index.kv_get("mail:pw", "") or "", msg)
         except MailError:
