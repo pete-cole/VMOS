@@ -87,6 +87,8 @@ textarea.input{height:auto;padding:12px 14px;min-height:140px;resize:vertical;fo
 .pstep.done .tick{background:var(--ok);border-color:var(--ok);color:#06241a}.pstep.next .tick{border-color:var(--ice);color:var(--ice)}.pstep.done b{color:var(--muted);font-weight:550}
 .pstep b{display:block;font-weight:600}.pstep span.d{font-size:13px;color:var(--muted)}
 .meter{height:8px;border-radius:99px;background:var(--surface2);overflow:hidden}.meter>i{display:block;height:100%;background:var(--ice);border-radius:99px;transition:width .5s}.meter.warn>i{background:var(--warn)}.meter.ok>i{background:var(--ok)}
+.meter.indeterminate{position:relative}.meter.indeterminate>i{position:absolute;width:30%!important;top:0;bottom:0;transition:none;animation:meter-slide 1.4s ease-in-out infinite}
+@keyframes meter-slide{0%{left:-30%}100%{left:100%}}
 .tile{display:flex;gap:14px;align-items:flex-start}.tile .big{font:650 26px var(--display);letter-spacing:-.02em}
 /* ---------- choice tiles / dropzone ---------- */
 .choice{display:grid;gap:10px}.opt{display:flex;gap:14px;align-items:flex-start;padding:14px 16px;border-radius:14px;border:1.5px solid var(--line);background:var(--surface);cursor:pointer;text-align:left;width:100%;color:inherit}

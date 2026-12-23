@@ -274,8 +274,9 @@ function machineCard(ctx, v, vid) {
       job ? chip("Backing up…", "") : h("div", { class: "row", style: { gap: "10px" } },
         h("button", { class: "btn sm", type: "button", onclick: () => run() }, icon("upload", 14), "Back up now"),
         h("button", { class: "btn sm ghost", type: "button", title: "Starts a fresh full backup and removes this machine's earlier backups here.", onclick: () => run("new_full") }, icon("refresh", 14), "New full (destroy earlier backups)"))),
-    job ? h("p", { class: "muted row", style: { margin: 0, gap: "8px" } }, h("span", { class: "spin" }),
-      `Backing up to ${destName}, started ${ago(job.started)} -- this can take a while for a large disk or a slow destination.`) : box);
+    job ? h("div", { class: "stack", style: { gap: "6px" } },
+      h("div", { class: "meter indeterminate", role: "progressbar", "aria-label": "Backup progress" }, h("i", {})),
+      h("p", { class: "muted", style: { margin: 0 } }, `Backing up to ${destName}, started ${ago(job.started)} -- this can take a while for a large disk or a slow destination.`)) : box);
 }
 
 async function loadPoints(ctx, vid, box, name) {
