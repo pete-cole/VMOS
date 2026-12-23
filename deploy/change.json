@@ -1,26 +1,16 @@
 {
- "id": "c-20261223-013257",
- "title": "Roles moved to Developers; Share & network renamed to Firewall",
- "summary": "Roles is now a card on the Developers page instead of its own menu item, and the firewall page (previously called Share & network) is now simply called Firewall throughout the console, the guide and the docs.",
+ "id": "c-20261223-114924",
+ "title": "Backups no longer time out",
+ "summary": "Backing up a machine to a cloud or network destination no longer shows a blank error if it takes a while.",
  "changes": [
-  "Roles moved from the main menu onto the Developers page, with create, edit and remove unchanged",
-  "Share & network renamed to Firewall everywhere: the nav, the guide, the docs and CLAUDE.md"
+  "Back up now starts the backup and shows Backing up... while it runs, instead of waiting on one long request",
+  "A finished or failed backup is announced once it's done, even if you've moved to another page and back"
  ],
  "pages": [
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
-  },
-  {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
-  },
-  {
-   "title": "Firewall",
-   "route": "share",
-   "shot": "deploy/previews/share.png"
+   "title": "VM Backups & Disaster Recovery",
+   "route": "vmbackup",
+   "shot": "deploy/previews/vmbackup.png"
   }
  ]
 }
