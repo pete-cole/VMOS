@@ -593,6 +593,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if unlocked:
             info["version"] = __import__("vmos").__version__
             info["build"] = build_info()
+            try:
+                info["disk"] = core.disk_status()          # so the console can warn before the drive fills up and takes things down
+            except OSError:
+                pass
         return info
 
     @app.get("/api/system/check")

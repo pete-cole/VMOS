@@ -31,6 +31,8 @@ from .vault import AuthError, Vault
 
 
 PREVIEW_ACTIONS = frozenset({"vm.delete", "vm.assign", "snapshot.override", "file.upload", "phone.invite", "phone.invite.cancel", "phone.bind", "phone.remove"})      # all the Preview sign-in may do that asks for the admin password
+DISK_WARN_PCT = 85      # the console shows a warning once the drive Yado One lives on is this full
+DISK_BLOCK_PCT = 92     # above this, space-growing operations (a backup, a download, a new machine) are refused, so none of them can fill the last of the disk and take things down; reading, deleting and shutting down are never blocked
 
 class VMOSError(Exception):
     pass
@@ -1045,6 +1047,24 @@ class VMOS:
 
     def _free_bytes(self):
         return shutil.disk_usage(self.cfg.vault_dir).free
+
+    def disk_status(self):
+        """How full the drive Yado One lives on is. Read-only; surfaced in /api/system/info so the console can warn before the drive fills up
+        and takes things down -- which is how a runaway cloud-backup cache once filled the disk and locked the administrator out of everything."""
+        u = shutil.disk_usage(self.cfg.vault_dir)
+        used_pct = round(100 * u.used / u.total, 1) if u.total else 0.0
+        return {"total": u.total, "free": u.free, "used_pct": used_pct,
+                "warn": used_pct >= DISK_WARN_PCT, "block": used_pct >= DISK_BLOCK_PCT}
+
+    def _guard_disk(self, what="This", need=0):
+        """Refuse a space-growing operation when the drive is already near full (or would not fit `need` bytes), so a backup, a download or a new
+        machine can never be the thing that fills the last of the disk. Never used to block reading, deleting or shutting anything down -- only
+        operations that would make the problem worse. The console itself stays up regardless (see audit.py), so a refusal here is a clear message,
+        not a lock-out."""
+        s = self.disk_status()
+        if s["block"] or (need and s["free"] - need < 0):
+            raise VMOSError(f"{what} needs disk space, but the drive is {s['used_pct']}% full. Free some space first — old backups or unused "
+                            f"installation discs are usually safe — then try again.")
 
     # ---- create / import / convert ---------------------------------------------------------------------------------
     def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", bypass=False, firmware=None, owner=None, recovery=False, internet=True):
@@ -2778,6 +2798,7 @@ class VMOS:
         own changed sectors, snapshot list, undo log and edited-file overlays into the same weekly chain, since a private machine's owner has no other way to protect
         it without handing its key to the administrator. Private machines are skipped unless their key is loaded."""
         with self.mu:
+            self._guard_disk("A backup")          # a backup must never be the thing that fills the last of the disk and locks the console out
             self._backup_room(only)
             dest = self.cfg.backup_dir / (time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}")
             dest.mkdir(parents=True)

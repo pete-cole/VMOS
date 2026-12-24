@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import sys
 import threading
 import time
 from pathlib import Path
@@ -23,8 +24,16 @@ class Audit:
         ct = wrap(self.key, rec)
         with self.lock:
             h = hashlib.sha256(self.prev.encode() + ct).hexdigest()
-            with open(self.path, "a") as f:
-                f.write(f"{h} {base64.b64encode(ct).decode()}\n")
+            try:
+                with open(self.path, "a") as f:
+                    f.write(f"{h} {base64.b64encode(ct).decode()}\n")
+            except OSError as e:
+                # A full or read-only disk must never take the whole console down with it. Writing one audit line is not worth a 500 on
+                # whatever the administrator was doing -- which is exactly what used to lock them out of the Developers page the moment the
+                # drive filled up. Drop this one entry (self.prev is left as it was, so the on-disk chain stays consistent), note it where
+                # journald will see it, and let the caller carry on.
+                sys.stderr.write(f"audit: could not write log entry for {event!r} ({e}); dropping it\n")
+                return
             self.prev = h
 
     def read(self, limit: int = 200):

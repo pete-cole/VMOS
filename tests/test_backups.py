@@ -441,3 +441,46 @@ def test_the_api_lists_finished_and_unfinished_sets(cfg, tmp_path):
     finally:
         if c.vault.unlocked:
             c.lock()
+
+
+# ---- a full disk must neither lock the console out nor be fillable by a backup (the 24 Dec 2026 incident) ----
+import collections  # noqa: E402
+
+_DU = collections.namedtuple("DU", "total used free")
+
+
+def test_the_audit_log_drops_an_entry_instead_of_crashing_when_it_cannot_write(tmp_path, capsys):
+    """The real lock-out: on a full disk the audit-log write threw, and that OSError bubbled all the way up to a 500 on whatever the
+    administrator was doing -- including entering the Developers page. A log line is never worth taking the console down for."""
+    from vmos.audit import Audit
+    d = tmp_path / "logs"
+    d.mkdir()
+    a = Audit(d / "audit.log", b"k" * 32)
+    a.log("ok")
+    before = a.prev
+    shutil.rmtree(d)                                   # the drive "fills up": the next write cannot open the file at all
+    a.log("while the disk is full")                    # must NOT raise
+    assert a.prev == before                            # the in-memory chain is left where the on-disk log really ends
+    assert "could not write" in capsys.readouterr().err
+
+
+def test_a_backup_is_refused_when_the_drive_is_near_full_and_nothing_is_written(core, monkeypatch):
+    from vmos import core as C
+    monkeypatch.setattr(C.shutil, "disk_usage", lambda p: _DU(1_000_000_000_000, 950_000_000_000, 50_000_000_000))   # 95% full
+    before = len(core.backups_list())
+    with pytest.raises(VMOSError, match="full"):
+        core.backup()
+    assert len(core.backups_list()) == before          # a backup can never be the thing that fills the last of the disk
+    assert core.disk_status()["block"] is True and core.disk_status()["warn"] is True
+
+
+def test_the_disk_status_warns_before_it_blocks_and_a_backup_runs_when_there_is_room(core, monkeypatch):
+    from vmos import core as C
+    monkeypatch.setattr(C.shutil, "disk_usage", lambda p: _DU(1_000_000_000_000, 880_000_000_000, 120_000_000_000))  # 88%: warn, not block
+    s = core.disk_status()
+    assert s["warn"] is True and s["block"] is False and s["used_pct"] == 88.0
+    monkeypatch.setattr(C.shutil, "disk_usage", lambda p: _DU(1_000_000_000_000, 500_000_000_000, 500_000_000_000))  # 50%: neither
+    assert core.disk_status()["warn"] is False and core.disk_status()["block"] is False
+    before = len(core.backups_list())
+    core.backup()                                      # and with room, a backup goes through as normal
+    assert len(core.backups_list()) == before + 1
