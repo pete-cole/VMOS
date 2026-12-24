@@ -1,11 +1,12 @@
 {
- "id": "c-20261224-193342",
- "title": "Scattered 64 mCores, and a full disk can't lock you out",
- "summary": "Two things. The Performance grid now draws 64 scattered mCore squares refreshing 8x a second (display only). And the fix for today's lock-out: a full disk no longer takes the console down (the audit log drops a line instead of crashing), a backup refuses to run when the drive is near full, and the console warns from 85% full.",
+ "id": "c-20261224-194839",
+ "title": "Scattered 64 mCores + full-disk safety (audit pass)",
+ "summary": "The Performance grid now draws 64 scattered mCore squares refreshing 8x a second. Plus a full disk-safety pass after today's lock-out: a full disk can no longer crash the console, backups and archives refuse to run when the drive is near full, the journal is capped so logs can't fill the disk, and the console warns from 85% full.",
  "changes": [
   "Processor grid: 64 scattered mCore squares, refreshing 8x a second",
-  "A full or read-only disk no longer 500s the console / Developers page",
-  "Backups refuse to run when the drive is near full; a disk warning from 85%"
+  "A full or read-only disk can no longer crash the console or Developers page",
+  "Backups and archives refuse to run when the drive is near full (warn from 85%)",
+  "The systemd journal is capped so logs can never fill the disk"
  ],
  "pages": [
   {
