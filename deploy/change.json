@@ -1,11 +1,11 @@
 {
- "id": "c-20261224-100122",
- "title": "VM Backups: show where each backup lives",
- "summary": "A machine's earlier backups no longer disappear from its history after you switch backup destinations, and each backup now shows where it's stored.",
+ "id": "c-20261224-102010",
+ "title": "VM Backups: history survives the plan, and backups can be deleted",
+ "summary": "A machine dropped from the current plan keeps its past backups fully visible and restorable, and you can now permanently delete a backup off its real storage, with confirmation and your admin password.",
  "changes": [
-  "Fixed: a machine's backup history is no longer hidden after the backup destination changes",
-  "Each backup now shows its storage destination (e.g. Dropbox or this server)",
-  "Each backup now shows its own file name and that it is a \"pack\" (a folder of encrypted disk files)"
+  "A machine's backup card, list, and spot in Guided restore no longer disappear just because it's not in the current plan -- a clear label shows when that's the case",
+  "A new Delete... button on each backup asks you to confirm, then for your admin password, and removes the real files from wherever that backup actually lives",
+  "Deleting a backup also removes anything built on top of it that could no longer be restored without it, so nothing is left behind broken"
  ],
  "pages": [
   {
