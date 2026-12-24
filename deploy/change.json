@@ -1,21 +1,17 @@
 {
- "id": "c-20261224-133001",
- "title": "DR runbook e-mail, and a Find files cleanup job",
- "summary": "The Backup and Disaster Recovery page can now e-mail a full rebuild-and-restore PDF, and the Jobs page has a new housekeeping entry.",
+ "id": "c-20261224-171850",
+ "title": "Scattered 64-mCore processor grid",
+ "summary": "The Performance page's processor grid now draws each logical core as four finer mCore squares (16 cores become 64), scattered around the grid instead of sitting in blocks, and refreshes eight times a second. Display only -- nothing changes how machines get CPU.",
  "changes": [
-  "The terminal-restore modal's button is now \"Email terminal command for DR use\", and can e-mail the whole rebuild walkthrough (fresh-machine sizing, install steps, and this server's own restore commands) as a PDF to an address you give it",
-  "A new Jobs page entry, \"Clean up the Find files index\", clears out leftover or duplicate search-index rows (on by default, weekly)"
+  "Processor grid drawn in 64 scattered mCore squares, not 16 logical-core squares",
+  "Grid refreshes 8x a second from its own fast poll",
+  "Fixed the grid flashing to 100% when the host (not this server) got briefly busy"
  ],
  "pages": [
   {
-   "title": "Backup and Disaster Recovery",
-   "route": "vmbackup",
-   "shot": "deploy/previews/vmbackup.png"
-  },
-  {
-   "title": "Jobs",
-   "route": "jobs",
-   "shot": "deploy/previews/jobs.png"
+   "title": "Performance",
+   "route": "performance",
+   "shot": "deploy/previews/performance.png"
   }
  ]
 }
