@@ -11,6 +11,12 @@ server really has right now (not from a fixed number):
 
 The first machine is never refused here (that is how VMOS has always worked); the rules begin with the second. Nothing is frozen or stopped behind anyone's back: when there
 is no room, the person is told what to turn off. The numbers come from /proc and can be replaced (tests give their own).
+
+mCores: every number above is kept in real virtual-processor units ("vCPUs"), which is what actually competes for the server's hardware threads and is what every
+test and every other caller of this module already expects. Alongside that, this module also reports the same two numbers in a finer unit, "mCores" (see cpuquota.py
+for what a machine does with them): MCORES_PER_VCPU of them make one vCPU, so a server that hands out two vCPUs per real core hands out MCORES_PER_VCPU times that
+many mCores per core -- a 16-core server reports 64 of them. This is pure arithmetic on the vCPU numbers (nothing about admission is decided in mCores), so it
+changes no behaviour: it only gives the Performance page, and a machine's own CPU share, a finer unit to speak in.
 """
 import os
 
@@ -23,6 +29,7 @@ RESERVE_PCT = 0.12                  # or this share of its memory, if that is mo
 CPU_FACTOR = 2.0                    # virtual processors handed out per real core, at most
 LOAD_LIMIT = 1.5                    # a busy server (one-minute load per core above this) gets no more machines until it calms down
 PRESSURE_LIMIT = 20.0               # the kernel's memory-pressure reading (percent of the last 10 s that tasks waited for memory): above this the server is struggling
+MCORES_PER_VCPU = 2                 # the finer unit mCores are reported in: half a vCPU each (a 16-core server's 32 vCPUs become 64 mCores)
 
 
 def need_bytes(mem_mb) -> int:
@@ -98,8 +105,11 @@ def measure(awake, probe=None) -> dict:
         rows.append({"vid": m["vid"], "name": m["name"], "mem": int(m["mem"]), "cpus": int(m["cpus"]), "need": need, "used": min(have, need)})
     free = max(0, avail - promised - reserve)
     limit = int(cores * CPU_FACTOR)
+    mcore_limit = limit * MCORES_PER_VCPU
+    mcores = vcpus * MCORES_PER_VCPU
     return {"mem_total": total, "mem_available": avail, "reserve": reserve, "promised": promised, "mem_free": free,
             "cores": cores, "vcpus": vcpus, "vcpu_limit": limit, "vcpu_free": max(0, limit - vcpus),
+            "mcore_limit": mcore_limit, "mcores": mcores, "mcore_free": max(0, mcore_limit - mcores),
             "load": round(load, 2), "load_per_core": round(load / cores, 2), "pressure": round(pressure, 1), "machines": rows}
 
 
@@ -130,5 +140,5 @@ def status(awake, enabled, available=True, probe=None) -> dict:
     room_mb = max(0, int((n["mem_free"] - OVERHEAD_FIXED) / (1 + OVERHEAD_PCT)) // MIB)
     committed = sum(m["need"] for m in n["machines"])
     small = check(awake, 256, 1, "another machine", probe)                    # would even a very small machine be turned on right now?
-    return {"enabled": bool(enabled), "available": bool(available), **n, "room_mb": room_mb, "room_cpus": n["vcpu_free"], "awake": len(awake),
+    return {"enabled": bool(enabled), "available": bool(available), **n, "room_mb": room_mb, "room_cpus": n["vcpu_free"], "room_mcores": n["mcore_free"], "awake": len(awake),
             "committed": committed, "blocked": "" if small["ok"] else small["why"]}

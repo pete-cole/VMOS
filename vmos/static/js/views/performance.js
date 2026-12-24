@@ -8,6 +8,7 @@ import { mountStorage } from "./storageuse.js";
 const SPANS = [[60, "1 minute"], [300, "5 minutes"], [1200, "20 minutes"]];
 const KEEP = 1200;
 const POLL = 2000;
+const POLL_CORES = 125;   // the processor grid alone redraws this often (1/8 second), far faster than the rest of the page
 const INK = { grid: "rgba(255,194,75,.2)", frame: "rgba(255,194,75,.55)", text: "rgba(255,194,75,.8)", line: "#ffc24b" };
 
 /** How many squares go side by side: 16 cores make 4 × 4, 8 make 4 × 2, 2 make 2 × 1. */
@@ -28,25 +29,36 @@ const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit"
 const lbl = (secs) => (secs >= 60 ? `−${Math.round(secs / 60)}m` : `−${secs}s`);
 
 export function mount() {
-  let pts = [], since = 0, data = null, span = 300, hoverT = null, busy = false, timer = null, ro = null;
+  let pts = [], since = 0, data = null, span = 300, hoverT = null, busy = false, timer = null, coresTimer = null, ro = null;
 
   // ---- processor
   const cells = [];
   const grid = h("div", { class: "cores", role: "group", "aria-label": "Processor cores" });
   const cpuHead = h("div", { class: "muted", style: { fontSize: "13.5px" } }, "Reading the processor…");
   const cpuNote = h("p", { class: "hint", style: { marginTop: "14px" } });
-  function paintCores(cpu) {
-    if (cells.length !== cpu.cores.length) {
+  const cpuCap = h("p", { class: "hint", style: { marginTop: "4px" } });
+  function paintCapacity(cap) {
+    if (!cap) { clear(cpuCap); return; }
+    clear(cpuCap).append(h("b", { style: { color: "var(--text)" } }, `${cap.mcore_limit} mCores`),
+      ` on this server — a finer unit for giving a machine its own share of a processor (each logical core is ${cap.mcore_limit / cap.vcpu_limit} of them): `
+      + `${cap.mcores} given to the ${cap.awake} machine${cap.awake === 1 ? "" : "s"} awake, ${cap.room_mcores} free.`);
+  }
+  // The grid of squares redraws itself far more often (every POLL_CORES) than the rest of the page: that is all this one function touches.
+  function paintCoreValues(cores) {
+    if (cells.length !== cores.length) {
       cells.length = 0; clear(grid);
-      cpu.cores.forEach((_, i) => { const n = h("span", { class: "pc" }); const c = h("div", { class: "core", role: "img" }, n); c._n = n; c._i = i; cells.push(c); grid.append(c); });
-      grid.style.setProperty("--cols", gridCols(cpu.cores.length));
+      cores.forEach((_, i) => { const n = h("span", { class: "pc" }); const c = h("div", { class: "core", role: "img" }, n); c._n = n; c._i = i; cells.push(c); grid.append(c); });
+      grid.style.setProperty("--cols", gridCols(cores.length));
     }
-    cpu.cores.forEach((v, i) => {
+    cores.forEach((v, i) => {
       const c = cells[i], u = glow(v);
       c.style.setProperty("--p", `${Math.round(u * 100)}%`); c.style.setProperty("--q", `${Math.max(0, Math.round(100 - u * 250))}%`); c.style.setProperty("--g", `${(u * 20).toFixed(1)}px`);
       c.classList.toggle("hot", u > 0.55); c._n.textContent = Math.round(v);
       c.setAttribute("aria-label", `Core ${i + 1}: ${Math.round(v)}% busy`); c.title = `Core ${i + 1}: ${Math.round(v)}% busy`;
     });
+  }
+  function paintCores(cpu) {
+    paintCoreValues(cpu.cores);
     const ups = awakeVms();
     clear(cpuHead).append(h("b", { style: { color: "var(--text)", fontSize: "15px" } }, `${cpu.count} logical cores`), ` · ${Math.round(cpu.busy)}% busy`, cpu.model ? h("div", { class: "hint" }, cpu.model) : null);
     clear(cpuNote).append(`Each square is one logical core: yellow while it works, dark while it waits. The number is how busy it is, in percent.`,
@@ -129,19 +141,27 @@ export function mount() {
       for (const p of d.history) if (!pts.length || p[0] > pts[pts.length - 1][0]) pts.push(p);
       const cut = pts[pts.length - 1][0] - KEEP - 30; while (pts.length && pts[0][0] < cut) pts.shift();
       since = pts.length ? pts[pts.length - 1][0] : since;
-      paintCores(d.cpu); paintMemory(d.memory); paintUses(d); draw();
+      paintCores(d.cpu); paintCapacity(d.capacity); paintMemory(d.memory); paintUses(d); draw();
     } catch { /* it tries again in a moment; a locked vault is handled by the page that signs in again */ } finally { busy = false; }
+  }
+
+  let coresBusy = false;
+  async function loadCores() {
+    if (coresBusy || document.hidden) return; coresBusy = true;
+    try { paintCoreValues((await api("/api/performance/cores")).cores); }
+    catch { /* the slower poll above will pick it back up */ } finally { coresBusy = false; }
   }
 
   const stor = mountStorage();
   const el = h("div", { class: "stack", style: { gap: "22px" } },
     h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Performance"), h("p", {}, "How hard the server is working right now: which processor cores are busy, how much memory is in use and which program holds it, and how full the disk is and what is filling it."))),
     h("div", { class: "pgrid" },
-      h("div", { class: "card" }, h("h3", {}, "Processor"), cpuHead, grid, cpuNote),
+      h("div", { class: "card" }, h("h3", {}, "Processor"), cpuHead, grid, cpuNote, cpuCap),
       h("div", { class: "card" }, h("div", { class: "row", style: { justifyContent: "space-between", flexWrap: "wrap", gap: "10px", marginBottom: "10px" } }, h("h3", { style: { margin: 0 } }, "Memory"), segs), stats, graph, readout)),
     h("div", { class: "card" }, uses),
     stor.el);
   load(); timer = setInterval(() => { if (!document.hidden) load(); }, POLL);
+  coresTimer = setInterval(loadCores, POLL_CORES);
   if (window.ResizeObserver) { ro = new ResizeObserver(() => draw()); ro.observe(graph); }
-  return { el, destroy() { clearInterval(timer); stor.destroy(); if (ro) ro.disconnect(); } };
+  return { el, destroy() { clearInterval(timer); clearInterval(coresTimer); stor.destroy(); if (ro) ro.disconnect(); } };
 }

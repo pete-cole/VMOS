@@ -105,6 +105,7 @@ class CreateIn(BaseModel):
     size_gb: float = Field(20, gt=0, le=4096)
     mem_mb: int = Field(2048, ge=256, le=262144)
     cpus: int = Field(2, ge=1, le=64)
+    mcpus: int = Field(0, ge=0, le=256)     # the machine's own guaranteed mCore floor (see cpuquota.py); 0 means "the full amount `cpus` implies, no throttling"
     iso_image: str | None = None            # a file name from the image library
     profile: str = Field("virtio", pattern="^(virtio|compat)$")
     owner: str | None = None                # a user id: the machine is made private to that person
@@ -140,6 +141,7 @@ class PatchIn(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=80)
     mem_mb: int | None = Field(None, ge=256, le=262144)
     cpus: int | None = Field(None, ge=1, le=64)
+    mcpus: int | None = Field(None, ge=0, le=256)   # the machine's own guaranteed mCore floor (see cpuquota.py); 0 clears it back to "no throttling"
     profile: str | None = Field(None, pattern="^(virtio|compat)$")
     drivers: bool | None = None                         # attach the Windows drivers disc
     display: str | None = Field(None, pattern="^(std|virtio)$")
@@ -749,7 +751,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         iso = str(core.image_path(b.iso_image)) if b.iso_image else None
         if PREVIEW_CTX.get():                                          # the Public Preview: every visitor joined with their own e-mail address and only uses the machine they were given
             raise HTTPException(403, NOT_ALLOWED)
-        return core.create_vm(b.name, b.size_gb, b.mem_mb, b.cpus, iso, b.profile, owner=b.owner, recovery=b.recovery, internet=b.internet)
+        return core.create_vm(b.name, b.size_gb, b.mem_mb, b.cpus, iso, b.profile, owner=b.owner, recovery=b.recovery, internet=b.internet, mcpus=b.mcpus)
 
     @app.post("/api/vms/import", dependencies=S)
     def imp(b: ImportIn):
@@ -778,7 +780,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.patch("/api/vms/{vid}", dependencies=S)
     def patch_vm(vid: str, b: PatchIn):
-        return core.update_vm(vid, b.name, b.mem_mb, b.cpus, b.profile, drivers=b.drivers, display=b.display, internet=b.internet, disk=b.disk)
+        return core.update_vm(vid, b.name, b.mem_mb, b.cpus, b.profile, drivers=b.drivers, display=b.display, internet=b.internet, disk=b.disk, mcpus=b.mcpus)
 
     @app.get("/api/drivers", dependencies=S)
     def drivers_status():
@@ -1028,6 +1030,11 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.get("/api/performance", dependencies=S)
     def performance(since: float = 0.0):
         return core.performance(since)
+
+    @app.get("/api/performance/cores", dependencies=S)
+    def performance_cores():
+        """Just the processor grid, read fresh every call: the Performance page polls this far more often than /api/performance itself."""
+        return core.cpu_cores()
 
     @app.get("/api/storage", dependencies=S)
     def storage(refresh: bool = False):

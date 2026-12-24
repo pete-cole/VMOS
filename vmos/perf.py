@@ -179,6 +179,12 @@ class Perf:
             self._last = now
             return row
 
+    def cores_now(self):
+        """Each logical core's busy percent, read fresh right now -- not the throttled reading sample() feeds into history (EVERY seconds, for the
+        slower memory graph and machine list). For a page that wants to redraw the live processor grid itself much more often than that."""
+        with self.mu:
+            return self._cores()
+
     def history(self, since=0.0):
         with self.mu:
             return [[r["t"], r["cpu"], r["used"], r["available"]] for r in self.hist if r["t"] > since]

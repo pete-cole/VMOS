@@ -152,6 +152,15 @@ def test_a_core_is_as_busy_as_it_was_between_two_readings(proc, monkeypatch):
     assert row["cores"] == [0.0, 100.0] and row["cpu"] == 50.0
 
 
+def test_cores_now_reads_fresh_every_call_and_never_feeds_the_history(proc, monkeypatch):
+    monkeypatch.setattr(perf.time, "sleep", lambda s: write_stat(proc, [(150, 0, 100, 900, 50, 0, 0, 0), (300, 0, 150, 650, 100, 0, 0, 0)]))
+    p = perf.Perf(str(proc))
+    assert p.cores_now() == [50.0, 75.0]                                    # the very first look still needs a second reading, just like sample()'s
+    write_stat(proc, [(200, 0, 100, 1000, 50, 0, 0, 0), (450, 0, 150, 650, 100, 0, 0, 0)])    # since the reading just above: core 0 did 50 more ticks of work out of 150 elapsed, core 1 150 more out of 150
+    assert p.cores_now() == [33.3, 100.0]
+    assert len(p.hist) == 0 and p._last == 0.0                             # unlike sample(), it never writes a reading into the history the memory graph reads
+
+
 def test_readings_come_no_faster_than_every_couple_of_seconds_however_many_pages_ask(proc, monkeypatch):
     monkeypatch.setattr(perf.time, "sleep", lambda s: None)
     p = perf.Perf(str(proc))
@@ -202,10 +211,14 @@ def test_only_a_signed_in_console_can_see_it_and_it_reads_the_real_server(site):
     assert j["cpu"]["count"] == len(j["cpu"]["cores"]) >= 1 and all(0 <= x <= 100 for x in j["cpu"]["cores"])
     assert j["memory"]["total"] > 0 and 0 <= j["memory"]["used"] <= j["memory"]["total"] and j["history"] and len(j["history"][0]) == 4
     assert any(r["kind"] == "vmos" and r["bytes"] > 0 for r in j["uses"])
+    assert j["capacity"]["mcore_limit"] == j["capacity"]["vcpu_limit"] * 2 and j["capacity"]["room_mcores"] == j["capacity"]["mcore_limit"]   # nothing awake yet: all of it is free
     newer = c.get(f"/api/performance?since={j['time']}").json()
     assert all(p[0] > j["time"] for p in newer["history"])
+    cores = c.get("/api/performance/cores").json()
+    assert len(cores["cores"]) == len(j["cpu"]["cores"]) and all(0 <= x <= 100 for x in cores["cores"])
     c.cookies.clear()
     assert c.get("/api/performance").status_code == 401
+    assert c.get("/api/performance/cores").status_code == 401
 
 
 def test_the_awake_machine_is_named_in_the_list_with_what_it_was_given(site, monkeypatch):
@@ -215,7 +228,7 @@ def test_the_awake_machine_is_named_in_the_list_with_what_it_was_given(site, mon
     vid = vm["id"] if isinstance(vm, dict) else vm
     core.runtime = types.SimpleNamespace(active=vid, proc=types.SimpleNamespace(pid=os.getpid()))
     got = core._perf_machines()
-    assert got == {os.getpid(): {"name": "Windows Server", "given": 4096 * MB, "cpus": 2}}
+    assert got == {os.getpid(): {"name": "Windows Server", "given": 4096 * MB, "cpus": 2, "mcpus": 4}}
     core.runtime = types.SimpleNamespace(active=None, proc=None)
     assert core._perf_machines() == {}
 
@@ -309,6 +322,15 @@ def test_sixteen_cores_make_sixteen_squares_four_by_four_and_each_is_as_lit_as_i
     assert r["label"] == "Core 1: 100% busy" and len(set(r["w"])) == 1 and r["w"][0] > 40                    # squares
     assert r["bg"][0] == "rgb(255, 194, 75)" and r["bg"][1] == "rgb(46, 58, 92)"                             # the same two colours as the lit and the dark windows of the mark
     assert len(set(r["bg"])) >= 8                                                                            # in between, every load looks different
+
+
+def test_the_grid_redraws_itself_about_every_eighth_of_a_second_from_its_own_fast_poll(page):
+    before = page.evaluate("window.calls.length")                                     # the slower, fuller poll (memory, uses, the mCore budget)
+    page.evaluate("window.cores = [7, 0, 12, 31, 55, 3, 80, 25, 0, 0, 64, 99, 7, 1, 45, 18]")   # core 0 changed; everything else is the same
+    page.wait_for_function("document.querySelectorAll('.core')[0].textContent === '7'", timeout=2000)   # the grid changed well before the next slow poll could have run
+    page.wait_for_timeout(450)                                                        # at one every eighth of a second, several more polls land in well under half a second
+    assert page.evaluate("window.coreCalls.length") >= 3
+    assert page.evaluate("window.calls.length") == before                             # none of that came from the slower poll
 
 
 def test_the_memory_graph_is_black_with_yellow_grid_lines_a_total_a_used_and_an_available_line(page):

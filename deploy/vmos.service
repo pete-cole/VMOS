@@ -27,6 +27,10 @@ OOMPolicy=continue
 # The firewall itself (bridges, addresses, rules) is applied by the separate root service vmos-fw, from data this service leaves in /run/vmos-fw/in.
 AmbientCapabilities=CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_ADMIN
+# Lets this service (as the unprivileged 'vmos' user) create and manage its own cgroup v2 children, with no root needed: how a machine's own
+# share of the processor is given and taken away (see cpuquota.py). Without this, every part of that is a quiet no-op (a machine still starts
+# and runs, just without a CPU share of its own) rather than a failure.
+Delegate=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

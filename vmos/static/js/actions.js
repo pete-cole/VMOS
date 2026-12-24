@@ -257,9 +257,12 @@ export function createMachineDialog() {
 /* ---------- machine settings ---------- */
 export function machineSettingsDialog(vm) {
   const locked = S.awake.includes(vm.id) || vm.state === "suspended";
-  const st = { name: vm.name, mem: vm.mem, cpus: vm.cpus, profile: vm.profile || "virtio", internet: !vm.offline, drivers: !!vm.drivers, display: vm.display || "std", disk: vm.disk || "std" };
+  const st = { name: vm.name, mem: vm.mem, cpus: vm.cpus, mcpus: vm.mcpus || 0, profile: vm.profile || "virtio", internet: !vm.offline, drivers: !!vm.drivers, display: vm.display || "std", disk: vm.disk || "std" };
   const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16;
   const memOut = h("b", {}, `${(st.mem / 1024).toFixed(1)} GB`), cpuOut = h("b", {}, String(st.cpus));
+  const floorTxt = (v) => (v ? `${v} mCores` : "Full (no floor set)");
+  const floorOut = h("b", {}, floorTxt(st.mcpus));
+  let floorInput;
   const pick = (box, key, val, e) => { st[key] = val; [...box.children].forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); };
   const seg = h("div", { class: "seg", role: "group" }, Object.entries(OS_NAME).map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.profile === k), disabled: locked, onclick: (e) => pick(seg, "profile", k, e) }, t)));
   const net = h("div", { class: "seg", role: "group" }, [[true, "Connected"], [false, "No network at all"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.internet === k), disabled: locked, onclick: (e) => pick(net, "internet", k, e) }, t)));
@@ -286,7 +289,15 @@ export function machineSettingsDialog(vm) {
   const m = modal({ title: "Machine settings", body: [locked ? h("p", { class: "chip warn", style: { marginBottom: "14px", whiteSpace: "normal" } }, icon("lock", 14), vm.state === "suspended" ? "This machine is frozen. Resume it, shut it down, then change hardware settings. You can still rename it." : "Shut the machine down to change its hardware settings. You can still rename it.") : null,
     h("div", { class: "field" }, h("label", { for: "sn" }, "Name"), h("input", { class: "input", id: "sn", value: st.name, maxlength: 80, oninput: (e) => (st.name = e.target.value) })),
     h("div", { class: "field" }, h("label", {}, "Memory ", memOut), h("input", { class: "range", type: "range", min: 1024, max: Math.max(2048, Math.floor(ram * 0.75) * 1024), step: 512, value: st.mem, disabled: locked, oninput: (e) => { st.mem = +e.target.value; memOut.textContent = `${(st.mem / 1024).toFixed(1)} GB`; } })),
-    h("div", { class: "field" }, h("label", {}, "CPUs ", cpuOut), h("input", { class: "range", type: "range", min: 1, max: Math.max(2, Math.min(16, S.overview?.cpus || 8)), step: 1, value: st.cpus, disabled: locked, oninput: (e) => { st.cpus = +e.target.value; cpuOut.textContent = st.cpus; } })),
+    h("div", { class: "field" }, h("label", {}, "CPUs ", cpuOut), h("input", { class: "range", type: "range", min: 1, max: Math.max(2, Math.min(16, S.overview?.cpus || 8)), step: 1, value: st.cpus, disabled: locked, oninput: (e) => {
+      st.cpus = +e.target.value; cpuOut.textContent = st.cpus;
+      if (st.mcpus > st.cpus * 2) { st.mcpus = st.cpus * 2; floorInput.max = st.mcpus; floorInput.value = st.mcpus; floorOut.textContent = floorTxt(st.mcpus); }
+      else floorInput.max = st.cpus * 2;
+    } })),
+    h("div", { class: "field" }, h("label", {}, "Guaranteed CPU floor ", floorOut),
+      (floorInput = h("input", { class: "range", type: "range", min: 0, max: st.cpus * 2, step: 1, value: st.mcpus, disabled: locked, oninput: (e) => { st.mcpus = +e.target.value; floorOut.textContent = floorTxt(st.mcpus); } })),
+      h("p", { class: "hint", style: { marginTop: "6px" } }, "mCores are a finer unit than a whole CPU (2 mCores to one): this machine's own guaranteed share of real processor time whenever the server is busy with several machines at once. It is never a ceiling \u2014 when the rest of the server is quiet, this machine can still use all of it. "
+        + "Left at \u201cFull\u201d, it gets the usual, un-throttled share its CPU count already implies. Dial it down only to guarantee OTHER machines more of the server when this one and others are busy together.")),
     h("div", { class: "field" }, h("label", {}, "Hardware type"), seg),
     h("div", { class: "field" }, h("label", {}, "Network"), net, h("p", { class: "hint", style: { marginTop: "6px" } }, "Connected machines use the zone shown under Firewall. A machine with no network at all cannot reach the internet, this server or other machines.")),
     h("div", { class: "field" }, h("label", {}, "Display"), disp, h("p", { class: "hint", style: { marginTop: "6px" } }, "Standard works everywhere but keeps Windows at one screen size. Improved lets Windows change it (Settings, System, Display) and follow the size of this window, once the Windows drivers are inside Windows. If the screen stays black after switching, set it back to Standard.")),
@@ -294,7 +305,7 @@ export function machineSettingsDialog(vm) {
     h("div", { class: "field" }, h("label", { class: "check", for: "sdrv", style: { display: "flex", gap: "8px", alignItems: "center" } }, drvBox, "Drivers Disk (an extra CD drive, installs itself)"), h("div", { class: "row", style: { gap: "10px", marginTop: "4px" } }, drvText, drvGet),
       h("p", { class: "hint", style: { marginTop: "6px" } }, "New Windows machines get it automatically and Yado One adds the drivers while Windows sets up. For a Windows that is already installed, this is the same disc you can attach from the machine's own card: start the machine, then open the disc and run Install.bat (Windows usually offers to do this itself)."))],
     actions: [{ label: "Cancel", kind: "ghost" }, { label: "Save", kind: "primary", close: false, onclick: async () => {
-      try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, profile: st.profile, internet: st.internet, drivers: st.drivers, display: st.display, disk: st.disk }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
+      try { await api(`/api/vms/${vm.id}`, locked ? { name: st.name } : { name: st.name, mem_mb: st.mem, cpus: st.cpus, mcpus: st.mcpus, profile: st.profile, internet: st.internet, drivers: st.drivers, display: st.display, disk: st.disk }, "PATCH"); await refreshCore(); toast("Saved", "ok"); m.close("ok"); } catch (e) { toast(e.message, "error"); } } }] });
   drvLook();
 }
 
