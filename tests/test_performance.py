@@ -61,6 +61,11 @@ def test_every_logical_core_is_read_on_its_own_and_waiting_for_the_disk_is_not_w
     assert cores == [(150, 1000), (300, 1000)]          # busy = everything but idle and iowait; the line for all cores together is not a core
 
 
+def test_time_stolen_by_the_host_is_not_this_cores_own_work_either(proc):
+    write_stat(proc, [(100, 0, 50, 800, 50, 0, 0, 60)])             # the same core as the fixture's first one, plus 60 ticks the host kept for itself
+    assert perf.read_cpu(str(proc)) == [(150, 1060)]                # busy is unchanged at 150; only the total grew, by the stolen ticks
+
+
 def test_memory_in_use_is_what_cannot_be_given_back(proc):
     m = perf.read_mem(str(proc))
     assert m["total"] == 8000 * MB and m["available"] == 3200 * MB and m["used"] == 4800 * MB
@@ -152,6 +157,28 @@ def test_a_core_is_as_busy_as_it_was_between_two_readings(proc, monkeypatch):
     assert row["cores"] == [0.0, 100.0] and row["cpu"] == 50.0
 
 
+def test_time_the_host_steals_from_a_vcpu_is_not_counted_as_this_servers_own_work(proc, monkeypatch):
+    # a host that is itself busy with something else (this server usually runs inside a VM) can "steal" a vCPU's ticks instead of giving them
+    # to this guest. That must not look like a spike of 100% busy the moment the HOST, not this server, gets busy (see read_cpu's own docstring)
+    monkeypatch.setattr(perf.time, "sleep", lambda s: write_stat(proc, [(150, 0, 100, 900, 50, 0, 0, 0), (300, 0, 150, 650, 100, 0, 0, 0)]))
+    p = perf.Perf(str(proc))
+    first = p.sample(now=1000.0)
+    assert first["cores"] == [50.0, 75.0]
+    # core 1: nothing of its own happened at all -- the host just stole 100 ticks from it instead of running it
+    write_stat(proc, [(150, 0, 100, 1000, 50, 0, 0, 0), (300, 0, 150, 650, 100, 0, 0, 100)])
+    row = p.sample(now=1003.0)
+    assert row["cores"] == [0.0, 0.0]            # not [0.0, 100.0], which core 1 would show if stolen time were counted as this server's own work
+
+
+def test_cores_now_reads_fresh_every_call_and_never_feeds_the_history(proc, monkeypatch):
+    monkeypatch.setattr(perf.time, "sleep", lambda s: write_stat(proc, [(150, 0, 100, 900, 50, 0, 0, 0), (300, 0, 150, 650, 100, 0, 0, 0)]))
+    p = perf.Perf(str(proc))
+    assert p.cores_now() == [50.0, 75.0]                                    # the very first look still needs a second reading, just like sample()'s
+    write_stat(proc, [(200, 0, 100, 1000, 50, 0, 0, 0), (450, 0, 150, 650, 100, 0, 0, 0)])    # since the reading just above: core 0 did 50 more ticks of work out of 150 elapsed, core 1 150 more out of 150
+    assert p.cores_now() == [33.3, 100.0]
+    assert len(p.hist) == 0 and p._last == 0.0                             # unlike sample(), it never writes a reading into the history the memory graph reads
+
+
 def test_readings_come_no_faster_than_every_couple_of_seconds_however_many_pages_ask(proc, monkeypatch):
     monkeypatch.setattr(perf.time, "sleep", lambda s: None)
     p = perf.Perf(str(proc))
@@ -202,10 +229,18 @@ def test_only_a_signed_in_console_can_see_it_and_it_reads_the_real_server(site):
     assert j["cpu"]["count"] == len(j["cpu"]["cores"]) >= 1 and all(0 <= x <= 100 for x in j["cpu"]["cores"])
     assert j["memory"]["total"] > 0 and 0 <= j["memory"]["used"] <= j["memory"]["total"] and j["history"] and len(j["history"][0]) == 4
     assert any(r["kind"] == "vmos" and r["bytes"] > 0 for r in j["uses"])
+    # the processor grid draws in mCores, not logical cores: MCORES_PER_CORE squares (one real core's worth) per logical core, each exactly as busy as its own real core
+    per_core = perf.MCORES_PER_CORE
+    assert len(j["cpu"]["mcores"]) == len(j["cpu"]["cores"]) * per_core
+    for i, v in enumerate(j["cpu"]["cores"]):
+        assert j["cpu"]["mcores"][i * per_core:(i + 1) * per_core] == [v] * per_core
     newer = c.get(f"/api/performance?since={j['time']}").json()
     assert all(p[0] > j["time"] for p in newer["history"])
+    cores = c.get("/api/performance/cores").json()                         # the page's own fast poll of just the grid
+    assert len(cores["mcores"]) == len(j["cpu"]["mcores"]) and all(0 <= x <= 100 for x in cores["mcores"])
     c.cookies.clear()
     assert c.get("/api/performance").status_code == 401
+    assert c.get("/api/performance/cores").status_code == 401
 
 
 def test_the_awake_machine_is_named_in_the_list_with_what_it_was_given(site, monkeypatch):
@@ -297,18 +332,49 @@ def test_the_squares_are_laid_out_to_suit_the_number_of_cores_and_glow_with_thei
     assert got["glow"] == [0, 0.5, 1, 0, 1, 0]
 
 
-def test_sixteen_cores_make_sixteen_squares_four_by_four_and_each_is_as_lit_as_its_core_is_busy(page):
+def test_sixteen_cores_make_sixty_four_mcore_squares_scattered_around_an_eight_by_eight_grid(page):
     r = page.evaluate("""() => { const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); const rgb = (col) => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = col; cv.fillRect(0, 0, 1, 1); return 'rgb(' + [...cv.getImageData(0, 0, 1, 1).data.slice(0, 3)].join(', ') + ')'; };
       const c = [...document.querySelectorAll('.core')]; return { n: c.length, cols: getComputedStyle(document.querySelector('.cores')).gridTemplateColumns.split(' ').length,
-      text: c.map((x) => x.textContent), p: c.map((x) => x.style.getPropertyValue('--p')), q: c.map((x) => x.style.getPropertyValue('--q')), hot: c.map((x) => x.classList.contains('hot')),
-      label: c[0].getAttribute('aria-label'), bg: c.map((x) => rgb(getComputedStyle(x).backgroundColor)), w: c.map((x) => Math.round(x.getBoundingClientRect().width)) }; }""")
-    assert r["n"] == 16 and r["cols"] == 4
-    assert r["text"] == ["100", "0", "12", "31", "55", "3", "80", "25", "0", "0", "64", "99", "7", "1", "45", "18"]
-    assert r["p"][0] == "100%" and r["p"][1] == "0%" and r["q"][0] == "0%" and r["q"][1] == "100%"          # fully yellow, and fully the dark of the logo's windows
-    assert [i for i, h in enumerate(r["hot"]) if h] == [0, 3, 4, 6, 10, 11, 14]                              # dark numbers only on the bright ones (above 30 percent)
-    assert r["label"] == "Core 1: 100% busy" and len(set(r["w"])) == 1 and r["w"][0] > 40                    # squares
-    assert r["bg"][0] == "rgb(255, 194, 75)" and r["bg"][1] == "rgb(46, 58, 92)"                             # the same two colours as the lit and the dark windows of the mark
+      order: window.mod.scatterOrder(64), text: c.map((x) => x.textContent), p: c.map((x) => x.style.getPropertyValue('--p')), q: c.map((x) => x.style.getPropertyValue('--q')),
+      hot: c.map((x) => x.classList.contains('hot')), label: c.map((x) => x.getAttribute('aria-label')), bg: c.map((x) => rgb(getComputedStyle(x).backgroundColor)),
+      w: c.map((x) => Math.round(x.getBoundingClientRect().width)) }; }""")
+    # 16 real cores, each drawn as 4 mCore squares: 64 squares in all, every group of 4 glowing identically -- but, unlike before, scattered
+    # around the grid by scatterOrder() rather than sitting together as one obvious block of four
+    real = [100, 0, 12, 31, 55, 3, 80, 25, 0, 0, 64, 99, 7, 1, 45, 18]
+    expanded = [v for v in real for _ in range(4)]             # logical order: mCore i belongs to real core i // 4
+    order = r["order"]                                         # order[i] = the grid position (DOM index) scatterOrder put logical mCore i at
+    assert sorted(order) == list(range(64))                    # a true rearrangement of the 64 cells, not a lossy one
+    expected_text, expected_label = [None] * 64, [None] * 64
+    for i, v in enumerate(expanded):
+        expected_text[order[i]] = str(v)
+        expected_label[order[i]] = f"mCore {i + 1}: {v}% busy"
+    assert r["n"] == 64 and r["cols"] == 8
+    assert r["text"] == expected_text and r["label"] == expected_label
+    assert r["p"][order[0]] == "100%" and r["q"][order[0]] == "0%"                                           # mCore 1, real core 0 = 100 (order[0] is always 0: see scatterOrder's own docstring)
+    assert r["p"][order[4]] == "0%" and r["q"][order[4]] == "100%"                                           # mCore 5, real core 1 = 0: fully the dark of the logo's windows
+    hot_logical = [i for i, v in enumerate(expanded) if v > 30.25]                                           # above the glow(v) > 0.55 threshold
+    assert sorted(i for i, h in enumerate(r["hot"]) if h) == sorted(order[i] for i in hot_logical)
+    assert len(set(r["w"])) == 1 and r["w"][0] > 20                                                          # squares, now a finer grid so each is smaller
+    assert r["bg"][order[0]] == "rgb(255, 194, 75)" and r["bg"][order[4]] == "rgb(46, 58, 92)"               # the same two colours as the lit and the dark windows of the mark
     assert len(set(r["bg"])) >= 8                                                                            # in between, every load looks different
+
+
+def test_one_cores_mcores_land_scattered_around_the_grid_not_boxed_together(page):
+    order = page.evaluate("window.mod.scatterOrder(64)")
+    assert sorted(order) == list(range(64)) and order != list(range(64))      # a true, genuine rearrangement -- not left in its original order
+    for core in range(16):
+        positions = order[core * 4:(core + 1) * 4]
+        assert len(set(positions)) == 4
+        assert not (max(positions) - min(positions) == 3)      # not left as the one contiguous block of four it used to be
+
+
+def test_the_grid_redraws_itself_about_every_eighth_of_a_second_from_its_own_fast_poll(page):
+    before = page.evaluate("window.calls.length")                                     # the slower, fuller poll (memory, uses)
+    page.evaluate("window.cores = [7, 0, 12, 31, 55, 3, 80, 25, 0, 0, 64, 99, 7, 1, 45, 18]")   # core 0 changed; everything else is the same
+    page.wait_for_function("document.querySelectorAll('.core')[window.mod.scatterOrder(64)[0]].textContent === '7'", timeout=2000)   # the grid changed well before the next slow poll could have run
+    page.wait_for_timeout(450)                                                        # at one every eighth of a second, several more polls land in well under half a second
+    assert page.evaluate("window.coreCalls.length") >= 3
+    assert page.evaluate("window.calls.length") == before                             # none of that came from the slower poll
 
 
 def test_the_memory_graph_is_black_with_yellow_grid_lines_a_total_a_used_and_an_available_line(page):

@@ -8,6 +8,7 @@ import { mountStorage } from "./storageuse.js";
 const SPANS = [[60, "1 minute"], [300, "5 minutes"], [1200, "20 minutes"]];
 const KEEP = 1200;
 const POLL = 2000;
+const POLL_CORES = 125;   // the processor grid alone redraws this often (1/8 second), far faster than the rest of the page
 const INK = { grid: "rgba(255,194,75,.2)", frame: "rgba(255,194,75,.55)", text: "rgba(255,194,75,.8)", line: "#ffc24b" };
 
 /** How many squares go side by side: 16 cores make 4 × 4, 8 make 4 × 2, 2 make 2 × 1. */
@@ -23,33 +24,54 @@ export function gridCols(n) {
 /** How lit a core looks: its load, lifted a little so that a core doing a little work is still seen. 0 is dark, 1 is fully yellow. */
 export const glow = (pct) => Math.sqrt(Math.min(100, Math.max(0, pct || 0)) / 100);
 
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+/** A fixed, honest rearrangement of which grid cell shows which mCore. A logical core cannot be read any finer than its own one busy
+ * percent, so its mCores always carry the very same number as each other -- there is no faking a real difference between them. What this
+ * changes is only where each of those identical numbers is drawn: instead of sitting together as one obvious block, they land at a fixed
+ * stride around the grid (coprime with the square count, so it reaches every cell exactly once), so a core's own group reads as scattered
+ * points rather than a 2×2 or 1×4 patch. The stride is fixed per core count, not reshuffled on every redraw, so a given square keeps meaning
+ * the same mCore poll after poll -- otherwise the grid would be unreadable as anything other than noise. */
+export function scatterOrder(n) {
+  if (n < 2) return Array.from({ length: n }, (_, i) => i);
+  let step = Math.round(n * 0.6180339887498949) || 1;             // golden-ratio stride: spreads consecutive indices evenly around the ring
+  while (gcd(step, n) !== 1) step = (step % n) + 1;
+  return Array.from({ length: n }, (_, i) => (i * step) % n);
+}
+
 const pc = (x, y) => `${((x / y) * 100).toFixed(x / y < 0.1 ? 1 : 0)}%`;
 const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const lbl = (secs) => (secs >= 60 ? `−${Math.round(secs / 60)}m` : `−${secs}s`);
 
 export function mount() {
-  let pts = [], since = 0, data = null, span = 300, hoverT = null, busy = false, timer = null, ro = null;
+  let pts = [], since = 0, data = null, span = 300, hoverT = null, busy = false, timer = null, coresTimer = null, ro = null;
 
   // ---- processor
   const cells = [];
   const grid = h("div", { class: "cores", role: "group", "aria-label": "Processor cores" });
   const cpuHead = h("div", { class: "muted", style: { fontSize: "13.5px" } }, "Reading the processor…");
   const cpuNote = h("p", { class: "hint", style: { marginTop: "14px" } });
-  function paintCores(cpu) {
-    if (cells.length !== cpu.cores.length) {
+  // The grid of squares redraws itself far more often (every POLL_CORES) than the rest of the page: that is all this one function touches.
+  function paintCoreValues(cores) {
+    if (cells.length !== cores.length) {
       cells.length = 0; clear(grid);
-      cpu.cores.forEach((_, i) => { const n = h("span", { class: "pc" }); const c = h("div", { class: "core", role: "img" }, n); c._n = n; c._i = i; cells.push(c); grid.append(c); });
-      grid.style.setProperty("--cols", gridCols(cpu.cores.length));
+      const order = scatterOrder(cores.length), slots = new Array(cores.length);
+      cores.forEach((_, i) => { const n = h("span", { class: "pc" }); const c = h("div", { class: "core", role: "img" }, n); c._n = n; c._i = i; cells.push(c); slots[order[i]] = c; });
+      slots.forEach((c) => grid.append(c));                   // appended in scattered order: cells[i] still means the i-th mCore, wherever it lands on screen
+      grid.style.setProperty("--cols", gridCols(cores.length));
     }
-    cpu.cores.forEach((v, i) => {
+    cores.forEach((v, i) => {
       const c = cells[i], u = glow(v);
       c.style.setProperty("--p", `${Math.round(u * 100)}%`); c.style.setProperty("--q", `${Math.max(0, Math.round(100 - u * 250))}%`); c.style.setProperty("--g", `${(u * 20).toFixed(1)}px`);
       c.classList.toggle("hot", u > 0.55); c._n.textContent = Math.round(v);
-      c.setAttribute("aria-label", `Core ${i + 1}: ${Math.round(v)}% busy`); c.title = `Core ${i + 1}: ${Math.round(v)}% busy`;
+      c.setAttribute("aria-label", `mCore ${i + 1}: ${Math.round(v)}% busy`); c.title = `mCore ${i + 1}: ${Math.round(v)}% busy`;
     });
-    const ups = awakeVms();
+  }
+  function paintCores(cpu) {
+    paintCoreValues(cpu.mcores);
+    const ups = awakeVms(), perCore = cpu.mcores.length / cpu.cores.length;
     clear(cpuHead).append(h("b", { style: { color: "var(--text)", fontSize: "15px" } }, `${cpu.count} logical cores`), ` · ${Math.round(cpu.busy)}% busy`, cpu.model ? h("div", { class: "hint" }, cpu.model) : null);
-    clear(cpuNote).append(`Each square is one logical core: yellow while it works, dark while it waits. The number is how busy it is, in percent.`,
+    clear(cpuNote).append(`Each square is one mCore, a finer unit than a whole logical core (${perCore} squares to one): yellow while its core works, dark while it waits. `
+      + `A logical core cannot be measured any finer than its own one number, so its ${perCore} mCores always show that same number \u2014 scattered around the grid rather than sitting together, so no core reads as a single block. The number is how busy that core is, in percent.`,
       cpu.load.length ? ` Load average ${cpu.load.join(" · ")}.` : "", ups.length ? ` ${ups.map((v) => `“${v.name}” (up to ${v.cpus})`).join(", ")} ${ups.length === 1 ? "is" : "are"} awake.` : "");
   }
 
@@ -133,6 +155,13 @@ export function mount() {
     } catch { /* it tries again in a moment; a locked vault is handled by the page that signs in again */ } finally { busy = false; }
   }
 
+  // Just the processor grid, polled far more often than the rest of the page (POLL_CORES = 1/8 second), so the squares move in near real time.
+  async function loadCores() {
+    if (document.hidden) return;
+    try { paintCoreValues((await api("/api/performance/cores")).mcores); }
+    catch { /* the slower full poll (load) carries on, and a locked vault is handled by the page that signs in again */ }
+  }
+
   const stor = mountStorage();
   const el = h("div", { class: "stack", style: { gap: "22px" } },
     h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Performance"), h("p", {}, "How hard the server is working right now: which processor cores are busy, how much memory is in use and which program holds it, and how full the disk is and what is filling it."))),
@@ -142,6 +171,7 @@ export function mount() {
     h("div", { class: "card" }, uses),
     stor.el);
   load(); timer = setInterval(() => { if (!document.hidden) load(); }, POLL);
+  coresTimer = setInterval(loadCores, POLL_CORES);
   if (window.ResizeObserver) { ro = new ResizeObserver(() => draw()); ro.observe(graph); }
-  return { el, destroy() { clearInterval(timer); stor.destroy(); if (ro) ro.disconnect(); } };
+  return { el, destroy() { clearInterval(timer); clearInterval(coresTimer); stor.destroy(); if (ro) ro.disconnect(); } };
 }

@@ -1029,6 +1029,11 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def performance(since: float = 0.0):
         return core.performance(since)
 
+    @app.get("/api/performance/cores", dependencies=S)
+    def performance_cores():
+        """Just the processor grid, read fresh every call: the Performance page polls this far more often than /api/performance itself."""
+        return core.cpu_cores()
+
     @app.get("/api/storage", dependencies=S)
     def storage(refresh: bool = False):
         return core.storage.report(force=refresh)

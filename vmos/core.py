@@ -22,7 +22,7 @@ from .index import Index
 from .maint import MaintError, Maintenance
 from .mailer import MailError, Mailer
 from .nbd import Export, NbdServer
-from .perf import Perf
+from .perf import MCORES_PER_CORE, Perf
 from .storage import Storage
 from .selftest import NAME as SELFTEST_NAME
 from .runtime import Pool, find_ovmf
@@ -2033,10 +2033,20 @@ class VMOS:
                 out[r["pid"]] = {"name": r["name"], "given": r["mem"] << 20, "cpus": r["cpus"]}
         return out
 
+    def cpu_cores(self):
+        """Each logical core's busy percent, read fresh right now (see Perf.cores_now), expanded into mCores -- a real logical core cannot be
+        measured in anything finer than its own one number, so each of its MCORES_PER_CORE mCores is shown exactly as busy as the whole core is.
+        For the Performance page's own fast poll of just its processor grid, separate from the slower, fuller /api/performance used for everything else."""
+        return {"mcores": [v for v in self.perf.cores_now() for _ in range(MCORES_PER_CORE)]}
+
     def performance(self, since=0.0):
         """How busy the server is: each core, the memory and who holds it, and the readings since `since` (see perf.py). Yado One's own row
-        there gets the file index's own footprint added, since that's the one thing /proc cannot say anything about on its own."""
-        return self.perf.view(os.getpid(), self._perf_machines(), since, index=self.index.stats() if self.index else None)
+        there gets the file index's own footprint added, since that's the one thing /proc cannot say anything about on its own. cpu["mcores"] is
+        cpu["cores"] (one real reading per logical core) expanded the same way as cpu_cores() above, for the processor grid, which draws in mCores
+        now, not logical cores; cpu["cores"]/["count"] are kept as they were, in real logical-core terms, for the header line above the grid."""
+        v = self.perf.view(os.getpid(), self._perf_machines(), since, index=self.index.stats() if self.index else None)
+        v["cpu"]["mcores"] = [c for c in v["cpu"]["cores"] for _ in range(MCORES_PER_CORE)]
+        return v
 
     def journey(self):
         vms = self.index.vms()
