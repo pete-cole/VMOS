@@ -262,7 +262,8 @@ export function machineSettingsDialog(vm) {
   const memOut = h("b", {}, `${(st.mem / 1024).toFixed(1)} GB`), cpuOut = h("b", {}, String(st.cpus));
   const floorTxt = (v) => (v ? `${v} mCores` : "Full (no floor set)");
   const floorOut = h("b", {}, floorTxt(st.mcpus));
-  let floorInput;
+  const mcoreBudget = Math.max(4, (S.overview?.cpus || 1) * 4);   // the server's whole mCore budget (see cpuquota.MCORES_PER_CORE): any machine's own
+  let floorInput;                                                 // floor can be dialled all the way up to it, whatever that one machine's own CPUs is set to
   const pick = (box, key, val, e) => { st[key] = val; [...box.children].forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); };
   const seg = h("div", { class: "seg", role: "group" }, Object.entries(OS_NAME).map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.profile === k), disabled: locked, onclick: (e) => pick(seg, "profile", k, e) }, t)));
   const net = h("div", { class: "seg", role: "group" }, [[true, "Connected"], [false, "No network at all"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(st.internet === k), disabled: locked, onclick: (e) => pick(net, "internet", k, e) }, t)));
@@ -291,13 +292,11 @@ export function machineSettingsDialog(vm) {
     h("div", { class: "field" }, h("label", {}, "Memory ", memOut), h("input", { class: "range", type: "range", min: 1024, max: Math.max(2048, Math.floor(ram * 0.75) * 1024), step: 512, value: st.mem, disabled: locked, oninput: (e) => { st.mem = +e.target.value; memOut.textContent = `${(st.mem / 1024).toFixed(1)} GB`; } })),
     h("div", { class: "field" }, h("label", {}, "CPUs ", cpuOut), h("input", { class: "range", type: "range", min: 1, max: Math.max(2, Math.min(16, S.overview?.cpus || 8)), step: 1, value: st.cpus, disabled: locked, oninput: (e) => {
       st.cpus = +e.target.value; cpuOut.textContent = st.cpus;
-      if (st.mcpus > st.cpus * 2) { st.mcpus = st.cpus * 2; floorInput.max = st.mcpus; floorInput.value = st.mcpus; floorOut.textContent = floorTxt(st.mcpus); }
-      else floorInput.max = st.cpus * 2;
     } })),
     h("div", { class: "field" }, h("label", {}, "Guaranteed CPU floor ", floorOut),
-      (floorInput = h("input", { class: "range", type: "range", min: 0, max: st.cpus * 2, step: 1, value: st.mcpus, disabled: locked, oninput: (e) => { st.mcpus = +e.target.value; floorOut.textContent = floorTxt(st.mcpus); } })),
+      (floorInput = h("input", { class: "range", type: "range", min: 0, max: mcoreBudget, step: 1, value: st.mcpus, disabled: locked, oninput: (e) => { st.mcpus = +e.target.value; floorOut.textContent = floorTxt(st.mcpus); } })),
       h("p", { class: "hint", style: { marginTop: "6px" } }, "mCores are a finer unit than a whole CPU (2 mCores to one): this machine's own guaranteed share of real processor time whenever the server is busy with several machines at once. It is never a ceiling \u2014 when the rest of the server is quiet, this machine can still use all of it. "
-        + "Left at \u201cFull\u201d, it gets the usual, un-throttled share its CPU count already implies. Dial it down only to guarantee OTHER machines more of the server when this one and others are busy together.")),
+        + `Left at \u201cFull\u201d, it gets the usual, un-throttled share its CPU count already implies. The floor can be dialled all the way up to ${mcoreBudget} mCores \u2014 this server's whole budget \u2014 whatever this machine's own CPU count is set to above: set it that high to guarantee this one machine the entire server over every other machine whenever they compete, or dial it down to guarantee OTHER machines more instead.`)),
     h("div", { class: "field" }, h("label", {}, "Hardware type"), seg),
     h("div", { class: "field" }, h("label", {}, "Network"), net, h("p", { class: "hint", style: { marginTop: "6px" } }, "Connected machines use the zone shown under Firewall. A machine with no network at all cannot reach the internet, this server or other machines.")),
     h("div", { class: "field" }, h("label", {}, "Display"), disp, h("p", { class: "hint", style: { marginTop: "6px" } }, "Standard works everywhere but keeps Windows at one screen size. Improved lets Windows change it (Settings, System, Display) and follow the size of this window, once the Windows drivers are inside Windows. If the screen stays black after switching, set it back to Standard.")),

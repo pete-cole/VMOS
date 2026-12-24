@@ -54,14 +54,15 @@ export function mount() {
       const c = cells[i], u = glow(v);
       c.style.setProperty("--p", `${Math.round(u * 100)}%`); c.style.setProperty("--q", `${Math.max(0, Math.round(100 - u * 250))}%`); c.style.setProperty("--g", `${(u * 20).toFixed(1)}px`);
       c.classList.toggle("hot", u > 0.55); c._n.textContent = Math.round(v);
-      c.setAttribute("aria-label", `Core ${i + 1}: ${Math.round(v)}% busy`); c.title = `Core ${i + 1}: ${Math.round(v)}% busy`;
+      c.setAttribute("aria-label", `mCore ${i + 1}: ${Math.round(v)}% busy`); c.title = `mCore ${i + 1}: ${Math.round(v)}% busy`;
     });
   }
   function paintCores(cpu) {
-    paintCoreValues(cpu.cores);
-    const ups = awakeVms();
+    paintCoreValues(cpu.mcores);
+    const ups = awakeVms(), perCore = cpu.mcores.length / cpu.cores.length;
     clear(cpuHead).append(h("b", { style: { color: "var(--text)", fontSize: "15px" } }, `${cpu.count} logical cores`), ` · ${Math.round(cpu.busy)}% busy`, cpu.model ? h("div", { class: "hint" }, cpu.model) : null);
-    clear(cpuNote).append(`Each square is one logical core: yellow while it works, dark while it waits. The number is how busy it is, in percent.`,
+    clear(cpuNote).append(`Each square is one mCore, a finer unit than a whole logical core (${perCore} squares to one): yellow while its core works, dark while it waits. `
+      + `A logical core cannot be measured any finer than its own one number, so its mCores always glow together, in a group of ${perCore}. The number is how busy that core is, in percent.`,
       cpu.load.length ? ` Load average ${cpu.load.join(" · ")}.` : "", ups.length ? ` ${ups.map((v) => `“${v.name}” (up to ${v.cpus})`).join(", ")} ${ups.length === 1 ? "is" : "are"} awake.` : "");
   }
 
@@ -148,7 +149,7 @@ export function mount() {
   let coresBusy = false;
   async function loadCores() {
     if (coresBusy || document.hidden) return; coresBusy = true;
-    try { paintCoreValues((await api("/api/performance/cores")).cores); }
+    try { paintCoreValues((await api("/api/performance/cores")).mcores); }
     catch { /* the slower poll above will pick it back up */ } finally { coresBusy = false; }
   }
 

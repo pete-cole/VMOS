@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import VOL, ADM
-from vmos import perf
+from vmos import cpuquota, perf
 from vmos.api import create_app
 from vmos.core import VMOS
 
@@ -212,10 +212,15 @@ def test_only_a_signed_in_console_can_see_it_and_it_reads_the_real_server(site):
     assert j["memory"]["total"] > 0 and 0 <= j["memory"]["used"] <= j["memory"]["total"] and j["history"] and len(j["history"][0]) == 4
     assert any(r["kind"] == "vmos" and r["bytes"] > 0 for r in j["uses"])
     assert j["capacity"]["mcore_limit"] == j["capacity"]["vcpu_limit"] * 2 and j["capacity"]["room_mcores"] == j["capacity"]["mcore_limit"]   # nothing awake yet: all of it is free
+    # the processor grid draws in mCores, not logical cores: four squares (one real core's worth) per logical core, each exactly as busy as its own real core
+    per_core = cpuquota.MCORES_PER_CORE
+    assert len(j["cpu"]["mcores"]) == len(j["cpu"]["cores"]) * per_core
+    for i, v in enumerate(j["cpu"]["cores"]):
+        assert j["cpu"]["mcores"][i * per_core:(i + 1) * per_core] == [v] * per_core
     newer = c.get(f"/api/performance?since={j['time']}").json()
     assert all(p[0] > j["time"] for p in newer["history"])
     cores = c.get("/api/performance/cores").json()
-    assert len(cores["cores"]) == len(j["cpu"]["cores"]) and all(0 <= x <= 100 for x in cores["cores"])
+    assert len(cores["mcores"]) == len(j["cpu"]["mcores"]) and all(0 <= x <= 100 for x in cores["mcores"])
     c.cookies.clear()
     assert c.get("/api/performance").status_code == 401
     assert c.get("/api/performance/cores").status_code == 401
@@ -310,17 +315,20 @@ def test_the_squares_are_laid_out_to_suit_the_number_of_cores_and_glow_with_thei
     assert got["glow"] == [0, 0.5, 1, 0, 1, 0]
 
 
-def test_sixteen_cores_make_sixteen_squares_four_by_four_and_each_is_as_lit_as_its_core_is_busy(page):
+def test_sixteen_cores_make_sixty_four_mcore_squares_eight_by_eight_and_each_is_as_lit_as_its_core_is_busy(page):
     r = page.evaluate("""() => { const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); const rgb = (col) => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = col; cv.fillRect(0, 0, 1, 1); return 'rgb(' + [...cv.getImageData(0, 0, 1, 1).data.slice(0, 3)].join(', ') + ')'; };
       const c = [...document.querySelectorAll('.core')]; return { n: c.length, cols: getComputedStyle(document.querySelector('.cores')).gridTemplateColumns.split(' ').length,
       text: c.map((x) => x.textContent), p: c.map((x) => x.style.getPropertyValue('--p')), q: c.map((x) => x.style.getPropertyValue('--q')), hot: c.map((x) => x.classList.contains('hot')),
       label: c[0].getAttribute('aria-label'), bg: c.map((x) => rgb(getComputedStyle(x).backgroundColor)), w: c.map((x) => Math.round(x.getBoundingClientRect().width)) }; }""")
-    assert r["n"] == 16 and r["cols"] == 4
-    assert r["text"] == ["100", "0", "12", "31", "55", "3", "80", "25", "0", "0", "64", "99", "7", "1", "45", "18"]
-    assert r["p"][0] == "100%" and r["p"][1] == "0%" and r["q"][0] == "0%" and r["q"][1] == "100%"          # fully yellow, and fully the dark of the logo's windows
-    assert [i for i, h in enumerate(r["hot"]) if h] == [0, 3, 4, 6, 10, 11, 14]                              # dark numbers only on the bright ones (above 30 percent)
-    assert r["label"] == "Core 1: 100% busy" and len(set(r["w"])) == 1 and r["w"][0] > 40                    # squares
-    assert r["bg"][0] == "rgb(255, 194, 75)" and r["bg"][1] == "rgb(46, 58, 92)"                             # the same two colours as the lit and the dark windows of the mark
+    # 16 real cores, each drawn as 4 mCore squares (see cpuquota.MCORES_PER_CORE): 64 squares in all, every group of 4 glowing identically
+    real = [100, 0, 12, 31, 55, 3, 80, 25, 0, 0, 64, 99, 7, 1, 45, 18]
+    expanded = [v for v in real for _ in range(4)]
+    assert r["n"] == 64 and r["cols"] == 8
+    assert r["text"] == [str(v) for v in expanded]
+    assert r["p"][0] == "100%" and r["p"][4] == "0%" and r["q"][0] == "0%" and r["q"][4] == "100%"           # fully yellow, and fully the dark of the logo's windows
+    assert [i for i, h in enumerate(r["hot"]) if h] == [0, 1, 2, 3, 12, 13, 14, 15, 16, 17, 18, 19, 24, 25, 26, 27, 40, 41, 42, 43, 44, 45, 46, 47, 56, 57, 58, 59]   # whole groups of 4, for each real core above 30 percent
+    assert r["label"] == "mCore 1: 100% busy" and len(set(r["w"])) == 1 and r["w"][0] > 20                   # squares, now a finer grid so each is smaller
+    assert r["bg"][0] == "rgb(255, 194, 75)" and r["bg"][4] == "rgb(46, 58, 92)"                              # the same two colours as the lit and the dark windows of the mark
     assert len(set(r["bg"])) >= 8                                                                            # in between, every load looks different
 
 

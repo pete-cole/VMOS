@@ -2051,18 +2051,22 @@ class VMOS:
         return out
 
     def cpu_cores(self):
-        """Each logical core's busy percent, read fresh right now (see Perf.cores_now): for the Performance page's own fast poll of just its
-        processor grid, separate from the slower, fuller /api/performance used for the memory graph and everything else on that page."""
-        return {"cores": self.perf.cores_now()}
+        """Each logical core's busy percent, read fresh right now (see Perf.cores_now), expanded into mCores (see cpuquota.py -- a real logical
+        core cannot be measured in anything finer than its own one number, so each of its mCores is shown exactly as busy as it is): for the
+        Performance page's own fast poll of just its processor grid, separate from the slower, fuller /api/performance used for everything else."""
+        return {"mcores": [v for v in self.perf.cores_now() for _ in range(_cpuquota.MCORES_PER_CORE)]}
 
     def performance(self, since=0.0):
         """How busy the server is: each core, the memory and who holds it, and the readings since `since` (see perf.py). Yado One's own row
         there gets the file index's own footprint added, since that's the one thing /proc cannot say anything about on its own. "capacity" is
         the same mCore/vCPU budget the "Several machines at once" card already shows (see capacity.py and cpuquota.py) -- sent here too so the
-        Performance page can show it without a call of its own."""
+        Performance page can show it without a call of its own. cpu["mcores"] is cpu["cores"] (one real reading per logical core) expanded the
+        same way as cpu_cores() above, for the processor grid, which draws in mCores now, not logical cores; cpu["cores"]/["count"] are kept as
+        they were, in real logical-core terms, for the header line above the grid and for anyone else already reading this."""
         v = self.perf.view(os.getpid(), self._perf_machines(), since, index=self.index.stats() if self.index else None)
         if self.index:
             v["capacity"] = _cap.status(self._awake_rows(), self.multi_on(), available=bool(self._pool), probe=self._cap_probe)
+        v["cpu"]["mcores"] = [c for c in v["cpu"]["cores"] for _ in range(_cpuquota.MCORES_PER_CORE)]
         return v
 
     def journey(self):

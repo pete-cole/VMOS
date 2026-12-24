@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .capacity import CPU_FACTOR, MCORES_PER_VCPU
 
-MCORES_PER_CORE = CPU_FACTOR * MCORES_PER_VCPU    # one real core's worth, in mCores (4, at the usual two vCPUs per core and two mCores per vCPU)
+MCORES_PER_CORE = int(CPU_FACTOR * MCORES_PER_VCPU)   # one real core's worth, in mCores (4, at the usual two vCPUs per core and two mCores per vCPU) -- always a whole number: cgroup weights and mCore counts are both whole units, even though CPU_FACTOR (vCPU threads per core) is stored as a float
 WEIGHT_PER_MCORE = 25                             # cpu.weight per mCore: 4 mCores (one core's worth) lands exactly on cgroup v2's own default weight, 100
 DEFAULT_PERIOD_US = 100_000                       # cgroup v2's own usual accounting window for cpu.max
 RESERVE_MCORES = 2                                # held back for the server itself once it is genuinely busy (see ReservePolicy)
