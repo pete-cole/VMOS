@@ -1,12 +1,12 @@
 {
- "id": "c-20261224-202232",
- "title": "64 mCores, full-disk safety, and true cloud DR",
- "summary": "Three things. The Performance grid draws 64 scattered mCore squares refreshing 8x a second. A full disk-safety pass so a full drive can never lock you out again (console survives, backups/archives refuse near-full, journal capped, warning from 85%). And a real fix to disaster recovery: an Archive System Backup on Dropbox can now rebuild a bare machine on its own -- the vault header travels beside the archive, and a new restore-archive command (and the DR runbook) use it.",
+ "id": "c-20261224-203733",
+ "title": "64 mCores, full-disk safety, cloud DR, and clearer archiving",
+ "summary": "The Performance grid draws 64 scattered mCore squares at 8x a second. A full disk can no longer lock you out (console survives, backups/archives refuse near-full, journal capped, warning from 85%). Archive System Backups on the cloud can now rebuild a bare machine on its own (vault header stored beside the archive; new restore-archive command; the DR runbook gives the full steps). And Archive now always shows its result -- including a clear error if it fails right away, instead of appearing to do nothing.",
  "changes": [
   "Processor grid: 64 scattered mCore squares, refreshing 8x a second",
   "A full disk can no longer crash the console; backups/archives refuse near-full; journal capped; warning from 85%",
-  "Archive backups are now restorable from the cloud alone (vault header stored beside the archive; new restore-archive command)",
-  "The DR runbook e-mail now gives the full cloud-recovery steps end to end"
+  "Cloud archive backups are restorable from the cloud alone (new restore-archive command + full DR runbook)",
+  "Archive now always reports its outcome, including an instant failure, instead of silently doing nothing"
  ],
  "pages": [
   {
