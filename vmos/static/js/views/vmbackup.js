@@ -927,10 +927,10 @@ export function archiveSystemCard(isDead = () => false) {
       dests.destinations.map((d) => h("option", { value: d.id, selected: d.id === status.destination, disabled: !d.eligible, title: d.eligible ? "" : d.why_not || "" }, d.name + (d.eligible ? "" : ` (${d.why_not || "not usable"})`))));
     const pctKnown = job.pct != null;
     clear(archiveBody).append(
-      status.uncovered.length ? h("div", { class: "chip warn", style: { display: "block", padding: "10px 12px", marginBottom: "10px" } },
+      status.uncovered.length ? h("div", { class: "chip warn", style: { whiteSpace: "normal", display: "block", padding: "10px 12px", marginBottom: "10px" } },
         h("div", { class: "row", style: { gap: "8px" } }, icon("alert", 16), h("b", {}, "Not backed up anywhere else")),
         h("div", { class: "hint", style: { marginTop: "4px" } }, `Archive System Backups never copies machine disks. ${status.uncovered.length === 1 ? "This machine has" : "These machines have"} no backup plan of its own above, so losing its own disk would lose it for good: `, status.uncovered.join(", "), ".")) : null,
-      status.cleanup_due ? h("div", { class: "chip", style: { display: "block", padding: "10px 12px", marginBottom: "10px" } },
+      status.cleanup_due ? h("div", { class: "chip", style: { whiteSpace: "normal", display: "block", padding: "10px 12px", marginBottom: "10px" } },
         h("div", { class: "row", style: { gap: "8px" } }, icon("info", 16), h("b", {}, "Time to review old backup archives")),
         h("div", { class: "row", style: { marginTop: "6px" } }, h("button", { class: "btn sm", onclick: manageArchives }, "Review now"),
           h("button", { class: "btn sm ghost", onclick: async () => { try { await api("/api/backuparchive/cleanup-ack", {}); await loadArchive(); } catch (e) { toast(e.message, "error"); } } }, "Remind me in 3 months"))) : null,
