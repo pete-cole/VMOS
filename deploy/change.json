@@ -1,16 +1,21 @@
 {
- "id": "c-20261224-125728",
- "title": "Backup schedule time zone",
- "summary": "The backup plan's automatic schedule now has its own Time Zone, so it fires at the same real moment wherever the server is set.",
+ "id": "c-20261224-133001",
+ "title": "DR runbook e-mail, and a Find files cleanup job",
+ "summary": "The Backup and Disaster Recovery page can now e-mail a full rebuild-and-restore PDF, and the Jobs page has a new housekeeping entry.",
  "changes": [
-  "A Time Zone picker in the backup plan's schedule step, defaulting to the server's own zone",
-  "Editing a saved plan shows and lets you change its time zone"
+  "The terminal-restore modal's button is now \"Email terminal command for DR use\", and can e-mail the whole rebuild walkthrough (fresh-machine sizing, install steps, and this server's own restore commands) as a PDF to an address you give it",
+  "A new Jobs page entry, \"Clean up the Find files index\", clears out leftover or duplicate search-index rows (on by default, weekly)"
  ],
  "pages": [
   {
    "title": "Backup and Disaster Recovery",
    "route": "vmbackup",
    "shot": "deploy/previews/vmbackup.png"
+  },
+  {
+   "title": "Jobs",
+   "route": "jobs",
+   "shot": "deploy/previews/jobs.png"
   }
  ]
 }
