@@ -186,3 +186,23 @@ def test_rolling_back_to_a_damaged_restore_point_fails_clearly(tmp_path, vault):
     dmg = next(x["id"] for x in s2.snaps if x.get("damaged"))
     with pytest.raises(IntegrityError, match="damaged"):                 # a plain "this restore point is damaged", not a cryptic MAC error mid-way
         s2.restore(dmg)
+
+
+def test_verify_flags_a_damaged_restore_point_and_drop_removes_it(tmp_path, vault):
+    s = make(tmp_path, vault)
+    s.write(0, sec(0, 1)); one = s.take_snapshot("one")
+    s.write(0, sec(0, 2)); two = s.take_snapshot("two")                  # "one".undo now holds sector 0's pre-image
+    s.write(0, sec(0, 3))                                                # "two" is the latest/active log
+    p = s._lp(one["id"]); d = bytearray(p.read_bytes()); d[10] ^= 0xFF; p.write_bytes(bytes(d))
+    out = s.verify()
+    assert any(x["id"] == one["id"] and x.get("damaged") for x in out)   # the corrupt, non-latest point is flagged
+    assert not any(x["id"] == two["id"] and x.get("damaged") for x in out)  # the healthy one is not
+    s.drop_snapshot(one["id"])                                           # a damaged, non-latest point can be removed
+    assert not any(x["id"] == one["id"] for x in s.snaps)
+
+
+def test_the_newest_restore_point_cannot_be_dropped(tmp_path, vault):
+    s = make(tmp_path, vault)
+    s.write(0, sec(0, 1)); newest = s.take_snapshot("one")
+    with pytest.raises(IntegrityError):                                  # it is where changes are saved right now
+        s.drop_snapshot(newest["id"])

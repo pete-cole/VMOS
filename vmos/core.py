@@ -2533,6 +2533,31 @@ class VMOS:
         self._not_private(vid)
         return [self._api_snap(s) for s in reversed(self._store(vid).snaps)]    # slot 1 = newest
 
+    def verify_snapshots(self, vid):
+        """Health-check this machine's restore points on demand, flagging any that are damaged (e.g. an undo log lost when the disk filled up)."""
+        self._not_private(vid)
+        return [self._api_snap(s) for s in reversed(self._store(vid).verify())]
+
+    def delete_snapshot(self, vid, sid, admin_pw):
+        """Delete one damaged restore point -- the cleanup for a corrupt one. A healthy point is kept (removing it would break earlier restore
+        points, and it rotates off the list on its own); the newest point, where changes are saved now, can't be removed."""
+        self._not_private(vid)
+        self.admin(admin_pw, "snapshot.delete", vm=vid, snap=sid)
+        st = self._store(vid)
+        s = next((x for x in st.snaps if x["id"] == sid), None)
+        if not s:
+            raise VMOSError("That restore point is no longer here.")
+        if not s.get("damaged"):
+            raise VMOSError("Only a damaged restore point can be deleted here. A healthy one is kept so earlier restore points stay usable, and it falls off the list on its own as newer ones are made.")
+        try:
+            st.drop_snapshot(sid)
+        except RotationBlocked as e:
+            raise VMOSError("That restore point is locked. Unlock it first, then delete it.") from e
+        except KeyError:
+            raise VMOSError("That restore point is no longer here.")
+        self.audit.log("snapshot.deleted", vm=vid, snap=sid, damaged=True)
+        return {"ok": True}
+
     def snapshot(self, vid, kind="manual", actor=None):
         self._not_private(vid, actor)
         self._not_handing_over(vid)

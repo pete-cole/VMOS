@@ -1115,9 +1115,17 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def snaps(vid: str):
         return {"snapshots": core.snapshots(vid)}
 
+    @app.post("/api/vms/{vid}/snapshots/check", dependencies=S)
+    def snaps_check(vid: str):
+        return {"snapshots": core.verify_snapshots(vid)}
+
     @app.post("/api/vms/{vid}/snapshots", dependencies=S)
     def snap(vid: str):
         return core.snapshot(vid)
+
+    @app.post("/api/vms/{vid}/snapshots/{sid}/delete", dependencies=S)
+    def snap_delete(vid: str, sid: str, b: Pw):
+        return core.delete_snapshot(vid, sid, b.admin_password)
 
     @app.post("/api/vms/{vid}/snapshots/override", dependencies=S)
     def snap_override(vid: str, b: Pw):

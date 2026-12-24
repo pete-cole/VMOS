@@ -291,6 +291,37 @@ class DiskStore:
             if self.snaps:
                 self._drop(0)
 
+    def verify(self):
+        """Health-check every restore point: read its saved data and check each record, flagging any whose undo log fails as damaged. A log can be
+        many gigabytes, so this is on demand, never on every open. Returns the snaps list (newest last)."""
+        with self.lock:
+            changed = False
+            for s in self.snaps:
+                if s.get("damaged"):
+                    continue
+                try:
+                    for _ in self._read_log(s["id"]):
+                        pass
+                except IntegrityError:
+                    s["damaged"] = True
+                    changed = True
+            if changed:
+                self._save()
+            return list(self.snaps)
+
+    def drop_snapshot(self, sid):
+        """Remove one restore point by id -- for a damaged one, whose saved data is already lost. The newest point is where changes are being saved
+        right now, so it is never removed this way; a locked point must be unlocked first."""
+        with self.lock:
+            i = next((k for k, s in enumerate(self.snaps) if s["id"] == sid), None)
+            if i is None:
+                raise KeyError(sid)
+            if self.snaps[i].get("sig"):
+                raise RotationBlocked(sid)
+            if i == len(self.snaps) - 1:
+                raise IntegrityError("the newest restore point is where changes are being saved now and cannot be removed")
+            self._drop(i)
+
     def restore(self, sid, progress=None):
         """Put the disk back to how it was at a restore point. progress(step, done, total) is told how far it has got, so a person can watch: step is "check" (every saved
         change is read and verified, nothing is written yet), "keep" (the state as it is now is kept as a restore point of its own), "write" (the old contents are put back)
