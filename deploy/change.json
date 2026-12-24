@@ -1,18 +1,17 @@
 {
- "id": "c-20261224-093748",
- "title": "Archive Backups",
- "summary": "Move finished backups to storage of your choice, including the cloud, so they stop using space here -- and restore this server from one, guided, from the browser.",
+ "id": "c-20261224-100122",
+ "title": "VM Backups: show where each backup lives",
+ "summary": "A machine's earlier backups no longer disappear from its history after you switch backup destinations, and each backup now shows where it's stored.",
  "changes": [
-  "A new Archive Backups card on Passwords & backups: pick a storage destination, archive on demand or once a month automatically, and manage old archives",
-  "A warning when a machine has no other backup coverage once machine disks are excluded from this backup",
-  "A reminder every 3 months to review and clean up old backup archives",
-  "Restoring from a backup is now a guided, browser-based wizard instead of terminal commands"
+  "Fixed: a machine's backup history is no longer hidden after the backup destination changes",
+  "Each backup now shows its storage destination (e.g. Dropbox or this server)",
+  "Each backup now shows its own file name and that it is a \"pack\" (a folder of encrypted disk files)"
  ],
  "pages": [
   {
-   "title": "Passwords & backups",
-   "route": "security-account",
-   "shot": "deploy/previews/security-account.png"
+   "title": "VM Backups",
+   "route": "vmbackup",
+   "shot": "deploy/previews/vmbackup.png"
   }
  ]
 }
