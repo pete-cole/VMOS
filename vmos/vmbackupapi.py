@@ -29,6 +29,10 @@ class DestIn(BaseModel):
     on: bool = True
 
 
+class CleanStrayIn(BaseModel):
+    admin_password: str = PW
+
+
 class PlanIn(BaseModel):
     admin_password: str = PW
     machines: list[str] = Field(default_factory=list, max_length=64)
@@ -93,6 +97,15 @@ def register(app, core, S):
         s = svc()
         return {"destinations": s.destinations(), "plan": s.plan_get(), "machines": s.machines(), "ready": s.ready(), "jobs": s.jobs(),
                 "backed_up": s.machines_with_history()}
+
+    @app.post("/api/vmbackup/clean-stray", dependencies=S)
+    def vmbackup_clean_stray(b: CleanStrayIn):
+        """An admin-approved sweep, across every destination, for files this feature can leave behind that nothing can ever restore or look
+        inside: backup points that never finished (a crash or a server restart partway through one), and scratch folders from a preview or
+        search session that isn't open right now (the same kind of loss -- their only record lives in memory, so a restart drops it). Most of
+        this is also swept on its own (a new backup sweeps its own destination's unfinished points; a vault unlock sweeps every destination's
+        scratch folders) -- this is for immediate relief rather than waiting for the next one of those."""
+        return svc().clean_stray(b.admin_password)
 
     @app.post("/api/vmbackup/destinations/{did}", dependencies=S)
     def vmbackup_destination(did: str, b: DestIn):

@@ -161,7 +161,7 @@ export function mount() {
         h("button", { class: "btn", type: "button", onclick: () => setupWizard(ctx, v) }, icon("spark", 16), "Guided setup…"),
         shown.length ? h("button", { class: "btn ghost", type: "button", onclick: () => restoreWizard(ctx, v) }, icon("spark", 16), "Guided restore…") : null,
         v.plan.machines.length ? h("button", { class: "btn ghost", type: "button", onclick: () => searchDialog(ctx, v) }, icon("search", 16), "Find a file…") : null),
-      destCard(ctx, v), planCard(ctx, v),
+      destCard(ctx, v), plansCard(ctx, v),
       shown.length ? h("div", { class: "stack", style: { gap: "12px" } }, shown.map((vid) => machineCard(ctx, v, vid, v.plan.machines.includes(vid)))) :
         h("div", { class: "card muted" }, v.ready ? "Add a machine to the plan above to start backing it up." : "Turn on a destination above to start backing machines up."));
   }
@@ -181,7 +181,24 @@ function destCard(ctx, v) {
     v.destinations.length ? h("div", { class: "stack", style: { gap: "6px" } }, v.destinations.map((d) => h("label", { class: "row", style: { gap: "10px", alignItems: "center", cursor: d.eligible ? "pointer" : "default" } },
       h("input", { type: "checkbox", checked: d.allowed, disabled: !d.eligible, onchange: (e) => toggleDest(ctx, d.id, e.target.checked, e.target) }),
       h("span", {}, d.name), d.id === "system" ? chip("This server", "") : chip(d.kind, ""), !d.eligible ? chip(d.why_not, "warn") : null))) :
-      h("p", { class: "muted", style: { margin: 0 } }, h("a", { href: "#/storage" }, "No storage destinations yet -- add one on the Storage page."))); // the "system" destination always exists once initialised, so this is the never-initialised edge case
+      h("p", { class: "muted", style: { margin: 0 } }, h("a", { href: "#/storage" }, "No storage destinations yet -- add one on the Storage page.")), // the "system" destination always exists once initialised, so this is the never-initialised edge case
+    h("div", { style: { borderTop: "1px solid var(--line, #2a323d)", paddingTop: "10px" } },
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => cleanStray(ctx) }, icon("refresh", 14), "Clean up stray files…"),
+      h("p", { class: "muted", style: { margin: "4px 0 0", fontSize: "13px" } }, "Removes files this feature can leave behind at every destination above that nothing can ever restore or look inside: a backup that never finished writing (the server was restarted or crashed mid-run), and a browse or search session's working files once nothing is still using them. A real, complete backup is never touched by this.")));
+}
+
+async function cleanStray(ctx) {
+  if (!(await confirmDialog({ title: "Clean up stray backup files?", confirm: "Clean up", danger: false,
+    message: "This looks at every destination above for files nothing can ever restore or look inside -- a backup point that never finished because the server was restarted or crashed mid-run, and a browse or search session's working files that are not open right now -- and deletes just those. A real, complete backup, or a session actually in use, is never touched." }))) return;
+  const apw = await askAdmin("Cleaning up stray backup files needs your admin password.");
+  if (!apw) return;
+  try {
+    const r = await api("/api/vmbackup/clean-stray", { admin_password: apw });
+    const parts = [];
+    if (r.points) parts.push(`${r.points} unfinished backup${r.points === 1 ? "" : "s"}`);
+    if (r.scratch) parts.push(`${r.scratch} leftover browse/search folder${r.scratch === 1 ? "" : "s"}`);
+    toast(parts.length ? `Removed ${parts.join(" and ")}.` : "Nothing stray was found -- your destinations are already clean.", "ok");
+  } catch (e) { toast(e.message, "error"); }
 }
 
 async function toggleDest(ctx, id, on, el) {
@@ -190,42 +207,40 @@ async function toggleDest(ctx, id, on, el) {
   ctx.reload();
 }
 
-// ---- the one plan -----------------------------------------------------------------------------------------------------------------------------------
-function planCard(ctx, v) {
-  const allowedDests = v.destinations.filter((d) => d.allowed);
-  const sel = new Set(v.plan.machines);
-  const boxes = v.machines.map((m) => h("label", { class: "row", style: { gap: "8px", alignItems: "center" } },
-    h("input", { type: "checkbox", checked: sel.has(m.id), onchange: (e) => { e.target.checked ? sel.add(m.id) : sel.delete(m.id); } }), h("span", {}, m.name)));
-  const dest = h("select", { class: "input", "aria-label": "Destination", disabled: !allowedDests.length },
-    [h("option", { value: "", selected: !v.plan.destination }, "Choose a destination…"), ...allowedDests.map((d) => h("option", { value: d.id, selected: d.id === v.plan.destination }, d.name))]);
-  const keep = h("input", { class: "input", type: "number", min: 1, max: 3650, value: v.plan.keep_days, style: { width: "100px" }, "aria-label": "Keep backups for, in days" });
-  const steady = h("select", { class: "input", "aria-label": "Kind of backup to keep between full backups" },
-    [["incremental", "Incremental (small, quick)"], ["differential", "Differential (simpler restores)"]].map(([k, t]) => h("option", { value: k, selected: k === v.plan.steady_type }, t)));
-
-  const sch = { ...v.plan.schedule };
-  const newFullDays = h("input", { class: "input", type: "number", min: 0, max: 3650, value: v.plan.new_full_days || 0, style: { width: "90px" }, "aria-label": "Start a fresh full backup automatically after this many days" });
-  const { toggle: schedOn, row: schedRow } = scheduleEditor(sch);
-
-  const save = async () => {
-    const r = await ctx.changing("Save the VM Backups plan.", (pw) => api("/api/vmbackup/plan", {
-      admin_password: pw, machines: [...sel], destination: dest.value, keep_days: +keep.value, steady_type: steady.value,
-      schedule: sch, new_full_days: +newFullDays.value,
-    }));
-    if (r) { toast("The VM Backups plan is saved.", "ok"); ctx.reload(); }
+// ---- backup plans -------------------------------------------------------------------------------------------------------------------------------
+// Only one plan exists at a time (which machines, one destination, how long to keep backups, which steady-state type, and on what schedule) --
+// shown as a small section of its own, named so it reads as something deliberately set up rather than an always-open settings form. Created and
+// edited the same way, through the Guided setup wizard (prefilled with whatever the plan already has, so "Edit" and "Create" are the same flow);
+// deleting it clears every setting back to nothing, so no machine is backed up again until a new plan is made -- it never touches a backup
+// already made anywhere, which stays fully visible and restorable in its own Backup History regardless of what the plan says now or later.
+function plansCard(ctx, v) {
+  const has = v.plan.machines.length > 0 || !!v.plan.destination;
+  const destName = (v.destinations.find((d) => d.id === v.plan.destination) || {}).name || v.plan.destination;
+  const names = v.machines.filter((m) => v.plan.machines.includes(m.id)).map((m) => m.name);
+  const del = async () => {
+    if (!(await confirmDialog({ title: "Delete this backup plan?", confirm: "Delete plan", danger: true,
+      message: "No machine is backed up again until a new plan is made. Backups already made, anywhere, are not touched by this -- they stay exactly as they are, in each machine's own Backup History." }))) return;
+    const apw = await askAdmin("Deleting the backup plan needs your admin password.");
+    if (!apw) return;
+    try {
+      await api("/api/vmbackup/plan", { admin_password: apw, machines: [], destination: "", keep_days: 30, steady_type: "incremental", schedule: {}, new_full_days: 0 });
+      toast("The backup plan is deleted.", "ok");
+      ctx.reload();
+    } catch (e) { toast(e.message, "error"); }
   };
-  return h("div", { class: "card stack", style: { gap: "12px" } },
-    h("b", {}, "Plan: which machines, where, and for how long"),
-    h("div", {}, h("div", { class: "muted", style: { marginBottom: "4px" } }, "Machines to back up"), v.machines.length ? h("div", { class: "stack", style: { gap: "4px" } }, boxes) : h("p", { class: "muted", style: { margin: 0 } }, "No machines yet.")),
-    h("div", { class: "row", style: { gap: "16px", flexWrap: "wrap" } },
-      field("Destination", dest, { help: "Where backups are kept. Only destinations turned on above are offered." }),
-      field("Keep backups for", h("div", { class: "row", style: { gap: "6px", alignItems: "center" } }, keep, h("span", { class: "muted" }, "days")), { help: "A retention policy: whole backup chains older than this are removed automatically after every run, except the newest chain, which is always kept." }),
-      field("Between full backups, keep", steady, { help: "Full backups are always kept. This is which kind fills the time between them: incremental (smaller, but a restore replays every step since the last full) or differential (bigger over time, but a restore only ever needs the full plus the latest one)." })),
-    h("div", { class: "stack", style: { gap: "8px", borderTop: "1px solid var(--line, #2a323d)", paddingTop: "10px" } },
-      h("label", { class: "row", style: { gap: "8px", alignItems: "center", cursor: "pointer" } }, schedOn, h("b", {}, "Back up automatically on a schedule")),
-      schedRow,
-      field("Start a fresh full backup automatically after", h("div", { class: "row", style: { gap: "6px", alignItems: "center" } }, newFullDays, h("span", { class: "muted" }, "days (0 = never)")),
-        { help: "Keeps an incremental or differential chain from growing forever unattended. Applies to both the schedule above and “Back up now” -- either one starts a fresh full on its own once the last one is this old." })),
-    h("div", {}, h("button", { class: "btn primary", type: "button", onclick: save }, icon("check", 16), "Save plan")));
+  return h("div", { class: "card stack", style: { gap: "10px" } },
+    h("b", {}, "Backup Plans"),
+    has ? h("div", { class: "stack", style: { gap: "8px" } },
+      h("div", { class: "row", style: { gap: "10px", alignItems: "flex-start", flexWrap: "wrap" } },
+        h("div", { style: { flex: 1 } },
+          h("p", { style: { margin: 0 } }, h("b", {}, names.length ? names.join(", ") : "(no machines)"), " to ", h("b", {}, destName || "(no destination)"), "."),
+          h("p", { class: "muted", style: { margin: "4px 0 0" } }, `Keep backups for ${v.plan.keep_days} days, ${v.plan.steady_type} in between full backups. ${describeSchedule(v.plan.schedule)}.`)),
+        h("div", { class: "row", style: { gap: "8px" } },
+          h("button", { class: "btn sm ghost", type: "button", onclick: () => setupWizard(ctx, v) }, icon("spark", 14), "Edit…"),
+          h("button", { class: "btn sm ghost danger", type: "button", onclick: del }, icon("trash", 14), "Delete plan")))) :
+      h("div", { class: "stack", style: { gap: "8px" } },
+        h("p", { class: "muted", style: { margin: 0 } }, "No backup plan yet."),
+        h("button", { class: "btn sm", type: "button", onclick: () => setupWizard(ctx, v) }, icon("spark", 14), "Create a plan…")));
 }
 
 // ---- guided setup ---------------------------------------------------------------------------------------------------------------------------------
@@ -257,13 +272,13 @@ function setupWizard(ctx, v) {
       text: "Full backups are always kept. Between them, pick whichever kind suits you -- small and quick, or simpler to restore from.",
       build: () => h("div", { class: "stack", style: { gap: "14px" } },
         field("Keep backups for", h("div", { class: "row", style: { gap: "6px", alignItems: "center" } },
-            h("input", { class: "input", type: "number", min: 1, max: 3650, value: state.keep_days, style: { width: "100px" }, oninput: (e) => { state.keep_days = +e.target.value; } }), h("span", { class: "muted" }, "days")),
+            h("input", { class: "input", type: "number", min: 1, max: 3650, value: state.keep_days, style: { width: "100px" }, "aria-label": "Keep backups for, in days", oninput: (e) => { state.keep_days = +e.target.value; } }), h("span", { class: "muted" }, "days")),
           { help: "A retention policy: whole backup chains older than this are removed automatically after every run, except the newest, which is always kept." }),
-        field("Between full backups, keep", h("select", { class: "input", onchange: (e) => { state.steady_type = e.target.value; } },
+        field("Between full backups, keep", h("select", { class: "input", "aria-label": "Kind of backup to keep between full backups", onchange: (e) => { state.steady_type = e.target.value; } },
             [["incremental", "Incremental (small, quick)"], ["differential", "Differential (simpler restores)"]].map(([k, t]) => h("option", { value: k, selected: k === state.steady_type }, t))),
           { help: "Incremental: smaller, but a restore replays every step since the last full. Differential: bigger over time, but a restore only ever needs the full plus the latest one." }),
         field("Start a fresh full backup automatically after", h("div", { class: "row", style: { gap: "6px", alignItems: "center" } },
-            h("input", { class: "input", type: "number", min: 0, max: 3650, value: state.new_full_days, style: { width: "90px" }, oninput: (e) => { state.new_full_days = +e.target.value; } }), h("span", { class: "muted" }, "days (0 = never)")),
+            h("input", { class: "input", type: "number", min: 0, max: 3650, value: state.new_full_days, style: { width: "90px" }, "aria-label": "Start a fresh full backup automatically after this many days", oninput: (e) => { state.new_full_days = +e.target.value; } }), h("span", { class: "muted" }, "days (0 = never)")),
           { help: "Keeps an incremental or differential chain from growing forever unattended." })) },
     { heading: "Run it automatically?",
       text: "Optional -- without a schedule, backups only happen when you press “Back up now”.",
@@ -337,7 +352,7 @@ function machineCard(ctx, v, vid, inPlan) {
   const destName = (v.destinations.find((d) => d.id === (job || {}).destination) || {}).name || (job || {}).destination;
   const cancelling = job && job.status === "cancelling";
   const pctKnown = job && job.pct != null;
-  return h("div", { class: "card stack", style: { gap: "10px" } },
+  return h("div", { class: "card stack machine-card", style: { gap: "10px" } },   // "machine-card": the Backup Plans card above can also name this same machine in a <b>, so a plain "card:has(b:has-text(...))" is ambiguous -- this is the one class that always means a real machine's own card
     h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } }, icon("cube", 20), h("b", { style: { fontSize: "16px" } }, name),
       !inPlan ? chip("Not in the current plan", "warn", "Its past backups are still here, but it won't be backed up again until you add it back above.") : null, h("span", { style: { flex: 1 } }),
       job ? chip(cancelling ? "Cancelling…" : "Backing up…", "") : inPlan ? h("div", { class: "row", style: { gap: "10px" } },
@@ -357,9 +372,11 @@ async function loadPoints(ctx, vid, box, name) {
   let r;
   try { r = await api(`/api/vmbackup/${vid}/points`); } catch (e) { clear(box).append(note("bad", e.message)); return; }
   // Every destination this server has ever known about, not only the plan's current one -- a machine backed up to one place yesterday and
-  // another today keeps its whole history here, each point saying where it actually lives.
-  const points = r.points.filter((p) => p.complete).slice().reverse();
-  clear(box).append(h("div", { class: "muted", style: { fontSize: "13px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.02em" } }, "Existing Backups"),
+  // another today keeps its whole history here, each point saying where it actually lives. Oldest first, exactly as the backend already returns
+  // them: within one backup run (a full, and every incremental or differential built on it) that always shows the full first, then the rest of
+  // its own chain in the order they were made -- not newest-first, which would split a run apart and show it back-to-front.
+  const points = r.points.filter((p) => p.complete);
+  clear(box).append(h("div", { class: "muted", style: { fontSize: "13px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.02em" } }, "Backup History"),
     points.length ? h("table", { class: "dir-table", style: { width: "100%" } },
     h("tbody", {}, points.map((p) => h("tr", {},
       h("td", {}, icon("clock", 14), " ", h("span", { title: ago(p.time) }, fmtDate(p.time))), h("td", {}, typeChip(p.type)),

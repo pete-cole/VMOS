@@ -31,15 +31,23 @@ def test_opt_in_plan_backup_and_restore_on_its_own_page(browser, site):
     until(lambda: pg.locator("label:has-text(\"This server's main drive\") input[type=checkbox]").is_checked())
     until(lambda: "No backup destination is turned on yet" not in pg.inner_text("main, .main"))
 
-    # 2. put a machine in the plan, pick the destination, save
-    pg.click("label:has-text('Accounts desk') input[type=checkbox]")
-    pg.select_option("select[aria-label=Destination]", label="This server's main drive")
-    pg.click("button:has-text('Save plan')")
+    # 2. put a machine in the plan, pick the destination, save -- through the Backup Plans section's "Create a plan…" wizard
+    assert "No backup plan yet" in pg.inner_text("main, .main")
+    pg.click("button:has-text('Create a plan…')")
+    pg.wait_for_selector("dialog[open]")
+    pg.click("dialog[open] button:has-text('Next')")                                          # step 1: just the explanation
+    pg.click("dialog[open] label:has-text('Accounts desk') input[type=checkbox]")              # step 2: machines + destination
+    pg.select_option("dialog[open] select", label="This server's main drive")
+    pg.click("dialog[open] button:has-text('Next')")
+    pg.click("dialog[open] button:has-text('Next')")                                           # step 3: keep the defaults
+    pg.click("dialog[open] button:has-text('Next')")                                           # step 4: no schedule
+    pg.click("dialog[open] button:has-text('Save plan')")                                      # step 5: review
     approve(pg)
-    until(lambda: pg.locator(".card:has(b:has-text('Accounts desk'))").count() == 1)
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+    until(lambda: pg.locator(".machine-card:has(b:has-text('Accounts desk'))").count() == 1)
 
     # 3. back it up
-    card = pg.locator(".card:has(b:has-text('Accounts desk'))")
+    card = pg.locator(".machine-card:has(b:has-text('Accounts desk'))")
     until(lambda: "No backups yet" in card.inner_text())
     card.locator("button:has-text('Back up now')").click()
     approve(pg)
@@ -83,28 +91,45 @@ def test_the_schedule_and_new_full_cadence_save_and_survive_a_reload(browser, si
     approve(pg)
     until(lambda: pg.locator("label:has-text(\"This server's main drive\") input[type=checkbox]").is_checked())
 
-    pg.click("label:has-text('Accounts desk') input[type=checkbox]")
-    pg.select_option("select[aria-label=Destination]", label="This server's main drive")
-    pg.click("label:has-text('Back up automatically on a schedule') input[type=checkbox]")
-    pg.select_option("select[aria-label='How often']", "month")
-    pg.fill("input[aria-label='Day of the month']", "10")
-    pg.fill("input[aria-label=Time]", "04:15")
-    pg.fill("input[aria-label='Start a fresh full backup automatically after this many days']", "45")
-    assert "On day 10 of every month at 04:15" in pg.inner_text("main, .main")
+    # set up the plan (machine, destination, a monthly schedule, a new-full cadence) through the Backup Plans section's wizard
+    pg.click("button:has-text('Create a plan…')")
+    pg.wait_for_selector("dialog[open]")
+    pg.click("dialog[open] button:has-text('Next')")                                           # step 1: just the explanation
+    pg.click("dialog[open] label:has-text('Accounts desk') input[type=checkbox]")               # step 2: machines + destination
+    pg.select_option("dialog[open] select", label="This server's main drive")
+    pg.click("dialog[open] button:has-text('Next')")
+    pg.fill("dialog[open] input[aria-label='Start a fresh full backup automatically after this many days']", "45")   # step 3
+    pg.click("dialog[open] button:has-text('Next')")
+    pg.click("dialog[open] label:has-text('Back up automatically on a schedule') input[type=checkbox]")             # step 4
+    pg.select_option("dialog[open] select[aria-label='How often']", "month")
+    pg.fill("dialog[open] input[aria-label='Day of the month']", "10")
+    pg.fill("dialog[open] input[aria-label=Time]", "04:15")
+    pg.click("dialog[open] button:has-text('Next')")
+    assert "On day 10 of every month at 04:15" in pg.inner_text("dialog[open]")                 # step 5: review
 
-    pg.click("button:has-text('Save plan')")
+    pg.click("dialog[open] button:has-text('Save plan')")
     approve(pg)
-    until(lambda: site.core.vmbk.plan_get()["schedule"]["on"] is True)
+    until(lambda: pg.locator("dialog[open]").count() == 0)
     plan = site.core.vmbk.plan_get()
     assert plan["schedule"] == {"on": True, "every": "month", "day": 10, "time": "04:15"}
     assert plan["new_full_days"] == 45
+    until(lambda: "On day 10 of every month at 04:15" in pg.inner_text("main, .main"))
 
+    # reload the bare page, then reopen the plan through Edit and confirm the wizard reflects exactly what was saved
     pg.reload()
     pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
-    until(lambda: pg.locator("label:has-text('Back up automatically on a schedule') input[type=checkbox]").is_checked())
-    assert pg.input_value("input[aria-label='Day of the month']") == "10"
-    assert pg.input_value("input[aria-label=Time]") == "04:15"
-    assert pg.input_value("input[aria-label='Start a fresh full backup automatically after this many days']") == "45"
+    until(lambda: "On day 10 of every month at 04:15" in pg.inner_text("main, .main"))
+    pg.click("button:has-text('Edit…')")
+    pg.wait_for_selector("dialog[open]")
+    pg.click("dialog[open] button:has-text('Next')")                                            # step 1: just the explanation
+    pg.click("dialog[open] button:has-text('Next')")                                            # step 2: machines + destination, already filled in
+    assert pg.input_value("dialog[open] input[aria-label='Start a fresh full backup automatically after this many days']") == "45"   # step 3
+    pg.click("dialog[open] button:has-text('Next')")
+    until(lambda: pg.locator("dialog[open] label:has-text('Back up automatically on a schedule') input[type=checkbox]").is_checked())   # step 4
+    assert pg.input_value("dialog[open] input[aria-label='Day of the month']") == "10"
+    assert pg.input_value("dialog[open] input[aria-label=Time]") == "04:15"
+    pg.click("dialog[open] button:has-text('Cancel')")
+    until(lambda: pg.locator("dialog[open]").count() == 0)
     assert not pg.errors
 
 
@@ -177,7 +202,7 @@ def test_the_guided_restore_wizard_walks_through_and_restores_as_a_new_machine(b
 
 def test_a_machine_dropped_from_the_plan_keeps_its_history_and_stays_restorable(browser, site):
     """The reported bug: back a machine up, then move the plan on to a different machine entirely (as switching which machines are backed up,
-    or which destination is used, naturally does over time) -- the first machine's card, its "Existing Backups" list, and the Guided restore
+    or which destination is used, naturally does over time) -- the first machine's card, its "Backup History" list, and the Guided restore
     wizard must all still offer it, even though it dropped out of the plan's own "machines to back up" list."""
     v1 = next(v["id"] for v in site.core.index.vms() if v["name"] == "Accounts desk")
     v2 = next(v["id"] for v in site.core.index.vms() if v["name"] == "Design studio")
@@ -191,7 +216,7 @@ def test_a_machine_dropped_from_the_plan_keeps_its_history_and_stays_restorable(
     pg = open_console(browser, site, route="vmbackup")
     pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
 
-    card = pg.locator(".card:has(b:has-text('Accounts desk'))")
+    card = pg.locator(".machine-card:has(b:has-text('Accounts desk'))")
     until(lambda: "Full" in card.inner_text())
     assert "Not in the current plan" in card.inner_text()
     assert card.locator("button:has-text('Back up now')").count() == 0    # it can't be backed up again until re-added to the plan
@@ -235,7 +260,7 @@ def test_deleting_a_backup_through_the_page_needs_confirmation_and_removes_it_fo
 
     pg = open_console(browser, site, route="vmbackup")
     pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
-    card = pg.locator(".card:has(b:has-text('Test server'))")
+    card = pg.locator(".machine-card:has(b:has-text('Test server'))")
     until(lambda: card.locator("table tr").count() == 2)
 
     row = card.locator("tr", has_text=inc["id"])
@@ -265,4 +290,31 @@ def test_the_storage_page_no_longer_has_a_vm_backups_tab(browser, site):
     pg = open_console(browser, site, route="storage")
     pg.wait_for_selector("h1:has-text('Storage')")
     assert pg.locator(".dir-tab:has-text('VM Backups')").count() == 0
+    assert not pg.errors
+
+
+def test_clean_up_stray_files_button_removes_a_backup_that_never_finished(browser, site):
+    """A point folder left behind by a run that was killed outright (not raised as a Python exception this code could catch -- the server crashed
+    or was restarted mid-write) has no point.json and is unrestorable, but nothing sweeps it on its own until the next real backup of that same
+    machine runs. The "Clean up stray files…" button on Destinations is the immediate-relief path: confirm, give the admin password, and it is gone
+    -- real files removed from the real destination, not just hidden from a list."""
+    vid = next(v["id"] for v in site.core.index.vms() if v["name"] == "Accounts desk")
+    site.core.vmbk.set_allowed(ADM, "system", True)
+    site.core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    site.core.vmbk.run_now(ADM, vid)
+
+    stray = site.core.vmbk._dest_root("system") / vid / "20260101-000000-000000_stray"
+    stray.mkdir(parents=True)
+    (stray / "disk0.plain").write_bytes(b"\0" * (1024 * 1024))
+
+    pg = open_console(browser, site, route="vmbackup")
+    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.click("button:has-text('Clean up stray files…')")
+    pg.wait_for_selector("dialog[open]:has-text('Clean up stray backup files?')")
+    pg.click("dialog[open] button:has-text('Clean up')")
+    approve(pg)
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+
+    until(lambda: not stray.exists())                                   # the stray, unfinished point is gone
+    assert len(site.core.vmbk.points(vid)) == 1                         # the one real, finished backup is untouched
     assert not pg.errors

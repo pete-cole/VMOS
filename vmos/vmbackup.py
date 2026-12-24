@@ -437,6 +437,15 @@ def run_backup(root: Path, disks: dict, key: bytes, vm_meta: dict, requested_typ
         raise VMBackupError(f"Unknown backup type: {requested_type}")
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
+    # A point folder with no point.json was never finished -- nothing ever writes into an existing point folder again once the run that made it
+    # has ended one way or another (finished, or been cleaned up in the except below), so one found sitting here now is from a run that was killed
+    # outright (the process itself died -- a crash, a restart -- rather than raising an exception this code could catch and clean up after).
+    # Whatever it has on disk, including a full-sized plain, not-yet-packed copy of a disk, is permanently unusable and unrestorable; left alone it
+    # only grows with every such interruption, silently wasting real space at the destination (this applies the same way whatever the destination
+    # is -- this server's own drive, a NAS, or the cloud) forever. Sweep it before starting a new point.
+    for p in list_points(root):
+        if not p["complete"]:
+            shutil.rmtree(p["path"], ignore_errors=True)
     if requested_type == "new_full":
         for p in list_points(root):
             shutil.rmtree(p["path"], ignore_errors=True)

@@ -285,6 +285,21 @@ def test_delete_backup_rejects_an_unknown_point(core):
         core.vmbk.delete_backup(ADM, vid, "system", "no-such-point")
 
 
+def test_deleting_a_machines_last_backup_drops_it_from_backup_history(core):
+    """Once every backup of a machine at a destination is deleted, its now-empty folder there must go too -- otherwise machines_with_history()
+    (and so the Backup History list) would go on reporting it as having history forever, with "No backups yet" underneath and nothing to show."""
+    vid = machine(core, name="Linux Mint 27")
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([1]) * 4096)
+    full = core.vmbk.run_now(ADM, vid)
+    assert vid in core.vmbk.machines_with_history()
+
+    core.vmbk.delete_backup(ADM, vid, "system", full["id"])
+    assert vid not in core.vmbk.machines_with_history()
+    assert not (core.vmbk._dest_root("system") / vid).exists()
+
+
 def ext4_point(core, vid, files):
     """Writes a small real ext4 filesystem (with the given {path: text} files) onto the machine's disk0 and backs it up. Returns the finished point."""
     root = core.cfg.vault_dir.parent / "fsroot"
@@ -609,8 +624,45 @@ def test_points_still_finds_a_destination_the_administrator_later_turned_off(cor
     merged = core.vmbk.points(vid)
     assert [p["id"] for p in merged] == [point["id"]]
     assert merged[0]["destination"] == "pool1"
-    with pytest.raises(VMBackupError):
-        core.vmbk.points(vid, "pool1")                                      # asking for that one destination explicitly still needs it turned on
+    explicit = core.vmbk.points(vid, "pool1")                                # asking for that one destination explicitly works the same way
+    assert [p["id"] for p in explicit] == [point["id"]]
+    assert explicit[0]["destination"] == "pool1"
+
+
+def test_restore_browse_and_delete_all_keep_working_on_a_destination_turned_off(core, monkeypatch, tmp_path):
+    """Restoring, looking inside a backup (file-level recovery), and deleting one are all real operations on data that already exists -- none of
+    them should ever need a destination to be currently opted in for NEW backups, only run_now (starting a fresh one) should."""
+    vid = machine(core, name="Front desk")
+    _add_fake_pool(core, monkeypatch, "pool1", tmp_path / "pool1mount")
+    core.vmbk.set_allowed(ADM, "pool1", True)
+    core.vmbk.plan_set(ADM, [vid], "pool1", 30, "incremental")
+    core._store(vid).write(0, bytes([5]) * 4096)
+    full = core.vmbk.run_now(ADM, vid)
+    core.vmbk.set_allowed(ADM, "pool1", False)                               # turned off for new backups -- everything below must still work
+
+    assert core.vmbk.restore_plan(vid, "pool1", full["id"])
+    created = core.vmbk.restore_now(ADM, vid, "pool1", full["id"], to="new", new_name="Restored")
+    assert core._store(created["vm"]).read(0, 4096) == bytes([5]) * 4096
+
+    import vmos.prefetch as prefetch
+    if prefetch.available():
+        job = core.vmbk.browse_open_start(vid, "pool1", full["id"])
+        job = wait_job2(core, job["id"])
+        assert job["status"] == "done"
+        core.vmbk.browse_close(job["result"]["bid"])
+
+    r = core.vmbk.delete_backup(ADM, vid, "pool1", full["id"])
+    assert r == {"deleted": 1}
+
+
+def wait_job2(core, jid, secs=10):
+    end = time.time() + secs
+    while time.time() < end:
+        job = next((j for j in core.vmbk.jobs2() if j["id"] == jid), None)
+        if job and job["status"] != "running":
+            return job
+        time.sleep(0.05)
+    raise AssertionError(f"job {jid} did not finish in time")
 
 
 # ---- Phase 3: file-level recovery and cross-backup search ------------------------------------------------------------------------------------
@@ -865,3 +917,98 @@ def test_search_stops_early_and_says_so_once_too_many_points_match(core, monkeyp
         core.vmbk.run_now(ADM, vid)                              # full, then two incrementals on top -- three points in the one chain
     r = search(core, "system", "whatever-nothing-matches-this")
     assert r["points_available"] == 3 and r["points_searched"] == 2 and r["truncated"] is True
+
+
+# ---- stray-file cleanup: a point that never finished, and a scratch folder nobody still has open -----------------------------------------------
+def test_run_backup_sweeps_an_incomplete_point_left_by_a_killed_run_before_starting_a_new_one(core):
+    """A point folder with no point.json was never finished -- the run that made it is gone for good (a crash, or the server process itself being
+    killed, not a Python exception run_backup's own try/except could clean up after). Its real files, however large, can never be restored or
+    looked inside, so the next backup of this machine must sweep it away rather than leaving it to grow with every such interruption."""
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([1]) * 4096)
+    full = core.vmbk.run_now(ADM, vid)
+    root = core.vmbk._dest_root("system") / vid
+    stray = root / "20260101-000000-000000_stray"
+    stray.mkdir()
+    (stray / "disk0.plain").write_bytes(b"\0" * (1 << 20))                  # stands in for a huge, never-packed temp disk left by a killed run
+    complete = [p["id"] for p in core.vmbk.points(vid, "system") if p["complete"]]
+    assert complete == [full["id"]]                                        # not a complete point, so not part of the visible history...
+
+    core._store(vid).write(4096, bytes([2]) * 4096)
+    inc = core.vmbk.run_now(ADM, vid)                                        # ...but still swept before this new point is even started
+    assert not stray.exists()
+    assert [p["id"] for p in core.vmbk.points(vid, "system")] == [full["id"], inc["id"]]
+
+
+def test_clean_stray_removes_incomplete_points_everywhere_but_never_a_point_actually_being_written(core):
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([1]) * 4096)
+    full = core.vmbk.run_now(ADM, vid)
+    root = core.vmbk._dest_root("system") / vid
+    stray = root / "20260101-000000-000000_stray"
+    stray.mkdir()
+    (stray / "disk0.plain").write_bytes(b"\0" * 1024)
+
+    core.vmbk._jobs["fake-job"] = {"vid": vid, "status": "running"}          # a backup of this very machine is (as far as the code can tell) under way
+    r = core.vmbk.clean_stray(ADM)
+    assert r["points"] == 0 and stray.exists()                              # left alone -- it could be this "running" job's own point, mid-write
+
+    del core.vmbk._jobs["fake-job"]
+    r = core.vmbk.clean_stray(ADM)
+    assert r["points"] == 1 and not stray.exists()
+    assert [p["id"] for p in core.vmbk.points(vid, "system")] == [full["id"]]
+
+
+class _NoopStore:
+    """Stands in for a real ChainDisk in a fake self._browse entry -- close_all_browse (run at vault lock, including test teardown) calls
+    store.close() on every open session regardless of what a test is exercising."""
+    def close(self):
+        pass
+
+
+def test_clean_stray_removes_scratch_folders_but_never_one_actually_open(core):
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([1]) * 4096)
+    core.vmbk.run_now(ADM, vid)
+    scratch_root = core.vmbk._scratch_dir("system")
+    stray = scratch_root / "browse-leftover123"
+    stray.mkdir()
+    (stray / "disk0").write_bytes(b"\0" * 1024)                             # stands in for a reconstructed disk from a session a dead process lost track of
+
+    live = scratch_root / "browse-still-open"
+    live.mkdir()
+    core.vmbk._browse["still-open"] = {"t": time.time(), "dir": live, "store": _NoopStore()}  # a session this process genuinely still has open
+    r = core.vmbk.clean_stray(ADM)
+    assert r["scratch"] == 1
+    assert not stray.exists()
+    assert live.exists()                                                     # never torn down out from under a session actually in use
+
+
+def test_a_fresh_manager_sweeps_every_destinations_scratch_folder_in_the_background(core, monkeypatch, tmp_path):
+    """A brand-new VMBackupManager (as vault unlock makes) always starts with no browse session open, so anything already sitting in a
+    destination's scratch folder at that moment cannot belong to one -- it was left behind by a previous run of this service that ended without
+    going through close_all_browse (a crash, or the process simply being killed), and neither the TTL reaper nor close_all_browse can ever find it
+    again, since both only know about sessions in that lost process's own memory."""
+    core.vmbk.set_allowed(ADM, "system", True)
+    scratch_root = core.vmbk._dest_root("system").parent / ".vmbackup-scratch"
+    stray = scratch_root / "browse-fromadeadprocess"
+    stray.mkdir(parents=True)
+    (stray / "disk0").write_bytes(b"\0" * 1024)
+
+    vmbackupsvc.VMBackupManager(core)                                       # construction alone kicks off the background sweep
+    until(lambda: not stray.exists())
+
+
+def until(fn, secs=5):
+    end = time.time() + secs
+    while time.time() < end:
+        if fn():
+            return
+        time.sleep(0.05)
+    raise AssertionError("condition was never met")

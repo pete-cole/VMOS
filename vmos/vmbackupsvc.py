@@ -100,6 +100,13 @@ class VMBackupManager:
                                    # wait=False (the "Back up now" button), running in the background or finished within the last hour
         self._jobs2 = _Jobs()     # opening a backup's files, a cross-backup search, and zipping a selection -- all slow enough to need the same
                                   # background-job treatment, kept apart from the backup-run jobs above (see _Jobs' own docstring)
+        # A fresh manager always starts with no browse session open (self._browse above is always empty right here), so any scratch folder a
+        # destination already has at this moment cannot belong to one -- it is left over from a previous run of this service that ended without
+        # going through close_all_browse (a crash, or the server process simply being killed), and the TTL reaper can never find it either, since
+        # that too only knows about sessions in this object's own memory. Swept once per vault unlock, in the background so a slow or unreachable
+        # destination never holds up unlocking the vault; best-effort -- a destination this misses here is still covered by the next unlock, or by
+        # the admin-approved sweep (clean_stray).
+        threading.Thread(target=self._sweep_scratch, daemon=True, name="vmos-vmbackup-scratch-sweep").start()
 
     # ---- destinations -----------------------------------------------------------------------------------------------------------------------
     def _allowed(self) -> set:
@@ -151,7 +158,9 @@ class VMBackupManager:
         raise V.VMBackupError("That destination no longer exists.")
 
     def _scratch_dir(self, dest_id) -> Path:
-        d = self._dest_root(dest_id).parent / ".vmbackup-scratch"
+        # require_allowed=False: this is scratch space for restoring or looking inside an EXISTING backup, never for writing a new one, so it must
+        # work the same way for a destination the administrator has since turned off for new backups as points()'s own history lookup does.
+        d = self._dest_root(dest_id, require_allowed=False).parent / ".vmbackup-scratch"
         d.mkdir(parents=True, exist_ok=True)
         return d
 
@@ -226,7 +235,7 @@ class VMBackupManager:
         vid = V.clean_vid(vid)
         if dest_id:
             return [{**{k: v for k, v in p.items() if k != "path"}, "destination": dest_id, "destination_name": self._dest_name(dest_id)}
-                    for p in V.list_points(self._dest_root(dest_id) / vid)]
+                    for p in V.list_points(self._dest_root(dest_id, require_allowed=False) / vid)]
         out = []
         for d in self.destinations():
             try:
@@ -380,12 +389,14 @@ class VMBackupManager:
                 self.c.audit.log("vmbackup.schedule_failed", vm=vid, error=str(e)[:160])
 
     def restore_plan(self, vid, dest_id, point_id) -> list[dict]:
+        # require_allowed=False: restoring from a destination the administrator has since turned off for new backups must keep working -- its old
+        # backups are still shown, and still real, regardless of today's opt-in.
         vid = V.clean_vid(vid)
-        return [{k: v for k, v in p.items() if k != "path"} for p in V.restore_plan(V.list_points(self._dest_root(dest_id) / vid), point_id)]
+        return [{k: v for k, v in p.items() if k != "path"} for p in V.restore_plan(V.list_points(self._dest_root(dest_id, require_allowed=False) / vid), point_id)]
 
     def restore_now(self, admin_pw, vid, dest_id, point_id, to="existing", new_name=None) -> dict:
         vid = V.clean_vid(vid)
-        root = self._dest_root(dest_id) / vid
+        root = self._dest_root(dest_id, require_allowed=False) / vid
         points = V.list_points(root)
         target = next((p for p in points if p["id"] == point_id and p["complete"]), None)
         if not target:
@@ -422,9 +433,10 @@ class VMBackupManager:
         """A ChainDisk over one backup point's disk0, decrypted and ready to read -- the one piece of real work both browse_open (keeps it open for
         a while, under its own handle) and search (reads it once and discards it immediately) share. Unlike a real restore, nothing is written to a
         fresh encrypted disk here -- see ChainDisk's own docstring in vmbackup.py for why that's not needed just to look inside a backup. The
-        caller owns the returned ChainDisk and scratch directory and must clean both up itself (chain.close(), then shutil.rmtree)."""
+        caller owns the returned ChainDisk and scratch directory and must clean both up itself (chain.close(), then shutil.rmtree). require_allowed
+        =False: looking inside an existing backup must keep working at a destination the administrator has since turned off for new ones."""
         vid = V.clean_vid(vid)
-        root = self._dest_root(dest_id) / vid
+        root = self._dest_root(dest_id, require_allowed=False) / vid
         target = next((p for p in V.list_points(root) if p["id"] == point_id and p["complete"]), None)
         if not target:
             raise V.VMBackupError("That backup point was not found.")
@@ -446,7 +458,7 @@ class VMBackupManager:
         with self._browse_lock:
             if len(self._browse) >= MAX_BROWSE_SESSIONS:
                 raise V.VMBackupError("Too many backup previews are open at once. Close one first, then try again.")
-        root = self._dest_root(dest_id) / vid
+        root = self._dest_root(dest_id, require_allowed=False) / vid
         if not next((p for p in V.list_points(root) if p["id"] == point_id and p["complete"]), None):
             raise V.VMBackupError("That backup point was not found.")
         bid = uuid.uuid4().hex[:12]
@@ -755,8 +767,9 @@ class VMBackupManager:
         rather than one at a time -- each one is mostly waiting on the destination or on its own decrypt, so this genuinely speeds a search up
         rather than just doing the same work in a different order. A search is still bounded on purpose -- MAX_SEARCH_POINTS points at most,
         SEARCH_OVERALL_BUDGET seconds at most, checked between batches -- and says in the result when it stopped early, rather than silently
-        leaving some backups unsearched."""
-        root = self._dest_root(dest_id)
+        leaving some backups unsearched. require_allowed=False: searching must keep working at a destination the administrator has since turned
+        off for new backups, the same as restoring or browsing one already there."""
+        root = self._dest_root(dest_id, require_allowed=False)
         vids = [vid] if vid else V.list_machines(root)
         names = {m["id"]: m["name"] for m in self.machines()}
         candidates = []
@@ -798,9 +811,10 @@ class VMBackupManager:
 
     def forget(self, admin_pw, vid, dest_id) -> None:
         """Remove every VM Backup of this machine at this destination (the machine itself is untouched). For when a machine is deleted, or the
-        administrator no longer wants its history kept there."""
+        administrator no longer wants its history kept there -- including a destination they have since turned off for new backups (require_
+        allowed=False): removing old data from it must not first require turning it back on."""
         vid = V.clean_vid(vid)
-        root = self._dest_root(dest_id) / vid
+        root = self._dest_root(dest_id, require_allowed=False) / vid
         if not root.exists():
             return
         self.c.admin(admin_pw, "vmbackup.forget", vm=vid, destination=dest_id)
@@ -816,12 +830,92 @@ class VMBackupManager:
         """Permanently delete one backup -- for real, off wherever this destination actually keeps it (this server's own drive, a NAS, or the
         cloud), not merely out of the list. Takes whatever else depends on it along too (see points_to_delete in vmbackup.py): deleting a full
         or an incremental also removes everything after it in the same chain that could only be restored by replaying this one first; a
-        differential can be deleted alone. Returns {"deleted": how many backup points were actually removed}. Cannot be undone."""
+        differential can be deleted alone. Returns {"deleted": how many backup points were actually removed}. Cannot be undone. require_allowed
+        =False: deleting old data from a destination must keep working after the administrator has since turned it off for new backups."""
         vid = V.clean_vid(vid)
-        root = self._dest_root(dest_id) / vid
+        root = self._dest_root(dest_id, require_allowed=False) / vid
         points = V.points_to_delete(V.list_points(root), point_id)
         self.c.admin(admin_pw, "vmbackup.delete", vm=vid, destination=dest_id, point=point_id, points=len(points))
         for p in points:
             shutil.rmtree(p["path"], ignore_errors=True)
+        self._prune_if_empty(root)
         self.c.audit.log("vmbackup.deleted", vm=vid, destination=dest_id, point=point_id, points=len(points))
         return {"deleted": len(points)}
+
+    def _prune_if_empty(self, machine_root: Path) -> None:
+        """Removes a machine's own backup folder at one destination once nothing real is left in it (its last point just got deleted) --
+        otherwise an empty folder would keep machines_with_history() (and so the Backup History list) reporting this machine as having history
+        here forever, long after every actual backup of it is gone."""
+        try:
+            next(machine_root.iterdir())
+        except (OSError, StopIteration):
+            try:
+                machine_root.rmdir()
+            except OSError:
+                pass
+
+    def _sweep_incomplete_points(self) -> int:
+        """Removes every backup point folder, at every destination this server knows about, for every machine, that was never finished (see
+        run_backup's own sweep in vmbackup.py for why one left behind is permanent, unrestorable waste). Skips a machine with a backup currently
+        running here (its newest point may genuinely still be mid-write) -- everything else found this way is safe to remove regardless of which
+        kind of destination it is on. Returns how many stray point folders were removed."""
+        running = {j["vid"] for j in self._jobs.values() if j["status"] in ("running", "cancelling")}
+        removed = 0
+        for d in self.destinations():
+            try:
+                root = self._dest_root(d["id"], require_allowed=False)
+            except V.VMBackupError:
+                continue
+            for vid in V.list_machines(root):
+                if vid in running:
+                    continue
+                machine_root = root / vid
+                for p in V.list_points(machine_root):
+                    if not p["complete"]:
+                        shutil.rmtree(p["path"], ignore_errors=True)
+                        removed += 1
+                self._prune_if_empty(machine_root)
+        return removed
+
+    def _sweep_scratch(self) -> int:
+        """Removes every scratch folder at every destination that is not a browse session actually open right now (matched against self._browse,
+        never torn down out from under a session genuinely in use) -- see "a scratch disk left over this way" in __init__ and the module
+        docstring above close_all_browse for why one can otherwise be left behind for good: a server restart (or any harder crash) drops the
+        only record of an open session, since it lives in memory only, so neither the TTL reaper nor the vault-lock cleanup ever finds it again.
+        Applies the same way to every kind of destination (this server's own drive, a NAS, or the cloud) -- none of them are special-cased.
+        Returns how many stray scratch folders were removed. Best-effort: called from a background thread at startup as well as from
+        clean_stray, so any failure here (an unreachable destination, a storage subsystem not fully ready yet) is swallowed rather than raised --
+        there is always a later chance to sweep again."""
+        try:
+            with self._browse_lock:
+                known = {f"browse-{bid}" for bid in self._browse}
+            removed = 0
+            for d in self.destinations():
+                try:
+                    root = self._dest_root(d["id"], require_allowed=False)
+                except V.VMBackupError:
+                    continue
+                scratch = root.parent / ".vmbackup-scratch"
+                try:
+                    entries = list(scratch.iterdir())
+                except OSError:
+                    continue
+                for e in entries:
+                    if e.is_dir() and e.name not in known:
+                        shutil.rmtree(e, ignore_errors=True)
+                        removed += 1
+            return removed
+        except Exception:
+            return 0
+
+    def clean_stray(self, admin_pw) -> dict:
+        """An admin-approved sweep for immediate relief, rather than waiting for the next backup (which sweeps its own destination's incomplete
+        points on its own) or the next vault unlock (which sweeps every destination's scratch folders on its own): removes every stray, already-
+        unusable file this feature can be leaving behind at any destination -- backup points that never finished, and scratch folders from
+        preview/search sessions that are not open right now. Nothing a person could restore or look inside is ever touched. Returns
+        {"points": how many stray point folders were removed, "scratch": how many stray scratch folders were removed}."""
+        self.c.admin(admin_pw, "vmbackup.clean_stray")
+        points = self._sweep_incomplete_points()
+        scratch = self._sweep_scratch()
+        self.c.audit.log("vmbackup.cleaned_stray", points=points, scratch=scratch)
+        return {"points": points, "scratch": scratch}
