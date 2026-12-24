@@ -1,9 +1,10 @@
 {
- "id": "c-20261224-123219",
- "title": "Fix text overrun in backup archive notices",
- "summary": "The warning about machines with no backup plan of their own, and the reminder to review old archives, could run their text off the edge of the card instead of wrapping.",
+ "id": "c-20261224-125728",
+ "title": "Backup schedule time zone",
+ "summary": "The backup plan's automatic schedule now has its own Time Zone, so it fires at the same real moment wherever the server is set.",
  "changes": [
-  "Notice text in Archive System Backups now wraps instead of overrunning the card"
+  "A Time Zone picker in the backup plan's schedule step, defaulting to the server's own zone",
+  "Editing a saved plan shows and lets you change its time zone"
  ],
  "pages": [
   {
