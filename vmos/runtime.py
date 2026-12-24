@@ -11,7 +11,6 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from . import cpuquota
 from .crypto import CHUNK, StreamEnc, stream_decrypt
 
 
@@ -298,7 +297,6 @@ class Runtime:
         self.log = open(rvm / "qemu.log", "wb")
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=self.log)
         self.vm_id = vm["id"]
-        cpuquota.apply(vm["id"], cpuquota.effective_mcpus(vm), self.proc.pid)   # best-effort: its own CPU share (see cpuquota.py); never fails the machine's start
         try:
             self.qmp = Qmp(qmp_path)
             pw = secrets.token_urlsafe(9)
@@ -480,7 +478,6 @@ class Runtime:
             self.log.close()
         if self.vm_id:
             shutil.rmtree(self.cfg.ram_dir / self.vm_id, ignore_errors=True)   # purge staged RAM files
-            cpuquota.release(self.vm_id)                   # forget its own cgroup, if it got one (see cpuquota.py)
         self.proc = self.qmp = self.vm_id = self._drop = None
 
 

@@ -105,9 +105,7 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 page.wait_for_selector("#pol-domain .pol-desc", timeout=5000)
             if route == "directory-policy-windows":                                       # "All Windows policies": made-up template files (never Microsoft's), imported the way the page does it, then a search with one setting open
                 _windows_policies(page, where)
-            # The Performance page's processor grid now polls itself every eighth of a second (see performance.js), on purpose, for as long as the
-            # page is open -- so the network there is never idle for "networkidle"'s own 500ms, and waiting for that would simply time out.
-            page.wait_for_load_state("load" if route == "performance" else "networkidle")
+            page.wait_for_load_state("networkidle")
             page.wait_for_timeout(900)
             try:                                                                              # pages that read the server first (Performance) are shown with their numbers in
                 page.wait_for_function("!/Reading memory|Collecting the first|Measuring the disk/.test(document.body.innerText)", timeout=5000)

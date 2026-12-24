@@ -74,7 +74,7 @@ class Index:
         finally:
             os.unlink(name)
 
-    MIGRATIONS = {"vms": [("profile", "TEXT DEFAULT 'virtio'"), ("mcpus", "INT DEFAULT 0")],
+    MIGRATIONS = {"vms": [("profile", "TEXT DEFAULT 'virtio'")],
                   "users": [("display", "TEXT DEFAULT ''"), ("state", "TEXT DEFAULT 'active'"), ("expires", "REAL DEFAULT 0"), ("recpub", "TEXT DEFAULT ''"), ("sites", "TEXT DEFAULT ''"), ("hidden", "INT DEFAULT 0")],
                   "roles": [("machine", "TEXT DEFAULT ''"), ("sites", "TEXT DEFAULT '[]'"), ("restrict", "INT DEFAULT 0"), ("allow", "TEXT DEFAULT '[]'"), ("net", "TEXT DEFAULT '{}'")],
                   "files": [("fsid", "TEXT DEFAULT ''"), ("rel", "TEXT DEFAULT ''")],
@@ -146,14 +146,12 @@ class Index:
         return {r["k"]: r["v"] for r in self.q("SELECT k, v FROM kv WHERE k LIKE ? ESCAPE '\\'", prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")}
 
     # vms --------------------------------------------------------------------------------------------------------
-    def add_vm(self, vid, name, size, mem, cpus, has_cdrom=False, net="nat", profile="virtio", mcpus=0):
-        """mcpus: the machine's own guaranteed mCore floor (see cpuquota.py), or 0 for "the full amount cpus implies, no throttling at all" --
-        every caller that does not know about mCores (templates, roles, kiosks, the appliance machines) leaves this at 0 and nothing changes."""
-        self.x("INSERT INTO vms(id,name,state,size,mem,cpus,created,has_cdrom,net,profile,mcpus) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-               vid, name, "dormant", size, mem, cpus, time.time(), int(has_cdrom), net, profile, int(mcpus or 0))
+    def add_vm(self, vid, name, size, mem, cpus, has_cdrom=False, net="nat", profile="virtio"):
+        self.x("INSERT INTO vms(id,name,state,size,mem,cpus,created,has_cdrom,net,profile) VALUES(?,?,?,?,?,?,?,?,?,?)",
+               vid, name, "dormant", size, mem, cpus, time.time(), int(has_cdrom), net, profile)
 
     def update_vm(self, vid, **fields):
-        allowed = {"name", "mem", "cpus", "profile", "mcpus"}
+        allowed = {"name", "mem", "cpus", "profile"}
         for k, v in fields.items():
             if k in allowed and v is not None:
                 self.x(f"UPDATE vms SET {k}=? WHERE id=?", v, vid)

@@ -1,15 +1,21 @@
 {
- "id": "c-20261224-152926",
- "title": "Fix: cores flashing to 100% for no reason",
- "summary": "Found why the processor grid occasionally showed every core at 100% with nothing actually running: it was counting time the host (Hyper-V) stole from this VM as if this server had done the work.",
+ "id": "c-20261224-133001",
+ "title": "DR runbook e-mail, and a Find files cleanup job",
+ "summary": "The Backup and Disaster Recovery page can now e-mail a full rebuild-and-restore PDF, and the Jobs page has a new housekeeping entry.",
  "changes": [
-  "The processor grid and the Performance page's overall busy percent no longer count time the hypervisor stole from a vCPU as this server's own work"
+  "The terminal-restore modal's button is now \"Email terminal command for DR use\", and can e-mail the whole rebuild walkthrough (fresh-machine sizing, install steps, and this server's own restore commands) as a PDF to an address you give it",
+  "A new Jobs page entry, \"Clean up the Find files index\", clears out leftover or duplicate search-index rows (on by default, weekly)"
  ],
  "pages": [
   {
-   "title": "Performance",
-   "route": "performance",
-   "shot": "deploy/previews/performance.png"
+   "title": "Backup and Disaster Recovery",
+   "route": "vmbackup",
+   "shot": "deploy/previews/vmbackup.png"
+  },
+  {
+   "title": "Jobs",
+   "route": "jobs",
+   "shot": "deploy/previews/jobs.png"
   }
  ]
 }

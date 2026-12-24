@@ -8,8 +8,8 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from . import backuparchive as _archive, backups as _backups, catalog as _catalog, cpuquota as _cpuquota, drivers as _drivers, drop as _drop, drrunbook as _drrunbook, \
-    fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend, vmbackup as _vmbackup
+from . import backuparchive as _archive, backups as _backups, catalog as _catalog, drivers as _drivers, drop as _drop, drrunbook as _drrunbook, fetcher, gateway, \
+    kiosk as _kiosk, prefetch, unattend as _unattend, vmbackup as _vmbackup
 from .stor import cmds as _storcmds
 from .accounts import Accounts, make_password
 from .previewer import NOT_ALLOWED, PREVIEW_CTX, Previewer
@@ -73,7 +73,6 @@ class VMOS:
         self._waiting_mu = threading.Lock()            # one write of waiting files at a time
         self.consoles: dict[str, dict] = {}            # machine id -> how to reach its screen, for every machine that is awake
         self._cap_probe: dict = {}                    # replacements for what capacity.py reads from the server (tests)
-        self._cpu_reserve = _cpuquota.ReservePolicy()  # whether the heavy-load CPU reserve (cpuquota.py) is in place right now
         self.selftest_job = None
         self._stop = threading.Event()
         self.catalog = _catalog.Catalog(self.cfg.cache_dir / "catalog.json", self.cfg.catalog_extra)
@@ -1048,11 +1047,8 @@ class VMOS:
         return shutil.disk_usage(self.cfg.vault_dir).free
 
     # ---- create / import / convert ---------------------------------------------------------------------------------
-    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", bypass=False, firmware=None, owner=None, recovery=False, internet=True,
-                   mcpus=0):
-        """firmware: None/"auto" picks UEFI only for discs that cannot start with BIOS (newer Windows discs); "bios" or "uefi" force it.
-        mcpus: the machine's guaranteed mCore floor (see cpuquota.py) -- 0 (the default, and what every caller but the New Machine dialog passes)
-        means "the full amount `cpus` already implies, no throttling at all", exactly as before mCores existed."""
+    def create_vm(self, name, size_gb=20, mem_mb=2048, cpus=2, iso_path=None, profile="virtio", bypass=False, firmware=None, owner=None, recovery=False, internet=True):
+        """firmware: None/"auto" picks UEFI only for discs that cannot start with BIOS (newer Windows discs); "bios" or "uefi" force it."""
         with self.mu:
             if iso_path and (why := fetcher.not_installer(iso_path)):
                 raise VMOSError(why)
@@ -1091,14 +1087,14 @@ class VMOS:
                 raise VMOSError("not enough free space on the vault drive")
             vid = uuid.uuid4().hex[:10]
             if not owner:
-                return {**self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw, windows, internet, mcpus), **({"adjusted": adjusted} if adjusted else {}), **({"drivers": True} if windows else {})}
+                return {**self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw, windows, internet), **({"adjusted": adjusted} if adjusted else {}), **({"drivers": True} if windows else {})}
             self.accounts.get(owner)                               # a machine for a person: its own random key, given to them alone
             dek = os.urandom(32)
             self.vmkeys[vid] = bytearray(dek)
             try:
                 self.accounts.give(vid, owner, dek)                # recorded first, so the machine is private from its very first byte
                 code = self.accounts.add_recovery(vid, dek) if recovery else None
-                vm = self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw, windows, internet, mcpus)
+                vm = self._create_vm_body(vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw, windows, internet)
                 self.audit.log("vm.private", vm=vid, owner=owner, recovery=bool(recovery))
                 self.index.save()
                 return {**vm, **({"recovery_code": code} if code else {}), **({"adjusted": adjusted} if adjusted else {}), **({"drivers": True} if windows else {})}
@@ -1108,12 +1104,12 @@ class VMOS:
             finally:
                 self._forget_key(vid)
 
-    def _create_vm_body(self, vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw, windows=False, internet=True, mcpus=0):
+    def _create_vm_body(self, vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw, windows=False, internet=True):
         with self.mu:
             self._new_store(vid, size)
             if iso_path:
                 self._copy_raw(self._new_store(vid, os.path.getsize(iso_path), "cdrom"), iso_path)
-            self.index.add_vm(vid, name, size, mem_mb, cpus, bool(iso_path), profile=profile if profile in ("virtio", "compat") else "virtio", mcpus=mcpus)
+            self.index.add_vm(vid, name, size, mem_mb, cpus, bool(iso_path), profile=profile if profile in ("virtio", "compat") else "virtio")
             if fw == "uefi":
                 self._make_nvram(vid)
             if bypass and iso_path:                             # a second, small disc for Windows: the setup answer file that skips the hardware checks and adds the drivers (see unattend.py)
@@ -1648,8 +1644,7 @@ class VMOS:
             except KeyError:
                 continue
             rt = self._rt(vid)
-            rows.append({"vid": vid, "name": v["name"], "mem": int(v["mem"]), "cpus": int(v["cpus"]), "mcpus": _cpuquota.effective_mcpus(v),
-                         "pid": getattr(getattr(rt, "proc", None), "pid", None)})
+            rows.append({"vid": vid, "name": v["name"], "mem": int(v["mem"]), "cpus": int(v["cpus"]), "pid": getattr(getattr(rt, "proc", None), "pid", None)})
         return rows
 
     def _make_room(self, vm):
@@ -1661,17 +1656,6 @@ class VMOS:
     def capacity(self):
         """What the System page shows about awake machines and room for more."""
         return _cap.status(self._awake_rows(), self.multi_on(), available=bool(self._pool), probe=self._cap_probe)
-
-    def _cpu_reserve_tick(self):
-        """Checked on every scheduler tick: once the server is genuinely busy, hold back cpuquota.RESERVE_MCORES worth of its real cores for
-        itself, on top of however the awake machines already divide what is left between themselves by their own mCore floors; let it go again
-        once the server has calmed down. _cpu_reserve (a cpuquota.ReservePolicy) only says yes once when the state actually changes, so this is
-        one cgroup write on a change, not one every five seconds."""
-        if not self.index:
-            return
-        n = _cap.measure(self._awake_rows(), self._cap_probe)
-        if self._cpu_reserve.update(n["load_per_core"]):
-            _cpuquota.reserve_host(self._cpu_reserve.on, n["cores"])
 
     def set_multi(self, enabled, admin_pw):
         """The lab switch: with it off only one machine is awake at a time, as before."""
@@ -1754,12 +1738,11 @@ class VMOS:
         self.image_path(name).unlink()
         self.audit.log("image.delete", name=name)
 
-    def update_vm(self, vid, name=None, mem_mb=None, cpus=None, profile=None, drivers=None, display=None, internet=None, disk=None, mcpus=None):
+    def update_vm(self, vid, name=None, mem_mb=None, cpus=None, profile=None, drivers=None, display=None, internet=None, disk=None):
         """drivers: attach the Windows drivers disc (True/False). display: "std" or "virtio". disk: "std" or "virtio" -- switches a compat machine's own
         disk (and any volumes) to virtio-blk independently of its profile, so its NIC can stay put. Converting an already-installed Windows this way is
         unsafe unless the virtio-blk driver is already registered as boot-start (see the machine settings dialog for the safe order of steps) -- this
-        only changes what the machine starts with, never anything inside it. internet: False cuts the machine off from every network. mcpus: the
-        machine's guaranteed mCore floor (see cpuquota.py); 0 clears it back to "the full amount cpus implies, no throttling at all"."""
+        only changes what the machine starts with, never anything inside it. internet: False cuts the machine off from every network."""
         with self.mu:
             self.index.vm(vid)
             if self.is_running(vid):
@@ -1770,9 +1753,9 @@ class VMOS:
                 raise VMOSError("unknown display")
             if disk is not None and disk not in ("std", "virtio"):
                 raise VMOSError("unknown disk")
-            if self.index.vm(vid)["state"] == "suspended" and (mem_mb or cpus or mcpus is not None or profile or drivers is not None or display is not None or disk is not None):
+            if self.index.vm(vid)["state"] == "suspended" and (mem_mb or cpus or profile or drivers is not None or display is not None or disk is not None):
                 raise VMOSError("This machine is suspended. Resume it and shut it down before changing memory, CPUs, drivers or hardware")
-            self.index.update_vm(vid, name=name.strip() if name else None, mem=mem_mb, cpus=cpus, profile=profile, mcpus=mcpus)
+            self.index.update_vm(vid, name=name.strip() if name else None, mem=mem_mb, cpus=cpus, profile=profile)
             if drivers is not None:
                 if drivers:
                     self.index.kv_set(f"drivers:{vid}", 1)
@@ -1795,7 +1778,7 @@ class VMOS:
                     self.index.kv_del(f"offline:{vid}")
                 else:
                     self.index.kv_set(f"offline:{vid}", 1)
-            self.audit.log("vm.update", vm=vid, name=name, mem=mem_mb, cpus=cpus, mcpus=mcpus, profile=profile, drivers=drivers, display=display, disk=disk, internet=internet)
+            self.audit.log("vm.update", vm=vid, name=name, mem=mem_mb, cpus=cpus, profile=profile, drivers=drivers, display=display, disk=disk, internet=internet)
             self.index.save()
             return self.index.vm(vid)
 
@@ -2041,33 +2024,19 @@ class VMOS:
                 "kvm": os.path.exists("/dev/kvm"), "cpus": os.cpu_count() or 2}
 
     def _perf_machines(self):
-        """The awake machines as the Performance page names them: {pid of a QEMU: {name, given, cpus, mcpus}}."""
+        """The awake machines as the Performance page names them: {pid of a QEMU: {name, given, cpus}}."""
         out = {}
         if not self.index:
             return out
         for r in self._awake_rows():
             if r["pid"]:
-                out[r["pid"]] = {"name": r["name"], "given": r["mem"] << 20, "cpus": r["cpus"], "mcpus": r["mcpus"]}
+                out[r["pid"]] = {"name": r["name"], "given": r["mem"] << 20, "cpus": r["cpus"]}
         return out
-
-    def cpu_cores(self):
-        """Each logical core's busy percent, read fresh right now (see Perf.cores_now), expanded into mCores (see cpuquota.py -- a real logical
-        core cannot be measured in anything finer than its own one number, so each of its mCores is shown exactly as busy as it is): for the
-        Performance page's own fast poll of just its processor grid, separate from the slower, fuller /api/performance used for everything else."""
-        return {"mcores": [v for v in self.perf.cores_now() for _ in range(_cpuquota.MCORES_PER_CORE)]}
 
     def performance(self, since=0.0):
         """How busy the server is: each core, the memory and who holds it, and the readings since `since` (see perf.py). Yado One's own row
-        there gets the file index's own footprint added, since that's the one thing /proc cannot say anything about on its own. "capacity" is
-        the same mCore/vCPU budget the "Several machines at once" card already shows (see capacity.py and cpuquota.py) -- sent here too so the
-        Performance page can show it without a call of its own. cpu["mcores"] is cpu["cores"] (one real reading per logical core) expanded the
-        same way as cpu_cores() above, for the processor grid, which draws in mCores now, not logical cores; cpu["cores"]/["count"] are kept as
-        they were, in real logical-core terms, for the header line above the grid and for anyone else already reading this."""
-        v = self.perf.view(os.getpid(), self._perf_machines(), since, index=self.index.stats() if self.index else None)
-        if self.index:
-            v["capacity"] = _cap.status(self._awake_rows(), self.multi_on(), available=bool(self._pool), probe=self._cap_probe)
-        v["cpu"]["mcores"] = [c for c in v["cpu"]["cores"] for _ in range(_cpuquota.MCORES_PER_CORE)]
-        return v
+        there gets the file index's own footprint added, since that's the one thing /proc cannot say anything about on its own."""
+        return self.perf.view(os.getpid(), self._perf_machines(), since, index=self.index.stats() if self.index else None)
 
     def journey(self):
         vms = self.index.vms()
@@ -2878,7 +2847,6 @@ class VMOS:
                     self.perf.sample()                                        # the Performance page already has a past when it is opened
                 except Exception:
                     pass
-                self._cpu_reserve_tick()
                 self.reap()
                 with self.mu:
                     if not self.index:

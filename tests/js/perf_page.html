@@ -5,11 +5,8 @@
 <script type="module">
 // The server's answer is made up here, so the page can be checked to the pixel: 16 cores, a machine that is awake and 20 minutes of memory readings.
 const GB = 1 << 30, now = Math.floor(Date.now() / 1000), total = Math.round(7.8 * GB);
-window.calls = []; window.coreCalls = [];
+window.calls = [];
 window.cores = [100, 0, 12, 31, 55, 3, 80, 25, 0, 0, 64, 99, 7, 1, 45, 18];
-const PER_CORE = 4;   // one real core's worth, in mCores -- matches cpuquota.MCORES_PER_CORE; a real core cannot be read any finer, so each of
-                      // its mCores is sent back exactly as busy as it is (see core.cpu_cores/performance, which do the same expansion for real)
-const mcores = () => window.cores.flatMap((v) => Array(PER_CORE).fill(v));
 const hist = [];
 for (let i = 0; i < 400; i++) { const used = Math.round((3.0 + 1.5 * i / 400) * GB); hist.push([now - (399 - i) * 3, 20, used, total - used]); }
 // The disk: 512 GB, 126 GB used. The clean-up list is what the server would offer; a test can change window.stor before pressing "Measure again".
@@ -42,11 +39,10 @@ window.fetch = async (url, o) => {
     return json({ done, failed, freed: done.length * GB, report: report() });
   }
   if (url.startsWith("/api/storage")) { window.scalls.push(url); return json(report()); }
-  if (url.startsWith("/api/performance/cores")) { window.coreCalls.push(url); return json({ mcores: mcores() }); }
   window.calls.push(url);
   const since = +(url.split("since=")[1] || 0), last = hist[hist.length - 1];
   const used = last[2];
-  const body = { time: last[0], interval: 1.9, cpu: { cores: window.cores, mcores: mcores(), busy: 40, load: [1.5, 1.2, 0.9], model: "Test CPU", count: window.cores.length },
+  const body = { time: last[0], interval: 1.9, cpu: { cores: window.cores, busy: 40, load: [1.5, 1.2, 0.9], model: "Test CPU", count: window.cores.length },
     memory: { total, used, available: total - used, free: GB, cache: 2 * GB, swap_total: 0, swap_used: 0 },
     uses: [{ key: "vm:1", label: "Windows Server", kind: "machine", bytes: 3.5 * GB, count: 1, given: 4 * GB }, { key: "vmos", label: "Yado One", kind: "vmos", bytes: 0.4 * GB, count: 1 },
       { key: "p:firefox", label: "firefox", kind: "program", bytes: 0.3 * GB, count: 4 }, { key: "system", label: "System and drivers", kind: "system", bytes: 0.2 * GB, count: 0 }],
