@@ -1,12 +1,12 @@
 {
- "id": "c-20261224-194839",
- "title": "Scattered 64 mCores + full-disk safety (audit pass)",
- "summary": "The Performance grid now draws 64 scattered mCore squares refreshing 8x a second. Plus a full disk-safety pass after today's lock-out: a full disk can no longer crash the console, backups and archives refuse to run when the drive is near full, the journal is capped so logs can't fill the disk, and the console warns from 85% full.",
+ "id": "c-20261224-202232",
+ "title": "64 mCores, full-disk safety, and true cloud DR",
+ "summary": "Three things. The Performance grid draws 64 scattered mCore squares refreshing 8x a second. A full disk-safety pass so a full drive can never lock you out again (console survives, backups/archives refuse near-full, journal capped, warning from 85%). And a real fix to disaster recovery: an Archive System Backup on Dropbox can now rebuild a bare machine on its own -- the vault header travels beside the archive, and a new restore-archive command (and the DR runbook) use it.",
  "changes": [
   "Processor grid: 64 scattered mCore squares, refreshing 8x a second",
-  "A full or read-only disk can no longer crash the console or Developers page",
-  "Backups and archives refuse to run when the drive is near full (warn from 85%)",
-  "The systemd journal is capped so logs can never fill the disk"
+  "A full disk can no longer crash the console; backups/archives refuse near-full; journal capped; warning from 85%",
+  "Archive backups are now restorable from the cloud alone (vault header stored beside the archive; new restore-archive command)",
+  "The DR runbook e-mail now gives the full cloud-recovery steps end to end"
  ],
  "pages": [
   {
