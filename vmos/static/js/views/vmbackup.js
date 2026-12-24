@@ -352,11 +352,16 @@ function machineCard(ctx, v, vid) {
 async function loadPoints(ctx, vid, box, name) {
   let r;
   try { r = await api(`/api/vmbackup/${vid}/points`); } catch (e) { clear(box).append(note("bad", e.message)); return; }
+  // Every destination this server has ever known about, not only the plan's current one -- a machine backed up to one place yesterday and
+  // another today keeps its whole history here, each point saying where it actually lives.
   const points = r.points.filter((p) => p.complete).slice().reverse();
   clear(box).append(h("div", { class: "muted", style: { fontSize: "13px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.02em" } }, "Existing Backups"),
     points.length ? h("table", { class: "dir-table", style: { width: "100%" } },
     h("tbody", {}, points.map((p) => h("tr", {},
       h("td", {}, icon("clock", 14), " ", h("span", { title: ago(p.time) }, fmtDate(p.time))), h("td", {}, typeChip(p.type)),
+      h("td", { class: "muted", style: { fontSize: "13px", whiteSpace: "nowrap" } }, icon("drive", 14), " ", p.destination_name || p.destination || "–"),
+      h("td", { class: "muted", style: { fontSize: "12px" } },
+        h("span", { style: { fontFamily: "monospace" }, title: "This backup's own folder name at its destination" }, p.id), " ", chip("pack", "", "A folder of compressed, encrypted .pack files -- one per disk -- plus its own point.json.")),
       h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
         h("button", { class: "btn sm ghost", type: "button", onclick: () => browseDialog(vid, name, p) }, icon("folder", 14), "File Level Restore…"), " ",
         h("button", { class: "btn sm ghost", type: "button", onclick: () => restoreDialog(ctx, vid, name, p, () => loadPoints(ctx, vid, box, name)) }, icon("download", 14), "Restore…")))))) :
@@ -460,7 +465,7 @@ function browseDialog(vid, name, point) {
 
   (async () => {
     let started;
-    try { started = await api(`/api/vmbackup/${vid}/browse`, { point: point.id }); }
+    try { started = await api(`/api/vmbackup/${vid}/browse`, { point: point.id, destination: point.destination }); }
     catch (e) { if (alive) clear(body).append(note("bad", e.message)); return; }
     let r;
     try {
@@ -493,7 +498,7 @@ function restoreDialog(ctx, vid, name, point, onDone) {
     actions: [{ label: "Cancel", kind: "ghost", value: "no" },
       { label: "Restore", kind: "primary", icon: "download", close: false, onclick: async () => {
         const r = await ctx.changing(to.value === "new" ? "Restore this backup as a new machine." : `Restore this backup over ${name}, overwriting it.`,
-          (pw) => api(`/api/vmbackup/${vid}/restore`, { admin_password: pw, point: point.id, to: to.value, new_name: newName.value }));
+          (pw) => api(`/api/vmbackup/${vid}/restore`, { admin_password: pw, point: point.id, destination: point.destination, to: to.value, new_name: newName.value }));
         if (!r) return false;
         toast(to.value === "new" ? "The new machine is ready." : "The machine was restored.", "ok");
         m.close(); onDone(); ctx.reload();
@@ -522,7 +527,9 @@ function restoreWizard(ctx, v) {
           state.points = r.points.filter((p) => p.complete).slice().reverse();
           clear(box).append(state.points.length ? h("div", { class: "stack", style: { gap: "8px" } }, state.points.map((p) => h("label", { class: "row", style: { gap: "8px", alignItems: "flex-start" } },
             h("input", { type: "radio", name: "rw-point", checked: state.point === p.id, onchange: () => { state.point = p.id; } }),
-            h("div", {}, h("div", {}, icon("clock", 14), " ", ago(p.time), " ", typeChip(p.type)), h("div", { class: "muted", style: { fontSize: "13px" } }, (TYPE_HELP[p.type] || ["", ""])[1]))))) :
+            h("div", {}, h("div", {}, icon("clock", 14), " ", ago(p.time), " ", typeChip(p.type), " ", h("span", { class: "muted", style: { fontSize: "13px" } }, icon("drive", 14), " ", p.destination_name || p.destination)),
+              h("div", { class: "muted", style: { fontSize: "13px" } }, (TYPE_HELP[p.type] || ["", ""])[1]),
+              h("div", { class: "muted", style: { fontSize: "12px", fontFamily: "monospace" } }, p.id))))) :
             h("p", { class: "muted", style: { margin: 0 } }, "No backups for this machine yet."));
         }).catch((e) => clear(box).append(note("bad", e.message)));
         return box;
@@ -550,8 +557,9 @@ function restoreWizard(ctx, v) {
           h("p", {}, state.to === "new" ? `This creates a new machine named “${state.new_name}”.` : `This overwrites ${names[state.vid] || state.vid} as it is now -- that cannot be undone.`));
       },
       onFinish: async () => {
+        const chosen = state.points.find((x) => x.id === state.point) || {};
         const r = await ctx.changing(state.to === "new" ? "Restore this backup as a new machine." : `Restore this backup over ${names[state.vid] || state.vid}, overwriting it.`,
-          (pw) => api(`/api/vmbackup/${state.vid}/restore`, { admin_password: pw, point: state.point, to: state.to, new_name: state.new_name }));
+          (pw) => api(`/api/vmbackup/${state.vid}/restore`, { admin_password: pw, point: state.point, destination: chosen.destination, to: state.to, new_name: state.new_name }));
         if (!r) return false;
         toast(state.to === "new" ? "The new machine is ready." : "The machine was restored.", "ok");
         ctx.reload();

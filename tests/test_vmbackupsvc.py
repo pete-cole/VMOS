@@ -452,6 +452,62 @@ def test_tick_is_throttled_to_once_a_minute(core):
     assert core.vmbk.points(vid, "system") == []              # too soon since the last check -- nothing ran
 
 
+# ---- Phase 2b: a machine's history must not vanish when the plan's destination moves on --------------------------------------------------------
+def _add_fake_pool(core, monkeypatch, pool_id, mount_dir):
+    """A second destination for points()'s own cross-destination tests, without the real Storage layout work (root helper, a real drive) that a
+    genuine pool needs: a bare pool record in the index, and C.mount_of redirected to a plain folder under tmp_path. Good enough for vmbackupsvc,
+    which only ever asks Storage for the record and the mount path -- never for how a pool got made."""
+    core.stor._put("pool", {"id": pool_id, "name": "Spare drive", "kind": "ext4", "level": "", "fs": "ext4", "mount": str(mount_dir),
+                             "array": "", "disks": [], "size": 0, "created": time.time()})
+    real_mount_of = vmbackupsvc.C.mount_of
+    monkeypatch.setattr(vmbackupsvc.C, "mount_of", lambda pid: str(mount_dir) if pid == pool_id else real_mount_of(pid))
+
+
+def test_points_merges_every_destination_so_a_machines_history_never_vanishes(core, monkeypatch, tmp_path):
+    """The bug this guards: back a machine up to one destination, point the plan somewhere else, back it up again -- the first backup must not
+    disappear from the machine's own history just because the plan (what "Back up now" currently writes to) moved on. points(vid) with no
+    destination given searches every destination this server has ever known, not only the plan's current one, and says where each point lives."""
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([1]) * 4096)
+    first = core.vmbk.run_now(ADM, vid)                                      # full backup, on "system"
+
+    _add_fake_pool(core, monkeypatch, "pool1", tmp_path / "pool1mount")
+    core.vmbk.set_allowed(ADM, "pool1", True)
+    core.vmbk.plan_set(ADM, [vid], "pool1", 30, "incremental")               # the admin switches the plan's destination
+    core._store(vid).write(4096, bytes([2]) * 4096)
+    second = core.vmbk.run_now(ADM, vid)                                     # full backup (a fresh destination has no chain yet), on "pool1"
+
+    merged = {p["id"]: p for p in core.vmbk.points(vid)}                     # no destination given -- every destination
+    assert set(merged) == {first["id"], second["id"]}
+    assert merged[first["id"]]["destination"] == "system"
+    assert merged[first["id"]]["destination_name"] == "This server's main drive"
+    assert merged[second["id"]]["destination"] == "pool1"
+    assert merged[second["id"]]["destination_name"] == "Spare drive"
+    # an explicit destination still narrows to just that one, as before, each point still tagged with where it lives
+    assert [p["id"] for p in core.vmbk.points(vid, "system")] == [first["id"]]
+    assert [p["id"] for p in core.vmbk.points(vid, "pool1")] == [second["id"]]
+
+
+def test_points_still_finds_a_destination_the_administrator_later_turned_off(core, monkeypatch, tmp_path):
+    """Turning a destination off (its opt-in for NEW backups) must not hide backups already sitting there -- that would make them both invisible
+    and, worse, unrestorable from the page, with the files still really on disk."""
+    vid = machine(core)
+    _add_fake_pool(core, monkeypatch, "pool1", tmp_path / "pool1mount")
+    core.vmbk.set_allowed(ADM, "pool1", True)
+    core.vmbk.plan_set(ADM, [vid], "pool1", 30, "incremental")
+    core._store(vid).write(0, bytes([3]) * 4096)
+    point = core.vmbk.run_now(ADM, vid)
+
+    core.vmbk.set_allowed(ADM, "pool1", False)                               # turned off for new backups
+    merged = core.vmbk.points(vid)
+    assert [p["id"] for p in merged] == [point["id"]]
+    assert merged[0]["destination"] == "pool1"
+    with pytest.raises(VMBackupError):
+        core.vmbk.points(vid, "pool1")                                      # asking for that one destination explicitly still needs it turned on
+
+
 # ---- Phase 3: file-level recovery and cross-backup search ------------------------------------------------------------------------------------
 def test_a_machine_id_that_is_not_the_real_shape_is_rejected_everywhere(core):
     """Every vmbackupsvc method that turns a vid into a path validates it first -- not just the newest ones. A machine id is always exactly ten

@@ -97,9 +97,9 @@ def register(app, core, S):
 
     @app.get("/api/vmbackup/{vid}/points", dependencies=S)
     def vmbackup_points(vid: str, dest: str = Query("", max_length=64)):
-        s = svc()
-        dest = dest or s.plan_get()["destination"]
-        return {"points": s.points(vid, dest) if dest else []}
+        """dest left out: every destination this server has ever known about, each point saying where it lives -- not just the plan's current
+        destination, so a machine's earlier backups never vanish from this list just because the plan (or a destination's own opt-in) moved on."""
+        return {"points": svc().points(vid, dest or None)}
 
     @app.post("/api/vmbackup/{vid}/run", dependencies=S)
     def vmbackup_run(vid: str, b: RunIn):

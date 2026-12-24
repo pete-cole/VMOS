@@ -134,9 +134,11 @@ class VMBackupManager:
         self.c.index.save()
         return self.destinations()
 
-    def _dest_root(self, dest_id) -> Path:
-        """Where this destination's VM Backups actually live: a folder of its own, next to Storage's "yado" volumes folder but never inside it."""
-        if dest_id not in self._allowed():
+    def _dest_root(self, dest_id, require_allowed=True) -> Path:
+        """Where this destination's VM Backups actually live: a folder of its own, next to Storage's "yado" volumes folder but never inside it.
+        require_allowed=False is for read-only history lookups across every destination (points()'s own "search everywhere" case): a destination
+        the administrator later turned off for NEW backups still has old ones sitting there, and those stay visible."""
+        if require_allowed and dest_id not in self._allowed():
             raise V.VMBackupError("That destination is not set up for VM Backups. Turn it on first, on the Storage page.")
         if dest_id == "system":
             return Path(self.c.cfg.vault_dir) / "vmbackups"
@@ -197,9 +199,30 @@ class VMBackupManager:
     def _key_for(self, vid) -> bytes:
         return self.c._vsub(vid, f"vmbk:{vid}", 32)
 
-    def points(self, vid, dest_id) -> list[dict]:
+    def _dest_name(self, dest_id) -> str:
+        row = next((d for d in self.destinations() if d["id"] == dest_id), None)
+        return row["name"] if row else dest_id
+
+    def points(self, vid, dest_id=None) -> list[dict]:
+        """Every backup point for this machine, oldest first. dest_id given: just that one destination's own points, as before (for a caller that
+        already knows exactly where a chosen point lives: restoring, browsing, forgetting). dest_id left out: every destination this server has
+        ever known about -- not only the plan's current one, and not only ones still turned on for new backups -- each point tagged with where it
+        actually lives (destination, destination_name). A machine backed up to one place yesterday and another today must not have yesterday's
+        history vanish from view just because the plan's destination, or a destination's own opt-in, moved on since."""
         vid = V.clean_vid(vid)
-        return [{k: v for k, v in p.items() if k != "path"} for p in V.list_points(self._dest_root(dest_id) / vid)]
+        if dest_id:
+            return [{**{k: v for k, v in p.items() if k != "path"}, "destination": dest_id, "destination_name": self._dest_name(dest_id)}
+                    for p in V.list_points(self._dest_root(dest_id) / vid)]
+        out = []
+        for d in self.destinations():
+            try:
+                root = self._dest_root(d["id"], require_allowed=False)
+            except V.VMBackupError:
+                continue
+            for p in V.list_points(root / vid):
+                out.append({**{k: v for k, v in p.items() if k != "path"}, "destination": d["id"], "destination_name": d["name"]})
+        out.sort(key=lambda p: p["id"])
+        return out
 
     def run_now(self, admin_pw, vid, kind=None, source="manual", wait=True) -> dict:
         """source="manual": a person pressed the button, admin_pw is checked. source="schedule": the plan's own schedule fired it -- no password
