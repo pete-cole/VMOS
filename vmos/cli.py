@@ -18,6 +18,42 @@ def _on_tmpfs(path):
     return fst in ("tmpfs", "ramfs")
 
 
+def _restore_sets(Config, set_paths, into, vol_pw):
+    """Rebuild a vault at `into` from backup set folders (oldest first), unlocking with `vol_pw`. Shared by `restore-backup` (folders already on
+    disk) and `restore-archive` (folders just extracted from an archive), so the two take exactly the same, proven path. The caller has already
+    checked that `into` does not exist."""
+    import json
+    import shutil
+    from pathlib import Path
+    from .blockstore import DiskStore
+    from .vault import Vault
+    into = Path(into)
+    first = Path(set_paths[0])
+    (into / "vms").mkdir(parents=True)
+    shutil.copy2(first / "header.json", into / "header.json")
+    v = Vault(Config(vault_dir=into))
+    v.unlock(vol_pw)
+    for s in map(Path, set_paths):
+        for diff in sorted(s.glob("*.diff")):
+            vid, disk, _ = diff.name.split(".")
+            d = into / "vms" / vid
+            if not (d / disk / "meta.enc").exists():
+                size = json.loads(open(diff, "rb").read().split(b"\n")[1])["size"]
+                DiskStore.create(d, vid, size, v.subkey(f"disk:{vid}:{disk}", 64), v.subkey(f"mac:{vid}"), v.subkey(f"meta:{vid}"), v.admin_pub, name=disk).close()
+            st = DiskStore.open(d, vid, v.subkey(f"disk:{vid}:{disk}", 64), v.subkey(f"mac:{vid}"), v.subkey(f"meta:{vid}"), v.admin_pub, name=disk)
+            st.import_diff(diff)
+            st.close()
+    last = Path(set_paths[-1])
+    shutil.copy2(last / "index.enc", into / "index.enc")
+    for m in last.glob("*.meta"):
+        d = into / "vms" / m.stem
+        shutil.copy2(m, d / "disk0" / "meta.enc")
+        shutil.rmtree(d / "disk0" / "snap", ignore_errors=True)
+        shutil.copytree(last / f"{m.stem}.snap", d / "disk0" / "snap")
+    for o in last.glob("*.overlay"):
+        shutil.copytree(o, into / "vms" / o.stem / "overlay")
+
+
 def main():
     ap = argparse.ArgumentParser("vmos")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -30,6 +66,10 @@ def main():
     r = sub.add_parser("restore-backup", help="rebuild a vault from backup sets (oldest first)")
     r.add_argument("sets", nargs="+")
     r.add_argument("--into", required=True)
+    ra = sub.add_parser("restore-archive", help="rebuild a vault from one Archive System Backups file (and its .header.json), e.g. one fetched from the cloud")
+    ra.add_argument("archive", help="the .yobk archive file")
+    ra.add_argument("--header", required=True, help="the .header.json saved next to the archive (carries the wrapped master key; opens with the volume password)")
+    ra.add_argument("--into", required=True)
     a = ap.parse_args()
 
     from .config import Config
@@ -111,39 +151,44 @@ def main():
         v.unlock(getpass.getpass("Volume password: "))
         print(Audit(cfg.vault_dir / "audit.log", v.subkey("audit")).verify())
     elif a.cmd == "restore-backup":
-        import shutil
         from pathlib import Path
-        from .blockstore import DiskStore
+        if Path(a.into).exists():
+            sys.exit("--into must not exist")
+        _restore_sets(Config, a.sets, a.into, getpass.getpass("Volume password: "))
+        print("restored into", a.into)
+    elif a.cmd == "restore-archive":
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from . import backuparchive as _ar, backups as _b
         from .vault import Vault
-        into = Path(a.into)
+        into, header, archive = Path(a.into), Path(a.header), Path(a.archive)
         if into.exists():
             sys.exit("--into must not exist")
-        first = Path(a.sets[0])
-        c = Config(vault_dir=into)
-        (into / "vms").mkdir(parents=True)
-        shutil.copy2(first / "header.json", into / "header.json")
-        v = Vault(c)
-        v.unlock(getpass.getpass("Volume password: "))
-        for s in map(Path, a.sets):
-            for diff in sorted(s.glob("*.diff")):
-                vid, disk, _ = diff.name.split(".")
-                d = into / "vms" / vid
-                if not (d / disk / "meta.enc").exists():
-                    import json
-                    size = json.loads(open(diff, "rb").read().split(b"\n")[1])["size"]
-                    DiskStore.create(d, vid, size, v.subkey(f"disk:{vid}:{disk}", 64), v.subkey(f"mac:{vid}"), v.subkey(f"meta:{vid}"), v.admin_pub, name=disk).close()
-                st = DiskStore.open(d, vid, v.subkey(f"disk:{vid}:{disk}", 64), v.subkey(f"mac:{vid}"), v.subkey(f"meta:{vid}"), v.admin_pub, name=disk)
-                st.import_diff(diff)
-                st.close()
-        last = Path(a.sets[-1])
-        shutil.copy2(last / "index.enc", into / "index.enc")
-        for m in last.glob("*.meta"):
-            d = into / "vms" / m.stem
-            shutil.copy2(m, d / "disk0" / "meta.enc")
-            shutil.rmtree(d / "disk0" / "snap", ignore_errors=True)
-            shutil.copytree(last / f"{m.stem}.snap", d / "disk0" / "snap")
-        for o in last.glob("*.overlay"):
-            shutil.copytree(o, into / "vms" / o.stem / "overlay")
+        if not header.exists():
+            sys.exit(f"header file not found: {header} (it is the .header.json saved next to the archive)")
+        if not archive.exists():
+            sys.exit(f"archive not found: {archive}")
+        vol_pw = getpass.getpass("Volume password: ")
+        # 1. the archive is encrypted with a key derived from this server's master key; the header carries that master key (wrapped), so the volume
+        #    password reconstructs it on a bare machine -- without the header the archive could not be opened from nothing.
+        keydir = Path(tempfile.mkdtemp(prefix="yado-ar-key-"))
+        setsdir = Path(tempfile.mkdtemp(prefix="yado-ar-sets-"))
+        try:
+            shutil.copy2(header, keydir / "header.json")
+            (keydir / "vms").mkdir()
+            kv = Vault(Config(vault_dir=keydir))
+            kv.unlock(vol_pw)
+            # 2. decrypt and extract the backup sets the archive holds
+            _ar.unpack_archive(archive, setsdir, kv.subkey("backup-archive"))
+            chain = _b.restore_chain(_b.list_sets(setsdir))
+            if not chain:
+                sys.exit("the archive holds no complete backup set to restore from")
+            # 3. rebuild from those sets exactly as restore-backup does
+            _restore_sets(Config, [str(setsdir / name) for name in chain], into, vol_pw)
+        finally:
+            shutil.rmtree(keydir, ignore_errors=True)
+            shutil.rmtree(setsdir, ignore_errors=True)
         print("restored into", into)
 
 if __name__ == "__main__":

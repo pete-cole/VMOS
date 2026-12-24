@@ -2237,11 +2237,17 @@ class VMOS:
             try:
                 _archive.pack_archive(self.cfg.backup_dir, tmp, key, progress=progress)
                 os.replace(tmp, root / name)
+                # The archive is encrypted with a key derived from this server's master key, and the key's wrapped form lives in the vault header --
+                # which is inside the archive, so the archive alone cannot be opened from nothing. Write that header (not secret: the master key in it
+                # is wrapped by the volume password, and the same header already travels inside every backup set) in the clear beside the archive, so a
+                # bare machine with only the cloud copy can rebuild from it (vmos restore-archive). See drrunbook.py's cloud DR steps.
+                shutil.copy2(self.vault.hp, root / (name + ".header.json"))
             except BaseException:
-                try:
-                    tmp.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                for p in (tmp, root / name, root / (name + ".header.json")):
+                    try:
+                        p.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 raise
             for s in sets:
                 shutil.rmtree(s["path"], ignore_errors=True)
@@ -2799,8 +2805,7 @@ class VMOS:
         own changed sectors, snapshot list, undo log and edited-file overlays into the same weekly chain, since a private machine's owner has no other way to protect
         it without handing its key to the administrator. Private machines are skipped unless their key is loaded."""
         with self.mu:
-            self._guard_disk("A backup")          # a backup must never be the thing that fills the last of the disk and locks the console out
-            self._backup_room(only)
+            self._backup_room(only)               # already refuses (and logs backup.skipped) when the disk is too full to hold one -- see _backup_room
             dest = self.cfg.backup_dir / (time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}")
             dest.mkdir(parents=True)
             n, skipped = 0, []

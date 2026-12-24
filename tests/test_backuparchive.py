@@ -322,3 +322,47 @@ def test_restoring_a_downloaded_archives_set_works_the_same_way(core, dev):
     assert any(m["id"] == vid for m in chk["summary"]["machines"])
     r = dev.archive_restore_apply(chk["token"], approved=True)
     assert r["job"] == "job-1"
+
+
+def test_full_dr_from_the_archive_alone_rebuilds_the_vault(core, tmp_path, monkeypatch):
+    """The whole point of tomorrow's test: the archive on the cloud, plus its .header.json, plus the volume password, must rebuild the server from a
+    bare machine. Before the header was written beside the archive this was impossible -- the key to open the archive was locked inside the archive."""
+    vid = machine(core, "Books")
+    core.backup()
+    core.archive_destination_set(ADM, "system")
+    r = core.archive_now()
+    assert core.backups_list() == []                                   # local copy cleared: the archive is now the ONLY copy
+    arcdir = core.cfg.vault_dir / "backuparchives"
+    archive_file = arcdir / r["name"]
+    header_file = arcdir / (r["name"] + ".header.json")
+    assert archive_file.exists() and header_file.exists()             # the header must travel beside the archive, or DR from nothing is impossible
+    core.lock()                                                        # a completely fresh machine: nothing of this vault is loaded
+
+    into = tmp_path / "restored-vault"
+    import vmos.cli as cli
+    monkeypatch.setattr(cli.getpass, "getpass", lambda *a, **k: VOL)
+    monkeypatch.setattr(cli.sys, "argv", ["vmos", "restore-archive", str(archive_file), "--header", str(header_file), "--into", str(into)])
+    cli.main()
+
+    from vmos.config import Config
+    from vmos.index import Index
+    from vmos.vault import Vault
+    v = Vault(Config(vault_dir=into))
+    v.unlock(VOL)                                                      # the rebuilt vault opens with the same volume password
+    assert v.unlocked                                                  # the archive was decrypted and the vault rebuilt from nothing but the cloud copy + password
+    idx = Index(into / "index.enc", v.subkey("index"))
+    assert vid in [m["id"] for m in idx.vms()]                        # and the machine registration is back (the system backup carries who/what exists, not machine disks)
+
+
+def test_restore_archive_without_the_header_cannot_open_it(core, tmp_path, monkeypatch):
+    core.backup()
+    core.archive_destination_set(ADM, "system")
+    r = core.archive_now()
+    archive_file = core.cfg.vault_dir / "backuparchives" / r["name"]
+    core.lock()
+    import vmos.cli as cli
+    monkeypatch.setattr(cli.getpass, "getpass", lambda *a, **k: VOL)
+    monkeypatch.setattr(cli.sys, "argv", ["vmos", "restore-archive", str(archive_file),
+                                          "--header", str(tmp_path / "nope.header.json"), "--into", str(tmp_path / "out")])
+    with pytest.raises(SystemExit):                                   # a clear failure, naming the missing header -- not a confusing crash
+        cli.main()

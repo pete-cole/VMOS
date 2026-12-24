@@ -160,12 +160,12 @@ def build_pdf(chain: list[str], sets: list[dict], archive_dest: dict | None, mem
         "a USB drive, another computer, your own cloud sync \u2014 copy it over the same way, to the same place."]
     if archive_dest:
         step2_lines.append(
-            f"This server also has an <b>Archive System Backups</b> copy on \u201c{archive_dest['name']}\u201d, made to save disk "
-            f"space. Worth knowing: that archived copy can only be opened by a Yado One that is already running with this same "
-            f"server's own vault \u2014 so by itself, it cannot rebuild a server from nothing. If you still have either backup "
-            f"folder above, you don't need it for this. If you don't, that archive alone will not get you through this restore; "
-            f"once you're back up, consider also keeping a plain copy of the weekly backup folder itself somewhere separate from "
-            f"this server, for exactly this situation.")
+            f"<b>If you have none of the folders above, use the Archive System Backups copy on \u201c{archive_dest['name']}\u201d.</b> This "
+            f"is the full-from-nothing path, and it needs two files that sit next to each other there: the newest archive, named "
+            f"<font face=\"Courier\">YadoOne Backup_&lt;date&gt;.yobk</font>, and its companion <font face=\"Courier\">...yobk.header.json</font>. "
+            f"Download <b>both</b> onto the new machine (from the Dropbox app or web, or with rclone) \u2014 the header is what lets the archive "
+            f"be opened with your volume password alone, so without it the archive cannot be restored. Then follow Step 3's <b>archive</b> path "
+            f"instead of the folders path. (The machine disks themselves are covered separately by Backup History, not by this archive.)")
     else:
         step2_lines.append(
             "There's no off-server copy of the backup folder configured for this server beyond what's on its own disk. If that "
@@ -196,6 +196,24 @@ def build_pdf(chain: list[str], sets: list[dict], archive_dest: dict | None, mem
         "Your previous vault is kept, untouched, at <font face=\"Courier\">/var/lib/vmos/vault-old</font> \u2014 nothing is thrown "
         "away by this step."], styles, code=restore_cmd))
     story.append(Spacer(1, 10))
+
+    if archive_dest:
+        archive_cmd = ("sudo systemctl stop vmos\n"
+                       "sudo -u vmos /opt/vmos/venv/bin/python -m vmos restore-archive \\\n"
+                       "    \"/path/to/YadoOne Backup_<date>.yobk\" \\\n"
+                       "    --header \"/path/to/YadoOne Backup_<date>.yobk.header.json\" \\\n"
+                       "    --into /var/lib/vmos/vault-restored\n"
+                       "sudo mv /var/lib/vmos/vault /var/lib/vmos/vault-old && sudo mv /var/lib/vmos/vault-restored /var/lib/vmos/vault\n"
+                       "sudo systemctl start vmos")
+        story.append(Paragraph("<b>Archive path</b> \u2014 use this instead if you restored from the Archive System Backups copy (the two "
+                               "files you downloaded in Step 2), rather than backup folders. Point both paths at where you downloaded them; "
+                               "the volume-password prompt works exactly the same.", styles["YCallout"]))
+        story.append(Spacer(1, 6))
+        story.append(_step(3, "Restore and start Yado One \u2014 from the archive", [
+            "Run this one block instead of the one above. The two files must be the matching pair (same date): the archive cannot be opened "
+            "without its header. Your previous vault, if any, is still kept untouched at "
+            "<font face=\"Courier\">/var/lib/vmos/vault-old</font>."], styles, code=archive_cmd))
+        story.append(Spacer(1, 10))
 
     story.append(_step(4, "Sign back in", [
         "Open this machine's address in a browser and sign in with your usual admin password, exactly as before \u2014 nothing "

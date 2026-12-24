@@ -31,6 +31,7 @@ def test_build_pdf_is_a_real_pdf_with_the_right_commands_and_no_watermark_text()
     assert "restore-backup" in text and "vault-restored" in text and "systemctl start vmos" in text
     assert "16 GB" in text and "100 GB" in text and "4 processor cores" in text
     assert "My Dropbox" in text                                    # the archive-destination caveat names it
+    assert "restore-archive" in text and ".header.json" in text    # the full-from-nothing cloud path, and the header that makes it possible
     assert "YADO" in text and "ONE" in text
 
 

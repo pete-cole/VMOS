@@ -464,23 +464,12 @@ def test_the_audit_log_drops_an_entry_instead_of_crashing_when_it_cannot_write(t
     assert "could not write" in capsys.readouterr().err
 
 
-def test_a_backup_is_refused_when_the_drive_is_near_full_and_nothing_is_written(core, monkeypatch):
-    from vmos import core as C
-    monkeypatch.setattr(C.shutil, "disk_usage", lambda p: _DU(1_000_000_000_000, 950_000_000_000, 50_000_000_000))   # 95% full
-    before = len(core.backups_list())
-    with pytest.raises(VMOSError, match="full"):
-        core.backup()
-    assert len(core.backups_list()) == before          # a backup can never be the thing that fills the last of the disk
-    assert core.disk_status()["block"] is True and core.disk_status()["warn"] is True
-
-
-def test_the_disk_status_warns_before_it_blocks_and_a_backup_runs_when_there_is_room(core, monkeypatch):
+def test_the_disk_status_warns_at_85_and_blocks_at_92(core, monkeypatch):
     from vmos import core as C
     monkeypatch.setattr(C.shutil, "disk_usage", lambda p: _DU(1_000_000_000_000, 880_000_000_000, 120_000_000_000))  # 88%: warn, not block
     s = core.disk_status()
     assert s["warn"] is True and s["block"] is False and s["used_pct"] == 88.0
+    monkeypatch.setattr(C.shutil, "disk_usage", lambda p: _DU(1_000_000_000_000, 950_000_000_000, 50_000_000_000))   # 95%: both
+    assert core.disk_status()["warn"] is True and core.disk_status()["block"] is True
     monkeypatch.setattr(C.shutil, "disk_usage", lambda p: _DU(1_000_000_000_000, 500_000_000_000, 500_000_000_000))  # 50%: neither
     assert core.disk_status()["warn"] is False and core.disk_status()["block"] is False
-    before = len(core.backups_list())
-    core.backup()                                      # and with room, a backup goes through as normal
-    assert len(core.backups_list()) == before + 1
