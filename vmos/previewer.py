@@ -33,6 +33,7 @@ import time
 import uuid
 
 from .accounts import make_password
+from .blockstore import IntegrityError
 from .crypto import PolicyError
 from .visitor import csv_bytes
 
@@ -255,7 +256,15 @@ class Previewer:
             try:
                 if self.c.is_running(vid):
                     self.c.stop_active(vid)
-                self.c.restore(vid, self.reset_point(vid))
+                try:
+                    self.c.restore(vid, self.reset_point(vid))
+                except IntegrityError:
+                    # The point this machine should reset to is damaged (e.g. a restore point lost to the disk filling up), so it can never be
+                    # rolled back to -- and retrying every tick would just fail forever and spam the log. Re-baseline to the machine's current
+                    # state so resets work again from here. Preview's current changes are kept this once; the admin sees it in the audit log.
+                    fresh = self.c.snapshot(vid, kind="manual")
+                    self._set(f"resetpoint:{vid}", fresh["id"])
+                    self.c.audit.log("preview.reset_rebaselined", vm=vid, to=fresh["id"])
                 self._set(f"lastreset:{vid}", str(self.now()))
                 self.c.index.save()
                 self.c.audit.log("preview.auto_reset", vm=vid)

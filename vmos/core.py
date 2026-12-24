@@ -2527,7 +2527,7 @@ class VMOS:
 
     # ---- snapshots ------------------------------------------------------------------------------------------------
     def _api_snap(self, s):
-        return {"id": s["id"], "created": s["created"], "kind": s["kind"], "protected": bool(s.get("sig"))}
+        return {"id": s["id"], "created": s["created"], "kind": s["kind"], "protected": bool(s.get("sig")), "damaged": bool(s.get("damaged"))}
 
     def snapshots(self, vid):
         self._not_private(vid)

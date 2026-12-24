@@ -79,9 +79,10 @@ export function mount() {
     for (let i = 0; i < 4; i++) {
       const s = snaps[i];
       if (!s) { film.append(h("div", { class: "slot empty" }, h("div", {}, icon("clock", 22), h("div", { style: { marginTop: "6px" } }, "Empty slot")))); continue; }
-      film.append(h("div", { class: `slot ${s.protected ? "prot" : i === 0 ? "new" : ""}` }, h("div", { class: "row", style: { gap: "8px" } }, h("span", { class: `chip ${i === 0 ? "ice" : ""}` }, i === 0 ? "Newest" : `${i + 1} back`), s.protected ? h("span", { class: "chip admin" }, icon("lock", 13), "Locked") : null),
-        h("div", { class: "t" }, ago(s.created)), h("div", { class: "hint" }, KIND[s.kind] || s.kind),
-        h("div", { class: "row", style: { gap: "8px" } }, h("button", { class: "btn sm primary", disabled: !!(job && job.status === "running"), onclick: () => restore(s, i) }, icon("rewind", 15), "Restore"), h("button", { class: "btn sm admin", title: s.protected ? "Allow this point to be replaced" : "Never discard this point", onclick: () => lock(s) }, icon(s.protected ? "unlock" : "lock", 15), s.protected ? "Unlock" : "Lock"))));
+      film.append(h("div", { class: `slot ${s.damaged ? "" : s.protected ? "prot" : i === 0 ? "new" : ""}` }, h("div", { class: "row", style: { gap: "8px" } }, h("span", { class: `chip ${i === 0 ? "ice" : ""}` }, i === 0 ? "Newest" : `${i + 1} back`),
+        s.damaged ? h("span", { class: "chip warn", title: "This restore point's saved data was lost (most likely when the disk filled up); it can't be rolled back to. It falls off the list on its own as newer points are made." }, icon("alert", 13), "Damaged") : s.protected ? h("span", { class: "chip admin" }, icon("lock", 13), "Locked") : null),
+        h("div", { class: "t" }, ago(s.created)), h("div", { class: "hint" }, s.damaged ? "Damaged \u2014 cannot be used" : KIND[s.kind] || s.kind),
+        s.damaged ? null : h("div", { class: "row", style: { gap: "8px" } }, h("button", { class: "btn sm primary", disabled: !!(job && job.status === "running"), onclick: () => restore(s, i) }, icon("rewind", 15), "Restore"), h("button", { class: "btn sm admin", title: s.protected ? "Allow this point to be replaced" : "Never discard this point", onclick: () => lock(s) }, icon(s.protected ? "unlock" : "lock", 15), s.protected ? "Unlock" : "Lock"))));
     }
   }
   async function take() {

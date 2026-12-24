@@ -204,9 +204,21 @@ class DiskStore:
         if self.snaps:
             sid = self.snaps[-1]["id"]
             seen = bytearray((self.size // SECTOR + 7) // 8)
-            for n, _ in self._read_log(sid):                 # streamed, so opening a disk whose update wrote many gigabytes costs time, never memory
-                if n >> 3 < len(seen):
-                    seen[n >> 3] |= 1 << (n & 7)
+            try:
+                for n, _ in self._read_log(sid):             # streamed, so opening a disk whose update wrote many gigabytes costs time, never memory
+                    if n >> 3 < len(seen):
+                        seen[n >> 3] |= 1 << (n & 7)
+            except IntegrityError:
+                # This restore point's undo log is damaged -- e.g. a write of it was cut off when the disk filled up. The live disk itself is
+                # untouched; only this one restore point is unusable. Opening the disk MUST NOT fail over that, or the machine cannot start at all.
+                # Quarantine the damaged point (kept in the list, flagged, so it is never silently restored to) and start a fresh one to log into.
+                self.snaps[-1]["damaged"] = True
+                fresh = {"id": uuid.uuid4().hex[:12], "created": time.time(), "kind": "auto", "sig": None}
+                self.snaps.append(fresh)
+                self._save()
+                self._seen = bytearray((self.size // SECTOR + 7) // 8)
+                self._logfd = os.open(self._lp(fresh["id"]), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+                return
             self._seen = seen
             self._logfd = os.open(self._lp(sid), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
 
@@ -231,7 +243,7 @@ class DiskStore:
             while len(b := f.read(REC)) == REC:           # a torn trailing record (crash) is ignored
                 rec, tag = b[:8 + SECTOR], b[8 + SECTOR:]
                 if mac(self.mk, key, rec) != tag:
-                    raise IntegrityError(f"undo log {sid} failed authentication")
+                    raise IntegrityError(f"restore point {sid} is damaged: its saved changes failed their integrity check")
                 yield struct.unpack("<Q", rec[:8])[0], rec[8:]
 
     def _drop(self, i):
@@ -287,6 +299,9 @@ class DiskStore:
         with self.lock:
             ids = [s["id"] for s in self.snaps]
             i = ids.index(sid)
+            bad = next((s["id"] for s in self.snaps[i:] if s.get("damaged")), None)
+            if bad:                                     # a damaged restore point in the range cannot be read back; say so plainly instead of failing mid-way with a MAC error
+                raise IntegrityError(f"restore point {bad} is damaged (its saved changes were lost, most likely when the disk filled up), so this rollback cannot be done. Delete that restore point, then roll back to a later one.")
             self.flush()
             logs = ids[i:]                              # oldest -> newest: for a sector saved more than once, the oldest saved copy is the state at the restore point
             total = max(1, sum(self._lp(lid).stat().st_size for lid in logs if self._lp(lid).exists()))

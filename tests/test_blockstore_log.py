@@ -152,3 +152,37 @@ def test_a_backup_empties_the_changed_map_on_the_drive_too(tmp_path, vault):
     s.write(2 * SECTOR, sec(2, 1))
     t = reopen(s, vault)
     assert t.dirty_bytes() == REC                                                      # only what changed since the backup
+
+
+def test_a_disk_with_a_damaged_latest_restore_point_still_opens_and_quarantines_it(tmp_path, vault):
+    """The 24/25 Dec incident: a restore point's undo log was cut off when the disk filled up, and opening the disk read that log to rebuild its
+    state -- so the machine could not start at all. Opening must survive it: the live disk is intact, so quarantine the one damaged point and
+    start a fresh one, rather than refusing to open."""
+    s = make(tmp_path, vault)
+    s.write(0, sec(0, 1))
+    snap = s.take_snapshot("one")
+    s.write(0, sec(0, 2))                                                # logs the pre-image of sector 0 into "one"'s undo log
+    p = s._lp(snap["id"])
+    d = bytearray(p.read_bytes())
+    assert len(d) >= REC
+    d[10] ^= 0xFF                                                        # corrupt a byte inside the record, as a torn/overwritten write would
+    p.write_bytes(bytes(d))
+    s2 = reopen(s, vault)                                                # must NOT raise
+    assert s2.read(0, SECTOR) == sec(0, 2)                               # the live disk is untouched
+    assert any(x["id"] == snap["id"] and x.get("damaged") for x in s2.snaps)   # the damaged point is flagged, not silently dropped
+    assert s2.snaps[-1]["id"] != snap["id"] and not s2.snaps[-1].get("damaged")  # a fresh point was started to log into
+    s2.write(SECTOR, sec(1, 9))                                          # and the machine keeps working normally
+    fresh = s2.take_snapshot("after")
+    s2.write(SECTOR, sec(1, 10))
+    s2.restore(fresh["id"])
+    assert s2.read(SECTOR, SECTOR) == sec(1, 9)
+
+
+def test_rolling_back_to_a_damaged_restore_point_fails_clearly(tmp_path, vault):
+    s = make(tmp_path, vault)
+    s.write(0, sec(0, 1)); snap = s.take_snapshot("one"); s.write(0, sec(0, 2))
+    p = s._lp(snap["id"]); d = bytearray(p.read_bytes()); d[10] ^= 0xFF; p.write_bytes(bytes(d))
+    s2 = reopen(s, vault)
+    dmg = next(x["id"] for x in s2.snaps if x.get("damaged"))
+    with pytest.raises(IntegrityError, match="damaged"):                 # a plain "this restore point is damaged", not a cryptic MAC error mid-way
+        s2.restore(dmg)
