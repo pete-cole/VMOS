@@ -1,10 +1,10 @@
 {
- "id": "c-20261224-145732",
- "title": "mCores: a finer CPU-assignment unit",
- "summary": "Machines can now be given a guaranteed, bursty share of the processor in a finer unit than a whole CPU, and the Performance page shows the budget and redraws its processor grid much faster.",
+ "id": "c-20261224-151548",
+ "title": "64 mCores on the grid, and a floor with no ceiling",
+ "summary": "The processor grid now draws in mCores, matching the budget already named underneath it, and a machine's guaranteed CPU floor can go all the way up to the server's whole budget.",
  "changes": [
-  "The Performance page's processor card shows the server's mCore budget (64 on a 16-core server), and its grid of cores now redraws itself every eighth of a second",
-  "A machine's own guaranteed CPU floor (in mCores) can be set from its Settings dialog, and shows as a chip on its card when set"
+  "The Performance page's processor grid now shows 64 small squares (one per mCore) instead of 16, each glowing with its own real core's busy percent",
+  "A machine's Guaranteed CPU floor (Machine settings) can now be set all the way up to the server's whole mCore budget, not capped by that machine's own CPU count"
  ],
  "pages": [
   {
