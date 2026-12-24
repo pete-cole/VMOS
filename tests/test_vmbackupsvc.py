@@ -11,7 +11,7 @@ import pytest
 
 from conftest import ADM, VOL
 from vmos.core import VMOS, VMOSError
-from vmos.vmbackup import VMBackupError, point_timestamp
+from vmos.vmbackup import VMBackupError, point_timestamp, system_tz_name
 import vmos.vmbackupsvc as vmbackupsvc
 
 NEEDS_FS = "needs pytsk3, mke2fs and a static busybox"
@@ -53,7 +53,8 @@ def test_plan_set_validates_machines_destination_and_keep_days(core):
         core.vmbk.plan_set(ADM, [vid], "not-allowed-yet", 30, "incremental")   # destination never opted in
     plan = core.vmbk.plan_set(ADM, [vid], "system", 14, "differential")
     assert plan == {"machines": [vid], "destination": "system", "keep_days": 14, "steady_type": "differential",
-                     "schedule": {"on": False, "every": "week", "day": 5, "time": "02:00"}, "new_full_days": 0.0, "next": 0}
+                     "schedule": {"on": False, "every": "week", "day": 5, "time": "02:00", "tz": system_tz_name()},
+                     "new_full_days": 0.0, "next": 0}
 
 
 def test_run_now_requires_the_machine_to_be_in_the_plan_and_a_destination_set(core):
@@ -465,13 +466,35 @@ def test_plan_set_validates_and_stores_the_schedule(core):
     with pytest.raises(VMBackupError):
         core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental", new_full_days=-5)
     plan = core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental",
-                               schedule={"on": True, "every": "week", "day": 2, "time": "02:00"}, new_full_days=90)
-    assert plan["schedule"] == {"on": True, "every": "week", "day": 2, "time": "02:00"}
+                               schedule={"on": True, "every": "week", "day": 2, "time": "02:00", "tz": "Europe/Kiev"}, new_full_days=90)
+    assert plan["schedule"] == {"on": True, "every": "week", "day": 2, "time": "02:00", "tz": "Europe/Kiev"}
     assert plan["new_full_days"] == 90
     assert plan["next"] > time.time()                     # a due time was computed the moment the schedule was turned on
 
     off = core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")      # schedule omitted -> back to off
-    assert off["schedule"] == {"on": False, "every": "week", "day": 5, "time": "02:00"} and off["next"] == 0
+    assert off["schedule"] == {"on": False, "every": "week", "day": 5, "time": "02:00", "tz": system_tz_name()} and off["next"] == 0
+
+
+def test_timezones_lists_the_zones_and_names_this_servers_own(core):
+    tz = core.vmbk.timezones()
+    assert "Europe/Kiev" in tz["zones"] and tz["zones"] == sorted(tz["zones"])
+    assert tz["system"] == system_tz_name()
+
+
+def test_plan_sets_next_due_time_using_the_schedules_own_zone_not_the_servers(core, monkeypatch):
+    """Two plans with the same weekday and clock time, in different zones, must not land on the same real moment -- next is computed from the
+    schedule's own "tz", never silently from whatever this server's own clock happens to be set to."""
+    monkeypatch.setenv("TZ", "Pacific/Auckland")                 # a server whose own clock is nowhere near Kiev
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    plan = core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental",
+                               schedule={"on": True, "every": "day", "time": "02:00", "tz": "Europe/Kiev"})
+    from zoneinfo import ZoneInfo
+    import datetime as dt
+    due_in_kiev = dt.datetime.fromtimestamp(plan["next"], ZoneInfo("Europe/Kiev"))
+    assert (due_in_kiev.hour, due_in_kiev.minute) == (2, 0)      # the chosen zone's own clock reads 02:00 at the due moment...
+    due_in_server = dt.datetime.fromtimestamp(plan["next"], ZoneInfo("Pacific/Auckland"))
+    assert (due_in_server.hour, due_in_server.minute) != (2, 0)  # ...even though this server's own clock does not
 
 
 def test_new_full_cadence_forces_a_fresh_full_when_the_last_one_is_old_enough(core):

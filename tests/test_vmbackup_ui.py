@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from demosite import ADM, Site                                          # noqa: E402
 from test_dev_ui import browser, open_console                            # noqa: E402,F401
 from test_dir_people_ui import approve, until                            # noqa: E402
+from vmos.vmbackup import system_tz_name                                 # noqa: E402
 
 
 @pytest.fixture
@@ -90,6 +91,7 @@ def test_the_schedule_and_new_full_cadence_save_and_survive_a_reload(browser, si
     pg.click("label:has-text(\"This server's main drive\") input[type=checkbox]")
     approve(pg)
     until(lambda: pg.locator("label:has-text(\"This server's main drive\") input[type=checkbox]").is_checked())
+    until(lambda: "No backup destination is turned on yet" not in pg.inner_text("main, .main"))
 
     # set up the plan (machine, destination, a monthly schedule, a new-full cadence) through the Backup Plans section's wizard
     pg.click("button:has-text('Create a plan…')")
@@ -111,7 +113,7 @@ def test_the_schedule_and_new_full_cadence_save_and_survive_a_reload(browser, si
     approve(pg)
     until(lambda: pg.locator("dialog[open]").count() == 0)
     plan = site.core.vmbk.plan_get()
-    assert plan["schedule"] == {"on": True, "every": "month", "day": 10, "time": "04:15"}
+    assert plan["schedule"] == {"on": True, "every": "month", "day": 10, "time": "04:15", "tz": system_tz_name()}
     assert plan["new_full_days"] == 45
     until(lambda: "On day 10 of every month at 04:15" in pg.inner_text("main, .main"))
 
@@ -128,6 +130,7 @@ def test_the_schedule_and_new_full_cadence_save_and_survive_a_reload(browser, si
     until(lambda: pg.locator("dialog[open] label:has-text('Back up automatically on a schedule') input[type=checkbox]").is_checked())   # step 4
     assert pg.input_value("dialog[open] input[aria-label='Day of the month']") == "10"
     assert pg.input_value("dialog[open] input[aria-label=Time]") == "04:15"
+    assert pg.input_value("dialog[open] select[aria-label='Time zone']") == system_tz_name()
     pg.click("dialog[open] button:has-text('Cancel')")
     until(lambda: pg.locator("dialog[open]").count() == 0)
     assert not pg.errors
@@ -139,6 +142,7 @@ def test_the_guided_setup_wizard_walks_through_and_saves_a_plan(browser, site):
     pg.click("label:has-text(\"This server's main drive\") input[type=checkbox]")
     approve(pg)
     until(lambda: pg.locator("label:has-text(\"This server's main drive\") input[type=checkbox]").is_checked())
+    until(lambda: "No backup destination is turned on yet" not in pg.inner_text("main, .main"))
 
     pg.click("button:has-text('Guided setup…')")
     pg.wait_for_selector("dialog[open]")
@@ -162,7 +166,52 @@ def test_the_guided_setup_wizard_walks_through_and_saves_a_plan(browser, site):
     until(lambda: pg.locator("dialog[open]").count() == 0)
 
     plan = site.core.vmbk.plan_get()
-    assert plan["destination"] == "system" and plan["schedule"] == {"on": True, "every": "week", "day": 2, "time": "05:00"}
+    assert plan["destination"] == "system" and plan["schedule"] == {"on": True, "every": "week", "day": 2, "time": "05:00", "tz": system_tz_name()}
+    assert not pg.errors
+
+
+def test_the_schedules_time_zone_can_be_chosen_and_survives_a_reload(browser, site):
+    pg = open_console(browser, site, route="vmbackup")
+    pg.wait_for_selector("h1:has-text('Backup and Disaster Recovery')")
+    pg.click("label:has-text(\"This server's main drive\") input[type=checkbox]")
+    approve(pg)
+    until(lambda: pg.locator("label:has-text(\"This server's main drive\") input[type=checkbox]").is_checked())
+    until(lambda: "No backup destination is turned on yet" not in pg.inner_text("main, .main"))
+
+    pg.click("button:has-text('Create a plan…')")
+    pg.wait_for_selector("dialog[open]")
+    pg.click("dialog[open] button:has-text('Next')")                                           # step 1: just the explanation
+    pg.click("dialog[open] label:has-text('Accounts desk') input[type=checkbox]")              # step 2: machines + destination
+    pg.select_option("dialog[open] select", label="This server's main drive")
+    pg.click("dialog[open] button:has-text('Next')")
+    pg.click("dialog[open] button:has-text('Next')")                                           # step 3: keep the defaults
+
+    pg.click("dialog[open] label:has-text('Back up automatically on a schedule') input[type=checkbox]")  # step 4
+    pg.select_option("dialog[open] select[aria-label='How often']", "day")
+    pg.fill("dialog[open] input[aria-label=Time]", "02:00")
+    pg.select_option("dialog[open] select[aria-label='Time zone']", "Europe/Kiev")
+    pg.click("dialog[open] button:has-text('Next')")
+    assert "Every day at 02:00 (Europe/Kiev)" in pg.inner_text("dialog[open]")                  # step 5: review
+
+    pg.click("dialog[open] button:has-text('Save plan')")
+    approve(pg)
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+    plan = site.core.vmbk.plan_get()
+    assert plan["schedule"]["tz"] == "Europe/Kiev"
+    until(lambda: "(Europe/Kiev)" in pg.inner_text("main, .main"))
+
+    pg.reload()
+    pg.wait_for_selector("h1:has-text('Backup and Disaster Recovery')")
+    until(lambda: "(Europe/Kiev)" in pg.inner_text("main, .main"))
+    pg.click("button:has-text('Edit…')")
+    pg.wait_for_selector("dialog[open]")
+    pg.click("dialog[open] button:has-text('Next')")                                           # step 1
+    pg.click("dialog[open] button:has-text('Next')")                                           # step 2
+    pg.click("dialog[open] button:has-text('Next')")                                           # step 3
+    until(lambda: pg.locator("dialog[open] label:has-text('Back up automatically on a schedule') input[type=checkbox]").is_checked())  # step 4
+    assert pg.input_value("dialog[open] select[aria-label='Time zone']") == "Europe/Kiev"
+    pg.click("dialog[open] button:has-text('Cancel')")
+    until(lambda: pg.locator("dialog[open]").count() == 0)
     assert not pg.errors
 
 

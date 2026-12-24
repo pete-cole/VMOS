@@ -29,7 +29,9 @@ import shutil
 import struct
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo, available_timezones
 
 from cryptography.exceptions import InvalidTag
 
@@ -398,16 +400,48 @@ def clean_new_full_days(value) -> float:
     return n
 
 
-# ---- the schedule (days of the week, once weekly, once monthly, at a time) -----------------------------------------------------------------------
+# ---- the schedule (days of the week, once weekly, once monthly, at a time, in a chosen time zone) -------------------------------------------------
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+ZONEINFO_DIR = "/usr/share/zoneinfo/"
+
+
+def system_tz_name() -> str:
+    """The name (e.g. "Europe/Kiev") of whichever time zone this server's own clock -- and so every one of Python's own un-zoned time.localtime
+    / time.mktime calls -- is already set to, so a schedule built with no zone of its own fires exactly where it always did before this had a
+    zone at all. The standard Linux precedence, in order: the "TZ" environment variable, if one is set (this is what time.localtime itself
+    honors first, ahead of the system's own file, whenever it is set); otherwise /etc/localtime, a symlink into the system's own copy of the
+    IANA zone database, whose target's path past "zoneinfo/" is the zone's own name. Falls back to "UTC" if neither can be read, or names a
+    zone this server's own copy of the database does not actually have, so there is always something usable either way -- this is only ever
+    offered as a starting point a schedule can be built from, never relied on silently once a schedule has its own zone recorded."""
+    tz = os.environ.get("TZ", "").strip()
+    if tz in available_timezones():
+        return tz
+    try:
+        target = os.path.realpath("/etc/localtime")
+        name = target.split(ZONEINFO_DIR, 1)[1] if ZONEINFO_DIR in target else ""
+    except OSError:
+        name = ""
+    return name if name in available_timezones() else "UTC"
+
+
+def _valid_tz(tz) -> str | None:
+    tz = str(tz or "").strip()
+    return tz if tz in available_timezones() else None
 
 
 def clean_schedule(s) -> dict:
-    """{"on": bool, "every": "day"|"week"|"month", "day": 0-6 (week) or 1-28 (month), "time": "03:30"}. "day" is ignored (but still returned) when
-    every is "day". Off by default: a VM Backups plan with no schedule simply waits for "Back up now"."""
+    """{"on": bool, "every": "day"|"week"|"month", "day": 0-6 (week) or 1-28 (month), "time": "03:30", "tz": "Europe/Kiev"}. "day" is ignored (but
+    still returned) when every is "day". Off by default: a VM Backups plan with no schedule simply waits for "Back up now".
+
+    "tz" is whichever IANA time zone the day and time above are meant in -- not necessarily this server's own, and not necessarily whichever
+    zone it is reckoned in by the time this is read back (a server can be moved, or just have its own clock's zone changed, long after a
+    schedule was set): a schedule is self-contained, so it goes on firing at the same real, intended moment regardless of either. It defaults
+    to this server's own zone (system_tz_name) the first time a schedule is turned on with none chosen; from then on it is only ever whatever
+    the administrator last picked, carried forward as-is by every other field's own validation here."""
     if not isinstance(s, dict) or not s.get("on"):
-        return {"on": False, "every": "week", "day": 5, "time": "02:00"}         # Saturday at 2am once turned on, a reasonable quiet-hours default
+        tz = (isinstance(s, dict) and _valid_tz(s.get("tz"))) or system_tz_name()
+        return {"on": False, "every": "week", "day": 5, "time": "02:00", "tz": tz}  # Saturday at 2am once turned on, a reasonable quiet-hours default
     every = str(s.get("every") or "week")
     if every not in ("day", "week", "month"):
         raise VMBackupError("Choose daily, weekly or monthly.")
@@ -422,21 +456,37 @@ def clean_schedule(s) -> dict:
         raise VMBackupError("Pick a day of the week.")
     if every == "month" and not 1 <= day <= 28:
         raise VMBackupError("Pick a day from 1 to 28 (every month has those).")
-    return {"on": True, "every": every, "day": day, "time": tm}
+    tz = _valid_tz(s.get("tz"))
+    if s.get("tz") and not tz:
+        raise VMBackupError("Choose a real time zone.")
+    return {"on": True, "every": every, "day": day, "time": tm, "tz": tz or system_tz_name()}
 
 
 def next_run(s: dict, after: float) -> float:
-    """The next time (seconds since 1970, local clock) the schedule is due after `after`. 0 when it is off."""
+    """The next time (seconds since 1970) the schedule is due after `after`, reckoned in the schedule's own time zone ("tz") rather than
+    whatever this server's own clock happens to be set to -- so "02:00 in Europe/Kiev" fires at the same real moment, and keeps firing at the
+    same wall-clock time of day in that zone, across a daylight-saving change there, however this server itself is set or where it later moves
+    to. 0 when it is off.
+
+    Each candidate day is a plain calendar date (today's date in that zone, plus a whole number of days -- date arithmetic alone, never
+    built by adding a day to an already-zoned moment), with its own fresh zoned 02:00 (or whatever the time is) built from scratch every time:
+    that is what keeps a daylight-saving shift partway through the search from ever throwing a later candidate's wall-clock date off by one,
+    the same way the server-local version this replaces relied on time.mktime to normalize a (year, month, day+N) tuple instead of walking the
+    clock forward a day at a time."""
     if not s.get("on"):
         return 0.0
     hh, mm = (int(x) for x in s["time"].split(":"))
-    t0 = time.localtime(after)
+    try:
+        tz = ZoneInfo(s.get("tz") or system_tz_name())
+    except Exception:
+        tz = ZoneInfo("UTC")
+    start = datetime.fromtimestamp(after, tz).date()
     for add in range(0, 62):
-        d = time.localtime(time.mktime((t0.tm_year, t0.tm_mon, t0.tm_mday + add, hh, mm, 0, 0, 0, -1)))
-        ts = time.mktime(d)
+        d = start + timedelta(days=add)
+        ts = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz).timestamp()
         if ts <= after:
             continue
-        if s["every"] == "day" or (s["every"] == "week" and d.tm_wday == s["day"]) or (s["every"] == "month" and d.tm_mday == s["day"]):
+        if s["every"] == "day" or (s["every"] == "week" and d.weekday() == s["day"]) or (s["every"] == "month" and d.day == s["day"]):
             return ts
     return 0.0
 
@@ -450,7 +500,13 @@ def describe_schedule(s: dict) -> str:
         when = f"Every {DAYS[s['day']]}"
     else:
         when = f"On day {s['day']} of every month"
-    return f"{when} at {s['time']}"
+    return f"{when} at {s['time']} ({s.get('tz') or system_tz_name()})"
+
+
+def list_timezones() -> list[str]:
+    """Every time zone name this server's own copy of the IANA database knows, for a schedule's own picker -- alphabetical, same list every
+    time (available_timezones() is a set, so the sort order is not otherwise guaranteed)."""
+    return sorted(available_timezones())
 
 
 def vm_meta_snapshot(vm_row: dict) -> dict:

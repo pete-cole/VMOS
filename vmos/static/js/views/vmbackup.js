@@ -53,11 +53,14 @@ const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
 function describeSchedule(s) {
   if (!s.on) return "Not scheduled -- only when you press “Back up now”";
   const when = s.every === "day" ? "Every day" : s.every === "week" ? `Every ${DAYS[s.day]}` : `On day ${s.day} of every month`;
-  return `${when} at ${s.time}`;
+  return `${when} at ${s.time} (${s.tz || "UTC"})`;
 }
 
-// A schedule's editing controls, bound to (and mutating) `sch` in place, shared by the manual Plan card and the guided setup wizard.
-function scheduleEditor(sch) {
+// A schedule's editing controls, bound to (and mutating) `sch` in place, shared by the manual Plan card and the guided setup wizard. `tzInfo`
+// ({zones, system}) is the page's own /api/vmbackup load's "timezones": every zone name this server's copy of the IANA database has, and which
+// one this server's own clock happens to be set to -- offered as a clearly-labelled starting point, never assumed silently (the schedule's own
+// "tz" is what actually governs when it fires, wherever this server is or later moves to).
+function scheduleEditor(sch, tzInfo) {
   const schedOn = h("input", { type: "checkbox", checked: sch.on });
   const schedEvery = h("select", { class: "input", "aria-label": "How often" },
     [["day", "Every day"], ["week", "Every week"], ["month", "Every month"]].map(([k, t]) => h("option", { value: k, selected: k === sch.every }, t)));
@@ -65,23 +68,30 @@ function scheduleEditor(sch) {
     DAYS.map((d, i) => h("option", { value: i, selected: i === (sch.every === "week" ? sch.day : 5) }, d)));
   const schedDayMonth = h("input", { class: "input", type: "number", min: 1, max: 28, value: sch.every === "month" ? sch.day : 1, style: { width: "70px" }, "aria-label": "Day of the month" });
   const schedTime = h("input", { class: "input", type: "time", value: sch.time, "aria-label": "Time" });
+  const sysTz = (tzInfo && tzInfo.system) || "UTC";
+  const zones = (tzInfo && tzInfo.zones && tzInfo.zones.length) ? tzInfo.zones : [sch.tz || sysTz];
+  const curTz = sch.tz && zones.includes(sch.tz) ? sch.tz : (zones.includes(sysTz) ? sysTz : zones[0]);
+  const schedTz = h("select", { class: "input", "aria-label": "Time zone" },
+    zones.map((z) => h("option", { value: z, selected: z === curTz }, z === sysTz ? `${z} (this server's own)` : z)));
   const schedDesc = h("span", { class: "muted" }, describeSchedule(sch));
-  const controls = [schedEvery, schedDayWeek, schedDayMonth, schedTime];
+  const controls = [schedEvery, schedDayWeek, schedDayMonth, schedTime, schedTz];
 
   const shape = () => { schedDayWeek.style.display = schedEvery.value === "week" ? "" : "none"; schedDayMonth.style.display = schedEvery.value === "month" ? "" : "none"; };
   const refresh = () => {
-    sch.on = schedOn.checked; sch.every = schedEvery.value; sch.time = schedTime.value;
+    sch.on = schedOn.checked; sch.every = schedEvery.value; sch.time = schedTime.value; sch.tz = schedTz.value;
     sch.day = +(schedEvery.value === "month" ? schedDayMonth.value : schedDayWeek.value);
     schedDesc.textContent = describeSchedule(sch);
     controls.forEach((c) => { c.disabled = !sch.on; });
   };
   schedOn.onchange = refresh;
   schedEvery.onchange = () => { shape(); refresh(); };
-  schedDayWeek.onchange = schedTime.onchange = refresh;
+  schedDayWeek.onchange = schedTime.onchange = schedTz.onchange = refresh;
   schedDayMonth.oninput = refresh;
   shape(); refresh();
 
-  return { toggle: schedOn, row: h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } }, schedEvery, schedDayWeek, schedDayMonth, h("span", { class: "muted" }, "at"), schedTime, schedDesc) };
+  return { toggle: schedOn, row: h("div", { class: "stack", style: { gap: "8px" } },
+    h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } }, schedEvery, schedDayWeek, schedDayMonth, h("span", { class: "muted" }, "at"), schedTime, schedDesc),
+    h("div", { class: "row", style: { gap: "8px", alignItems: "center", flexWrap: "wrap" } }, h("span", { class: "muted" }, "Time zone"), schedTz)) };
 }
 
 // A small step-by-step wizard inside a modal. steps: [{heading, text?, build(): Node, validate()?: "" | message, finishLabel?, finishIcon?, onFinish()?: Promise<bool>}].
@@ -289,7 +299,7 @@ function setupWizard(ctx, v) {
           { help: "Keeps an incremental or differential chain from growing forever unattended." })) },
     { heading: "Run it automatically?",
       text: "Optional -- without a schedule, backups only happen when you press “Back up now”.",
-      build: () => { const { toggle, row } = scheduleEditor(state.schedule);
+      build: () => { const { toggle, row } = scheduleEditor(state.schedule, v.timezones);
         return h("div", { class: "stack", style: { gap: "10px" } }, h("label", { class: "row", style: { gap: "8px", alignItems: "center", cursor: "pointer" } }, toggle, h("b", {}, "Back up automatically on a schedule")), row); } },
     { heading: "Review", finishLabel: "Save plan", finishIcon: "check",
       build: () => { const names = v.machines.filter((m) => state.machines.has(m.id)).map((m) => m.name).join(", ");

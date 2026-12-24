@@ -3,14 +3,16 @@ different server) under different keys -- that is the whole point of a VM Backup
 import json
 import re
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from vmos.blockstore import SECTOR, DiskStore
 from vmos.vmbackup import (BackupCancelled, ChainDisk, Progress, VMBackupError, any_allowed, apply_restore, apply_retention, chains, clean_keep_days,
                             clean_new_full_days, clean_schedule, describe_schedule, destination_list, eligible_destination, find_machine_dir,
-                            list_machines, list_points, machine_dir_name, new_point_name, next_run, point_timestamp, restore_plan, run_backup,
-                            vm_meta_snapshot)
+                            list_machines, list_points, list_timezones, machine_dir_name, new_point_name, next_run, point_timestamp, restore_plan,
+                            run_backup, system_tz_name, vm_meta_snapshot)
 
 
 def make(tmp_path, vault, name, sectors=16):
@@ -414,11 +416,16 @@ def test_clean_new_full_days_validates_range_and_zero_means_never():
 
 
 def test_clean_schedule_defaults_to_off_and_validates_its_fields():
-    assert clean_schedule(None) == {"on": False, "every": "week", "day": 5, "time": "02:00"}
-    assert clean_schedule({"on": False}) == {"on": False, "every": "week", "day": 5, "time": "02:00"}
-    assert clean_schedule({"on": True, "every": "week", "day": 2, "time": "03:30"}) == {"on": True, "every": "week", "day": 2, "time": "03:30"}
+    sys_tz = system_tz_name()
+    assert clean_schedule(None) == {"on": False, "every": "week", "day": 5, "time": "02:00", "tz": sys_tz}
+    assert clean_schedule({"on": False}) == {"on": False, "every": "week", "day": 5, "time": "02:00", "tz": sys_tz}
+    assert clean_schedule({"on": True, "every": "week", "day": 2, "time": "03:30", "tz": "Europe/Kiev"}) == \
+        {"on": True, "every": "week", "day": 2, "time": "03:30", "tz": "Europe/Kiev"}
     assert clean_schedule({"on": True, "every": "month", "day": 15, "time": "00:00"})["day"] == 15
     assert clean_schedule({"on": True, "every": "day"})["time"] == "02:00"           # a sensible default time
+    assert clean_schedule({"on": True, "every": "day"})["tz"] == sys_tz              # a sensible default time zone: this server's own
+    # turning a schedule off keeps whatever time zone it already had, rather than silently losing it the moment the toggle is unchecked
+    assert clean_schedule({"on": False, "tz": "Europe/Kiev"})["tz"] == "Europe/Kiev"
     with pytest.raises(VMBackupError):
         clean_schedule({"on": True, "every": "fortnight"})
     with pytest.raises(VMBackupError):
@@ -427,12 +434,14 @@ def test_clean_schedule_defaults_to_off_and_validates_its_fields():
         clean_schedule({"on": True, "every": "week", "day": 9})                      # not a day of the week
     with pytest.raises(VMBackupError):
         clean_schedule({"on": True, "every": "month", "day": 31})                    # not every month has a 31st
+    with pytest.raises(VMBackupError):
+        clean_schedule({"on": True, "every": "day", "time": "03:00", "tz": "Not/AZone"})   # not a real time zone
 
 
 def test_next_run_picks_the_right_day_and_time():
     # a Wednesday (2026-01-07) at 10:00
     wed_10 = time.mktime((2026, 1, 7, 10, 0, 0, 0, 0, -1))
-    weekly_wed = clean_schedule({"on": True, "every": "week", "day": 2, "time": "02:00"})     # Wednesday at 2am
+    weekly_wed = clean_schedule({"on": True, "every": "week", "day": 2, "time": "02:00"})     # Wednesday at 2am, this server's own time zone
     nxt = time.localtime(next_run(weekly_wed, wed_10))
     assert (nxt.tm_wday, nxt.tm_hour, nxt.tm_mday) == (2, 2, 14)                               # next Wednesday, since today's 2am already passed
 
@@ -447,13 +456,57 @@ def test_next_run_picks_the_right_day_and_time():
     assert next_run(clean_schedule(None), wed_10) == 0.0                                       # off
 
 
+def test_next_run_is_reckoned_in_the_schedules_own_time_zone_not_the_servers():
+    """Kiev is two hours ahead of UTC outside its own daylight saving -- a schedule asking for "Saturday 02:00 Europe/Kiev" is due at 00:00 UTC
+    that Saturday, not 02:00 UTC, whatever this sandbox's own system time zone happens to be."""
+    sched = clean_schedule({"on": True, "every": "week", "day": 5, "time": "02:00", "tz": "Europe/Kiev"})   # Saturday 2am, Kiev time
+    after = datetime(2026, 12, 24, 10, 0, tzinfo=ZoneInfo("UTC")).timestamp()        # Thursday 2026-12-24, 10:00 UTC
+    nxt = next_run(sched, after)
+    got_kiev = datetime.fromtimestamp(nxt, ZoneInfo("Europe/Kiev"))
+    assert (got_kiev.year, got_kiev.month, got_kiev.day, got_kiev.hour, got_kiev.minute, got_kiev.weekday()) == (2026, 12, 26, 2, 0, 5)
+    assert datetime.fromtimestamp(nxt, ZoneInfo("UTC")).hour == 0          # Kiev is UTC+2 in December (no daylight saving then)
+
+
+def test_next_run_keeps_the_same_wall_clock_time_across_a_daylight_saving_change():
+    """A daily 02:00 Europe/Kiev schedule keeps firing at 02:00 Kiev wall-clock time straight through the spring-forward change there (the last
+    Sunday of March), even though that means its UTC offset -- and so the gap between one run and the next in absolute time -- changes."""
+    sched = clean_schedule({"on": True, "every": "day", "time": "02:00", "tz": "Europe/Kiev"})
+    after = datetime(2026, 3, 28, 0, 0, tzinfo=ZoneInfo("Europe/Kiev")).timestamp()
+    seen = []
+    for _ in range(4):
+        after = next_run(sched, after)
+        d = datetime.fromtimestamp(after, ZoneInfo("Europe/Kiev"))
+        seen.append((d.day, d.hour, d.minute, d.utcoffset().total_seconds() / 3600))
+    # 2026's last Sunday of March (the 29th) is when Kiev's clocks spring forward, at 03:00 local -- so 02:00 that day is still the old
+    # offset, and the 30th is the first day fully in daylight saving; 02:00 every day regardless of which side of that it falls on.
+    assert seen == [(28, 2, 0, 2.0), (29, 2, 0, 2.0), (30, 2, 0, 3.0), (31, 2, 0, 3.0)]
+
+
+def test_system_tz_name_follows_the_tz_environment_variable_first(monkeypatch):
+    """time.localtime (and so every schedule that names no zone of its own) honors the "TZ" environment variable ahead of /etc/localtime
+    whenever one is set -- system_tz_name must agree, or a schedule's own default zone would silently disagree with what the server's clock
+    functions actually do."""
+    monkeypatch.setenv("TZ", "Europe/Kiev")
+    assert system_tz_name() == "Europe/Kiev"
+    monkeypatch.setenv("TZ", "not a real zone")
+    assert system_tz_name() != "not a real zone"           # falls back (to /etc/localtime, or UTC) rather than passing through garbage
+    monkeypatch.delenv("TZ", raising=False)
+    assert system_tz_name() in set(list_timezones()) | {"UTC"}
+
+
+def test_list_timezones_includes_the_usual_suspects_and_is_sorted():
+    zones = list_timezones()
+    assert zones == sorted(zones)
+    assert {"UTC", "Europe/Kiev", "America/New_York"} <= set(zones)
+
+
 def test_describe_schedule_reads_in_plain_words():
     assert describe_schedule(clean_schedule(None)) == "Not scheduled -- only when you press “Back up now”"
-    assert describe_schedule(clean_schedule({"on": True, "every": "week", "day": 5, "time": "02:00"})) == "Every Saturday at 02:00"
-    assert describe_schedule(clean_schedule({"on": True, "every": "month", "day": 1, "time": "03:00"})) == "On day 1 of every month at 03:00"
+    assert describe_schedule(clean_schedule({"on": True, "every": "week", "day": 5, "time": "02:00", "tz": "Europe/Kiev"})) == "Every Saturday at 02:00 (Europe/Kiev)"
+    assert describe_schedule(clean_schedule({"on": True, "every": "month", "day": 1, "time": "03:00", "tz": "Europe/Kiev"})) == "On day 1 of every month at 03:00 (Europe/Kiev)"
     # a month-day past 7 would index past the end of the 7-day week list if the week and month branches were ever evaluated eagerly together
-    assert describe_schedule(clean_schedule({"on": True, "every": "month", "day": 28, "time": "03:00"})) == "On day 28 of every month at 03:00"
-    assert describe_schedule(clean_schedule({"on": True, "every": "day", "time": "23:00"})) == "Every day at 23:00"
+    assert describe_schedule(clean_schedule({"on": True, "every": "month", "day": 28, "time": "03:00", "tz": "Europe/Kiev"})) == "On day 28 of every month at 03:00 (Europe/Kiev)"
+    assert describe_schedule(clean_schedule({"on": True, "every": "day", "time": "23:00", "tz": "Europe/Kiev"})) == "Every day at 23:00 (Europe/Kiev)"
 
 
 def test_destination_eligibility_excludes_read_only_and_iscsi():

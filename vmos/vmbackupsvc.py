@@ -194,6 +194,11 @@ class VMBackupManager:
                 "keep_days": p.get("keep_days", V.DEFAULT_KEEP_DAYS), "steady_type": p.get("steady_type") or "incremental",
                 "schedule": schedule, "new_full_days": p.get("new_full_days", 0.0), "next": p.get("next") or 0}
 
+    def timezones(self) -> dict:
+        """For the schedule's own time zone picker: every zone name this server's copy of the IANA database has, and which one this server's
+        own clock is set to -- a sensible starting point, offered once, never silently substituted later (see clean_schedule)."""
+        return {"zones": V.list_timezones(), "system": V.system_tz_name()}
+
     def machines(self) -> list[dict]:
         return [{"id": v["id"], "name": v["name"]} for v in self.c.index.vms()]
 

@@ -96,7 +96,7 @@ def register(app, core, S):
     def vmbackup_overview():
         s = svc()
         return {"destinations": s.destinations(), "plan": s.plan_get(), "machines": s.machines(), "ready": s.ready(), "jobs": s.jobs(),
-                "backed_up": s.machines_with_history()}
+                "backed_up": s.machines_with_history(), "timezones": s.timezones()}
 
     @app.post("/api/vmbackup/clean-stray", dependencies=S)
     def vmbackup_clean_stray(b: CleanStrayIn):

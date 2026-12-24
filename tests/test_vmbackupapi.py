@@ -134,18 +134,26 @@ def test_plan_schedule_and_new_full_days_round_trip_through_the_api(site):
     vid = machine(core)
     c.post("/api/vmbackup/destinations/system", json={"admin_password": ADM, "on": True}, headers=H)
     r = c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30,
-                                            "steady_type": "incremental", "schedule": {"on": True, "every": "week", "day": 2, "time": "03:00"},
+                                            "steady_type": "incremental",
+                                            "schedule": {"on": True, "every": "week", "day": 2, "time": "03:00", "tz": "Europe/Kiev"},
                                             "new_full_days": 60}, headers=H)
     assert r.status_code == 200
     body = r.json()
-    assert body["schedule"] == {"on": True, "every": "week", "day": 2, "time": "03:00"}
+    assert body["schedule"] == {"on": True, "every": "week", "day": 2, "time": "03:00", "tz": "Europe/Kiev"}
     assert body["new_full_days"] == 60 and body["next"] > 0
 
     r = c.get("/api/vmbackup", headers=H)
     assert r.json()["plan"]["schedule"]["on"] is True
+    tz = r.json()["timezones"]
+    assert "Europe/Kiev" in tz["zones"] and tz["zones"] == sorted(tz["zones"]) and tz["system"]
 
     r = c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30,
                                             "steady_type": "incremental", "schedule": {"on": True, "every": "fortnight"}}, headers=H)
+    assert r.status_code == 400
+
+    r = c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30,
+                                            "steady_type": "incremental",
+                                            "schedule": {"on": True, "every": "day", "time": "03:00", "tz": "Not/AZone"}}, headers=H)
     assert r.status_code == 400
 
 
