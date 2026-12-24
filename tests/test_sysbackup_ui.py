@@ -305,3 +305,25 @@ def test_an_archive_that_fails_right_away_still_tells_you_why(opened):
     pg.keyboard.press("Enter")
     pg.wait_for_function("document.querySelector('#toasts') && document.querySelector('#toasts').innerText.includes('Archiving failed')")
     assert "Dropbox is not mounted" in pg.locator("#toasts").inner_text()
+
+
+def test_a_local_system_backup_can_be_deleted_from_the_card(opened):
+    """The card lists local system backups; each now has a Delete button that confirms, asks for the admin password, and calls the delete endpoint."""
+    deleted = {}
+
+    def backup_delete(route):
+        import json as j
+        deleted.update(j.loads(route.request.post_data))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"freed": 84 * GB}))
+
+    pg = opened(sets(("20261216-195456-939", True), ("20261210-010101-111", True)),
+                run_routes={"/api/backup/delete": backup_delete})
+    pg.wait_for_selector("text=Restore from a backup")
+    pg.get_by_role("button", name="Delete").first.click()
+    pg.wait_for_selector("dialog[open]:has-text('Delete')")                 # confirm first
+    pg.get_by_role("button", name="Delete", exact=True).last.click()
+    pg.wait_for_selector("dialog[open] input[type=password]")               # then the admin password
+    pg.fill("dialog[open] input[type=password]", "admin-pw-1")
+    pg.keyboard.press("Enter")
+    pg.wait_for_function("document.querySelector('#toasts') && document.querySelector('#toasts').innerText.includes('Deleted')")
+    assert deleted["name"] == "20261216-195456-939"                         # the newest one, that was clicked

@@ -473,3 +473,44 @@ def test_the_disk_status_warns_at_85_and_blocks_at_92(core, monkeypatch):
     assert core.disk_status()["warn"] is True and core.disk_status()["block"] is True
     monkeypatch.setattr(C.shutil, "disk_usage", lambda p: _DU(1_000_000_000_000, 500_000_000_000, 500_000_000_000))  # 50%: neither
     assert core.disk_status()["warn"] is False and core.disk_status()["block"] is False
+
+
+def test_a_system_backup_can_be_deleted_and_the_others_stay_restorable(core, tmp_path):
+    """The user needs to see and delete local system backups (e.g. to free space). Deleting one must not break the incremental chain: a set that
+    is not the newest is merged into the next one first, so every remaining backup still restores."""
+    machine(core, "One"); core.backup()
+    machine(core, "Two"); core.backup()
+    machine(core, "Three"); core.backup()
+    names = [b["name"] for b in core.backups_list()]                    # newest first
+    assert len(names) == 3
+    core.delete_system_backup(ADM, names[1])                            # delete the middle restore point
+    left = [b["name"] for b in core.backups_list()]
+    assert names[1] not in left and len(left) == 2
+
+    from vmos import backups as _b, cli
+    from vmos.config import Config
+    from vmos.index import Index
+    from vmos.vault import Vault
+    chain = _b.restore_chain(_b.list_sets(core.cfg.backup_dir))
+    into = tmp_path / "restored"
+    cli._restore_sets(Config, [str(core.cfg.backup_dir / n) for n in chain], into, VOL)
+    v = Vault(Config(vault_dir=into)); v.unlock(VOL)
+    idx = Index(into / "index.enc", v.subkey("index"))
+    assert {"One", "Two", "Three"} <= {m["name"] for m in idx.vms()}    # the chain restored whole despite the deletion
+
+
+def test_deleting_the_newest_and_the_oldest_system_backup_both_work(core):
+    machine(core, "A"); core.backup()
+    machine(core, "B"); core.backup()
+    machine(core, "C"); core.backup()
+    core.delete_system_backup(ADM, core.backups_list()[0]["name"])      # newest: removed outright
+    assert len(core.backups_list()) == 2
+    core.delete_system_backup(ADM, core.backups_list()[-1]["name"])     # oldest: folded into the next
+    assert len(core.backups_list()) == 1
+    assert core.backups_list()[0]["complete"] is True                  # the survivor is a whole, restorable base
+
+
+def test_deleting_a_backup_that_is_not_there_is_refused(core):
+    machine(core); core.backup()
+    with pytest.raises(VMOSError, match="no longer here"):
+        core.delete_system_backup(ADM, "20200101-000000-000")

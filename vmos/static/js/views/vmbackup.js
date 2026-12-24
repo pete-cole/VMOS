@@ -892,9 +892,25 @@ function howRestore(r) {
 }
 export function sysBackupCard() {
   const backups = h("div");
+  async function deleteBackup(b) {
+    const newest = b._newest;
+    if (!(await confirmDialog({ title: `Delete “${b.name}”?`, danger: true, confirm: "Delete",
+      message: newest ? "This removes this backup. The older backups in the list stay restorable."
+        : "This removes this restore point. Its data is merged into the next backup first, so every other backup in the list stays restorable. This cannot be undone." }))) return;
+    try {
+      await withAdmin("Deleting a system backup needs your admin password.", async (pw) => {
+        const r = await api("/api/backup/delete", { name: b.name, admin_password: pw });
+        toast(`Deleted “${b.name}”${r.freed ? `, freeing ${fmtBytes(r.freed)}` : ""}.`, "ok");
+      });
+    } catch (e) { if (e && e.message) toast(e.message, "error"); return; }
+    await loadBackups(); refreshExtra();
+  }
   async function loadBackups() {
     const r = (await api("/api/backups")).backups;
-    clear(backups).append(r.length ? h("div", { class: "stack", style: { gap: "8px" } }, r.map((b) => h("div", { class: "libitem" }, icon("drive", 18), h("div", { style: { flex: 1 } }, h("b", { class: "mono" }, b.name), h("div", { class: "hint" }, `${ago(b.mtime)} · ${fmtBytes(b.size)}`, b.complete === false ? " · unfinished: what it saved is merged into the next backup" : ""))))) : h("p", { class: "hint" }, "No backups yet."),
+    r.forEach((b, i) => { b._newest = i === 0; });                 // newest first; the newest can be removed outright, older ones are merged into the next first
+    clear(backups).append(r.length ? h("div", { class: "stack", style: { gap: "8px" } }, r.map((b) => h("div", { class: "libitem" }, icon("drive", 18),
+      h("div", { style: { flex: 1 } }, h("b", { class: "mono" }, b.name), h("div", { class: "hint" }, `${ago(b.mtime)} · ${fmtBytes(b.size)}`, b.complete === false ? " · unfinished: what it saved is merged into the next backup" : "")),
+      h("button", { class: "btn sm ghost danger", title: "Delete this backup", onclick: () => deleteBackup(b) }, icon("trash", 15), "Delete")))) : h("p", { class: "hint" }, "No backups yet."),
       r.length ? h("div", { class: "row", style: { marginTop: "10px" } },
         h("button", { class: "btn sm", onclick: () => sysRestoreWizard() }, icon("rewind", 15), "Restore from a backup"),
         h("button", { class: "btn sm ghost", onclick: () => howRestore(r) }, "Email terminal command for DR use")) : null);

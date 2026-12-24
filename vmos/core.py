@@ -2083,8 +2083,32 @@ class VMOS:
         return {"machine": bool(vms), "started": bool(self.index.kv_get("ever_opened")), "checked": checked,
                 "restore_point": manual, "backup": bool(self.index.kv_get("last_backup"))}
 
+    def delete_system_backup(self, admin_pw, name):
+        """Delete one local system backup set by hand, keeping the rest restorable. Backups are incremental, so a set that is not the newest is
+        depended on by the one just newer than it; deleting it merges it UP into that newer set first (the same fold the weekly tidy uses), so
+        the chain stays whole. The newest set has nothing depending on it, so it is simply removed. The admin password is required, and the fold
+        lock is held so this never races the weekly tidy or an archive."""
+        self.admin(admin_pw, "backup.delete")
+        with self._tidy_mu:
+            sets = _backups.list_sets(self.cfg.backup_dir)              # oldest first
+            i = next((k for k, s in enumerate(sets) if s["name"] == name), None)
+            if i is None:
+                raise VMOSError("That backup is no longer here.")
+            target = sets[i]
+            if i == len(sets) - 1:                                      # the newest: nothing is a diff on top of it, so just remove it
+                freed = _backups.tree_bytes(target["path"])
+                shutil.rmtree(target["path"])
+            else:                                                       # an older set: merge it into the next-newer one, which depends on it, then it is gone
+                r = _backups.fold(sets[i + 1], [target], free=self._free_bytes)
+                if r.get("skipped"):
+                    raise VMOSError(f"Couldn't delete that backup: {r['skipped']}. Free some disk space and try again.")
+                freed = r.get("freed", 0)
+            if self.audit:
+                self.audit.log("backup.deleted", name=name, freed=freed)
+            return {"freed": freed}
+
     def backups_list(self):
-        """Newest first. "complete" is false for a set that was interrupted: it is no restore point, and it is folded into the next set the next time backups are tidied."""
+        """Newest first. "complete" is false for a set that was interrupted: it is no restore point, and it is folded into the next set the next timebackups are tidied."""
         out = []
         if self.cfg.backup_dir.exists():
             for b in reversed(_backups.list_sets(self.cfg.backup_dir, sizes=True)):

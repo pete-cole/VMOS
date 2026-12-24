@@ -1182,6 +1182,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.email_dr_runbook(b.admin_password, b.to)
         return {"ok": True}
 
+    @app.post("/api/backup/delete", dependencies=S)
+    def backup_delete(b: ArchiveNameIn):
+        return core.delete_system_backup(b.admin_password, b.name)
+
     # ---- Archive Backups: once a month, move the (now small) weekly backup folder to a chosen Storage destination to save disk space ---------
     @app.get("/api/backuparchive/status", dependencies=S)
     def backuparchive_status():
