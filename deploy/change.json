@@ -1,15 +1,18 @@
 {
- "id": "c-20261224-004925",
- "title": "Pen Test: e-mail field moved",
- "summary": "The Pen Test's e-mail-the-result address now lives in its own Set up/Connection dialog instead of the generic Edit schedule dialog.",
+ "id": "c-20261224-093748",
+ "title": "Archive Backups",
+ "summary": "Move finished backups to storage of your choice, including the cloud, so they stop using space here -- and restore this server from one, guided, from the browser.",
  "changes": [
-  "Pen Test's e-mail address is set in its Set up/Connection dialog, not Edit schedule"
+  "A new Archive Backups card on Passwords & backups: pick a storage destination, archive on demand or once a month automatically, and manage old archives",
+  "A warning when a machine has no other backup coverage once machine disks are excluded from this backup",
+  "A reminder every 3 months to review and clean up old backup archives",
+  "Restoring from a backup is now a guided, browser-based wizard instead of terminal commands"
  ],
  "pages": [
   {
-   "title": "Jobs",
-   "route": "jobs",
-   "shot": "deploy/previews/jobs.png"
+   "title": "Passwords & backups",
+   "route": "security-account",
+   "shot": "deploy/previews/security-account.png"
   }
  ]
 }
