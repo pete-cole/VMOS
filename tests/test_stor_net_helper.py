@@ -16,7 +16,8 @@ SPEC.loader.exec_module(H)
 class Accounts:
     """A made-up /etc/passwd and /etc/group."""
     def __init__(self):
-        self.users = {"root": NS(pw_uid=0, pw_gid=0, pw_shell="/bin/bash"), "bob": NS(pw_uid=1000, pw_gid=1000, pw_shell="/bin/bash")}
+        self.users = {"root": NS(pw_uid=0, pw_gid=0, pw_shell="/bin/bash"), "bob": NS(pw_uid=1000, pw_gid=1000, pw_shell="/bin/bash"),
+                      "vmos": NS(pw_uid=911, pw_gid=911, pw_shell="/usr/sbin/nologin")}      # the user Yado One runs as; the cloud mount's files must be owned by it
         self.groups = {}
 
     def getpwnam(self, n):
@@ -262,7 +263,8 @@ def test_cloud_storage_is_a_service_with_its_keys_in_a_private_file(box):
     conf = tmp / "etc/vmos-storage/rclone/fed321.conf"
     assert stat.S_IMODE(conf.stat().st_mode) == 0o600 and "secret_access_key = s3cr3t-value" in conf.read_text() and "type = s3" in conf.read_text()
     unit = (tmp / "etc/systemd/system/yado-cloud-fed321.service").read_text()
-    assert "rclone mount yado:my-bucket/photos" in unit and "--gid 2000" in unit and "--vfs-cache-mode writes" in unit and "Type=notify" in unit and "s3cr3t" not in unit
+    assert "rclone mount yado:my-bucket/photos" in unit and "--gid 2000" in unit and "--uid 911" in unit and "--vfs-cache-mode writes" in unit and "Type=notify" in unit and "s3cr3t" not in unit
+    assert "--uid 0" not in unit                                    # the files must be owned by vmos, not root, or it cannot write backups/archives to the mount (Errno 13)
     assert sysm.ran("systemctl", "enable", "--now", "yado-cloud-fed321.service")
     assert "s3cr3t-value" not in (tmp / "stor/status/job.json").read_text() and "s3cr3t-value" not in json.dumps(sysm.calls)
 

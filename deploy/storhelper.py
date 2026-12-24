@@ -491,7 +491,11 @@ def do_write_unit(s, ctx):
         gid = grp.getgrnam(N.GROUP).gr_gid
     except KeyError:
         raise Refused("The sharing group is missing.")
-    _write_file(s["path"], N.cloud_unit(s["conf"], gid), 0o644)
+    try:
+        uid = pwd.getpwnam(OWNER).pw_uid          # the mount's files must be owned by the user Yado One runs as, so it can write backups/archives there (see cloud_unit)
+    except KeyError:
+        raise Refused(f"The user “{OWNER}” does not exist on this server.")
+    _write_file(s["path"], N.cloud_unit(s["conf"], gid, uid), 0o644)
 
 
 def do_write_rclone(s, ctx):

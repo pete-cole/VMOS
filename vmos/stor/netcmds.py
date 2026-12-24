@@ -384,9 +384,12 @@ def unit_name(cid: str) -> str:
     return f"yado-cloud-{cid}.service"
 
 
-def cloud_unit(c: dict, gid: int | str = GROUP) -> str:
+def cloud_unit(c: dict, gid: int | str = GROUP, uid: int | str = 0) -> str:
     mode = {"off": "off", "writes": "writes", "full": "full"}[c["cache"]]
-    args = ["/usr/bin/rclone", "mount", f"yado:{c['path']}", c["mount"], "--config", f"{RCLONE_DIR}/{c['id']}.conf", "--allow-other", "--uid", "0", "--gid", str(gid), "--umask", "007",
+    # The files on the mount must be owned by the user Yado One runs as (vmos), not root -- the vmos service is what writes backups and archives
+    # here, and with --uid 0 it could only reach them through the group, so creating a new folder like backuparchives/ failed with Permission
+    # denied. The NAS (cifs) mount already uses uid=vmos for exactly this reason; the cloud mount now matches it.
+    args = ["/usr/bin/rclone", "mount", f"yado:{c['path']}", c["mount"], "--config", f"{RCLONE_DIR}/{c['id']}.conf", "--allow-other", "--uid", str(uid), "--gid", str(gid), "--umask", "007",
             "--vfs-cache-mode", mode, "--cache-dir", f"{CACHE}/{c['id']}", "--vfs-cache-max-size", f"{c['cache_gb']}G", "--vfs-cache-max-age", "24h", "--dir-cache-time", "2m",
             "--poll-interval", "1m", "--contimeout", "20s", "--timeout", "1m", "--retries", "5", "--low-level-retries", "10"]
     if c["ro"]:
