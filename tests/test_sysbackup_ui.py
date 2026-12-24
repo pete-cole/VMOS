@@ -115,7 +115,7 @@ def test_the_card_is_named_yadoone_system_backup_and_dr_and_says_once_a_week(ope
 def test_the_restore_commands_list_the_sets_oldest_first_and_stop_at_the_last_finished_one(opened):
     pg = opened(sets(("20261216-211842-098", False), ("20261216-195456-939", True), ("20261209-195456-686", True), ("20261209-195017-026", True)))
     pg.wait_for_selector(".libitem")
-    pg.get_by_text("Advanced: use a terminal instead").click()
+    pg.get_by_text("Email terminal command for DR use").click()
     cmd = pg.locator(".codebox").inner_text()
     a, b, c = (cmd.index(n) for n in ("20261209-195017-026", "20261209-195456-686", "20261216-195456-939"))
     assert a < b < c
@@ -125,10 +125,59 @@ def test_the_restore_commands_list_the_sets_oldest_first_and_stop_at_the_last_fi
 def test_with_no_finished_set_there_are_no_restore_commands(opened):
     pg = opened(sets(("20261216-211842-098", False)))
     pg.wait_for_selector(".libitem")
-    pg.get_by_text("Advanced: use a terminal instead").click()
+    pg.get_by_text("Email terminal command for DR use").click()
     pg.wait_for_selector(".toast, #toasts *")
     assert "no finished backup" in pg.locator("#toasts").inner_text()
     assert pg.locator(".codebox").count() == 0
+
+
+def test_emailing_the_runbook_needs_an_address_first(opened):
+    pg = opened(sets(("20261216-195456-939", True)))
+    pg.wait_for_selector(".libitem")
+    pg.get_by_text("Email terminal command for DR use").click()
+    pg.wait_for_selector(".codebox")
+    pg.get_by_role("button", name="Send").click()
+    pg.wait_for_selector(".toast, #toasts *")
+    assert "Enter an e-mail address first" in pg.locator("#toasts").inner_text()
+    assert pg.locator("input[aria-label='Admin password']").count() == 0               # no admin prompt without an address
+
+
+def test_emailing_the_runbook_asks_for_the_admin_password_then_sends_it(opened):
+    posted = []
+
+    def email_route(route):
+        posted.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True}))
+
+    pg = opened(sets(("20261216-195456-939", True)), run_routes={"/api/backup/dr-runbook/email": email_route})
+    pg.wait_for_selector(".libitem")
+    pg.get_by_text("Email terminal command for DR use").click()
+    pg.wait_for_selector(".codebox")
+    pg.fill("input[type=email]", "ops@example.com")
+    pg.get_by_role("button", name="Send").click()
+    pg.wait_for_selector("input[aria-label='Admin password']")
+    pg.fill("input[aria-label='Admin password']", "Whatever-Pw-1!")
+    pg.click("button:has-text('Approve')")
+    pg.wait_for_function("document.querySelector('#toasts') && document.querySelector('#toasts').innerText.includes('Sent to')")
+    assert "Sent to ops@example.com" in pg.locator("#toasts").inner_text()
+    assert posted and posted[0]["to"] == "ops@example.com" and posted[0]["admin_password"] == "Whatever-Pw-1!"
+
+
+def test_emailing_the_runbook_shows_the_servers_own_error(opened):
+    def email_route(route):
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "Mail is not set up yet."}))
+
+    pg = opened(sets(("20261216-195456-939", True)), run_routes={"/api/backup/dr-runbook/email": email_route})
+    pg.wait_for_selector(".libitem")
+    pg.get_by_text("Email terminal command for DR use").click()
+    pg.wait_for_selector(".codebox")
+    pg.fill("input[type=email]", "ops@example.com")
+    pg.get_by_role("button", name="Send").click()
+    pg.wait_for_selector("input[aria-label='Admin password']")
+    pg.fill("input[aria-label='Admin password']", "Whatever-Pw-1!")
+    pg.click("button:has-text('Approve')")
+    pg.wait_for_selector(".toast, #toasts *")
+    assert "Mail is not set up yet." in pg.locator("#toasts").inner_text()
 
 
 def test_the_card_is_named_archive_system_backups_and_lists_the_system_drive(opened):

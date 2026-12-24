@@ -164,3 +164,23 @@ def test_hidden_selftest_machine_never_shows_in_the_list(ready):
     from vmos import selftest
     core.create_vm(selftest.NAME, size_gb=0.01); post(cl, "/api/vms", name="Mine", size_gb=0.01)
     assert [v["name"] for v in cl.get("/api/vms").json()["vms"]] == ["Mine"]
+
+
+def test_dr_runbook_email_route_needs_the_admin_password_and_a_real_address(ready):
+    cl, core = ready
+    r = post(cl, "/api/backup/dr-runbook/email", to="ops@example.com", admin_password="wrong")
+    assert r.status_code == 401
+    core.mail.save("smtp.example.net", 587, "starttls", "yado@yado.one", "mail-pass-secret", "yado@yado.one", "Yado One")
+    r = post(cl, "/api/backup/dr-runbook/email", to="not-an-address", admin_password=ADM)
+    assert r.status_code == 400 and "e-mail address" in r.json()["error"]
+
+
+def test_dr_runbook_email_route_sends_on_success(ready):
+    cl, core = ready
+    core.mail.save("smtp.example.net", 587, "starttls", "yado@yado.one", "mail-pass-secret", "yado@yado.one", "Yado One")
+    sent = []
+    core.mail.transport = lambda cfg, pw, msg: sent.append(msg)
+    post(cl, "/api/backup")
+    r = post(cl, "/api/backup/dr-runbook/email", to="ops@example.com", admin_password=ADM)
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert len(sent) == 1 and sent[0]["To"] == "ops@example.com"

@@ -870,7 +870,25 @@ function howRestore(r) {
   if (last < 0) { toast("There is no finished backup yet.", "error"); return; }
   const sets = asc.slice(0, last + 1).map((b) => `/var/lib/vmos/backups/${b.name}`).join(" ");
   const cmd = `sudo systemctl stop vmos\nsudo -u vmos /opt/vmos/venv/bin/python -m vmos restore-backup ${sets} --into /var/lib/vmos/vault-restored\nsudo mv /var/lib/vmos/vault /var/lib/vmos/vault-old && sudo mv /var/lib/vmos/vault-restored /var/lib/vmos/vault\nsudo systemctl start vmos`;
-  modal({ title: "Restore from a backup (terminal, advanced)", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "10px" } }, "Restoring replaces the whole vault, so this does it from a terminal on the server rather than the browser. The commands below use your real backup names, oldest first. The old vault is kept as vault-old until you delete it."), h("div", { class: "codebox" }, cmd, h("button", { class: "btn sm ghost", onclick: () => copyText(cmd) }, icon("copy", 15))), h("p", { class: "hint", style: { marginTop: "10px" } }, "You will be asked for your volume password. Backups are a chain: keep every set from the first one."), h("p", { class: "hint" }, "The guided restore above does this for you, from the browser, for a single backup or a backup archive -- use this only if that does not fit your situation.")], actions: [{ label: "Close", kind: "primary" }] });
+  // A person who cannot reach Yado One at all cannot read these commands here, so they can have the whole thing -- a full walkthrough
+  // from a bare machine, not just this one block -- e-mailed to themselves (or whoever will do the rebuild) as a PDF instead.
+  const emailInput = h("input", { class: "input", type: "email", placeholder: "you@example.com", autocomplete: "email" });
+  const sendBtn = h("button", { class: "btn sm", onclick: async (e) => {
+    const to = emailInput.value.trim();
+    if (!to) { toast("Enter an e-mail address first.", "error"); return; }
+    const btn = e.currentTarget; btn.disabled = true;
+    try {
+      await withAdmin("E-mailing the disaster recovery runbook sends these commands, as a PDF, to the address below.",
+        async (pw) => { await api("/api/backup/dr-runbook/email", { to, admin_password: pw }); });
+      toast(`Sent to ${to}.`, "ok");
+    } catch { /* shown */ }
+    btn.disabled = false;
+  } }, "Send");
+  modal({ title: "Restore from a backup (terminal, advanced)", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "10px" } }, "Restoring replaces the whole vault, so this does it from a terminal on the server rather than the browser. The commands below use your real backup names, oldest first. The old vault is kept as vault-old until you delete it."), h("div", { class: "codebox" }, cmd, h("button", { class: "btn sm ghost", onclick: () => copyText(cmd) }, icon("copy", 15))), h("p", { class: "hint", style: { marginTop: "10px" } }, "You will be asked for your volume password. Backups are a chain: keep every set from the first one."), h("p", { class: "hint" }, "The guided restore above does this for you, from the browser, for a single backup or a backup archive -- use this only if that does not fit your situation."),
+    h("div", { style: { marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px" } },
+      h("div", { class: "field" }, h("label", {}, "Can't get into Yado One at all?"), emailInput,
+        h("span", { class: "hint" }, "E-mails the full rebuild-and-restore walkthrough above, with the exact commands, as a PDF.")),
+      h("div", { class: "row" }, sendBtn))], actions: [{ label: "Close", kind: "primary" }] });
 }
 export function sysBackupCard() {
   const backups = h("div");
@@ -879,7 +897,7 @@ export function sysBackupCard() {
     clear(backups).append(r.length ? h("div", { class: "stack", style: { gap: "8px" } }, r.map((b) => h("div", { class: "libitem" }, icon("drive", 18), h("div", { style: { flex: 1 } }, h("b", { class: "mono" }, b.name), h("div", { class: "hint" }, `${ago(b.mtime)} · ${fmtBytes(b.size)}`, b.complete === false ? " · unfinished: what it saved is merged into the next backup" : ""))))) : h("p", { class: "hint" }, "No backups yet."),
       r.length ? h("div", { class: "row", style: { marginTop: "10px" } },
         h("button", { class: "btn sm", onclick: () => sysRestoreWizard() }, icon("rewind", 15), "Restore from a backup"),
-        h("button", { class: "btn sm ghost", onclick: () => howRestore(r) }, "Advanced: use a terminal instead")) : null);
+        h("button", { class: "btn sm ghost", onclick: () => howRestore(r) }, "Email terminal command for DR use")) : null);
   }
   const el = h("div", { class: "card" }, h("div", { class: "row", style: { marginBottom: "6px" } }, h("h3", { style: { flex: 1 } }, "YadoOne System Backup and DR"),
     h("button", { class: "btn sm primary", onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { const r = await api("/api/backup", {}); toast(`Backed up ${r.sectors.toLocaleString()} changed blocks.` + ((r.skipped || []).length ? ` Left out because they are private to their owners: ${r.skipped.join(", ")}.` : ""), (r.skipped || []).length ? "info" : "ok", (r.skipped || []).length ? 9000 : 4200); await loadBackups(); refreshExtra(); } catch (er) { toast(er.message, "error"); } b.disabled = false; } }, icon("drive", 16), "Back up now")),

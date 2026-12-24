@@ -8,8 +8,8 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from . import backuparchive as _archive, backups as _backups, catalog as _catalog, drivers as _drivers, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, \
-    unattend as _unattend, vmbackup as _vmbackup
+from . import backuparchive as _archive, backups as _backups, catalog as _catalog, drivers as _drivers, drop as _drop, drrunbook as _drrunbook, fetcher, gateway, \
+    kiosk as _kiosk, prefetch, unattend as _unattend, vmbackup as _vmbackup
 from .stor import cmds as _storcmds
 from .accounts import Accounts, make_password
 from .previewer import NOT_ALLOWED, PREVIEW_CTX, Previewer
@@ -20,6 +20,7 @@ from .config import Config
 from .crypto import PolicyError, hkdf, unwrap, wrap
 from .index import Index
 from .maint import MaintError, Maintenance
+from .mailer import MailError, Mailer
 from .nbd import Export, NbdServer
 from .perf import Perf
 from .storage import Storage
@@ -77,6 +78,7 @@ class VMOS:
         self.catalog = _catalog.Catalog(self.cfg.cache_dir / "catalog.json", self.cfg.catalog_extra)
         self.downloads = fetcher.Downloads(self)
         self.drivers = _drivers.Drivers(self.cfg)       # the Windows drivers disc (virtio-win): fetched once, attached to every Windows machine
+        self.mail = Mailer(self)                        # the mail settings saved from the Developers page (jobs.py and signup.py each still keep their own; this is core.py's own, e.g. for email_dr_runbook)
 
     # ---- lifecycle ------------------------------------------------------------------------------------------------
     def initialised(self):
@@ -2058,6 +2060,32 @@ class VMOS:
             for b in reversed(_backups.list_sets(self.cfg.backup_dir, sizes=True)):
                 out.append({"name": b["name"], "size": b["bytes"], "mtime": b["time"], "complete": b["complete"]})
         return out
+
+    # deploy/preflight.sh's own documented minimums for this server are 8 GB of memory and 30 GB of free disk (on top of which
+    # capacity.py always reserves at least 1.5 GiB, or 12% of memory, for the host itself before any machine runs). These numbers,
+    # recommended to someone rebuilding from nothing in the DR runbook PDF below, are comfortably above that floor -- per "more
+    # than is required is always better" -- rather than the bare minimum, which would leave no headroom for the machines rebuilt
+    # on top of it.
+    DR_MEM_GB, DR_DISK_GB, DR_CORES = 16, 100, 4
+
+    def email_dr_runbook(self, admin_pw, to):
+        """Builds the same disaster-recovery PDF as the "YadoOne System Backup and DR" card's "Email terminal command for DR use"
+        button, from this server's own local backup chain right now, and e-mails it to `to` -- so whoever receives it has the
+        exact commands to rebuild this server from a bare machine and restore it, even if they cannot sign in to it at all.
+        Needs the admin password, the same as any action that sends something of this server's outside it."""
+        self.admin(admin_pw, "backup.dr_runbook_emailed", to=to)
+        sets = self.backups_list()                               # newest first
+        chain = _backups.restore_chain(list(reversed(sets)))
+        dest = next((d for d in self.archive_destinations() if d["selected"]), None)
+        pdf = _drrunbook.build_pdf(chain, sets, dest, self.DR_MEM_GB, self.DR_DISK_GB, self.DR_CORES)
+        try:
+            self.mail.send(to, "Yado One disaster recovery runbook",
+                            "Attached is the disaster recovery runbook for this Yado One server: step-by-step commands to "
+                            "rebuild it from a bare machine and restore your most recent backup, for whenever you cannot "
+                            "sign in to it directly. Keep it somewhere you can still reach if this server is unreachable.",
+                            attachment=("Yado One disaster recovery runbook.pdf", "application/pdf", pdf))
+        except MailError as e:
+            raise VMOSError(str(e)) from None
 
     def tidy_backups(self, now=None):
         """Keep the last backup_keep_days days of backup sets: fold older ones (and interrupted ones) into the oldest set that stays. Only files in the backup folder are touched; nothing

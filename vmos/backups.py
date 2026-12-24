@@ -77,6 +77,20 @@ def list_sets(root: Path, sizes: bool = False) -> list[dict]:
     return out
 
 
+def restore_chain(sets_oldest_first: list[dict]) -> list[str]:
+    """The oldest-to-newest folder names `vmos restore-backup` needs, given `sets_oldest_first` (each with at least "name" and
+    "complete", already oldest first -- list_sets()'s own order, and core.backups_list()'s reversed) -- every set up to and
+    including the newest complete one, the same selection the Developers page's own terminal-restore modal makes in JS
+    (vmbackup.js's howRestore()) and the DR runbook PDF makes again for its own commands. An interrupted tail set carries nothing
+    a restore needs (see the module docstring), so it and anything after it are left out; with no complete set at all, there is
+    no usable chain yet and this returns []."""
+    last = -1
+    for i, b in enumerate(sets_oldest_first):
+        if b.get("complete", True) is not False:
+            last = i
+    return [b["name"] for b in sets_oldest_first[:last + 1]] if last >= 0 else []
+
+
 def _head(path: Path):
     with open(path, "rb") as f:
         magic = f.readline()

@@ -80,6 +80,11 @@ class ArchiveRestoreCheckIn(BaseModel):
     volume_password: str = Field(min_length=1, max_length=200)
 
 
+class RunbookEmailIn(BaseModel):
+    to: str = Field("", max_length=200)
+    admin_password: str = ""
+
+
 class ArchiveRestoreApplyIn(BaseModel):
     token: str = Field(min_length=1, max_length=64)
     approved: bool = False
@@ -1162,6 +1167,11 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/backup", dependencies=S)
     def backup():
         return core.backup()
+
+    @app.post("/api/backup/dr-runbook/email", dependencies=S)
+    def backup_dr_runbook_email(b: RunbookEmailIn):
+        core.email_dr_runbook(b.admin_password, b.to)
+        return {"ok": True}
 
     # ---- Archive Backups: once a month, move the (now small) weekly backup folder to a chosen Storage destination to save disk space ---------
     @app.get("/api/backuparchive/status", dependencies=S)

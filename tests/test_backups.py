@@ -243,6 +243,25 @@ def test_names_that_are_not_sets_are_ignored(chain):
     assert len(chain.names()) == 2 and backups.tidy(chain.root, chain.now, 14)["removed"] != [] and (chain.root / "my-notes").exists()
 
 
+# ---- restore_chain: which sets the DR runbook and the Developers page's terminal-restore modal both build their commands from --------------------------
+def test_restore_chain_stops_at_the_newest_complete_set():
+    sets = [{"name": "a", "complete": True}, {"name": "b", "complete": True}, {"name": "c", "complete": False}]
+    assert backups.restore_chain(sets) == ["a", "b"]
+
+
+def test_restore_chain_is_empty_with_no_complete_set():
+    assert backups.restore_chain([{"name": "a", "complete": False}]) == []
+
+
+def test_restore_chain_is_empty_with_no_sets_at_all():
+    assert backups.restore_chain([]) == []
+
+
+def test_restore_chain_keeps_every_set_when_all_are_complete():
+    sets = [{"name": "a", "complete": True}, {"name": "b", "complete": True}]
+    assert backups.restore_chain(sets) == ["a", "b"]
+
+
 # ---- the server: weekly, and never into a full disk ----------------------------------------------------------------------------------------------------
 @pytest.fixture
 def core(cfg):
