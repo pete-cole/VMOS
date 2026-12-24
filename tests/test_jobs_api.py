@@ -52,15 +52,15 @@ def test_signing_out_closes_every_route(site):
         assert c.post(url, json={**body, "admin_password": ADM}, headers=H).status_code in (401, 403)
 
 
-def test_list_shows_the_four_built_in_jobs_with_their_defaults(site):
+def test_list_shows_the_five_built_in_jobs_with_their_defaults(site):
     c, core = site
     r = c.get("/api/jobs", headers=H)
     assert r.status_code == 200
     d = r.json()
     assert d["ssh_key"] is None
     ids = {j["id"]: j for j in d["jobs"]}
-    assert set(ids) == {"prune-overlay", "tidy-backups", "host-updates", "pentest-kali"}
-    assert ids["prune-overlay"]["enabled"] is True and ids["host-updates"]["enabled"] is False
+    assert set(ids) == {"prune-overlay", "findfiles-cleanup", "tidy-backups", "host-updates", "pentest-kali"}
+    assert ids["prune-overlay"]["enabled"] is True and ids["findfiles-cleanup"]["enabled"] is True and ids["host-updates"]["enabled"] is False
 
 
 def test_a_wrong_admin_password_is_a_plain_401_not_a_server_error(site):

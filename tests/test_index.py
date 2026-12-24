@@ -1,5 +1,6 @@
 """The file index (vmos/index.py) stats() and prune_overlay() -- the two pieces behind the Performance page's "what the file index holds" line
-and the scheduled job that keeps the overlay table (queued file-edits waiting to be written into a machine's disk) from growing forever."""
+and the scheduled job that keeps the overlay table (queued file-edits waiting to be written into a machine's disk) from growing forever -- and
+cleanup_findfiles(), the Jobs page's separate "Clean up the Find files index" housekeeping (orphaned rows and duplicate search entries)."""
 from vmos import index
 
 KEY = b"k" * 32
@@ -63,3 +64,48 @@ def test_prune_only_touches_the_path_it_supersedes_not_other_files_or_machines(t
     assert removed == [("vm1", "blob-v1", 100)]
     remaining = {(o["vm_id"], o["path"], o["blob"]) for vid in ("vm1", "vm2") for o in i.overlay_latest(vid)}
     assert remaining == {("vm1", "/docs/a.txt", "blob-v2"), ("vm1", "/docs/other.txt", "blob-other"), ("vm2", "/docs/a.txt", "blob-vm2")}
+
+
+# ---- cleanup_findfiles(): the Find files index's own housekeeping, distinct from prune_overlay() above (which is only ever about file edits
+# waiting to be written) -- rows left behind by a machine no longer in vms at all, and any duplicate search-index row. --------------------
+
+def test_cleanup_findfiles_does_nothing_when_the_index_is_clean(tmp_path):
+    i = make(tmp_path)
+    i.add_vm("vm1", "Accounts desk", 10 << 30, 2048, 2)
+    i.replace_files("vm1", [("/docs/a.txt", 10, 0, "", "hello")])
+    i.add_favorite("file", "vm1", "/docs/a.txt", "A doc")
+    assert i.cleanup_findfiles() == {"files": 0, "fts": 0, "favorites": 0, "keywraps": 0, "templates": 0, "duplicate_fts": 0}
+    assert i.file("vm1", "/docs/a.txt") is not None                # untouched
+    assert i.favorites() and i.favorites()[0]["path"] == "/docs/a.txt"
+
+
+def test_cleanup_findfiles_removes_rows_whose_machine_no_longer_exists(tmp_path):
+    i = make(tmp_path)
+    i.add_vm("vm1", "Accounts desk", 10 << 30, 2048, 2)
+    i.replace_files("vm1", [("/docs/a.txt", 10, 0, "", "hello")])          # a real machine: left alone
+    i.replace_files("ghost", [("/docs/gone.txt", 5, 0, "", "bye")])        # no matching vms row at all
+    i.add_favorite("file", "ghost", "/docs/gone.txt", "Stale favorite")
+    i.x("INSERT INTO keywraps(vm_id,subject,blob,created) VALUES(?,?,?,?)", "ghost", "recovery", "blob", 0)
+    i.x("INSERT INTO templates(vm_id,label,note,created) VALUES(?,?,?,?)", "ghost", "Old template", "", 0)
+
+    removed = i.cleanup_findfiles()
+    assert removed == {"files": 1, "fts": 1, "favorites": 1, "keywraps": 1, "templates": 1, "duplicate_fts": 0}
+    assert i.file("ghost", "/docs/gone.txt") is None
+    assert i.search("bye") == []
+    assert i.favorites() == []
+    assert i.q("SELECT * FROM keywraps WHERE vm_id='ghost'") == []
+    assert i.q("SELECT * FROM templates WHERE vm_id='ghost'") == []
+    assert i.file("vm1", "/docs/a.txt") is not None                # the real machine's own rows are untouched
+    assert i.cleanup_findfiles() == {"files": 0, "fts": 0, "favorites": 0, "keywraps": 0, "templates": 0, "duplicate_fts": 0}   # idempotent
+
+
+def test_cleanup_findfiles_collapses_duplicate_search_rows_to_one(tmp_path):
+    i = make(tmp_path)
+    i.add_vm("vm1", "Accounts desk", 10 << 30, 2048, 2)
+    i.replace_files("vm1", [("/docs/a.txt", 10, 0, "", "first")])
+    i.x("INSERT INTO fts VALUES(?,?,?)", "vm1", "/docs/a.txt", "first")     # a second fts row for the exact same (vm_id, path)
+
+    removed = i.cleanup_findfiles()
+    assert removed["duplicate_fts"] == 1
+    assert len(i.q("SELECT rowid FROM fts WHERE vm_id='vm1' AND path='/docs/a.txt'")) == 1
+    assert i.file("vm1", "/docs/a.txt") is not None                        # the files row itself was never doubled

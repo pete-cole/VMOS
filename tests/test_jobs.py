@@ -91,10 +91,11 @@ def wait_until_idle(jobs, timeout=10):
         time.sleep(0.05)
 
 
-def test_the_catalog_lists_all_four_built_in_jobs_with_their_defaults(core):
+def test_the_catalog_lists_all_five_built_in_jobs_with_their_defaults(core):
     ids = {j["id"]: j for j in core.jobs.list()}
-    assert set(ids) == {"prune-overlay", "tidy-backups", "host-updates", "pentest-kali"}
+    assert set(ids) == {"prune-overlay", "findfiles-cleanup", "tidy-backups", "host-updates", "pentest-kali"}
     assert ids["prune-overlay"]["enabled"] is True and ids["tidy-backups"]["enabled"] is True
+    assert ids["findfiles-cleanup"]["enabled"] is True
     assert ids["host-updates"]["enabled"] is False and ids["pentest-kali"]["enabled"] is False
     assert ids["pentest-kali"]["ready"] is False
 

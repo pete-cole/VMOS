@@ -269,6 +269,35 @@ class Index:
             self._compact(0)
         return removed
 
+    _FINDFILES_TABLES = ("files", "fts", "favorites", "keywraps")
+
+    def cleanup_findfiles(self) -> dict:
+        """Removes debris the Find files index can build up over time that prune_overlay() above does not touch -- that one is scoped to
+        file EDITS (the overlay table) alone. Two kinds, both safe to remove on sight:
+
+        - Rows in files, fts, favorites, keywraps or templates that still name a machine no longer in vms at all. Every machine-removal path
+          this program has (core.py's delete_vm, drop_template, the Public Preview's revert) goes through core._purge_vm, which always calls
+          delete_vm() above to take a machine's rows out of every one of these tables together -- so in ordinary operation this finds nothing.
+          It exists as a defensive sweep against the one thing that could leave orphans behind: a crash or a forcibly-killed process partway
+          through a removal, before delete_vm() has run or before save() has written the result. Finding rows here is not itself a sign that
+          anything is wrong.
+        - Duplicate fts rows for the same (vm_id, path). files has a real PRIMARY KEY(vm_id, path) and cannot carry a true duplicate; fts is a
+          virtual table with no such constraint, so if a row were ever written twice for the same file -- again, only a crash partway through
+          indexing a machine, interrupting replace_files()'s delete-then-insert, could do this -- every copy but one (the lowest rowid) is kept.
+
+        Reclaims the space this frees with a forced VACUUM (and an fts optimize) regardless of how little that is, since this runs on an
+        administrator's own request rather than the routine once-a-day threshold-gated _compact() above. Returns a count removed per table,
+        for the job's own summary; a 0 everywhere means the index had nothing stale to clear."""
+        with self.lock:
+            removed = {t: self.x(f"DELETE FROM {t} WHERE vm_id NOT IN (SELECT id FROM vms)").rowcount for t in self._FINDFILES_TABLES}
+            removed["templates"] = self.x("DELETE FROM templates WHERE vm_id NOT IN (SELECT id FROM vms)").rowcount
+            removed["duplicate_fts"] = self.x(
+                "DELETE FROM fts WHERE rowid NOT IN (SELECT MIN(rowid) FROM fts GROUP BY vm_id, path)").rowcount
+            if any(removed.values()):
+                self._compact(0)
+                self.save()
+        return removed
+
     def stats(self) -> dict:
         """A snapshot of what this in-memory index actually holds right now -- for the Performance page's own "what's using the memory" list,
         and to gauge what prune_overlay() above would reclaim before running it. db_bytes is this database's real footprint (SQLite

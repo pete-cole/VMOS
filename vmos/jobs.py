@@ -230,6 +230,12 @@ class Jobs:
                   "disk. Already ran automatically every hour before this page existed (checking, and doing nothing most of the time); "
                   "checking once a day is just as good, since nothing about folding sets is time-sensitive.",
          "default_schedule": {"freq": "daily", "time": "03:20"}, "default_enabled": True},
+        {"id": "findfiles-cleanup", "name": "Clean up the Find files index", "os": "any", "kind": "host",
+         "about": "A different kind of housekeeping than Clear out old file edits above (that one is only ever about edits waiting to be "
+                  "written): clears out rows left behind by a machine that no longer exists at all, and any duplicate search-index entry, "
+                  "then reclaims the space. Every way a machine is removed already cleans up after itself, so this normally finds nothing -- "
+                  "it is a safety net for the one thing that could leave rows behind, an interrupted removal.",
+         "default_schedule": {"freq": "weekly", "weekday": 6, "time": "03:30"}, "default_enabled": True},
         {"id": "host-updates", "name": "Check for server updates", "os": "linux", "kind": "host",
          "about": "Lists which of this server's own Ubuntu packages have an update waiting. A report only -- nothing is installed.",
          "default_schedule": {"freq": "daily", "time": "04:00"}, "default_enabled": False},
@@ -559,6 +565,10 @@ class Jobs:
         if jid == "tidy-backups":
             r = self.c.tidy_backups()
             return (f"Folded {len(r['removed'])} old backup set(s)." if r["removed"] else "Nothing needed folding.", json.dumps(r))
+        if jid == "findfiles-cleanup":
+            r = self.c._cleanup_findfiles()
+            n = sum(r.values())
+            return (f"Removed {n} stale row(s) from the Find files index." if n else "Nothing stale found.", json.dumps(r))
         if jid == "host-updates":
             return self._check_host_updates()
         if jid == "pentest-kali":

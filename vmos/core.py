@@ -2356,6 +2356,18 @@ class VMOS:
             self.audit.log("index.pruned", rows=len(removed), bytes=freed)
         return {"rows": len(removed), "bytes": freed}
 
+    def _cleanup_findfiles(self) -> dict:
+        """Housekeeping for the Find files index beyond file edits (see _prune_overlays above for those): clears out rows left behind by a
+        machine no longer in vms at all, and any duplicate search-index row, then reclaims the space. See index.cleanup_findfiles for exactly
+        what this can find and why finding anything at all would be unusual. No on-disk files are involved here (unlike overlay's), so nothing
+        else needs cleaning up alongside the rows themselves."""
+        if not self.index:
+            return {}
+        removed = self.index.cleanup_findfiles()
+        if any(removed.values()):
+            self.audit.log("index.findfiles_cleaned", **{k: v for k, v in removed.items() if v})
+        return removed
+
     def _prune_overlays_in_background(self):
         """One at a time, off the scheduler's thread, the same reason _tidy_in_background is: deleting however many on-disk files a
         long-neglected index has built up can take a moment."""
