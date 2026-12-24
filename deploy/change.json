@@ -1,24 +1,17 @@
 {
- "id": "c-20261224-114133",
- "title": "Backup and Disaster Recovery, reorganized",
- "summary": "Backups and archiving to storage moved off Security and Vulnerabilities onto their own Backup and Disaster Recovery page, with clearer names and a progress bar you can cancel.",
+ "id": "c-20261224-120344",
+ "title": "Backup folders named for the machine",
+ "summary": "A machine's VM backups are now kept in a folder named for that machine, not just its id, and each backup point's own folder name leads with the machine's name too -- this applies to every destination (a local drive, a NAS, or cloud storage such as Dropbox).",
  "changes": [
-  "Renamed the page to Backup and Disaster Recovery",
-  "Moved the server's own weekly backup and the monthly storage archive here, as YadoOne System Backup and DR and Archive System Backups",
-  "Security and Vulnerabilities' old \"Passwords & backups\" tab is now System Password Admin, with just the two admin passwords and the activity log",
-  "Archiving shows a percentage-complete progress bar and can be cancelled, cleaning up the partial archive at its destination",
-  "A machine with no finished backup no longer shows an empty card"
+  "A machine's backup folder is named <machine name>_<id> instead of a bare id",
+  "Each backup's own folder leads with the machine's name, then the date and time",
+  "Renaming a machine later reuses its existing backup folder rather than splitting its history"
  ],
  "pages": [
   {
    "title": "Backup and Disaster Recovery",
    "route": "vmbackup",
    "shot": "deploy/previews/vmbackup.png"
-  },
-  {
-   "title": "Security and Vulnerabilities",
-   "route": "security",
-   "shot": "deploy/previews/security.png"
   }
  ]
 }
