@@ -94,9 +94,11 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 if stsite is None:
                     stsite, stctx = _storage_site(b, tempfile.mkdtemp(prefix="vmos-demo-stor-"))
                 where, page = stsite, stctx.new_page()
-            page.goto(where.url + ("/#/directory" if route.startswith("directory-policy") else "/#/storage" if route.startswith("storage") else route if route.startswith("/") else f"/#/{route}"))
+            page.goto(where.url + ("/#/directory" if route.startswith("directory-policy") else "/#/storage" if route.startswith("storage") else "/#/security" if route.startswith("security-") else route if route.startswith("/") else f"/#/{route}"))
             if route.startswith("storage"):
                 _storage_tab(page, route)
+            if route.startswith("security-"):
+                _security_tab(page, route)
             if route == "directory-policy":
                 page.wait_for_selector("#pol-dom-select", timeout=15000)
                 page.select_option("#pol-dom-select", index=1)                            # the first recommended policy, so the description under the drop-down is in the picture
@@ -273,6 +275,16 @@ def _storage_tab(page, route):
             page.wait_for_selector(".st-how", timeout=15000)
     page.wait_for_timeout(400)
     page.evaluate("window.scrollTo(0, 0); for (const e of document.querySelectorAll('main, .main, .content')) e.scrollTop = 0;")
+
+
+def _security_tab(page, route):
+    """Security and Vulnerabilities opens on its first tab (Vulnerabilities); the other pictures open the tab named after the route."""
+    want = {"security-account": "Passwords & backups", "security-log": "Activity log"}.get(route)
+    if not want:
+        return
+    page.wait_for_selector(".ntabs", timeout=15000)
+    page.locator(".ntabs button", has_text=want).first.click()
+    page.wait_for_timeout(400)
 
 
 def main() -> int:
