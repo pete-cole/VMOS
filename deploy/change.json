@@ -1,15 +1,17 @@
 {
- "id": "c-20261224-102010",
- "title": "VM Backups: history survives the plan, and backups can be deleted",
- "summary": "A machine dropped from the current plan keeps its past backups fully visible and restorable, and you can now permanently delete a backup off its real storage, with confirmation and your admin password.",
+ "id": "c-20261224-110413",
+ "title": "Backup History & Plans, and dropbox cleanup",
+ "summary": "The backup list is now Backup History (oldest-first chains, machines with nothing left drop off the list), the plan is its own Backup Plans section you can edit or delete, and a new button cleans up the stray files -- unfinished backups and leftover search/browse folders -- that were filling Dropbox.",
  "changes": [
-  "A machine's backup card, list, and spot in Guided restore no longer disappear just because it's not in the current plan -- a clear label shows when that's the case",
-  "A new Delete... button on each backup asks you to confirm, then for your admin password, and removes the real files from wherever that backup actually lives",
-  "Deleting a backup also removes anything built on top of it that could no longer be restored without it, so nothing is left behind broken"
+  "Renamed Existing Backups to Backup History; each chain now shows full-then-incrementals in chronological order",
+  "Added a Backup Plans section with Edit and Delete for the one plan",
+  "A machine with no backups left at all drops off the list instead of showing an empty card",
+  "A backup point from a run that was killed outright is now swept away automatically, and a Clean up stray files button removes every one plus leftover browse/search folders immediately",
+  "Restoring, browsing, searching and forgetting a backup now work even when its destination is currently turned off for new backups"
  ],
  "pages": [
   {
-   "title": "VM Backups",
+   "title": "VM Backups & Disaster Recovery",
    "route": "vmbackup",
    "shot": "deploy/previews/vmbackup.png"
   }
