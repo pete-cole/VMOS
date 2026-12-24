@@ -1,11 +1,11 @@
 {
- "id": "c-20261224-171850",
- "title": "Scattered 64-mCore processor grid",
- "summary": "The Performance page's processor grid now draws each logical core as four finer mCore squares (16 cores become 64), scattered around the grid instead of sitting in blocks, and refreshes eight times a second. Display only -- nothing changes how machines get CPU.",
+ "id": "c-20261224-193342",
+ "title": "Scattered 64 mCores, and a full disk can't lock you out",
+ "summary": "Two things. The Performance grid now draws 64 scattered mCore squares refreshing 8x a second (display only). And the fix for today's lock-out: a full disk no longer takes the console down (the audit log drops a line instead of crashing), a backup refuses to run when the drive is near full, and the console warns from 85% full.",
  "changes": [
-  "Processor grid drawn in 64 scattered mCore squares, not 16 logical-core squares",
-  "Grid refreshes 8x a second from its own fast poll",
-  "Fixed the grid flashing to 100% when the host (not this server) got briefly busy"
+  "Processor grid: 64 scattered mCore squares, refreshing 8x a second",
+  "A full or read-only disk no longer 500s the console / Developers page",
+  "Backups refuse to run when the drive is near full; a disk warning from 85%"
  ],
  "pages": [
   {
