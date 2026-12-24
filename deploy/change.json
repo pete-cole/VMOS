@@ -1,12 +1,11 @@
 {
- "id": "c-20261224-203733",
- "title": "64 mCores, full-disk safety, cloud DR, and clearer archiving",
- "summary": "The Performance grid draws 64 scattered mCore squares at 8x a second. A full disk can no longer lock you out (console survives, backups/archives refuse near-full, journal capped, warning from 85%). Archive System Backups on the cloud can now rebuild a bare machine on its own (vault header stored beside the archive; new restore-archive command; the DR runbook gives the full steps). And Archive now always shows its result -- including a clear error if it fails right away, instead of appearing to do nothing.",
+ "id": "c-20261225-004759",
+ "title": "Cloud-write fix, backup see/delete, 64 mCores, disk safety",
+ "summary": "Fixes the cloud archive write (Errno 13): the Dropbox mount is now owned by the vmos user, so backups and archives can be written to it. Adds Delete for local system backups (chain-safe), to match delete for cloud archives. Plus everything from earlier: the 64 scattered mCores at 8x a second, the full-disk safety net, cloud disaster recovery from the archive alone, and Archive now always showing its result.",
  "changes": [
-  "Processor grid: 64 scattered mCore squares, refreshing 8x a second",
-  "A full disk can no longer crash the console; backups/archives refuse near-full; journal capped; warning from 85%",
-  "Cloud archive backups are restorable from the cloud alone (new restore-archive command + full DR runbook)",
-  "Archive now always reports its outcome, including an instant failure, instead of silently doing nothing"
+  "Cloud mount owned by vmos, not root, so archiving to Dropbox no longer fails with Permission denied",
+  "Local system backups can now be deleted (chain-safe), not just restored",
+  "Archive now always reports its outcome; cloud archives restorable from nothing; full-disk safety; 64 scattered mCores"
  ],
  "pages": [
   {
