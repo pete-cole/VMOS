@@ -68,13 +68,17 @@ def _safe_extract(tf: tarfile.TarFile, dst: Path) -> None:
 
 def pack_archive(src_dir: Path, dst_path: Path, key: bytes, progress=None) -> int:
     """Tar whatever src_dir holds (its direct children, not a wrapping folder of its own name) and write it, compressed and encrypted, to dst_path.
-    Returns the number of bytes written. progress, if given, is vmbackup.Progress-shaped (update() called as the plaintext is read)."""
+    Returns the number of bytes written. progress, if given, is vmbackup.Progress-shaped: once the tar is built, its exact size is added as the
+    total (update() is then called as that plaintext is read back for compression) -- so a percentage is available from the first chunk on,
+    rather than only once the whole thing is done."""
     src_dir, dst_path = Path(src_dir), Path(dst_path)
     tmp = dst_path.with_name(f".{dst_path.name}.tar.tmp")
     with tarfile.open(tmp, "w") as tf:
         for child in sorted(src_dir.iterdir()):
             tf.add(child, arcname=child.name)
     try:
+        if progress:
+            progress.add_total(tmp.stat().st_size)
         return V.pack_encrypted(tmp, dst_path, key, ARCHIVE_AAD, progress=progress)
     finally:
         tmp.unlink(missing_ok=True)

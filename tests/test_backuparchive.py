@@ -138,13 +138,56 @@ def test_archive_run_works_in_the_background_and_reports_when_done(core):
     core.backup()
     core.archive_destination_set(ADM, "system")
     job = core.archive_run(ADM)
-    assert job["running"] is True
+    assert job["status"] == "running"
     for _ in range(100):
-        if not core.archive_status()["job"]["running"]:
+        if core.archive_status()["job"]["status"] not in ("running", "cancelling"):
             break
         time.sleep(0.05)
     st = core.archive_status()["job"]
-    assert st["running"] is False and st["error"] == "" and archive.is_archive_filename(st["name"])
+    assert st["status"] == "done" and st["error"] == "" and archive.is_archive_filename(st["name"])
+
+
+def test_archive_cancel_stops_an_in_progress_archive_and_cleans_up_the_destination(core, monkeypatch):
+    """Cancelling asks the background thread to stop at its next chance (inside Progress.update, in vmbackup.py) rather than killing it outright,
+    so the job sits as "cancelling" until that actually happens -- then the partial file at the destination is gone (the except BaseException in
+    archive_now already discards it, same as any other failure partway through) and the local backup set that was going to be archived is left
+    alone, since it is only cleared after a successful archive."""
+    import threading
+    core.backup()
+    core.archive_destination_set(ADM, "system")
+    assert len(core.backups_list()) == 1
+
+    started, release = threading.Event(), threading.Event()
+    real_pack = archive.pack_archive
+
+    def slow_pack(*a, **kw):
+        started.set()
+        release.wait(5)
+        return real_pack(*a, **kw)
+
+    monkeypatch.setattr(archive, "pack_archive", slow_pack)
+    job = core.archive_run(ADM)
+    assert job["status"] == "running"
+    assert started.wait(5)
+
+    core.archive_cancel(ADM)
+    assert core.archive_status()["job"]["status"] == "cancelling"
+
+    release.set()
+    st = None
+    for _ in range(200):
+        st = core.archive_status()["job"]
+        if st["status"] != "cancelling":
+            break
+        time.sleep(0.02)
+    assert st["status"] == "cancelled"
+    assert core.archive_list(ADM) == []                                 # nothing partial was left at the destination
+    assert len(core.backups_list()) == 1                                # the local set was never cleared, since the archive never finished
+
+
+def test_archive_cancel_refuses_when_nothing_is_running(core):
+    with pytest.raises(VMOSError, match="No archive is running"):
+        core.archive_cancel(ADM)
 
 
 def test_archive_delete_removes_it_and_rejects_anything_not_an_archive_name(core):
@@ -249,11 +292,12 @@ def test_the_api_wires_up_destinations_run_list_delete_and_restore_sources(cfg):
         assert cl.get("/api/backuparchive/status", headers=H).json()["destination"] == "system"
         assert cl.post("/api/backup", json={}, headers=H).status_code == 200
         r = cl.post("/api/backuparchive/run", json={"admin_password": ADM}, headers=H)
-        assert r.status_code == 200 and r.json()["running"] is True
+        assert r.status_code == 200 and r.json()["status"] == "running"
         for _ in range(100):
-            if not cl.get("/api/backuparchive/status", headers=H).json()["job"]["running"]:
+            if cl.get("/api/backuparchive/status", headers=H).json()["job"]["status"] not in ("running", "cancelling"):
                 break
             time.sleep(0.05)
+        assert cl.post("/api/backuparchive/cancel", json={"admin_password": ADM}, headers=H).status_code == 400   # nothing running any more
         listed = cl.post("/api/backuparchive/list", json={"admin_password": ADM}, headers=H).json()["archives"]
         assert len(listed) == 1
         name = listed[0]["name"]

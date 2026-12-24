@@ -1,0 +1,12 @@
+<!doctype html><html data-theme="dark"><meta charset="utf-8"><title>system backup card test</title>
+<link rel="stylesheet" href="/css/app.css">
+<div id="toasts"></div>
+<main class="page" id="root"></main>
+<script type="module">
+// The server's answers are faked by the test (Playwright routes); the real YadoOne System Backup and DR / Archive System Backups code runs,
+// exactly as it does embedded in the Backup and Disaster Recovery page -- these two cards manage their own state independently of that page's
+// own machine-backup overview, so they can be mounted here on their own.
+import { sysBackupCard, archiveSystemCard } from "/js/views/vmbackup.js";
+document.getElementById("root").append(sysBackupCard(), archiveSystemCard());
+window.ready = true;
+</script>

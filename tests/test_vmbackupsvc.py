@@ -610,6 +610,27 @@ def test_machines_with_history_outlives_being_dropped_from_the_plan(core, monkey
     assert core.vmbk.plan_get()["machines"] == [v2]                    # the plan itself really did move on -- this isn't testing a no-op
 
 
+def test_machines_with_history_leaves_out_a_machine_with_only_a_stray_incomplete_point(core):
+    """The reported bug (also seen with "Preview" and "Linux Mint 27"): a machine's folder can exist at a destination -- one point.json never got
+    written because the run that made it was killed outright -- with nothing in it that could ever be shown or restored. Before the next backup
+    or the "Clean up stray files" button gets to sweep it away (see run_backup's own sweep and clean_stray, elsewhere in this file),
+    machines_with_history() must still leave it out on its own: a folder existing is not the same as having a finished backup in it, and a card
+    with "Backup History: No backups yet." under a "Not in the current plan" chip is confusing, not useful."""
+    vid = machine(core, name="Linux Mint 27")
+    core.vmbk.set_allowed(ADM, "system", True)
+    root = core.vmbk._dest_root("system") / vid
+    stray = root / "20260101-000000-000000_stray"
+    stray.mkdir(parents=True)
+    (stray / "disk0.plain").write_bytes(b"\0" * 1024)                  # a point folder with no point.json: never finished, never restorable
+    assert vid not in core.vmbk.machines_with_history()                # never in a plan, never backed up -- just a stray folder on disk
+
+    core._store(vid).write(0, bytes([1]) * 4096)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    full = core.vmbk.run_now(ADM, vid)                                 # a real, finished backup now exists alongside the still-unswept stray one
+    assert vid in core.vmbk.machines_with_history()
+    assert [p["id"] for p in core.vmbk.points(vid, "system") if p["complete"]] == [full["id"]]
+
+
 def test_points_still_finds_a_destination_the_administrator_later_turned_off(core, monkeypatch, tmp_path):
     """Turning a destination off (its opt-in for NEW backups) must not hide backups already sitting there -- that would make them both invisible
     and, worse, unrestorable from the page, with the files still really on disk."""

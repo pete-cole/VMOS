@@ -1186,6 +1186,11 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def backuparchive_run(b: Pw):
         return core.archive_run(b.admin_password)
 
+    @app.post("/api/backuparchive/cancel", dependencies=S)
+    def backuparchive_cancel(b: Pw):
+        core.archive_cancel(b.admin_password)
+        return {"ok": True}
+
     @app.post("/api/backuparchive/list", dependencies=S)
     def backuparchive_list(b: Pw):
         return {"archives": core.archive_list(b.admin_password)}

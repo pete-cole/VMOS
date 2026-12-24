@@ -66,7 +66,7 @@ class VMOS:
         self.maint = Maintenance(self)                 # changes to a machine that is switched off (updates, files), made from the host
         self.perf = Perf()                             # how busy the processor cores and the memory are, and a short history of both (the Performance page)
         self._tidy_mu = threading.Lock()                # one folding of old backup sets at a time; also held while an archive is being made (both touch backup_dir)
-        self._archive_job = {"running": False, "error": "", "name": "", "started": 0.0, "finished": 0.0}   # "Archive now": not persisted, just for the page to poll
+        self._archive_job = {"status": "idle", "error": "", "name": "", "started": 0.0, "finished": 0.0, "_progress": None}   # "Archive now": not persisted, just for the page to poll
         self._prune_mu = threading.Lock()               # one cleanup of the file index's own leftovers at a time
         self.storage = Storage(self)                   # how full the disk is, what is using it, and what can be cleared (the Performance page)
         self._waiting_mu = threading.Lock()            # one write of waiting files at a time
@@ -2129,13 +2129,22 @@ class VMOS:
         now = time.time()
         last = float(self.index.kv_get("archive:last", 0))
         prompted = float(self.index.kv_get("archive:cleanup_prompt", 0))
+        job = {k: v for k, v in self._archive_job.items() if k != "_progress"}
+        progress = self._archive_job.get("_progress")
+        if job["status"] in ("running", "cancelling") and progress is not None:
+            done, total = progress.snapshot()
+            job["bytes_done"], job["bytes_total"] = done, total
+            job["pct"] = min(99, round(done * 100 / total)) if total else None
+        else:
+            job["pct"] = None
+        job["running"] = job["status"] in ("running", "cancelling")       # kept for anything still reading the old shape
         return {
             "destination": self.index.kv_get("archive:dest", ""),
             "last": last,
             "due": _archive.due(last, now, _archive.DEFAULT_ARCHIVE_INTERVAL_DAYS),
             "cleanup_due": _archive.due(prompted or last, now, _archive.DEFAULT_REMINDER_INTERVAL_DAYS),
             "uncovered": self.vmbk_uncovered_machines(),
-            "job": dict(self._archive_job),
+            "job": job,
         }
 
     def archive_cleanup_ack(self):
@@ -2143,10 +2152,15 @@ class VMOS:
         self.index.kv_set("archive:cleanup_prompt", time.time())
         self.index.save()
 
-    def archive_now(self, dest_id=None, source="manual") -> dict:
+    def archive_now(self, dest_id=None, source="manual", progress=None) -> dict:
         """The work itself: tar the (now VM-free) weekly backup folder, encrypt it with this vault's own fixed archive key, write it to the chosen
         destination as "YadoOne Backup_<when>.yobk", then clear the local sets that went into it -- freeing the space is the whole point. Shares
-        _tidy_mu with tidy_backups() since both read and rewrite the same backup_dir; only one of either runs at a time."""
+        _tidy_mu with tidy_backups() since both read and rewrite the same backup_dir; only one of either runs at a time.
+
+        progress, if given, is a vmbackup.Progress: pack_archive sizes it from the built tar's own size, so the caller (archive_run) can show a
+        percentage while this runs. If progress.cancel() is called meanwhile, pack_encrypted raises BackupCancelled from inside the chunk loop --
+        the except BaseException just below discards the half-written file at the destination exactly as any other failure here would, so
+        cancelling an archive already cleans up after itself with no extra code."""
         dest_id = dest_id or self.index.kv_get("archive:dest", "")
         if not dest_id:
             raise VMOSError("Choose a storage destination for archived backups first.")
@@ -2162,7 +2176,7 @@ class VMOS:
             key = self.vault.subkey("backup-archive")
             tmp = root / f".{name}.tmp"
             try:
-                _archive.pack_archive(self.cfg.backup_dir, tmp, key)
+                _archive.pack_archive(self.cfg.backup_dir, tmp, key, progress=progress)
                 os.replace(tmp, root / name)
             except BaseException:
                 try:
@@ -2182,27 +2196,41 @@ class VMOS:
 
     def archive_run(self, admin_pw) -> dict:
         """"Archive now": checked synchronously (so a wrong password fails right away), then run on its own thread, since copying to a NAS or the
-        cloud can take a while. archive_status()["job"] is how the page watches it finish."""
+        cloud can take a while. archive_status()["job"] is how the page watches it finish, and shows a percentage while it runs (see
+        vmbackup.Progress). archive_cancel() stops it early."""
         dest_id = self.index.kv_get("archive:dest", "")
         if not dest_id:
             raise VMOSError("Choose a storage destination for archived backups first.")
         self.admin(admin_pw, "backuparchive.run", destination=dest_id)
-        if self._archive_job["running"]:
+        if self._archive_job["status"] in ("running", "cancelling"):
             raise VMOSError("An archive is already being made.")
-        self._archive_job = {"running": True, "error": "", "name": "", "started": time.time(), "finished": 0.0}
+        progress = _vmbackup.Progress()
+        self._archive_job = {"status": "running", "error": "", "name": "", "started": time.time(), "finished": 0.0, "_progress": progress}
         def run():
             try:
-                r = self.archive_now(dest_id, source="manual")
-                self._archive_job.update(name=r["name"])
+                r = self.archive_now(dest_id, source="manual", progress=progress)
+                self._archive_job.update(name=r["name"], status="done")
+            except _vmbackup.BackupCancelled:
+                self._archive_job["status"] = "cancelled"
+                self.audit.log("backuparchive.cancelled", destination=dest_id)
             except Exception as e:
+                self._archive_job["status"] = "error"
                 self._archive_job["error"] = str(e)[:300]
                 if self.audit:
                     self.audit.log("backuparchive.failed", destination=dest_id, err=str(e)[:300])
             finally:
-                self._archive_job["running"] = False
                 self._archive_job["finished"] = time.time()
         threading.Thread(target=run, name="backup-archive", daemon=True).start()
-        return dict(self._archive_job)
+        return {k: v for k, v in self._archive_job.items() if k != "_progress"}
+
+    def archive_cancel(self, admin_pw) -> None:
+        """Stops an in-progress "Archive now" as soon as the chunk it is in the middle of finishes, and discards the partial archive at its
+        destination (e.g. Dropbox) -- see Progress.update and archive_now's own cleanup, above. Nothing already archived is touched."""
+        if self._archive_job["status"] != "running":
+            raise VMOSError("No archive is running right now.")
+        self.admin(admin_pw, "backuparchive.cancel")
+        self._archive_job["status"] = "cancelling"
+        self._archive_job["_progress"].cancel()
 
     def _scheduled_archive(self, now) -> bool:
         """Ticked from _scheduler() alongside _scheduled_backup(): the same "due once a month, and don't retry for six hours after a failed try"

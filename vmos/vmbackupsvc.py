@@ -179,17 +179,24 @@ class VMBackupManager:
         return [{"id": v["id"], "name": v["name"]} for v in self.c.index.vms()]
 
     def machines_with_history(self) -> list[str]:
-        """Every machine id that has a backup folder at any destination this server has ever known about -- including a destination the
-        administrator has since turned off, and a machine that was since taken out of the plan's own "machines to back up" list (or deleted
+        """Every machine id with at least one *finished* backup at any destination this server has ever known about -- including a destination
+        the administrator has since turned off, and a machine that was since taken out of the plan's own "machines to back up" list (or deleted
         outright). The plan only decides what gets backed up NEXT; it must never decide what stays visible and restorable here -- a machine
-        dropped from the plan, or whose backups moved to a different destination along the way, keeps its full history on this page."""
+        dropped from the plan, or whose backups moved to a different destination along the way, keeps its full history on this page.
+
+        A machine folder with no complete point in it at all -- left behind by a backup that never finished, before the background sweep (see
+        __init__, above) got to it, or before it has even run once this unlock -- is not "history": it has nothing a card could show or restore,
+        so it must not make an otherwise-untouched machine appear here with an empty "Backup History" and a confusing "Not in the current plan"
+        chip. list_machines alone only checks that a folder exists; checking its points too is what actually tells the two apart."""
         out = set()
         for d in self.destinations():
             try:
                 root = self._dest_root(d["id"], require_allowed=False)
             except V.VMBackupError:
                 continue
-            out.update(V.list_machines(root))
+            for vid in V.list_machines(root):
+                if any(p["complete"] for p in V.list_points(root / vid)):
+                    out.add(vid)
         return sorted(out)
 
     def plan_set(self, admin_pw, machines, destination, keep_days, steady_type, schedule=None, new_full_days=0) -> dict:

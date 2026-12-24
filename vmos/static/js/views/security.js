@@ -13,7 +13,7 @@ import * as history from "./vhistory.js";
 import * as sources from "./vsettings.js";
 import * as account from "./account.js";
 
-const TABS = [["vulns", "Vulnerabilities"], ["machines", "Machines & software"], ["history", "Alerts & history"], ["sources", "Sources & alerts"], ["account", "Passwords & backups"], ["log", "Activity log"]];
+const TABS = [["vulns", "Vulnerabilities"], ["machines", "Machines & software"], ["history", "Alerts & history"], ["sources", "Sources & alerts"], ["account", "System Password Admin"], ["log", "Activity log"]];
 let lastTab = "vulns";
 
 /** Called when the pointer reaches the menu item: the page's data is asked for now, so it is there when the screen opens. */

@@ -1,10 +1,12 @@
 // VM Backups & Disaster Recovery: full, incremental, differential and "new full" backups of whole machines -- compressed, encrypted under the volume
 // password, and kept on whichever Storage pools, NAS or cloud connections are turned on below. A restore can overwrite a machine as it is, or create a
 // new one, so a backup is also how a machine gets to a different server (restore the server's own Backup/Restore Config there first, then this).
-import { h, icon, clear, toast, modal, askAdmin, confirmDialog, ago, fmtBytes } from "../dom.js";
+import { h, icon, clear, toast, modal, askAdmin, confirmDialog, ago, fmtBytes, copyText } from "../dom.js";
 import { api } from "../api.js";
 import { go } from "../nav.js";
 import { note, chip, field } from "./storui.js";
+import { withAdmin } from "../actions.js";
+import { refreshExtra } from "../store.js";
 
 const qs = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
 const joinPath = (dir, name) => (dir === "/" ? "" : dir) + "/" + name;
@@ -117,6 +119,10 @@ export function mount() {
   const el = h("div", { class: "stack dir", style: { gap: "20px" } });
   let v = null, timer = null, dead = false, busy = false, again = false, sig = "";
   const seenJobs = new Set();                                    // finished backups already announced, so each is announced once
+  // This server's own configuration backup and its monthly archive: each loads and polls itself, independent of the machine-backup overview
+  // this page otherwise polls below, so they are built once here rather than recreated (and re-fetched) on every draw().
+  const sysBackupEl = sysBackupCard();
+  const sysArchiveEl = archiveSystemCard(() => dead);
 
   const changing = async (why, fn) => {
     const pw = await askAdmin(why);
@@ -163,10 +169,11 @@ export function mount() {
         v.plan.machines.length ? h("button", { class: "btn ghost", type: "button", onclick: () => searchDialog(ctx, v) }, icon("search", 16), "Find a file…") : null),
       destCard(ctx, v), plansCard(ctx, v),
       shown.length ? h("div", { class: "stack", style: { gap: "12px" } }, shown.map((vid) => machineCard(ctx, v, vid, v.plan.machines.includes(vid)))) :
-        h("div", { class: "card muted" }, v.ready ? "Add a machine to the plan above to start backing it up." : "Turn on a destination above to start backing machines up."));
+        h("div", { class: "card muted" }, v.ready ? "Add a machine to the plan above to start backing it up." : "Turn on a destination above to start backing machines up."),
+      sysBackupEl, sysArchiveEl);
   }
-  const head = () => h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "VM Backups & Disaster Recovery"),
-    h("p", { class: "muted" }, "Full, incremental, differential and “new full” backups of whole machines, kept wherever you choose on Storage. Restore by overwriting a machine, or by bringing it back as a new one -- including on a different server.")));
+  const head = () => h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "Backup and Disaster Recovery"),
+    h("p", { class: "muted" }, "Everything this server protects against loss, in one place: whole machines below, and this server's own configuration and secrets further down.")));
 
   clear(el).append(h("div", { class: "row muted" }, h("span", { class: "spin" }), "Looking at your backups…"));
   load(true);
@@ -737,4 +744,212 @@ function searchDialog(ctx, v) {
   });
   m.done.then(() => { alive = false; for (const p of handles.values()) p.then((handle) => api(`/api/vmbackup/browse/${handle}/close`, {}).catch(() => {})).catch(() => {}); });
   return m;
+}
+
+// ---- YadoOne System Backup and DR: this server's own configuration and secrets (who exists, roles, machine registrations, every setting) --
+// not machine disks, which Backup History above already covers on their own schedule. Moved here from the "Passwords & backups" tab on
+// Security and Vulnerabilities, where mixing backup and disaster recovery in with the volume/admin passwords was confusing -- this is the one
+// page for backup and disaster recovery, machine or server. ------------------------------------------------------------------------------------
+function chooseSource(candidates, adminPw) {
+  return new Promise((resolve) => {
+    let items = candidates, busy = false;
+    const m = modal({ title: "Choose what to restore", wide: true, closable: true, body: [], actions: [] });
+    function paintList() {
+      clear(m.body).append(
+        h("p", { class: "muted", style: { marginBottom: "10px" } }, "A backup kept on this server opens right away. A backup archive is downloaded and decrypted first."),
+        h("div", { class: "stack", style: { gap: "6px" } }, items.map((c) => h("div", { class: "libitem", style: { cursor: "pointer" }, onclick: () => pick(c) },
+          icon(c.kind === "staged" || c.kind === "remote" ? "download" : "drive", 18),
+          h("div", { style: { flex: 1 } }, h("b", { class: "mono" }, c.name), h("div", { class: "hint" }, `${ago(c.time)}${c.kind === "remote" ? " · a backup archive" : c.kind === "local" ? " · kept on this server" : ""}`)),
+          icon("right", 16)))));
+      m.setActions([{ label: "Cancel", kind: "ghost", onclick: () => { resolve(null); return true; } }]);
+    }
+    async function pick(c) {
+      if (busy) return;
+      if (c.kind !== "remote") { resolve(c); m.close("ok"); return; }
+      busy = true;
+      clear(m.body).append(h("div", { class: "row", style: { gap: "10px", alignItems: "center" } }, h("span", { class: "spin" }), `Downloading and decrypting “${c.name}”…`));
+      m.setActions([]);
+      try {
+        const staged = await api("/api/backuparchive/restore/stage", { admin_password: adminPw, name: c.name });
+        if (staged.sets.length === 1) { resolve({ kind: "staged", stage: staged.stage, name: staged.sets[0].name }); m.close("ok"); return; }
+        items = staged.sets.map((s) => ({ name: s.name, time: s.time, kind: "staged", stage: staged.stage }));
+        busy = false; paintList();
+      } catch (e) { toast(e.message, "error"); busy = false; paintList(); }
+    }
+    if (items.length === 1) { pick(items[0]); return; }
+    paintList();
+  });
+}
+function watchRestoreRestart(job) {
+  const m = modal({ title: "Restoring and restarting", closable: false, body: [], actions: [] });
+  let tries = 0;
+  const paint = (msg, spin = true) => clear(m.body).append(h("div", { class: "row", style: { gap: "10px", alignItems: "center" } }, spin ? h("span", { class: "spin" }) : icon("check", 20), h("div", {}, msg)));
+  paint("Replacing this server's configuration and restarting Yado One…");
+  async function tick() {
+    tries++;
+    let s;
+    try { s = await fetch("/api/dev/deploy-status", { cache: "no-store", credentials: "same-origin" }).then((r) => r.json()); }
+    catch { paint("The site is restarting…"); setTimeout(tick, 1200); return; }
+    if (s && s.job === job && s.state !== "running") {
+      if (s.state === "done") { paint("Done. Reloading…", false); setTimeout(() => location.reload(), 1200); }
+      else {
+        clear(m.body).append(h("p", {}, `The restart did not finish cleanly: ${s.message || "check the server."}`), h("p", { class: "hint" }, "Your configuration has already been replaced; only the restart step had a problem. Reloading signs you in again."));
+        m.setActions([{ label: "Reload now", kind: "primary", onclick: () => location.reload() }]);
+      }
+      return;
+    }
+    if (tries > 150) { clear(m.body).append(h("p", {}, "This is taking a long time to come back.")); m.setActions([{ label: "Reload now", kind: "primary", onclick: () => location.reload() }]); return; }
+    setTimeout(tick, 1200);
+  }
+  setTimeout(tick, 1000);
+}
+async function sysRestoreWizard(preselected) {
+  let adminPw, candidates;
+  try {
+    await withAdmin("Restoring replaces who exists, their roles and every setting on this server.", async (pw) => {
+      adminPw = pw;
+      if (!preselected) {
+        const sources = await api("/api/backuparchive/restore/sources", { admin_password: pw });
+        candidates = [...sources.local.map((s) => ({ ...s, kind: "local" })), ...sources.remote.map((a) => ({ ...a, kind: "remote" }))].sort((a, b) => b.time - a.time);
+      }
+    });
+  } catch { return; }
+  candidates = preselected ? [preselected] : candidates;
+  if (!candidates.length) { toast("There is nothing to restore from yet: no finished backup and no backup archive.", "info"); return; }
+  const source = await chooseSource(candidates, adminPw);
+  if (!source) return;
+  let check = null, approved = false, pwInput = null;
+  stepWizard("Restore from a backup", [
+    {
+      heading: "Open the backup",
+      text: `Opens “${source.name}” and shows what is inside. Nothing on this server changes yet.`,
+      build() {
+        pwInput = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Volume password" });
+        return h("div", { class: "field" }, h("label", {}, "Volume password of the server this backup was made on"), pwInput);
+      },
+      validate: () => (pwInput.value ? "" : "Enter the volume password."),
+      finishLabel: "Open", finishIcon: "right",
+      async onFinish() {
+        try { check = await api("/api/backuparchive/restore/check", { kind: source.kind, name: source.name, stage: source.stage || "", volume_password: pwInput.value }); return true; }
+        catch (e) { toast(e.message, "error"); return false; }
+      },
+    },
+    {
+      heading: "Confirm the restore",
+      text: "This replaces who exists, their roles, machine registrations and every setting on this server with what is in this backup, then restarts Yado One. Machine disks themselves are never touched by this.",
+      build() {
+        const made = check.summary.made ? new Date(check.summary.made * 1000).toLocaleString() : "an unknown time";
+        return h("div", { class: "stack", style: { gap: "10px" } },
+          h("div", { class: "libitem" }, icon("box", 18), h("div", {}, h("b", {}, `Made ${made}`), h("div", { class: "hint" }, `${check.summary.people} ${check.summary.people === 1 ? "person" : "people"} · ${check.summary.phones} paired phone${check.summary.phones === 1 ? "" : "s"} · ${check.summary.machines.length} machine${check.summary.machines.length === 1 ? "" : "s"} registered`))),
+          check.summary.machines.length ? h("details", {}, h("summary", { class: "hint" }, "Machines in this backup"), h("ul", { class: "hint" }, check.summary.machines.map((mm) => h("li", {}, mm.name)))) : null,
+          h("p", { class: "hint" }, "A machine listed here keeps its own disk only if it also has a backup of its own in Backup History above -- this kind of backup never copies machine disks."),
+          h("label", { class: "row", style: { alignItems: "flex-start", gap: "8px" } }, h("input", { type: "checkbox", onchange: (e) => { approved = e.target.checked; } }), h("span", {}, "Yes, replace this server's configuration with this backup.")));
+      },
+      validate: () => (approved ? "" : "Tick the box to confirm."),
+      finishLabel: "Restore and restart", finishIcon: "rewind",
+      async onFinish() {
+        try { const r = await api("/api/backuparchive/restore/apply", { token: check.token, approved: true }); watchRestoreRestart(r.job); return true; }
+        catch (e) { toast(e.message, "error"); return false; }
+      },
+    },
+  ]);
+}
+function howRestore(r) {
+  const asc = r.slice().reverse();                                           // oldest first; the last set used must be a finished one (it carries the index and the restore points)
+  let last = -1; asc.forEach((b, i) => { if (b.complete !== false) last = i; });
+  if (last < 0) { toast("There is no finished backup yet.", "error"); return; }
+  const sets = asc.slice(0, last + 1).map((b) => `/var/lib/vmos/backups/${b.name}`).join(" ");
+  const cmd = `sudo systemctl stop vmos\nsudo -u vmos /opt/vmos/venv/bin/python -m vmos restore-backup ${sets} --into /var/lib/vmos/vault-restored\nsudo mv /var/lib/vmos/vault /var/lib/vmos/vault-old && sudo mv /var/lib/vmos/vault-restored /var/lib/vmos/vault\nsudo systemctl start vmos`;
+  modal({ title: "Restore from a backup (terminal, advanced)", wide: true, body: [h("p", { class: "muted", style: { marginBottom: "10px" } }, "Restoring replaces the whole vault, so this does it from a terminal on the server rather than the browser. The commands below use your real backup names, oldest first. The old vault is kept as vault-old until you delete it."), h("div", { class: "codebox" }, cmd, h("button", { class: "btn sm ghost", onclick: () => copyText(cmd) }, icon("copy", 15))), h("p", { class: "hint", style: { marginTop: "10px" } }, "You will be asked for your volume password. Backups are a chain: keep every set from the first one."), h("p", { class: "hint" }, "The guided restore above does this for you, from the browser, for a single backup or a backup archive -- use this only if that does not fit your situation.")], actions: [{ label: "Close", kind: "primary" }] });
+}
+export function sysBackupCard() {
+  const backups = h("div");
+  async function loadBackups() {
+    const r = (await api("/api/backups")).backups;
+    clear(backups).append(r.length ? h("div", { class: "stack", style: { gap: "8px" } }, r.map((b) => h("div", { class: "libitem" }, icon("drive", 18), h("div", { style: { flex: 1 } }, h("b", { class: "mono" }, b.name), h("div", { class: "hint" }, `${ago(b.mtime)} · ${fmtBytes(b.size)}`, b.complete === false ? " · unfinished: what it saved is merged into the next backup" : ""))))) : h("p", { class: "hint" }, "No backups yet."),
+      r.length ? h("div", { class: "row", style: { marginTop: "10px" } },
+        h("button", { class: "btn sm", onclick: () => sysRestoreWizard() }, icon("rewind", 15), "Restore from a backup"),
+        h("button", { class: "btn sm ghost", onclick: () => howRestore(r) }, "Advanced: use a terminal instead")) : null);
+  }
+  const el = h("div", { class: "card" }, h("div", { class: "row", style: { marginBottom: "6px" } }, h("h3", { style: { flex: 1 } }, "YadoOne System Backup and DR"),
+    h("button", { class: "btn sm primary", onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { const r = await api("/api/backup", {}); toast(`Backed up ${r.sectors.toLocaleString()} changed blocks.` + ((r.skipped || []).length ? ` Left out because they are private to their owners: ${r.skipped.join(", ")}.` : ""), (r.skipped || []).length ? "info" : "ok", (r.skipped || []).length ? 9000 : 4200); await loadBackups(); refreshExtra(); } catch (er) { toast(er.message, "error"); } b.disabled = false; } }, icon("drive", 16), "Back up now")),
+    h("p", { class: "lead" }, "Who exists, their roles, machine registrations and every setting on this server -- not machine disks, which Backup History above already covers. Only what changed since the last backup is copied, encrypted. Yado One also does this once a week by itself, and keeps the last two weeks: older backups are merged into the oldest one it keeps, so every backup in the list can still be restored."), backups);
+  loadBackups();
+  return el;
+}
+
+// ---- Archive System Backups: once a month, moves the (now small) weekly backup folder above to a chosen Storage destination to free the ------
+// space it was using here. Also moved here from Security and Vulnerabilities, for the same reason. --------------------------------------------
+export function archiveSystemCard(isDead = () => false) {
+  const archiveBody = h("div");
+  let pollTimer = null, wasBusy = false;
+  async function manageArchives() {
+    let pw, list;
+    try { await withAdmin("Reading the list of backup archives.", async (p) => { pw = p; list = (await api("/api/backuparchive/list", { admin_password: p })).archives; }); } catch { return; }
+    const m = modal({ title: "Backup archives", wide: true, body: [], actions: [{ label: "Close", kind: "primary" }] });
+    function paint() {
+      clear(m.body).append(list.length ? h("div", { class: "stack", style: { gap: "8px" } }, list.map((a) => h("div", { class: "libitem" }, icon("box", 18),
+        h("div", { style: { flex: 1 } }, h("b", { class: "mono" }, a.name), h("div", { class: "hint" }, `${ago(a.mtime)} · ${fmtBytes(a.size)}`)),
+        h("button", { class: "btn sm ghost", onclick: () => doRestore(a) }, icon("rewind", 15), "Restore from this"),
+        h("button", { class: "btn sm ghost", onclick: () => doDelete(a) }, icon("trash", 15), "Delete")))) : h("p", { class: "hint" }, "No backup archives yet."));
+    }
+    async function doDelete(a) {
+      if (!(await confirmDialog({ title: `Delete “${a.name}”?`, message: "This cannot be undone. The backups it holds will no longer be restorable from this archive, and it is removed from its storage for good.", confirm: "Delete", danger: true }))) return;
+      try { await api("/api/backuparchive/delete", { name: a.name, admin_password: pw }); list = list.filter((x) => x.name !== a.name); paint(); toast("Archive deleted.", "ok"); await loadArchive(); } catch (e) { toast(e.message, "error"); }
+    }
+    async function doRestore(a) { m.close(); await sysRestoreWizard({ name: a.name, time: a.mtime, kind: "remote" }); }
+    paint();
+  }
+  async function archiveNow() {
+    try { await withAdmin("Archiving now copies every finished backup to storage and frees the space it used here.", async (pw) => { await api("/api/backuparchive/run", { admin_password: pw }); }); } catch { return; }
+    await loadArchive();
+  }
+  async function cancelArchive() {
+    if (!(await confirmDialog({ title: "Cancel this archive?", confirm: "Cancel archive", danger: true,
+      message: "The part of it written so far at the destination (Dropbox, say) is deleted. Backup archives you already have there from earlier runs are not touched." }))) return;
+    try { await withAdmin("Cancelling an archive needs your admin password.", async (pw) => { await api("/api/backuparchive/cancel", { admin_password: pw }); }); toast("Cancelling -- this finishes once the part it's doing right now stops.", "info", 6000); await loadArchive(); } catch { /* shown */ }
+  }
+  async function loadArchive() {
+    clearTimeout(pollTimer);
+    if (isDead()) return;                                           // the page was left while an archive ran -- stop polling rather than leak a timer
+    const [status, dests] = await Promise.all([api("/api/backuparchive/status"), api("/api/backuparchive/destinations")]);
+    const job = status.job, busy = job.status === "running" || job.status === "cancelling";
+    if (wasBusy && !busy) { if (job.status === "error") toast(`Archiving failed: ${job.error}`, "error"); else if (job.status === "cancelled") toast("Archiving was cancelled; the partial archive at the destination was removed.", "info", 7000); else if (job.name) toast(`Archived to “${job.name}”.`, "ok"); }
+    wasBusy = busy;
+    const sel = h("select", { class: "input", "aria-label": "Where to store backup archives", disabled: busy,
+      onchange: async () => {
+        const id = sel.value;
+        try { await withAdmin("Changing where backup archives are stored.", async (pw) => { await api("/api/backuparchive/destination", { id, admin_password: pw }); toast("Destination set.", "ok"); }); }
+        catch { /* shown */ }
+        await loadArchive();
+      } },
+      h("option", { value: "", selected: !status.destination }, "Choose a destination…"),
+      dests.destinations.map((d) => h("option", { value: d.id, selected: d.id === status.destination, disabled: !d.eligible, title: d.eligible ? "" : d.why_not || "" }, d.name + (d.eligible ? "" : ` (${d.why_not || "not usable"})`))));
+    const pctKnown = job.pct != null;
+    clear(archiveBody).append(
+      status.uncovered.length ? h("div", { class: "chip warn", style: { display: "block", padding: "10px 12px", marginBottom: "10px" } },
+        h("div", { class: "row", style: { gap: "8px" } }, icon("alert", 16), h("b", {}, "Not backed up anywhere else")),
+        h("div", { class: "hint", style: { marginTop: "4px" } }, `Archive System Backups never copies machine disks. ${status.uncovered.length === 1 ? "This machine has" : "These machines have"} no backup plan of its own above, so losing its own disk would lose it for good: `, status.uncovered.join(", "), ".")) : null,
+      status.cleanup_due ? h("div", { class: "chip", style: { display: "block", padding: "10px 12px", marginBottom: "10px" } },
+        h("div", { class: "row", style: { gap: "8px" } }, icon("info", 16), h("b", {}, "Time to review old backup archives")),
+        h("div", { class: "row", style: { marginTop: "6px" } }, h("button", { class: "btn sm", onclick: manageArchives }, "Review now"),
+          h("button", { class: "btn sm ghost", onclick: async () => { try { await api("/api/backuparchive/cleanup-ack", {}); await loadArchive(); } catch (e) { toast(e.message, "error"); } } }, "Remind me in 3 months"))) : null,
+      h("div", { class: "field" }, h("label", {}, "Storage destination"), sel),
+      busy ? h("div", { class: "stack", style: { gap: "6px", marginTop: "10px" } },
+        h("div", { class: `meter${pctKnown ? "" : " indeterminate"}`, role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, ...(pctKnown ? { "aria-valuenow": job.pct } : {}), "aria-label": "Archiving progress" },
+          h("i", pctKnown ? { style: { width: `${Math.max(3, job.pct)}%` } } : {})),
+        h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } },
+          h("p", { class: "muted", style: { margin: 0, flex: 1 } }, job.status === "cancelling" ? "Cancelling…" : pctKnown ? `${job.pct}% complete.` : "Working out what to send."),
+          job.status === "cancelling" ? null : h("button", { class: "btn sm ghost", type: "button", onclick: cancelArchive }, icon("x", 14), "Cancel"))) :
+        h("p", { class: "hint", style: { marginTop: "6px" } }, status.destination ? `${status.due ? "Due now. " : ""}Last archived: ${status.last ? ago(status.last) : "never"}.` : "Choose a destination to turn this on."),
+      h("div", { class: "row", style: { marginTop: "10px" } },
+        h("button", { class: "btn sm primary", disabled: !status.destination || busy, onclick: archiveNow }, icon("box", 15), busy ? "Archiving…" : "Archive now"),
+        h("button", { class: "btn sm ghost", onclick: manageArchives }, icon("list", 15), "Manage archives")));
+    if (busy) pollTimer = setTimeout(loadArchive, 1000);
+  }
+  const el = h("div", { class: "card" }, h("h3", { style: { marginBottom: "6px" } }, "Archive System Backups"),
+    h("p", { class: "lead" }, "Moves finished backups above to storage of your choice (including the cloud), named and encrypted, so they stop using space here. This runs once a month by itself. Machine disks are never part of it -- Backup History above covers those separately."),
+    archiveBody);
+  loadArchive();
+  return el;
 }
