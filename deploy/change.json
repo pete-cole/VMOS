@@ -1,11 +1,9 @@
 {
- "id": "c-20261224-120344",
- "title": "Backup folders named for the machine",
- "summary": "A machine's VM backups are now kept in a folder named for that machine, not just its id, and each backup point's own folder name leads with the machine's name too -- this applies to every destination (a local drive, a NAS, or cloud storage such as Dropbox).",
+ "id": "c-20261224-123219",
+ "title": "Fix text overrun in backup archive notices",
+ "summary": "The warning about machines with no backup plan of their own, and the reminder to review old archives, could run their text off the edge of the card instead of wrapping.",
  "changes": [
-  "A machine's backup folder is named <machine name>_<id> instead of a bare id",
-  "Each backup's own folder leads with the machine's name, then the date and time",
-  "Renaming a machine later reuses its existing backup folder rather than splitting its history"
+  "Notice text in Archive System Backups now wraps instead of overrunning the card"
  ],
  "pages": [
   {
