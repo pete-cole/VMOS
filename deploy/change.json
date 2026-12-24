@@ -1,21 +1,21 @@
 {
- "id": "c-20261224-133001",
- "title": "DR runbook e-mail, and a Find files cleanup job",
- "summary": "The Backup and Disaster Recovery page can now e-mail a full rebuild-and-restore PDF, and the Jobs page has a new housekeeping entry.",
+ "id": "c-20261224-145732",
+ "title": "mCores: a finer CPU-assignment unit",
+ "summary": "Machines can now be given a guaranteed, bursty share of the processor in a finer unit than a whole CPU, and the Performance page shows the budget and redraws its processor grid much faster.",
  "changes": [
-  "The terminal-restore modal's button is now \"Email terminal command for DR use\", and can e-mail the whole rebuild walkthrough (fresh-machine sizing, install steps, and this server's own restore commands) as a PDF to an address you give it",
-  "A new Jobs page entry, \"Clean up the Find files index\", clears out leftover or duplicate search-index rows (on by default, weekly)"
+  "The Performance page's processor card shows the server's mCore budget (64 on a 16-core server), and its grid of cores now redraws itself every eighth of a second",
+  "A machine's own guaranteed CPU floor (in mCores) can be set from its Settings dialog, and shows as a chip on its card when set"
  ],
  "pages": [
   {
-   "title": "Backup and Disaster Recovery",
-   "route": "vmbackup",
-   "shot": "deploy/previews/vmbackup.png"
+   "title": "Performance",
+   "route": "performance",
+   "shot": "deploy/previews/performance.png"
   },
   {
-   "title": "Jobs",
-   "route": "jobs",
-   "shot": "deploy/previews/jobs.png"
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
