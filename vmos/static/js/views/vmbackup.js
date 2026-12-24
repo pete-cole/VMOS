@@ -910,7 +910,7 @@ export function sysBackupCard() {
 // space it was using here. Also moved here from Security and Vulnerabilities, for the same reason. --------------------------------------------
 export function archiveSystemCard(isDead = () => false) {
   const archiveBody = h("div");
-  let pollTimer = null, wasBusy = false;
+  let pollTimer = null, reportedFinish = null;   // null until the first load; then the job.finished we last announced, so each new outcome is announced exactly once
   async function manageArchives() {
     let pw, list;
     try { await withAdmin("Reading the list of backup archives.", async (p) => { pw = p; list = (await api("/api/backuparchive/list", { admin_password: p })).archives; }); } catch { return; }
@@ -942,8 +942,17 @@ export function archiveSystemCard(isDead = () => false) {
     if (isDead()) return;                                           // the page was left while an archive ran -- stop polling rather than leak a timer
     const [status, dests] = await Promise.all([api("/api/backuparchive/status"), api("/api/backuparchive/destinations")]);
     const job = status.job, busy = job.status === "running" || job.status === "cancelling";
-    if (wasBusy && !busy) { if (job.status === "error") toast(`Archiving failed: ${job.error}`, "error"); else if (job.status === "cancelled") toast("Archiving was cancelled; the partial archive at the destination was removed.", "info", 7000); else if (job.name) toast(`Archived to “${job.name}”.`, "ok"); }
-    wasBusy = busy;
+    // Announce the outcome once, keyed on WHEN the job finished -- so a run that fails (or finishes) between two polls, or even before the first
+    // poll after starting it, is still surfaced. The old code only spoke up if an earlier poll had caught the job "running", so a fast failure left
+    // "Last archived: never" with no hint at all why -- which is exactly what "Archive now appears to do nothing" looks like.
+    if (reportedFinish === null) {
+      reportedFinish = job.finished || 0;                           // first load: adopt the current state without announcing a stale, old outcome
+    } else if (!busy && job.finished && job.finished !== reportedFinish && (job.status === "error" || job.status === "cancelled" || job.name)) {
+      reportedFinish = job.finished;
+      if (job.status === "error") toast(`Archiving failed: ${job.error}`, "error", 10000);
+      else if (job.status === "cancelled") toast("Archiving was cancelled; the partial archive at the destination was removed.", "info", 7000);
+      else toast(`Archived to “${job.name}”.`, "ok");
+    }
     const sel = h("select", { class: "input", "aria-label": "Where to store backup archives", disabled: busy,
       onchange: async () => {
         const id = sel.value;

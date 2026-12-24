@@ -281,3 +281,27 @@ def test_manage_archives_lists_and_deletes_a_remote_archive(opened):
     pg.get_by_role("button", name="Delete").last.click()                              # the confirm dialog's own Delete button
     pg.wait_for_timeout(300)
     assert deleted == ["YadoOne Backup_2026-12-01_00-00-00-ab12.yobk"]
+
+
+def test_an_archive_that_fails_right_away_still_tells_you_why(opened):
+    """The bug behind "Archive now appears to do nothing": the page only announced an outcome if an earlier poll had caught the job running, so a
+    run that failed before the first poll (e.g. the cloud destination is not mounted) left "Last archived: never" with no hint at all. It must now
+    surface the failure however fast it happens."""
+    state = {"job": {"status": "idle", "error": "", "name": "", "started": 0, "finished": 0, "pct": None, "running": False}}
+
+    def run(route):
+        state["job"] = {"status": "error", "error": "Dropbox is not mounted", "name": "", "started": NOW, "finished": NOW, "pct": None, "running": False}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({k: v for k, v in state["job"].items()}))
+
+    def status(route):
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(archive_status(destination="system", job=state["job"])))
+
+    pg = opened(sets(("20261216-195456-939", True)), archive=archive_status(destination="system"),
+                run_routes={"/api/backuparchive/run": run, "/api/backuparchive/status": status})
+    pg.wait_for_selector("text=Archive now")
+    pg.get_by_text("Archive now", exact=True).click()
+    pg.wait_for_selector("dialog[open] input[type=password]")
+    pg.fill("dialog[open] input[type=password]", "admin-pw-1")
+    pg.keyboard.press("Enter")
+    pg.wait_for_function("document.querySelector('#toasts') && document.querySelector('#toasts').innerText.includes('Archiving failed')")
+    assert "Dropbox is not mounted" in pg.locator("#toasts").inner_text()
