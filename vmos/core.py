@@ -8,7 +8,9 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from . import backups as _backups, catalog as _catalog, drivers as _drivers, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, unattend as _unattend
+from . import backuparchive as _archive, backups as _backups, catalog as _catalog, drivers as _drivers, drop as _drop, fetcher, gateway, kiosk as _kiosk, prefetch, \
+    unattend as _unattend, vmbackup as _vmbackup
+from .stor import cmds as _storcmds
 from .accounts import Accounts, make_password
 from .previewer import NOT_ALLOWED, PREVIEW_CTX, Previewer
 from .adminwin import Windows
@@ -63,7 +65,8 @@ class VMOS:
         self.buffers = prefetch.Buffers()
         self.maint = Maintenance(self)                 # changes to a machine that is switched off (updates, files), made from the host
         self.perf = Perf()                             # how busy the processor cores and the memory are, and a short history of both (the Performance page)
-        self._tidy_mu = threading.Lock()                # one folding of old backup sets at a time
+        self._tidy_mu = threading.Lock()                # one folding of old backup sets at a time; also held while an archive is being made (both touch backup_dir)
+        self._archive_job = {"running": False, "error": "", "name": "", "started": 0.0, "finished": 0.0}   # "Archive now": not persisted, just for the page to poll
         self._prune_mu = threading.Lock()               # one cleanup of the file index's own leftovers at a time
         self.storage = Storage(self)                   # how full the disk is, what is using it, and what can be cleared (the Performance page)
         self._waiting_mu = threading.Lock()            # one write of waiting files at a time
@@ -2081,6 +2084,229 @@ class VMOS:
                 self._tidy_mu.release()
         threading.Thread(target=run, name="backup-tidy", daemon=True).start()
 
+    # ---- Archive Backups: once a month, bundle the (now small, VM-free) weekly backup folder and move it off this server ------------------------
+    def vmbk_uncovered_machines(self) -> list[str]:
+        """Names of machines with no VM Backup & Disaster Recovery coverage at all -- enrolled in no plan, or a plan with no destination set.
+        Since the weekly backup no longer copies any machine's disk, a machine listed here has no backup of its own anywhere. Shown as a banner
+        on "Passwords & backups", not acted on automatically (the administrator chose "warn, don't block")."""
+        plan = self.vmbk.plan_get() if self.vmbk else {}
+        covered = set(plan.get("machines") or []) if plan.get("destination") else set()
+        return [vm["name"] for vm in self.index.vms() if vm["id"] not in covered]
+
+    def _archive_dest_root(self, dest_id: str) -> Path:
+        """The folder an archive is written into for a given destination id, the same way vmbackupsvc resolves one (a pool, a connection, or
+        "system" for this server's own vault folder -- offered mainly for a Hot Staging Zone / a server with no Storage set up yet)."""
+        if dest_id == "system":
+            return self.cfg.vault_dir / "backuparchives"
+        for p in self.stor.pools(system=True):
+            if p["id"] == dest_id and p.get("kind") != "network":
+                return Path(_storcmds.mount_of(dest_id)) / "backuparchives"
+        for c in self.stor.conns_raw():
+            if c["id"] == dest_id:
+                return Path(c["mount"]) / "backuparchives"
+        raise VMOSError("That storage destination no longer exists.")
+
+    def archive_destinations(self) -> list[dict]:
+        """The same destination picker VM Backup & Disaster Recovery offers (a pool, a NAS connection, a cloud connection), but for Archive
+        Backups' own single choice rather than vmbk's multi-destination opt-in list."""
+        chosen = self.index.kv_get("archive:dest", "")
+        pools = [p for p in self.stor.pools(system=True) if p.get("kind") != "network"]
+        rows = _vmbackup.destination_list(pools, self.stor.conns_raw(), {chosen} if chosen else set())
+        return [{**{k: v for k, v in r.items() if k != "allowed"}, "selected": r["id"] == chosen} for r in rows]
+
+    def archive_destination_set(self, admin_pw, dest_id: str):
+        if dest_id:
+            row = next((d for d in self.archive_destinations() if d["id"] == dest_id), None)
+            if row is None:
+                raise VMOSError("That storage destination no longer exists.")
+            if not row["eligible"]:
+                raise VMOSError(row["why_not"] or "That destination cannot be used.")
+        self.admin(admin_pw, "backuparchive.destination", destination=dest_id or "(none)")
+        self.index.kv_set("archive:dest", dest_id)
+        self.index.save()
+
+    def archive_status(self) -> dict:
+        now = time.time()
+        last = float(self.index.kv_get("archive:last", 0))
+        prompted = float(self.index.kv_get("archive:cleanup_prompt", 0))
+        return {
+            "destination": self.index.kv_get("archive:dest", ""),
+            "last": last,
+            "due": _archive.due(last, now, _archive.DEFAULT_ARCHIVE_INTERVAL_DAYS),
+            "cleanup_due": _archive.due(prompted or last, now, _archive.DEFAULT_REMINDER_INTERVAL_DAYS),
+            "uncovered": self.vmbk_uncovered_machines(),
+            "job": dict(self._archive_job),
+        }
+
+    def archive_cleanup_ack(self):
+        """The administrator saw the "time to clean up old archives" reminder; don't show it again for another 3 months (or until the next archive, if that is sooner)."""
+        self.index.kv_set("archive:cleanup_prompt", time.time())
+        self.index.save()
+
+    def archive_now(self, dest_id=None, source="manual") -> dict:
+        """The work itself: tar the (now VM-free) weekly backup folder, encrypt it with this vault's own fixed archive key, write it to the chosen
+        destination as "YadoOne Backup_<when>.yobk", then clear the local sets that went into it -- freeing the space is the whole point. Shares
+        _tidy_mu with tidy_backups() since both read and rewrite the same backup_dir; only one of either runs at a time."""
+        dest_id = dest_id or self.index.kv_get("archive:dest", "")
+        if not dest_id:
+            raise VMOSError("Choose a storage destination for archived backups first.")
+        if not self._tidy_mu.acquire(blocking=False):
+            raise VMOSError("Backups are being tidied right now; try again in a moment.")
+        try:
+            sets = [s for s in _backups.list_sets(self.cfg.backup_dir) if s["complete"]]
+            if not sets:
+                raise VMOSError("There is nothing finished to archive yet.")
+            root = self._archive_dest_root(dest_id)
+            root.mkdir(parents=True, exist_ok=True)
+            name = _archive.archive_filename(time.time())
+            key = self.vault.subkey("backup-archive")
+            tmp = root / f".{name}.tmp"
+            try:
+                _archive.pack_archive(self.cfg.backup_dir, tmp, key)
+                os.replace(tmp, root / name)
+            except BaseException:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            for s in sets:
+                shutil.rmtree(s["path"], ignore_errors=True)
+        finally:
+            self._tidy_mu.release()
+        with self.mu:
+            self.index.kv_set("archive:last", time.time())
+            self.index.save()
+        self.audit.log("backuparchive.done", name=name, destination=dest_id, sets=len(sets), source=source)
+        return {"name": name, "sets": len(sets)}
+
+    def archive_run(self, admin_pw) -> dict:
+        """"Archive now": checked synchronously (so a wrong password fails right away), then run on its own thread, since copying to a NAS or the
+        cloud can take a while. archive_status()["job"] is how the page watches it finish."""
+        dest_id = self.index.kv_get("archive:dest", "")
+        if not dest_id:
+            raise VMOSError("Choose a storage destination for archived backups first.")
+        self.admin(admin_pw, "backuparchive.run", destination=dest_id)
+        if self._archive_job["running"]:
+            raise VMOSError("An archive is already being made.")
+        self._archive_job = {"running": True, "error": "", "name": "", "started": time.time(), "finished": 0.0}
+        def run():
+            try:
+                r = self.archive_now(dest_id, source="manual")
+                self._archive_job.update(name=r["name"])
+            except Exception as e:
+                self._archive_job["error"] = str(e)[:300]
+                if self.audit:
+                    self.audit.log("backuparchive.failed", destination=dest_id, err=str(e)[:300])
+            finally:
+                self._archive_job["running"] = False
+                self._archive_job["finished"] = time.time()
+        threading.Thread(target=run, name="backup-archive", daemon=True).start()
+        return dict(self._archive_job)
+
+    def _scheduled_archive(self, now) -> bool:
+        """Ticked from _scheduler() alongside _scheduled_backup(): the same "due once a month, and don't retry for six hours after a failed try"
+        shape, not folded into the Jobs catalog (which is for day-of-week/time-of-day jobs, not a fixed interval tied to the vault's own records)."""
+        with self.mu:
+            dest_id = self.index.kv_get("archive:dest", "")
+            if not dest_id:
+                return False
+            last = float(self.index.kv_get("archive:last", 0))
+            tried = float(self.index.kv_get("archive:try", 0))
+            if not _archive.due(last, now, _archive.DEFAULT_ARCHIVE_INTERVAL_DAYS) or (tried and now - tried <= 6 * 3600):
+                return False
+            self.index.kv_set("archive:try", now)
+            self.index.save()
+        try:
+            self.archive_now(dest_id, source="schedule")
+        except VMOSError as e:
+            self.audit.log("backuparchive.skipped", why=str(e)[:300])
+            return False
+        return True
+
+    def archive_list(self, admin_pw) -> list[dict]:
+        """The archives sitting at the chosen destination right now -- only ones named the way we name them (is_archive_filename), so a folder
+        that holds other things of its own is never touched."""
+        dest_id = self.index.kv_get("archive:dest", "")
+        if not dest_id:
+            return []
+        self.admin(admin_pw, "backuparchive.list", destination=dest_id)
+        root = self._archive_dest_root(dest_id)
+        out = []
+        try:
+            for e in os.scandir(root):
+                if e.is_file(follow_symlinks=False) and _archive.is_archive_filename(e.name):
+                    st = e.stat()
+                    out.append({"name": e.name, "size": st.st_size, "mtime": st.st_mtime})
+        except OSError:
+            pass
+        return sorted(out, key=lambda r: r["mtime"], reverse=True)
+
+    def archive_delete(self, admin_pw, name: str):
+        if not _archive.is_archive_filename(name):
+            raise VMOSError("That is not an archive name.")
+        dest_id = self.index.kv_get("archive:dest", "")
+        if not dest_id:
+            raise VMOSError("No storage destination is set.")
+        self.admin(admin_pw, "backuparchive.delete", destination=dest_id, name=name)
+        p = self._archive_dest_root(dest_id) / name
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            pass
+        self.audit.log("backuparchive.deleted", destination=dest_id, name=name)
+
+    # ---- restoring Yado One itself from a vault-level backup (local or archived) -----------------------------------------------------------
+    def _clean_restore_stage(self):
+        root = Path(self.cfg.vault_dir) / "restore-stage"
+        try:
+            cutoff = time.time() - 3600
+            for p in root.iterdir():
+                if p.is_dir() and p.stat().st_mtime < cutoff:
+                    shutil.rmtree(p, ignore_errors=True)
+        except OSError:
+            pass
+
+    def archive_restore_sources(self, admin_pw) -> dict:
+        """Every vault-level restore point this server knows about right now: weekly backup sets still sitting locally, and the archives waiting
+        at the Archive Backups destination (if one is set). The restore wizard lets the administrator choose either; a remote one is downloaded
+        and opened with archive_restore_stage() first."""
+        self.admin(admin_pw, "backuparchive.restore.browse")
+        local = [{"name": s["name"], "time": s["time"]} for s in _backups.list_sets(self.cfg.backup_dir) if s["complete"]]
+        try:
+            remote = [{"name": a["name"], "time": a["mtime"]} for a in self.archive_list(admin_pw)]
+        except VMOSError:
+            remote = []
+        return {"local": sorted(local, key=lambda s: s["time"], reverse=True), "remote": remote}
+
+    def archive_restore_stage(self, admin_pw, name: str) -> dict:
+        """Download one remote archive and decrypt it into a scratch folder under the vault, so the sets inside it can be browsed and restored from
+        exactly like a local one. Needs only the admin password: the archive's own key is this vault's own (already unlocked); the volume password
+        of the server that MADE the chosen set is asked for next, to open that set itself (archive_restore_check)."""
+        if not _archive.is_archive_filename(name):
+            raise VMOSError("That is not an archive name.")
+        dest_id = self.index.kv_get("archive:dest", "")
+        if not dest_id:
+            raise VMOSError("No storage destination is set.")
+        self.admin(admin_pw, "backuparchive.restore.stage", name=name)
+        src = self._archive_dest_root(dest_id) / name
+        if not src.is_file():
+            raise VMOSError("That archive could not be found at the destination any more.")
+        self._clean_restore_stage()
+        stage = Path(self.cfg.vault_dir) / "restore-stage" / uuid.uuid4().hex
+        key = self.vault.subkey("backup-archive")
+        try:
+            _archive.unpack_archive(src, stage, key)
+        except _archive.VMBackupError as e:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise VMOSError(str(e)) from None
+        sets = [{"name": s["name"], "time": s["time"]} for s in _backups.list_sets(stage) if s["complete"]]
+        if not sets:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise VMOSError("That archive holds nothing that can be restored.")
+        self.audit.log("backuparchive.restore.staged", name=name, sets=len(sets))
+        return {"stage": stage.name, "sets": sorted(sets, key=lambda s: s["time"], reverse=True)}
+
     def _prune_overlays(self) -> dict:
         """Best-practice housekeeping for the file index: an edited file's queued write is only ever read back by its latest, still-pending row
         (index.overlay_latest/overlay_pending), so once a newer edit has replaced one, or it has already been written into its machine's disk,
@@ -2118,22 +2344,25 @@ class VMOS:
         threading.Thread(target=run, name="index-prune", daemon=True).start()
 
     def _backup_need(self, only=None):
-        """About how much room the next backup will take: the changed sectors of every disk, plus the restore-point logs, edited-file copies and the index."""
+        """About how much room the next backup will take. only=None is the administrator's own whole-server backup, which (see backup(), below) no longer copies any
+        machine's disk -- that is VM Backup & Disaster Recovery's job now -- so it needs only the vault's own index. only=<ids> is a person backing up their own private
+        machine (the portal): that still needs the changed sectors of that machine's own disks, plus its restore-point logs and edited-file copies."""
         need = 0
-        for vm in self.index.vms():
-            if only is not None and vm["id"] not in only:
-                continue
-            if not self.key_is_loaded(vm["id"]):
-                continue
-            vd = self._vmdir(vm["id"])
-            for disk in ("disk0", "cdrom", "unattend", "nvram"):
-                if (vd / disk / "disk.xts").exists():
-                    need += self._store(vm["id"], disk).dirty_bytes()
-            need += _backups.tree_bytes(vd / "disk0" / "snap") + _backups.tree_bytes(vd / "overlay")
-            try:
-                need += (vd / "disk0" / "meta.enc").stat().st_size
-            except OSError:
-                pass
+        if only is not None:
+            for vm in self.index.vms():
+                if vm["id"] not in only:
+                    continue
+                if not self.key_is_loaded(vm["id"]):
+                    continue
+                vd = self._vmdir(vm["id"])
+                for disk in ("disk0", "cdrom", "unattend", "nvram"):
+                    if (vd / disk / "disk.xts").exists():
+                        need += self._store(vm["id"], disk).dirty_bytes()
+                need += _backups.tree_bytes(vd / "disk0" / "snap") + _backups.tree_bytes(vd / "overlay")
+                try:
+                    need += (vd / "disk0" / "meta.enc").stat().st_size
+                except OSError:
+                    pass
         try:
             need += (self.cfg.vault_dir / "index.enc").stat().st_size
         except OSError:
@@ -2463,31 +2692,38 @@ class VMOS:
 
     # ---- backup ---------------------------------------------------------------------------------------------------
     def backup(self, only=None, actor=None):
-        """only: back up just these machines (a person backing up their own). Private machines are skipped unless their key is loaded."""
+        """only=None: the administrator's own backup of Yado One itself -- who exists, their roles, every setting -- so the server can always be rebuilt. It no longer
+        copies any machine's disk: that is what VM Backup & Disaster Recovery (vmbk) is for, backing each machine up on its own schedule to a destination of its own,
+        off this server. A machine enrolled nowhere there has no backup at all any more (vmbk_uncovered_machines() is how the "Passwords & backups" tab warns about that).
+
+        only=<ids>: a person backing up just their own machine (the portal's own "back up now", portal.py's backup()) -- unchanged, and still writes that machine's
+        own changed sectors, snapshot list, undo log and edited-file overlays into the same weekly chain, since a private machine's owner has no other way to protect
+        it without handing its key to the administrator. Private machines are skipped unless their key is loaded."""
         with self.mu:
             self._backup_room(only)
             dest = self.cfg.backup_dir / (time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}")
             dest.mkdir(parents=True)
             n, skipped = 0, []
-            for vm in self.index.vms():
-                if only is not None and vm["id"] not in only:
-                    continue
-                if not self.key_is_loaded(vm["id"]):          # a private machine can only be copied while its owner has it open
-                    skipped.append(vm["name"])
-                    continue
-                for disk in ("disk0", "cdrom", "unattend", "nvram"):
-                    if (self._vmdir(vm["id"]) / disk / "disk.xts").exists():
-                        n += self._store(vm["id"], disk).export_diff(dest / f"{vm['id']}.{disk}.diff")
-                vd = self._vmdir(vm["id"])
-                if (vd / "disk0" / "meta.enc").exists():     # snapshot list + undo logs + edited-file overlays: ciphertext copies
-                    shutil.copy2(vd / "disk0" / "meta.enc", dest / f"{vm['id']}.meta")
-                    shutil.copytree(vd / "disk0" / "snap", dest / f"{vm['id']}.snap")
-                if (vd / "overlay").exists():
-                    shutil.copytree(vd / "overlay", dest / f"{vm['id']}.overlay")
+            if only is not None:
+                for vm in self.index.vms():
+                    if vm["id"] not in only:
+                        continue
+                    if not self.key_is_loaded(vm["id"]):          # a private machine can only be copied while its owner has it open
+                        skipped.append(vm["name"])
+                        continue
+                    for disk in ("disk0", "cdrom", "unattend", "nvram"):
+                        if (self._vmdir(vm["id"]) / disk / "disk.xts").exists():
+                            n += self._store(vm["id"], disk).export_diff(dest / f"{vm['id']}.{disk}.diff")
+                    vd = self._vmdir(vm["id"])
+                    if (vd / "disk0" / "meta.enc").exists():     # snapshot list + undo logs + edited-file overlays: ciphertext copies
+                        shutil.copy2(vd / "disk0" / "meta.enc", dest / f"{vm['id']}.meta")
+                        shutil.copytree(vd / "disk0" / "snap", dest / f"{vm['id']}.snap")
+                    if (vd / "overlay").exists():
+                        shutil.copytree(vd / "overlay", dest / f"{vm['id']}.overlay")
             self.index.kv_set("last_backup", time.time())
             self.index.save()
-            shutil.copy2(self.cfg.vault_dir / "index.enc", dest / "index.enc")   # already ciphertext
-            shutil.copy2(self.cfg.vault_dir / "header.json", dest / "header.json")
+            shutil.copy2(self.cfg.vault_dir / "index.enc", dest / "index.enc")   # already ciphertext -- carries, as ordinary vault data, whatever VM Backup &
+            shutil.copy2(self.cfg.vault_dir / "header.json", dest / "header.json")  # Disaster Recovery plan and destinations are set up, so restoring this finds them again
             # a differential chain: a set is never simply deleted (that would break restore). Old ones are folded into the oldest set that stays (tidy_backups).
             self.audit.log("backup.done", dir=dest.name, sectors=n, skipped=len(skipped), actor=actor or "operator")
         self._tidy_in_background()
@@ -2553,6 +2789,7 @@ class VMOS:
                             last_save = time.time()
                     now = time.time()
                     self._scheduled_backup(now)
+                    self._scheduled_archive(now)
                     vb = self.vmbk
                     if vb:                                                   # the VM Backups plan's own schedule, if the administrator set one
                         vb.tick(now)

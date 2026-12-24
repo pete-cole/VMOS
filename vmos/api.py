@@ -58,6 +58,33 @@ class CleanIn(BaseModel):
     admin_password: str = ""      # empty is allowed only while this console's admin window is open
 
 
+class ArchiveDestIn(BaseModel):
+    id: str = Field("", max_length=80)
+    admin_password: str = ""
+
+
+class ArchiveNameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    admin_password: str = ""
+
+
+class ArchiveRestoreStageIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    admin_password: str = ""
+
+
+class ArchiveRestoreCheckIn(BaseModel):
+    kind: str = Field(min_length=1, max_length=10)
+    name: str = Field(min_length=1, max_length=120)
+    stage: str = Field("", max_length=64)
+    volume_password: str = Field(min_length=1, max_length=200)
+
+
+class ArchiveRestoreApplyIn(BaseModel):
+    token: str = Field(min_length=1, max_length=64)
+    approved: bool = False
+
+
 class InitIn(BaseModel):
     volume_password: str = Field(max_length=200)
     admin_password: str = Field(max_length=200)
@@ -1135,6 +1162,54 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/backup", dependencies=S)
     def backup():
         return core.backup()
+
+    # ---- Archive Backups: once a month, move the (now small) weekly backup folder to a chosen Storage destination to save disk space ---------
+    @app.get("/api/backuparchive/status", dependencies=S)
+    def backuparchive_status():
+        return core.archive_status()
+
+    @app.get("/api/backuparchive/destinations", dependencies=S)
+    def backuparchive_destinations():
+        return {"destinations": core.archive_destinations()}
+
+    @app.post("/api/backuparchive/destination", dependencies=S)
+    def backuparchive_destination(b: ArchiveDestIn):
+        core.archive_destination_set(b.admin_password, b.id)
+        return {"ok": True}
+
+    @app.post("/api/backuparchive/cleanup-ack", dependencies=S)
+    def backuparchive_cleanup_ack():
+        core.archive_cleanup_ack()
+        return {"ok": True}
+
+    @app.post("/api/backuparchive/run", dependencies=S)
+    def backuparchive_run(b: Pw):
+        return core.archive_run(b.admin_password)
+
+    @app.post("/api/backuparchive/list", dependencies=S)
+    def backuparchive_list(b: Pw):
+        return {"archives": core.archive_list(b.admin_password)}
+
+    @app.post("/api/backuparchive/delete", dependencies=S)
+    def backuparchive_delete(b: ArchiveNameIn):
+        core.archive_delete(b.admin_password, b.name)
+        return {"ok": True}
+
+    @app.post("/api/backuparchive/restore/sources", dependencies=S)
+    def backuparchive_restore_sources(b: Pw):
+        return core.archive_restore_sources(b.admin_password)
+
+    @app.post("/api/backuparchive/restore/stage", dependencies=S)
+    def backuparchive_restore_stage(b: ArchiveRestoreStageIn):
+        return core.archive_restore_stage(b.admin_password, b.name)
+
+    @app.post("/api/backuparchive/restore/check", dependencies=S)
+    def backuparchive_restore_check(b: ArchiveRestoreCheckIn):
+        return app.state.dev.archive_restore_check({"kind": b.kind, "name": b.name, "stage": b.stage}, b.volume_password)
+
+    @app.post("/api/backuparchive/restore/apply", dependencies=S)
+    def backuparchive_restore_apply(b: ArchiveRestoreApplyIn):
+        return app.state.dev.archive_restore_apply(b.token, b.approved)
 
     @app.post("/api/credentials/volume", dependencies=S)
     def chg_vol(b: PwChange):

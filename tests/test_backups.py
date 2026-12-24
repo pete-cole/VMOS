@@ -324,12 +324,32 @@ def test_a_backup_that_would_leave_too_little_room_is_refused_and_says_so(core, 
     assert audit(core, "backup.skipped") and "not enough room" in audit(core, "backup.skipped")[-1]["why"]
 
 
-def test_how_much_a_backup_needs_follows_what_changed(core):
+def test_how_much_a_persons_own_backup_needs_follows_what_changed(core):
+    """only=<ids> is a person backing up their own machine (the portal); that still needs its changed sectors. The admin's whole-server backup
+    (only=None) no longer depends on any machine's disk at all -- see test_the_whole_server_backup_no_longer_copies_any_machine_disk below."""
     vid = machine(core)
     core.backup()
-    small = core._backup_need()
+    small = core._backup_need(only={vid})
+    whole = core._backup_need()
     core._store(vid).write(0, os.urandom(SEC * 200))
-    assert core._backup_need() >= small + 200 * REC
+    assert core._backup_need(only={vid}) >= small + 200 * REC
+    assert core._backup_need() == whole
+
+
+def test_the_whole_server_backup_no_longer_copies_any_machine_disk(core):
+    vid = machine(core)
+    core._store(vid).write(0, os.urandom(SEC))
+    r = core.backup()
+    d = core.cfg.backup_dir / r["dir"]
+    assert not any(d.glob(f"{vid}.*")) and (d / "index.enc").exists() and (d / "header.json").exists()
+
+
+def test_a_persons_own_backup_still_copies_just_their_machine(core):
+    vid = machine(core)
+    core._store(vid).write(0, os.urandom(SEC))
+    r = core.backup(only={vid})
+    d = core.cfg.backup_dir / r["dir"]
+    assert (d / f"{vid}.disk0.diff").exists()
 
 
 def test_a_backup_while_the_disk_has_room_is_made_whole_and_listed_as_finished(core):

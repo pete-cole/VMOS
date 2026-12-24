@@ -32,7 +32,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import configbak
+from . import backups as _backups, configbak
 from .stagemode import build_info
 
 UPDATE_COMMAND = "cd ~/VMOS && git pull && sudo ./deploy/install.sh --lan"
@@ -111,6 +111,7 @@ class Dev:
         self.term = None                               # the in-browser terminal (devterm.DevTerm), attached by devapi
         self.sleep = time.sleep                        # (tests replace it)
         self._pending_cfg = None                       # a configuration file that was opened and is waiting for the person to confirm: {token, opened, exp}
+        self._pending_archive = None                   # a backup set that was opened and is waiting for the person to confirm restoring it: {token, path, mk, vh, exp}
 
     # ---- places -------------------------------------------------------------------------------------------------------------------
     @property
@@ -524,6 +525,124 @@ class Dev:
             self._pending_cfg = None
         job = self._request("config-write")
         return {"job": job, "kept_in": done["kept_in"], "summary": configbak.summary(opened)}
+
+    # ---- restoring Yado One itself from a weekly backup set (local, or one extracted from an Archive Backups file by core.py's
+    # archive_restore_stage()). Unlike Backup/Restore Config above, a set's header.json/index.enc are not wrapped in a configbak file of their
+    # own -- they are this server's real vault files, copied as they stood (backup()'s own docstring explains why a set is always safe to restore
+    # from on its own: index.enc and header.json are written whole into every set, never diffed). So the volume password asked for here is simply
+    # whatever password unlocks that header -- normally this server's own, since a set is usually restored onto the server that made it. ----------
+    ARCHIVE_RESTORE_TTL_S = 300
+
+    def _archive_restore_ready(self):
+        if not self.helper_ready():
+            raise DevError("The update helper is not installed on this server yet, and restoring needs it (to restart Yado One once the files are replaced). "
+                            "Run this once, and then come back:  " + UPDATE_COMMAND)
+        if self.deploy_status()["state"] == "running":
+            raise DevError("An update is already running. Wait for it to finish.")
+        if self.c.running_ids():
+            raise DevError("Shut every machine down first: restoring replaces who exists, their roles and every setting, and that must not happen while a machine is running.")
+
+    STAGE_RE = re.compile(r"^[0-9a-f]{32}\Z")
+
+    def _restore_source_path(self, source: dict) -> Path:
+        """set_path never comes from the browser as a raw path -- just a kind ("local" or "staged"), a set's own folder name, and (for "staged")
+        the token archive_restore_stage() handed back. Resolved here, against this server's own folders, and checked against the real set-name
+        pattern, so nothing the person's browser sends can point anywhere else on disk."""
+        name = str((source or {}).get("name") or "")
+        if not _backups.NAME_RE.match(name):
+            raise DevError("That is not a backup this server made.")
+        kind = (source or {}).get("kind")
+        if kind == "local":
+            rp = Path(self.cfg.backup_dir) / name
+        elif kind == "staged":
+            stage = str(source.get("stage") or "")
+            if not self.STAGE_RE.match(stage):
+                raise DevError("That is not a backup this server made.")
+            rp = Path(self.cfg.vault_dir) / "restore-stage" / stage / name
+        else:
+            raise DevError("That is not a backup this server made.")
+        if not (rp / "header.json").is_file():
+            raise DevError("That backup could not be found.")
+        return rp
+
+    def archive_restore_check(self, source: dict, volume_password: str) -> dict:
+        """Restore from a backup, step one: open a chosen set's own header.json + index.enc with its volume password and say what is in it.
+        Nothing is changed yet. source: {"kind": "local"|"staged", "name": ..., "stage": ...} as core.py's archive_restore_sources() /
+        archive_restore_stage() name things."""
+        self.need_live("Restoring a backup")
+        self._archive_restore_ready()
+        rp = self._restore_source_path(source)
+        try:
+            vh = json.loads((rp / "header.json").read_text())
+        except (OSError, ValueError):
+            raise DevError("That backup's header is missing or damaged.") from None
+        k = configbak._check_header(vh)
+        from cryptography.exceptions import InvalidTag
+        from .crypto import derive, hkdf, unwrap
+        try:
+            mk = unwrap(derive(volume_password, bytes.fromhex(vh["vol_salt"]), k["t"], k["m"], k["p"]), bytes.fromhex(vh["wrapped_mk"]), b"mk")
+        except InvalidTag:
+            raise DevError("That is not the volume password of the server this backup was made on.") from None
+        from .index import Index
+        try:
+            idx = Index(rp / "index.enc", hkdf(mk, "index"))
+        except InvalidTag:
+            raise DevError("The backup's data is damaged, or that is not the right volume password.") from None
+        try:
+            vms = idx.vms()
+            people = idx.q("SELECT COUNT(*) n FROM users")[0]["n"]
+        finally:
+            idx.db.close()
+        token = secrets.token_hex(16)
+        made = _backups.set_time(rp.name)
+        with self.mu:
+            self._pending_archive = {"token": token, "path": str(rp), "mk": mk, "vh": vh, "exp": self.now() + self.ARCHIVE_RESTORE_TTL_S}
+        return {"token": token, "summary": {"made": made, "people": people, "phones": len(vh.get("phone_slots", {})),
+                                             "machines": [{"id": vm["id"], "name": vm["name"]} for vm in vms]}}
+
+    def archive_restore_apply(self, token: str, approved: bool) -> dict:
+        """Step two: replace this server's own header.json + index.enc with the backup's. The vault is locked first (so nothing running saves
+        over what is written here), the two files are written in place (the old ones kept aside, exactly as Restore Config from Backup does), and
+        the update helper restarts Yado One. Machine directories on disk are never touched -- only the vault's own index of them is replaced, so a
+        machine the restored index still lists but that has no VM Backup & Disaster Recovery point yet will show as broken until one is restored."""
+        self.need_live("Restoring a backup")
+        if not approved:
+            raise DevError("Tick the box to say you want this server's configuration replaced.")
+        with self.mu:
+            p = self._pending_archive
+            if not p or not secrets.compare_digest(str(token or ""), p["token"]) or p["exp"] < self.now():
+                self._pending_archive = None
+                raise DevError("The backup was opened too long ago. Choose it again.")
+        self._archive_restore_ready()
+        from .core import VMOSError
+        try:
+            self.c.lock()
+        except VMOSError as e:
+            raise DevError(str(e)) from None
+        vault_dir = Path(self.cfg.vault_dir)
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))
+        keep = vault_dir / f"config-before-restore-{stamp}"
+        try:
+            keep.mkdir(parents=True, mode=0o700, exist_ok=True)
+            for n in ("header.json", "index.enc"):
+                if (vault_dir / n).is_file():
+                    shutil.copy2(vault_dir / n, keep / n)
+            src = Path(p["path"])
+            configbak._put(vault_dir / "index.enc", (src / "index.enc").read_bytes())
+            configbak._put(vault_dir / "header.json", json.dumps(p["vh"], indent=1).encode())
+        except OSError as e:
+            raise DevError(f"The files could not be written ({e.strerror or e}). Nothing more was done. The old ones are in the vault folder under config-before-restore-…") from None
+        from .audit import Audit
+        from .crypto import hkdf
+        if (vault_dir / "audit.log").is_file():
+            shutil.copy2(vault_dir / "audit.log", keep / "audit.log")
+            (vault_dir / "audit.log").unlink()                 # a weekly backup never carries the activity log (unlike Restore Config from Backup): rather than
+        self.c.audit = Audit(vault_dir / "audit.log", hkdf(p["mk"], "audit"))      # risk entries now unreadable under a different key, the log starts fresh here
+        self.c.audit.log("backuparchive.restored", saved_in=Path(p["path"]).name)
+        with self.mu:
+            self._pending_archive = None
+        job = self._request("config-write")
+        return {"job": job, "kept_in": keep.name}
 
     # ---- history ------------------------------------------------------------------------------------------------------------------------
     def _entries(self) -> list[dict]:
