@@ -17,7 +17,14 @@ SMALL = 24 << 20      # a program holding less than this is not worth a line of 
 
 
 def read_cpu(proc="/proc"):
-    """[(busy, total)] for every logical core, in clock ticks since the server started."""
+    """[(busy, total)] for every logical core, in clock ticks since the server started.
+
+    On a real computer that is all there is to it. On a virtual machine (this server usually is one: see cpuquota.py) the host can also
+    "steal" a slice of a tick from a vCPU to run something else on it instead -- another VM, or the host's own work -- and the guest's
+    own /proc/stat reports that slice separately, as "steal", rather than folding it into idle. A guest that is not given real CPU time is
+    not doing any work of its own regardless of why, so steal counts the same way idle does here: not busy. Counting it as busy instead
+    (an easy mistake, since it is not idle either) is exactly what used to make every core flash to 100% the moment the host, not this
+    server, got briefly busy -- a real but misleading reading, blamed on the wrong machine, and occasional because host contention is."""
     out = []
     with open(f"{proc}/stat") as f:
         for line in f:
@@ -25,7 +32,7 @@ def read_cpu(proc="/proc"):
                 continue
             n = [int(x) for x in line.split()[1:]]
             n += [0] * (8 - len(n))
-            idle = n[3] + n[4]                         # waiting for the disk is not work for the core
+            idle = n[3] + n[4] + n[7]                  # waiting for the disk, and waiting for the host to give this vCPU a turn, are not work for the core
             total = sum(n[:8])                         # (guest time is already part of user time)
             out.append((total - idle, total))
     return out

@@ -61,6 +61,11 @@ def test_every_logical_core_is_read_on_its_own_and_waiting_for_the_disk_is_not_w
     assert cores == [(150, 1000), (300, 1000)]          # busy = everything but idle and iowait; the line for all cores together is not a core
 
 
+def test_time_stolen_by_the_host_is_not_this_cores_own_work_either(proc):
+    write_stat(proc, [(100, 0, 50, 800, 50, 0, 0, 60)])             # the same core as the fixture's first one, plus 60 ticks the host kept for itself
+    assert perf.read_cpu(str(proc)) == [(150, 1060)]                # busy is unchanged at 150; only the total grew, by the stolen ticks
+
+
 def test_memory_in_use_is_what_cannot_be_given_back(proc):
     m = perf.read_mem(str(proc))
     assert m["total"] == 8000 * MB and m["available"] == 3200 * MB and m["used"] == 4800 * MB
@@ -150,6 +155,21 @@ def test_a_core_is_as_busy_as_it_was_between_two_readings(proc, monkeypatch):
     write_stat(proc, [(150, 0, 100, 1000, 50, 0, 0, 0), (400, 0, 150, 650, 100, 0, 0, 0)])           # core 0 idle for 100 ticks, core 1 busy for 100
     row = p.sample(now=1003.0)
     assert row["cores"] == [0.0, 100.0] and row["cpu"] == 50.0
+
+
+def test_time_the_host_steals_from_a_vcpu_is_not_counted_as_this_servers_own_work(proc, monkeypatch):
+    # a host that is itself busy with something else (this server usually runs inside a VM: see cpuquota.py) can "steal" a vCPU's ticks
+    # instead of giving them to this guest. That must not look like a spike of 100% busy the moment the HOST, not this server, gets busy
+    # (see read_cpu's own docstring for why this used to happen)
+    monkeypatch.setattr(perf.time, "sleep", lambda s: write_stat(proc, [(150, 0, 100, 900, 50, 0, 0, 0), (300, 0, 150, 650, 100, 0, 0, 0)]))
+    p = perf.Perf(str(proc))
+    first = p.sample(now=1000.0)
+    assert first["cores"] == [50.0, 75.0]
+    # core 0: idle for 100 more ticks of real idle, same as any other reading here. core 1: nothing of its own happened at all -- the host
+    # just stole 100 ticks from it instead of running it
+    write_stat(proc, [(150, 0, 100, 1000, 50, 0, 0, 0), (300, 0, 150, 650, 100, 0, 0, 100)])
+    row = p.sample(now=1003.0)
+    assert row["cores"] == [0.0, 0.0]            # not [0.0, 100.0], which core 1 would show if stolen time were counted as this server's own work
 
 
 def test_cores_now_reads_fresh_every_call_and_never_feeds_the_history(proc, monkeypatch):
