@@ -41,7 +41,14 @@ def site():
     srv.shutdown()
 
 
-def open_page(site, listing, events=()):
+DEST = {"id": "system", "name": "This server's main drive", "kind": "system", "mount": "", "eligible": True, "why_not": "", "selected": False}
+
+
+def archive_status(**over):
+    return {"destination": "", "last": 0, "due": False, "cleanup_due": False, "uncovered": [], "job": {"running": False, "error": "", "name": "", "started": 0, "finished": 0}, **over}
+
+
+def open_page(site, listing, events=(), archive=None, destinations=None):
     pw = pytest.importorskip("playwright.sync_api")
     ctx = pw.sync_playwright().start()
     try:
@@ -55,7 +62,11 @@ def open_page(site, listing, events=()):
 
     def handle(route):
         u = urlparse(route.request.url)
-        out = {"backups": listing} if u.path == "/api/backups" else {"events": list(events), "chain_ok": True} if u.path == "/api/audit" else {}
+        if u.path == "/api/backups": out = {"backups": listing}
+        elif u.path == "/api/audit": out = {"events": list(events), "chain_ok": True}
+        elif u.path == "/api/backuparchive/status": out = archive if archive is not None else archive_status()
+        elif u.path == "/api/backuparchive/destinations": out = {"destinations": destinations if destinations is not None else [DEST]}
+        else: out = {}
         route.fulfill(status=200, content_type="application/json", body=json.dumps(out))
     pg.route("**/api/**", handle)
     pg.goto(site + "/test/backups.html")
@@ -67,8 +78,8 @@ def open_page(site, listing, events=()):
 def opened(site):
     made = []
 
-    def make(listing, events=()):
-        r = open_page(site, listing, events)
+    def make(listing, events=(), archive=None, destinations=None):
+        r = open_page(site, listing, events, archive, destinations)
         made.append(r)
         return r[0]
     yield make
@@ -97,7 +108,7 @@ def test_the_card_says_once_a_week_and_two_weeks_are_kept(opened):
 def test_the_restore_commands_list_the_sets_oldest_first_and_stop_at_the_last_finished_one(opened):
     pg = opened(sets(("20261216-211842-098", False), ("20261216-195456-939", True), ("20261209-195456-686", True), ("20261209-195017-026", True)))
     pg.wait_for_selector(".libitem")
-    pg.get_by_text("How do I restore from a backup?").click()
+    pg.get_by_text("Advanced: use a terminal instead").click()
     cmd = pg.locator(".codebox").inner_text()
     a, b, c = (cmd.index(n) for n in ("20261209-195017-026", "20261209-195456-686", "20261216-195456-939"))
     assert a < b < c
@@ -107,7 +118,7 @@ def test_the_restore_commands_list_the_sets_oldest_first_and_stop_at_the_last_fi
 def test_an_unfinished_set_in_the_middle_is_still_listed_because_a_later_finished_set_follows_it(opened):
     pg = opened(sets(("20261216-195456-939", True), ("20261216-190000-001", False), ("20261209-195456-686", True)))
     pg.wait_for_selector(".libitem")
-    pg.get_by_text("How do I restore from a backup?").click()
+    pg.get_by_text("Advanced: use a terminal instead").click()
     cmd = pg.locator(".codebox").inner_text()
     assert cmd.index("20261209-195456-686") < cmd.index("20261216-190000-001") < cmd.index("20261216-195456-939")
 
@@ -115,10 +126,36 @@ def test_an_unfinished_set_in_the_middle_is_still_listed_because_a_later_finishe
 def test_with_no_finished_set_there_are_no_restore_commands(opened):
     pg = opened(sets(("20261216-211842-098", False)))
     pg.wait_for_selector(".libitem")
-    pg.get_by_text("How do I restore from a backup?").click()
+    pg.get_by_text("Advanced: use a terminal instead").click()
     pg.wait_for_selector(".toast, #toasts *")
     assert "no finished backup" in pg.locator("#toasts").inner_text()
     assert pg.locator(".codebox").count() == 0
+
+
+def test_archive_backups_destination_picker_lists_the_system_drive(opened):
+    pg = opened(sets(("20261216-195456-939", True)))
+    pg.wait_for_selector("select")
+    opts = pg.locator("select option").all_inner_texts()
+    assert any("This server's main drive" in o for o in opts)
+    assert "Choose a destination to turn this on." in pg.locator("#root").inner_text()
+
+
+def test_archive_backups_warns_about_machines_with_no_other_coverage(opened):
+    pg = opened(sets(("20261216-195456-939", True)), archive=archive_status(destination="system", uncovered=["dev-box"]))
+    pg.wait_for_selector(".libitem")
+    t = pg.locator("#root").inner_text()
+    assert "Not backed up anywhere else" in t and "dev-box" in t
+
+
+def test_archive_backups_cleanup_reminder_can_be_dismissed(opened):
+    pg = opened(sets(("20261216-195456-939", True)), archive=archive_status(destination="system", cleanup_due=True))
+    pg.wait_for_selector(".libitem")
+    assert "Time to review old backup archives" in pg.locator("#root").inner_text()
+    acked = []
+    pg.route("**/api/backuparchive/cleanup-ack", lambda route: (acked.append(1), route.fulfill(status=200, content_type="application/json", body="{}")))
+    pg.get_by_text("Remind me in 3 months").click()
+    pg.wait_for_timeout(300)
+    assert acked == [1]
 
 
 def test_the_activity_log_words_a_skipped_a_tidied_and_a_failed_backup_event(opened):
