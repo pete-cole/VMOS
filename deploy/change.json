@@ -1,21 +1,15 @@
 {
- "id": "c-20261224-151548",
- "title": "64 mCores on the grid, and a floor with no ceiling",
- "summary": "The processor grid now draws in mCores, matching the budget already named underneath it, and a machine's guaranteed CPU floor can go all the way up to the server's whole budget.",
+ "id": "c-20261224-152926",
+ "title": "Fix: cores flashing to 100% for no reason",
+ "summary": "Found why the processor grid occasionally showed every core at 100% with nothing actually running: it was counting time the host (Hyper-V) stole from this VM as if this server had done the work.",
  "changes": [
-  "The Performance page's processor grid now shows 64 small squares (one per mCore) instead of 16, each glowing with its own real core's busy percent",
-  "A machine's Guaranteed CPU floor (Machine settings) can now be set all the way up to the server's whole mCore budget, not capped by that machine's own CPU count"
+  "The processor grid and the Performance page's overall busy percent no longer count time the hypervisor stole from a vCPU as this server's own work"
  ],
  "pages": [
   {
    "title": "Performance",
    "route": "performance",
    "shot": "deploy/previews/performance.png"
-  },
-  {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
   }
  ]
 }
