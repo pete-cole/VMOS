@@ -292,6 +292,20 @@ def chains(points: list[dict]) -> list[list[dict]]:
     return out
 
 
+def points_to_delete(points: list[dict], point_id: str) -> list[dict]:
+    """Every point that must be deleted together with `point_id` so nothing is left behind unrestorable, oldest first: deleting a full takes its
+    whole chain with it (every incremental or differential after it can only be restored by first replaying this one); deleting an incremental
+    takes every incremental after it in the same chain too (each is only restorable by replaying every incremental between the chain's full and
+    itself, in order -- but the full, and any earlier incremental, stay valid on their own and are left alone); deleting a differential takes
+    only itself (a differential already holds everything since its own full, so the full and any other differential off it are untouched).
+    Raises VMBackupError if point_id is not a complete point here."""
+    for chain in chains(points):
+        for i, p in enumerate(chain):
+            if p["id"] == point_id:
+                return [p] if p["type"] == "differential" else chain[i:]
+    raise VMBackupError(f"{point_id} is not a finished backup point here")
+
+
 DEFAULT_KEEP_DAYS = 30
 
 

@@ -169,6 +169,20 @@ class VMBackupManager:
     def machines(self) -> list[dict]:
         return [{"id": v["id"], "name": v["name"]} for v in self.c.index.vms()]
 
+    def machines_with_history(self) -> list[str]:
+        """Every machine id that has a backup folder at any destination this server has ever known about -- including a destination the
+        administrator has since turned off, and a machine that was since taken out of the plan's own "machines to back up" list (or deleted
+        outright). The plan only decides what gets backed up NEXT; it must never decide what stays visible and restorable here -- a machine
+        dropped from the plan, or whose backups moved to a different destination along the way, keeps its full history on this page."""
+        out = set()
+        for d in self.destinations():
+            try:
+                root = self._dest_root(d["id"], require_allowed=False)
+            except V.VMBackupError:
+                continue
+            out.update(V.list_machines(root))
+        return sorted(out)
+
     def plan_set(self, admin_pw, machines, destination, keep_days, steady_type, schedule=None, new_full_days=0) -> dict:
         known = {m["id"] for m in self.machines()}
         machines = list(dict.fromkeys(machines or []))
@@ -797,3 +811,17 @@ class VMBackupManager:
             self.c.index.kv_set(PLAN_KEY, json.dumps(plan))
             self.c.index.save()
         self.c.audit.log("vmbackup.forgotten", vm=vid, destination=dest_id)
+
+    def delete_backup(self, admin_pw, vid, dest_id, point_id) -> dict:
+        """Permanently delete one backup -- for real, off wherever this destination actually keeps it (this server's own drive, a NAS, or the
+        cloud), not merely out of the list. Takes whatever else depends on it along too (see points_to_delete in vmbackup.py): deleting a full
+        or an incremental also removes everything after it in the same chain that could only be restored by replaying this one first; a
+        differential can be deleted alone. Returns {"deleted": how many backup points were actually removed}. Cannot be undone."""
+        vid = V.clean_vid(vid)
+        root = self._dest_root(dest_id) / vid
+        points = V.points_to_delete(V.list_points(root), point_id)
+        self.c.admin(admin_pw, "vmbackup.delete", vm=vid, destination=dest_id, point=point_id, points=len(points))
+        for p in points:
+            shutil.rmtree(p["path"], ignore_errors=True)
+        self.c.audit.log("vmbackup.deleted", vm=vid, destination=dest_id, point=point_id, points=len(points))
+        return {"deleted": len(points)}

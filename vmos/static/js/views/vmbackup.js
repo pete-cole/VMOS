@@ -150,17 +150,20 @@ export function mount() {
   function draw() {
     if (!v) return;
     const realDests = v.destinations.filter((d) => d.id !== "system");
+    // Every machine worth a card: the plan's own list, first and in its own order, plus any machine that has backups at some destination but
+    // has since dropped out of the plan (or was never re-added after a restore) -- its history must not go dark just because the plan moved on.
+    const shown = [...v.plan.machines, ...(v.backed_up || []).filter((vid) => !v.plan.machines.includes(vid))];
     clear(el).append(head(),
       h("p", { class: "muted", style: { margin: 0 } }, "Back up whole machines -- compressed and encrypted -- to any of your destinations below, whenever you like. A restore can overwrite a machine as it is, or bring it back as a new one, on this server or another."),
       !v.ready ? note("warn", h("b", {}, "No backup destination is turned on yet. "), "Turn on at least one destination below before you can back up a machine.",
         !realDests.length ? h("div", { style: { marginTop: "8px" } }, h("button", { class: "btn sm", type: "button", onclick: () => go("storage") }, icon("drive", 14), "Add a pool, NAS or cloud connection on Storage first")) : null) : null,
       h("div", { class: "row", style: { gap: "10px", flexWrap: "wrap" } },
         h("button", { class: "btn", type: "button", onclick: () => setupWizard(ctx, v) }, icon("spark", 16), "Guided setup…"),
-        v.plan.machines.length ? h("button", { class: "btn ghost", type: "button", onclick: () => restoreWizard(ctx, v) }, icon("spark", 16), "Guided restore…") : null,
+        shown.length ? h("button", { class: "btn ghost", type: "button", onclick: () => restoreWizard(ctx, v) }, icon("spark", 16), "Guided restore…") : null,
         v.plan.machines.length ? h("button", { class: "btn ghost", type: "button", onclick: () => searchDialog(ctx, v) }, icon("search", 16), "Find a file…") : null),
       destCard(ctx, v), planCard(ctx, v),
-      v.ready && v.plan.machines.length ? h("div", { class: "stack", style: { gap: "12px" } }, v.plan.machines.map((vid) => machineCard(ctx, v, vid))) :
-        h("div", { class: "card muted" }, v.plan.machines.length ? "Turn on a destination above to start backing these machines up." : "Add a machine to the plan above to start backing it up."));
+      shown.length ? h("div", { class: "stack", style: { gap: "12px" } }, shown.map((vid) => machineCard(ctx, v, vid, v.plan.machines.includes(vid)))) :
+        h("div", { class: "card muted" }, v.ready ? "Add a machine to the plan above to start backing it up." : "Turn on a destination above to start backing machines up."));
   }
   const head = () => h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "VM Backups & Disaster Recovery"),
     h("p", { class: "muted" }, "Full, incremental, differential and “new full” backups of whole machines, kept wherever you choose on Storage. Restore by overwriting a machine, or by bringing it back as a new one -- including on a different server.")));
@@ -314,7 +317,7 @@ async function waitJob2(started, onTick) {
 }
 
 // ---- per-machine backups and restore ------------------------------------------------------------------------------------------------------------------
-function machineCard(ctx, v, vid) {
+function machineCard(ctx, v, vid, inPlan) {
   const name = (v.machines.find((m) => m.id === vid) || {}).name || vid;
   const job = (v.jobs || []).find((j) => j.vid === vid && (j.status === "running" || j.status === "cancelling"));
   const box = h("div", { class: "stack", style: { gap: "8px" } }, h("p", { class: "muted", style: { margin: 0 } }, "Loading backups…"));
@@ -335,10 +338,11 @@ function machineCard(ctx, v, vid) {
   const cancelling = job && job.status === "cancelling";
   const pctKnown = job && job.pct != null;
   return h("div", { class: "card stack", style: { gap: "10px" } },
-    h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } }, icon("cube", 20), h("b", { style: { fontSize: "16px" } }, name), h("span", { style: { flex: 1 } }),
-      job ? chip(cancelling ? "Cancelling…" : "Backing up…", "") : h("div", { class: "row", style: { gap: "10px" } },
+    h("div", { class: "row", style: { gap: "10px", alignItems: "center", flexWrap: "wrap" } }, icon("cube", 20), h("b", { style: { fontSize: "16px" } }, name),
+      !inPlan ? chip("Not in the current plan", "warn", "Its past backups are still here, but it won't be backed up again until you add it back above.") : null, h("span", { style: { flex: 1 } }),
+      job ? chip(cancelling ? "Cancelling…" : "Backing up…", "") : inPlan ? h("div", { class: "row", style: { gap: "10px" } },
         h("button", { class: "btn sm", type: "button", onclick: () => run() }, icon("upload", 14), "Back up now"),
-        h("button", { class: "btn sm ghost", type: "button", title: "Starts a fresh full backup and removes this machine's earlier backups here.", onclick: () => run("new_full") }, icon("refresh", 14), "New full (destroy earlier backups)"))),
+        h("button", { class: "btn sm ghost", type: "button", title: "Starts a fresh full backup and removes this machine's earlier backups here.", onclick: () => run("new_full") }, icon("refresh", 14), "New full (destroy earlier backups)")) : null),
     job ? h("div", { class: "stack", style: { gap: "6px" } },
       h("div", { class: `meter${pctKnown ? "" : " indeterminate"}`, role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, ...(pctKnown ? { "aria-valuenow": job.pct } : {}), "aria-label": "Backup progress" },
         h("i", pctKnown ? { style: { width: `${Math.max(3, job.pct)}%` } } : {})),
@@ -364,8 +368,24 @@ async function loadPoints(ctx, vid, box, name) {
         h("span", { style: { fontFamily: "monospace" }, title: "This backup's own folder name at its destination" }, p.id), " ", chip("pack", "", "A folder of compressed, encrypted .pack files -- one per disk -- plus its own point.json.")),
       h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
         h("button", { class: "btn sm ghost", type: "button", onclick: () => browseDialog(vid, name, p) }, icon("folder", 14), "File Level Restore…"), " ",
-        h("button", { class: "btn sm ghost", type: "button", onclick: () => restoreDialog(ctx, vid, name, p, () => loadPoints(ctx, vid, box, name)) }, icon("download", 14), "Restore…")))))) :
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => restoreDialog(ctx, vid, name, p, () => loadPoints(ctx, vid, box, name)) }, icon("download", 14), "Restore…"), " ",
+        h("button", { class: "btn sm ghost danger", type: "button", onclick: () => deleteBackup(vid, name, p, () => loadPoints(ctx, vid, box, name)) }, icon("trash", 14), "Delete…")))))) :
     h("p", { class: "muted", style: { margin: 0 } }, "No backups yet."));
+}
+
+// Permanently removes a backup -- a real, admin-approved deletion off wherever it actually lives (this server, a NAS, or the cloud), never just
+// hiding the row. Mirrors machineCard's own cancel(): an explicit, named confirmation first, since this cannot be undone, then the admin password.
+async function deleteBackup(vid, name, p, afterDelete) {
+  const destName = p.destination_name || p.destination || "its destination";
+  if (!(await confirmDialog({ title: "Delete this backup?", confirm: "Delete backup", danger: true,
+    message: `This permanently deletes the real files for ${name}'s backup from ${ago(p.time)} off ${destName} -- not just this entry in the list. If a later incremental or differential backup was built on top of it, that is deleted too, since it could never be restored without this one. This cannot be undone.` }))) return;
+  const apw = await askAdmin("Deleting a backup needs your admin password.");
+  if (!apw) return;
+  try {
+    const r = await api(`/api/vmbackup/${vid}/delete`, { admin_password: apw, point: p.id, destination: p.destination });
+    toast(r.deleted > 1 ? `Deleted ${r.deleted} backups (this one, and ${r.deleted - 1} built on top of it).` : "The backup was deleted.", "ok");
+    afterDelete();
+  } catch (e) { toast(e.message, "error"); }
 }
 
 // ---- file-level recovery: a tree view of one backup point's files, with checkboxes and one download button -------------------------------------
@@ -511,14 +531,18 @@ function restoreDialog(ctx, vid, name, point, onDone) {
 // ---- guided restore ---------------------------------------------------------------------------------------------------------------------------------
 function restoreWizard(ctx, v) {
   const names = Object.fromEntries(v.machines.map((m) => [m.id, m.name]));
+  // Every machine there is a backup to restore from, not only ones still in the current plan -- a machine dropped from the plan keeps its
+  // history, and that history must stay reachable from the guided restore too.
+  const candidates = [...v.plan.machines, ...(v.backed_up || []).filter((vid) => !v.plan.machines.includes(vid))];
   const state = { vid: "", point: null, points: [], to: "existing", new_name: "" };
 
   const steps = [
     { heading: "Which machine to restore",
       build: () => h("div", { class: "stack", style: { gap: "4px" } },
-        v.plan.machines.length ? v.plan.machines.map((vid) => h("label", { class: "row", style: { gap: "8px", alignItems: "center" } },
-          h("input", { type: "radio", name: "rw-vid", checked: state.vid === vid, onchange: () => { state.vid = vid; } }), h("span", {}, names[vid] || vid))) :
-          h("p", { class: "muted", style: { margin: 0 } }, "No machines are in the VM Backups plan yet.")),
+        candidates.length ? candidates.map((vid) => h("label", { class: "row", style: { gap: "8px", alignItems: "center" } },
+          h("input", { type: "radio", name: "rw-vid", checked: state.vid === vid, onchange: () => { state.vid = vid; } }), h("span", {}, names[vid] || vid),
+          !v.plan.machines.includes(vid) ? chip("not in the current plan", "") : null)) :
+          h("p", { class: "muted", style: { margin: 0 } }, "No machines have any backups yet.")),
       validate: () => state.vid ? "" : "Pick a machine." },
     { heading: "Which backup to restore",
       build: () => {

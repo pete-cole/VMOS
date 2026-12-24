@@ -175,6 +175,92 @@ def test_the_guided_restore_wizard_walks_through_and_restores_as_a_new_machine(b
     assert not pg.errors
 
 
+def test_a_machine_dropped_from_the_plan_keeps_its_history_and_stays_restorable(browser, site):
+    """The reported bug: back a machine up, then move the plan on to a different machine entirely (as switching which machines are backed up,
+    or which destination is used, naturally does over time) -- the first machine's card, its "Existing Backups" list, and the Guided restore
+    wizard must all still offer it, even though it dropped out of the plan's own "machines to back up" list."""
+    v1 = next(v["id"] for v in site.core.index.vms() if v["name"] == "Accounts desk")
+    v2 = next(v["id"] for v in site.core.index.vms() if v["name"] == "Design studio")
+    site.core.vmbk.set_allowed(ADM, "system", True)
+    site.core.vmbk.plan_set(ADM, [v1], "system", 30, "incremental")
+    site.core._store(v1).write(0, bytes([7]) * 4096)
+    site.core.vmbk.run_now(ADM, v1)
+    site.core.vmbk.plan_set(ADM, [v2], "system", 30, "incremental")        # the plan moves on -- v1 is no longer in it at all
+    assert site.core.vmbk.plan_get()["machines"] == [v2]
+
+    pg = open_console(browser, site, route="vmbackup")
+    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+
+    card = pg.locator(".card:has(b:has-text('Accounts desk'))")
+    until(lambda: "Full" in card.inner_text())
+    assert "Not in the current plan" in card.inner_text()
+    assert card.locator("button:has-text('Back up now')").count() == 0    # it can't be backed up again until re-added to the plan
+
+    pg.click("button:has-text('Guided restore…')")
+    pg.wait_for_selector("dialog[open]")
+    assert "not in the current plan" in pg.inner_text("dialog[open]")
+    pg.click("dialog[open] label:has-text('Accounts desk') input[type=radio]")
+    pg.click("dialog[open] button:has-text('Next')")
+
+    pg.wait_for_selector("dialog[open] input[type=radio]")
+    pg.click("dialog[open] label:has-text('Full') input[type=radio]")
+    pg.click("dialog[open] button:has-text('Next')")
+
+    pg.select_option("dialog[open] select", "new")
+    pg.fill("dialog[open] input[type=text]", "Accounts desk (recovered)")
+    pg.click("dialog[open] button:has-text('Next')")
+    pg.click("dialog[open] button:has-text('Restore')")
+    approve(pg)
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+
+    until(lambda: any(v["name"] == "Accounts desk (recovered)" for v in site.core.index.vms()))
+    new_vid = next(v["id"] for v in site.core.index.vms() if v["name"] == "Accounts desk (recovered)")
+    assert site.core._store(new_vid).read(0, 4096) == bytes([7]) * 4096
+    assert not pg.errors
+
+
+def test_deleting_a_backup_through_the_page_needs_confirmation_and_removes_it_for_real(browser, site):
+    """The new request: an admin-approved way to permanently delete a backup. Back a machine up twice (a full, then an incremental built on it),
+    delete the incremental through the page, and check it needed both an explicit confirmation and the admin password, that only the one point
+    is gone (the full it depends on is untouched), and that the files are actually gone from disk -- not just hidden from the list."""
+    vid = next(v["id"] for v in site.core.index.vms() if v["name"] == "Test server")
+    site.core.vmbk.set_allowed(ADM, "system", True)
+    site.core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    site.core._store(vid).write(0, bytes([9]) * 4096)
+    full = site.core.vmbk.run_now(ADM, vid)
+    site.core._store(vid).write(4096, bytes([8]) * 4096)
+    inc = site.core.vmbk.run_now(ADM, vid)
+    inc_dir = site.core.vmbk._dest_root("system") / vid / inc["id"]
+    assert inc_dir.exists()
+
+    pg = open_console(browser, site, route="vmbackup")
+    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    card = pg.locator(".card:has(b:has-text('Test server'))")
+    until(lambda: card.locator("table tr").count() == 2)
+
+    row = card.locator("tr", has_text=inc["id"])
+    row.locator("button:has-text('Delete…')").click()
+    pg.wait_for_selector("dialog[open]:has-text('Delete this backup?')")
+    assert "cannot be undone" in pg.inner_text("dialog[open]")
+    pg.click("dialog[open] button:has-text('Cancel')")                  # backing out first changes nothing
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+    assert card.locator("table tr").count() == 2
+    assert inc_dir.exists()
+
+    row.locator("button:has-text('Delete…')").click()
+    pg.wait_for_selector("dialog[open]:has-text('Delete this backup?')")
+    pg.click("dialog[open] button:has-text('Delete backup')")
+    approve(pg)
+    until(lambda: pg.locator("dialog[open]").count() == 0)
+
+    until(lambda: card.locator("table tr").count() == 1)
+    assert full["id"] in card.inner_text()
+    assert inc["id"] not in card.inner_text()
+    assert not inc_dir.exists()                                         # the real files are gone, not just dropped from the list
+    assert (site.core.vmbk._dest_root("system") / vid / full["id"]).exists()   # the full it was built on is untouched
+    assert not pg.errors
+
+
 def test_the_storage_page_no_longer_has_a_vm_backups_tab(browser, site):
     pg = open_console(browser, site, route="storage")
     pg.wait_for_selector("h1:has-text('Storage')")

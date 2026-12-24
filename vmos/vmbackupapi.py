@@ -61,6 +61,12 @@ class ForgetIn(BaseModel):
     destination: str = Field("", max_length=64)
 
 
+class DeleteBackupIn(BaseModel):
+    admin_password: str = PW
+    destination: str = Field("", max_length=64)
+    point: str = Field(..., max_length=100)
+
+
 class BrowseIn(BaseModel):
     destination: str = Field("", max_length=64)
     point: str = Field(..., max_length=100)
@@ -85,7 +91,8 @@ def register(app, core, S):
     @app.get("/api/vmbackup", dependencies=S)
     def vmbackup_overview():
         s = svc()
-        return {"destinations": s.destinations(), "plan": s.plan_get(), "machines": s.machines(), "ready": s.ready(), "jobs": s.jobs()}
+        return {"destinations": s.destinations(), "plan": s.plan_get(), "machines": s.machines(), "ready": s.ready(), "jobs": s.jobs(),
+                "backed_up": s.machines_with_history()}
 
     @app.post("/api/vmbackup/destinations/{did}", dependencies=S)
     def vmbackup_destination(did: str, b: DestIn):
@@ -135,6 +142,12 @@ def register(app, core, S):
         dest = b.destination or s.plan_get()["destination"]
         s.forget(b.admin_password, vid, dest)
         return {"ok": True}
+
+    @app.post("/api/vmbackup/{vid}/delete", dependencies=S)
+    def vmbackup_delete(vid: str, b: DeleteBackupIn):
+        s = svc()
+        dest = b.destination or s.plan_get()["destination"]
+        return s.delete_backup(b.admin_password, vid, dest, b.point)
 
     # ---- File-level recovery: look inside a backup point without restoring the whole machine ---------------------------------------------------
     @app.post("/api/vmbackup/{vid}/browse", dependencies=S)

@@ -202,6 +202,89 @@ def test_forget_removes_points_and_drops_the_machine_from_the_plan(core):
     assert vid not in core.vmbk.plan_get()["machines"]
 
 
+def test_delete_backup_removes_a_lone_full_for_real(core):
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([1]) * 4096)
+    full = core.vmbk.run_now(ADM, vid)
+    point_dir = core.vmbk._dest_root("system") / vid / full["id"]
+    assert point_dir.exists()
+
+    r = core.vmbk.delete_backup(ADM, vid, "system", full["id"])
+    assert r == {"deleted": 1}
+    assert core.vmbk.points(vid, "system") == []
+    assert not point_dir.exists()                                 # the real files are gone, not just dropped from the list
+
+
+def test_delete_backup_on_a_full_takes_its_whole_chain_with_it(core):
+    """Deleting a full that later incrementals were built on must not leave them behind, unrestorable and with no clue why -- it takes the whole
+    chain (the full and every incremental after it) with it in one go, the same unit apply_retention already treats as atomic."""
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([1]) * 4096)
+    full = core.vmbk.run_now(ADM, vid)
+    core._store(vid).write(4096, bytes([2]) * 4096)
+    inc1 = core.vmbk.run_now(ADM, vid)
+    core._store(vid).write(8192, bytes([3]) * 4096)
+    inc2 = core.vmbk.run_now(ADM, vid)
+    assert [p["id"] for p in core.vmbk.points(vid, "system")] == [full["id"], inc1["id"], inc2["id"]]
+
+    r = core.vmbk.delete_backup(ADM, vid, "system", full["id"])      # delete the full -- not the chain's last point
+    assert r == {"deleted": 3}
+    assert core.vmbk.points(vid, "system") == []                    # inc1 and inc2 can never be restored without the full, so they went too
+
+
+def test_delete_backup_on_one_incremental_also_removes_every_incremental_after_it(core):
+    """Asking to delete a single incremental still takes every incremental after it in the same chain with it -- each is only restorable by
+    replaying every incremental between the full and itself, in order, so a gap partway through would leave them pointing at nothing. The full,
+    and any incremental before the one deleted, stay: they don't depend on it and are still fully restorable on their own."""
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([1]) * 4096)
+    full = core.vmbk.run_now(ADM, vid)
+    core._store(vid).write(4096, bytes([2]) * 4096)
+    inc1 = core.vmbk.run_now(ADM, vid)
+    core._store(vid).write(8192, bytes([3]) * 4096)
+    inc2 = core.vmbk.run_now(ADM, vid)
+
+    r = core.vmbk.delete_backup(ADM, vid, "system", inc1["id"])
+    assert r == {"deleted": 2}                                          # inc1 and inc2 -- not the full
+    assert [p["id"] for p in core.vmbk.points(vid, "system")] == [full["id"]]
+    assert (core.vmbk._dest_root("system") / vid / full["id"]).exists()
+    assert not (core.vmbk._dest_root("system") / vid / inc2["id"]).exists()
+    core.vmbk.restore_plan(vid, "system", full["id"])                   # the full is still restorable entirely on its own
+
+
+def test_delete_backup_on_a_differential_only_removes_that_one_point(core):
+    """A differential already holds everything since its own full, so other differentials off the same full don't depend on it -- deleting one
+    leaves the full and any other differential fully restorable."""
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "differential")
+    core._store(vid).write(0, bytes([1]) * 4096)
+    full = core.vmbk.run_now(ADM, vid)
+    core._store(vid).write(4096, bytes([2]) * 4096)
+    diff1 = core.vmbk.run_now(ADM, vid)
+
+    r = core.vmbk.delete_backup(ADM, vid, "system", diff1["id"])
+    assert r == {"deleted": 1}
+    assert [p["id"] for p in core.vmbk.points(vid, "system")] == [full["id"]]
+    core.vmbk.restore_plan(vid, "system", full["id"])                        # the full itself is untouched and still restorable
+
+
+def test_delete_backup_rejects_an_unknown_point(core):
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    core._store(vid).write(0, bytes([1]) * 4096)
+    core.vmbk.run_now(ADM, vid)
+    with pytest.raises(VMBackupError):
+        core.vmbk.delete_backup(ADM, vid, "system", "no-such-point")
+
+
 def ext4_point(core, vid, files):
     """Writes a small real ext4 filesystem (with the given {path: text} files) onto the machine's disk0 and backs it up. Returns the finished point."""
     root = core.cfg.vault_dir.parent / "fsroot"
@@ -488,6 +571,28 @@ def test_points_merges_every_destination_so_a_machines_history_never_vanishes(co
     # an explicit destination still narrows to just that one, as before, each point still tagged with where it lives
     assert [p["id"] for p in core.vmbk.points(vid, "system")] == [first["id"]]
     assert [p["id"] for p in core.vmbk.points(vid, "pool1")] == [second["id"]]
+
+
+def test_machines_with_history_outlives_being_dropped_from_the_plan(core, monkeypatch, tmp_path):
+    """The plan's own "machines to back up" list decides what gets backed up NEXT; it must never decide what stays visible here. A machine taken
+    out of the plan (the reported bug: Preview was backed up once, then the plan moved on to another machine) keeps showing up in
+    machines_with_history() -- which is what the page now uses, instead of the plan's list alone, to decide which machines get a card."""
+    v1, v2 = machine(core, "Preview"), machine(core, "Linux Mint 27")
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [v1], "system", 30, "incremental")
+    core._store(v1).write(0, bytes([1]) * 4096)
+    core.vmbk.run_now(ADM, v1)
+    assert core.vmbk.machines_with_history() == [v1]
+
+    _add_fake_pool(core, monkeypatch, "pool1", tmp_path / "pool1mount")
+    core.vmbk.set_allowed(ADM, "pool1", True)
+    core.vmbk.plan_set(ADM, [v2], "pool1", 30, "incremental")          # the plan now only covers v2 -- v1 is no longer in it at all
+    core._store(v2).write(0, bytes([2]) * 4096)
+    core.vmbk.run_now(ADM, v2)
+
+    history = core.vmbk.machines_with_history()
+    assert set(history) == {v1, v2}                                   # v1's history survives even though it dropped out of the plan entirely
+    assert core.vmbk.plan_get()["machines"] == [v2]                    # the plan itself really did move on -- this isn't testing a no-op
 
 
 def test_points_still_finds_a_destination_the_administrator_later_turned_off(core, monkeypatch, tmp_path):

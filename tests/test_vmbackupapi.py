@@ -90,6 +90,45 @@ def test_opt_in_then_plan_then_run_and_restore_through_the_api(site):
     assert core._store(new_vid).read(0, 4096) == bytes([1]) * 4096
 
 
+def test_delete_through_the_api_removes_the_real_files_and_needs_the_admin_password(site):
+    c, core = site
+    vid = machine(core)
+    c.post("/api/vmbackup/destinations/system", json={"admin_password": ADM, "on": True}, headers=H)
+    c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [vid], "destination": "system", "keep_days": 30, "steady_type": "incremental"}, headers=H)
+    core._store(vid).write(0, bytes([1]) * 4096)
+    r = c.post(f"/api/vmbackup/{vid}/run", json={"admin_password": ADM}, headers=H)
+    job = wait_for_job(c, r.json()["id"])
+    point_id = job["point"]["id"]
+
+    r = c.post(f"/api/vmbackup/{vid}/delete", json={"admin_password": "wrong", "point": point_id}, headers=H)
+    assert r.status_code in (400, 401, 403)
+    assert c.get(f"/api/vmbackup/{vid}/points", headers=H).json()["points"]      # the wrong password really changed nothing
+
+    r = c.post(f"/api/vmbackup/{vid}/delete", json={"admin_password": ADM, "point": point_id}, headers=H)
+    assert r.status_code == 200 and r.json() == {"deleted": 1}
+    assert c.get(f"/api/vmbackup/{vid}/points", headers=H).json()["points"] == []
+
+
+def test_overview_backed_up_outlives_being_dropped_from_the_plan(site):
+    """The reported bug, at the HTTP layer: back a machine up, then move the plan on to a different machine entirely -- the first machine's
+    history must still be in the overview's own "backed_up" list, which is what the page uses to decide which machines get a card and which
+    machines the guided restore wizard offers, regardless of the plan's current membership."""
+    c, core = site
+    v1, v2 = machine(core, "Preview"), machine(core, "Linux Mint 27")
+    c.post("/api/vmbackup/destinations/system", json={"admin_password": ADM, "on": True}, headers=H)
+    c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [v1], "destination": "system", "keep_days": 30, "steady_type": "incremental"}, headers=H)
+    core._store(v1).write(0, bytes([1]) * 4096)
+    r = c.post(f"/api/vmbackup/{v1}/run", json={"admin_password": ADM}, headers=H)
+    wait_for_job(c, r.json()["id"])
+
+    r = c.post("/api/vmbackup/plan", json={"admin_password": ADM, "machines": [v2], "destination": "system", "keep_days": 30, "steady_type": "incremental"}, headers=H)
+    assert r.json()["machines"] == [v2]                                 # the plan really did move on
+
+    body = c.get("/api/vmbackup", headers=H).json()
+    assert body["plan"]["machines"] == [v2]
+    assert v1 in body["backed_up"] and v2 not in body["backed_up"]      # v1 has history (and isn't in the plan); v2 is in the plan but has none yet
+
+
 def test_plan_schedule_and_new_full_days_round_trip_through_the_api(site):
     c, core = site
     vid = machine(core)
