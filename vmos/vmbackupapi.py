@@ -55,7 +55,7 @@ class CancelIn(BaseModel):
 class RestoreIn(BaseModel):
     admin_password: str = PW
     destination: str = Field("", max_length=64)
-    point: str = Field(..., max_length=100)        # a timestamp, plus "_" and a machine name folder-safed to 40 characters -- see new_point_name
+    point: str = Field(..., max_length=100)        # a machine name folder-safed to 40 characters, plus "_" and a timestamp -- see new_point_name
     to: str = Field("existing", pattern="^(existing|new)$")
     new_name: str = Field("", max_length=60)
 

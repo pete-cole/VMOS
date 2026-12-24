@@ -157,6 +157,25 @@ class VMBackupManager:
             return Path(conn["mount"]) / "vmbackups"
         raise V.VMBackupError("That destination no longer exists.")
 
+    def _machine_root(self, dest_id, vid, require_allowed=True) -> Path:
+        """Where this one machine's own VM Backups live inside this destination's vmbackups folder -- named for the machine, not just its bare
+        id, so Dropbox (or a NAS, or any other destination) reads as "Linux Mint 27_a1b2c3d4e5" at a glance, not a hex string nobody could place
+        without opening Yado One. Every call site that used to build this path as `self._dest_root(dest_id) / vid` goes through here instead now,
+        so there is exactly one place that decides it.
+
+        An existing folder -- however it happens to be named, this scheme or the bare-id one it replaces -- is always reused as it is
+        (vmbackup.find_machine_dir): once a machine's backups have a folder, a later rename of the machine must not split its history into a
+        second folder, or leave this method returning a path nothing then matches. Only the very first backup point for a machine, at a
+        destination it has never used before, has no folder yet to find; that one case makes a fresh one named for whatever this machine is
+        called right now (self.machines(), already in memory, needs no round trip to look it up), falling back to the bare id alone if the
+        machine has since been deleted -- the same thing a vid-only folder from before this naming existed already meant."""
+        root = self._dest_root(dest_id, require_allowed)
+        existing = V.find_machine_dir(root, vid)
+        if existing:
+            return root / existing
+        name = next((m["name"] for m in self.machines() if m["id"] == vid), "")
+        return root / V.machine_dir_name(vid, name)
+
     def _scratch_dir(self, dest_id) -> Path:
         # require_allowed=False: this is scratch space for restoring or looking inside an EXISTING backup, never for writing a new one, so it must
         # work the same way for a destination the administrator has since turned off for new backups as points()'s own history lookup does.
@@ -195,7 +214,7 @@ class VMBackupManager:
             except V.VMBackupError:
                 continue
             for vid in V.list_machines(root):
-                if any(p["complete"] for p in V.list_points(root / vid)):
+                if any(p["complete"] for p in V.list_points(self._machine_root(d["id"], vid, require_allowed=False))):
                     out.add(vid)
         return sorted(out)
 
@@ -242,16 +261,16 @@ class VMBackupManager:
         vid = V.clean_vid(vid)
         if dest_id:
             return [{**{k: v for k, v in p.items() if k != "path"}, "destination": dest_id, "destination_name": self._dest_name(dest_id)}
-                    for p in V.list_points(self._dest_root(dest_id, require_allowed=False) / vid)]
+                    for p in V.list_points(self._machine_root(dest_id, vid, require_allowed=False))]
         out = []
         for d in self.destinations():
             try:
-                root = self._dest_root(d["id"], require_allowed=False)
+                root = self._machine_root(d["id"], vid, require_allowed=False)
             except V.VMBackupError:
                 continue
-            for p in V.list_points(root / vid):
+            for p in V.list_points(root):
                 out.append({**{k: v for k, v in p.items() if k != "path"}, "destination": d["id"], "destination_name": d["name"]})
-        out.sort(key=lambda p: p["id"])
+        out.sort(key=lambda p: p["time"])    # id now leads with the machine's own name, not a sortable moment -- time is what every point has for real
         return out
 
     def run_now(self, admin_pw, vid, kind=None, source="manual", wait=True) -> dict:
@@ -275,7 +294,7 @@ class VMBackupManager:
         if any(j["status"] in ("running", "cancelling") and j["vid"] == vid for j in self._jobs.values()):
             raise V.VMBackupError("This machine is already being backed up. Wait for that to finish.")
         vm = self.c.index.vm(vid)
-        root = self._dest_root(plan["destination"]) / vid
+        root = self._machine_root(plan["destination"], vid)
         points_so_far = V.list_points(root)
         requested = kind
         if requested is None:
@@ -399,11 +418,11 @@ class VMBackupManager:
         # require_allowed=False: restoring from a destination the administrator has since turned off for new backups must keep working -- its old
         # backups are still shown, and still real, regardless of today's opt-in.
         vid = V.clean_vid(vid)
-        return [{k: v for k, v in p.items() if k != "path"} for p in V.restore_plan(V.list_points(self._dest_root(dest_id, require_allowed=False) / vid), point_id)]
+        return [{k: v for k, v in p.items() if k != "path"} for p in V.restore_plan(V.list_points(self._machine_root(dest_id, vid, require_allowed=False)), point_id)]
 
     def restore_now(self, admin_pw, vid, dest_id, point_id, to="existing", new_name=None) -> dict:
         vid = V.clean_vid(vid)
-        root = self._dest_root(dest_id, require_allowed=False) / vid
+        root = self._machine_root(dest_id, vid, require_allowed=False)
         points = V.list_points(root)
         target = next((p for p in points if p["id"] == point_id and p["complete"]), None)
         if not target:
@@ -443,7 +462,7 @@ class VMBackupManager:
         caller owns the returned ChainDisk and scratch directory and must clean both up itself (chain.close(), then shutil.rmtree). require_allowed
         =False: looking inside an existing backup must keep working at a destination the administrator has since turned off for new ones."""
         vid = V.clean_vid(vid)
-        root = self._dest_root(dest_id, require_allowed=False) / vid
+        root = self._machine_root(dest_id, vid, require_allowed=False)
         target = next((p for p in V.list_points(root) if p["id"] == point_id and p["complete"]), None)
         if not target:
             raise V.VMBackupError("That backup point was not found.")
@@ -465,7 +484,7 @@ class VMBackupManager:
         with self._browse_lock:
             if len(self._browse) >= MAX_BROWSE_SESSIONS:
                 raise V.VMBackupError("Too many backup previews are open at once. Close one first, then try again.")
-        root = self._dest_root(dest_id, require_allowed=False) / vid
+        root = self._machine_root(dest_id, vid, require_allowed=False)
         if not next((p for p in V.list_points(root) if p["id"] == point_id and p["complete"]), None):
             raise V.VMBackupError("That backup point was not found.")
         bid = uuid.uuid4().hex[:12]
@@ -781,7 +800,7 @@ class VMBackupManager:
         names = {m["id"]: m["name"] for m in self.machines()}
         candidates = []
         for v in vids:
-            for p in V.list_points(root / v):
+            for p in V.list_points(self._machine_root(dest_id, v, require_allowed=False)):
                 if not p["complete"]:
                     continue
                 if since is not None and p["time"] < since:
@@ -821,7 +840,7 @@ class VMBackupManager:
         administrator no longer wants its history kept there -- including a destination they have since turned off for new backups (require_
         allowed=False): removing old data from it must not first require turning it back on."""
         vid = V.clean_vid(vid)
-        root = self._dest_root(dest_id, require_allowed=False) / vid
+        root = self._machine_root(dest_id, vid, require_allowed=False)
         if not root.exists():
             return
         self.c.admin(admin_pw, "vmbackup.forget", vm=vid, destination=dest_id)
@@ -840,7 +859,7 @@ class VMBackupManager:
         differential can be deleted alone. Returns {"deleted": how many backup points were actually removed}. Cannot be undone. require_allowed
         =False: deleting old data from a destination must keep working after the administrator has since turned it off for new backups."""
         vid = V.clean_vid(vid)
-        root = self._dest_root(dest_id, require_allowed=False) / vid
+        root = self._machine_root(dest_id, vid, require_allowed=False)
         points = V.points_to_delete(V.list_points(root), point_id)
         self.c.admin(admin_pw, "vmbackup.delete", vm=vid, destination=dest_id, point=point_id, points=len(points))
         for p in points:
@@ -876,7 +895,7 @@ class VMBackupManager:
             for vid in V.list_machines(root):
                 if vid in running:
                     continue
-                machine_root = root / vid
+                machine_root = self._machine_root(d["id"], vid, require_allowed=False)
                 for p in V.list_points(machine_root):
                     if not p["complete"]:
                         shutil.rmtree(p["path"], ignore_errors=True)

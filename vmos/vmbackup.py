@@ -44,6 +44,8 @@ DISKS = ("disk0", "cdrom", "unattend", "nvram")          # the disk names a mach
 TYPES = ("full", "incremental", "differential")
 NAME_RE = re.compile(r"^[^\s/\\][^/\\]{0,59}$")          # a reasonable machine name: 1-60 characters, not starting with whitespace, no path separators
 VID_RE = re.compile(r"^[0-9a-f]{10}$")                    # exactly how core.py makes a machine id, always
+MACHINE_DIR_RE = re.compile(r"^(?:.+_)?([0-9a-f]{10})$")  # machine_dir_name's own shape: an optional readable name, then "_", then the id -- or,
+                                                           # from before machines had readable folders here, just the bare id on its own
 
 
 class VMBackupError(PolicyError):
@@ -185,26 +187,28 @@ _FOLDER_UNSAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 def point_timestamp(t: float) -> str:
     """A time.time()-style moment, formatted the one way everywhere a backup's own time is shown or built into a name: in a point's own folder
     name (new_point_name, below) and in the name a restore suggests by default (vmbackupsvc.py's restore_now), so the two agree at a glance -- the
-    backup folder ..._2026-12-23_11-49-13..._Preview and the machine it restores to by default, Preview_2026-12-23_11-49-13, name the same moment."""
+    backup folder Preview_2026-12-23_11-49-13_... and the machine it restores to by default, Preview_2026-12-23_11-49-13, name the same moment."""
     return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(t))
 
 
 def _folder_safe(name: str) -> str:
     """A machine's name, made safe to use as part of a folder name on any destination -- Dropbox, a NAS, S3 and the rest all differ on what
     they'll take verbatim: runs of anything but letters, digits, dot, dash and underscore become a single underscore, and the result is capped at
-    40 characters, so a point's own folder name (the fixed 26-character timestamp, an underscore, then this) never grows past 67 characters --
+    40 characters, so a point's own folder name (this, an underscore, then the fixed 26-character timestamp) never grows past 67 characters --
     vmbackupapi.py's own point field allows a clear margin over that."""
     return _FOLDER_UNSAFE_RE.sub("_", name.strip()).strip("_")[:40] or "machine"
 
 
 def new_point_name(machine_name: str = "") -> str:
-    """Like backups.py's own set names: the moment this point was started, to the microsecond, so points still sort oldest-first by name exactly
-    as before the timestamp was ever shown this way -- which is why it leads here, with the machine's own name (made folder-safe) trailing behind
-    it when one is given, so a backup is recognizable from its folder name alone at the destination, not just the hex machine id one level up.
-    run_backup still retries on a collision (two points asked for within the same microsecond), belt and braces."""
+    """A point's own folder name: the machine's own name (made folder-safe) leads, so a backup is recognizable at a glance at the destination --
+    in Dropbox, on a NAS, wherever -- without opening it or already knowing which hex id is which machine; then the moment this point was
+    started, to the microsecond, so a true collision (two points asked for within the same microsecond) is this close to impossible --
+    run_backup still retries if one somehow happens, belt and braces. list_points no longer relies on this name alone to put points in order
+    (a rename between two backups would otherwise leave them out of order by name alone, now that the part that can change leads): it sorts by
+    each point's own recorded moment instead, so naming for a human to read and sorting correctly are no longer in tension."""
     ns = time.time_ns()
     stamp = point_timestamp(ns / 1e9) + f"-{(ns // 1000) % 1000000:06d}"
-    return f"{stamp}_{_folder_safe(machine_name)}" if machine_name else stamp
+    return f"{_folder_safe(machine_name)}_{stamp}" if machine_name else stamp
 
 
 def is_complete(p: Path) -> bool:
@@ -223,32 +227,74 @@ def clean_vid(vid) -> str:
     return vid
 
 
-def list_machines(root: Path) -> list[str]:
-    """Every machine id with a backup folder directly under `root` (a destination's own vmbackups folder) -- for searching "everywhere". Only
-    real-looking ids are returned: the destination's own scratch folder lives next to `root`, not inside it, but this is cheap insurance either way."""
+def machine_dir_name(vid: str, machine_name: str = "") -> str:
+    """The folder one machine's own VM Backups live under, directly inside a destination's own vmbackups folder: the machine's name, made
+    folder-safe, then its id -- "Linux Mint 27_a1b2c3d4e5" in Dropbox or on a NAS, not a bare hex string nobody can place at a glance. The id
+    stays on the end, and is never left off, so the folder's identity survives the machine being renamed later (vmbackupsvc.py's _machine_root
+    always reuses whatever folder is already there -- see find_machine_dir -- rather than making a new one to match a new name), and two
+    machines can never collide on name alone. With no name at hand (the machine has since been deleted, say), this is just the bare id, exactly
+    the plain folder name this replaces."""
+    vid = clean_vid(vid)
+    return f"{_folder_safe(machine_name)}_{vid}" if machine_name else vid
+
+
+def find_machine_dir(root: Path, vid: str) -> str | None:
+    """The folder this machine's own backups already live in, directly under `root` (a destination's own vmbackups folder) -- however it
+    happens to be named: machine_dir_name's own "name_id" shape, or a bare id left over from before folders here were named for anything but
+    the id. None if this machine has no folder here yet. Looking at what is actually on disk, rather than only ever guessing a fresh
+    name_id for the machine's current name, is what lets one machine keep a single, unbroken backup history in one folder across a rename --
+    a folder, once made, is reused as it is for as long as it holds this machine's backups, never renamed out from under itself."""
+    vid = clean_vid(vid)
     try:
-        return sorted(e.name for e in os.scandir(root) if e.is_dir(follow_symlinks=False) and VID_RE.match(e.name))
+        for e in os.scandir(root):
+            if e.is_dir(follow_symlinks=False):
+                m = MACHINE_DIR_RE.match(e.name)
+                if m and m.group(1) == vid:
+                    return e.name
+    except OSError:
+        return None
+    return None
+
+
+def list_machines(root: Path) -> list[str]:
+    """Every machine id with a backup folder directly under `root` (a destination's own vmbackups folder) -- for searching "everywhere". Each
+    folder is named for its machine (machine_dir_name) with the id always on the end, bare-id folders from before that included, so this is
+    just every id that turns up that way; the destination's own scratch folder lives next to `root`, not inside it, but matching the shape
+    folders here are actually named in is cheap insurance either way."""
+    try:
+        out = {m.group(1) for name in (e.name for e in os.scandir(root) if e.is_dir(follow_symlinks=False))
+               for m in [MACHINE_DIR_RE.match(name)] if m}
     except OSError:
         return []
+    return sorted(out)
 
 
 def list_points(root: Path) -> list[dict]:
     """Every point under root (a machine's backup folder at one destination), oldest first: id, path, complete, and -- for a complete point -- its
-    point.json contents merged in (time, type, vm_meta, disks)."""
+    point.json contents merged in (time, type, vm_meta, disks). Ordered by each point's own actual moment -- point.json's own "time" for a
+    finished one, or the folder's own creation time for one still being written (which has no point.json yet to read a moment from) -- rather
+    than by comparing folder names as text: new_point_name leads a point's folder name with the machine's own name for a human to recognize at
+    the destination, and that can change between one backup and the next, which would otherwise put two points out of order by name alone."""
     out = []
     try:
-        names = sorted(e.name for e in os.scandir(root) if e.is_dir(follow_symlinks=False))
+        entries = [e for e in os.scandir(root) if e.is_dir(follow_symlinks=False)]
     except OSError:
         return out
-    for name in names:
-        p = root / name
-        row = {"id": name, "path": p, "complete": is_complete(p)}
+    for e in entries:
+        p = Path(e.path)
+        row = {"id": e.name, "path": p, "complete": is_complete(p)}
         if row["complete"]:
             try:
                 row.update(json.loads((p / POINT_MARKER).read_text()))
             except (OSError, ValueError):
                 row["complete"] = False
+        if "time" not in row:
+            try:
+                row["time"] = e.stat().st_ctime
+            except OSError:
+                row["time"] = 0.0
         out.append(row)
+    out.sort(key=lambda r: (r["time"], r["id"]))
     return out
 
 

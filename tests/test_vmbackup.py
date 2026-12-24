@@ -8,8 +8,9 @@ import pytest
 
 from vmos.blockstore import SECTOR, DiskStore
 from vmos.vmbackup import (BackupCancelled, ChainDisk, Progress, VMBackupError, any_allowed, apply_restore, apply_retention, chains, clean_keep_days,
-                            clean_new_full_days, clean_schedule, describe_schedule, destination_list, eligible_destination, list_points, new_point_name,
-                            next_run, point_timestamp, restore_plan, run_backup, vm_meta_snapshot)
+                            clean_new_full_days, clean_schedule, describe_schedule, destination_list, eligible_destination, find_machine_dir,
+                            list_machines, list_points, machine_dir_name, new_point_name, next_run, point_timestamp, restore_plan, run_backup,
+                            vm_meta_snapshot)
 
 
 def make(tmp_path, vault, name, sectors=16):
@@ -24,11 +25,14 @@ def sec(tag):
 VM_META = {"name": "vm1", "mem_mb": 2048, "cpus": 2, "profile": "virtio", "net": "nat", "size": 16 * SECTOR}
 
 
-def test_a_points_folder_name_carries_the_machine_name_but_still_sorts_chronologically():
+def test_a_points_folder_name_leads_with_the_machine_name_and_list_points_still_sorts_chronologically():
     names = [new_point_name("Front desk") for _ in range(20)]
-    assert names == sorted(names)                              # list_points relies on this: the folder name alone says the order
-    assert all(n.endswith("_Front_desk") for n in names)        # a space isn't safe in every destination's folder names
+    assert all(n.startswith("Front_desk_") for n in names)      # a space isn't safe in every destination's folder names
     assert len(set(names)) == len(names)                        # no two collided
+    # the name leads now, so these don't sort chronologically as plain strings any more on their own -- but the same name for all twenty means
+    # a plain string sort still happens to agree with creation order here; list_points (tested elsewhere) is what actually guarantees the order
+    # once two points can carry two different names, by sorting on each point's own recorded moment instead of its folder name.
+    assert names == sorted(names)
 
 
 def test_a_points_folder_name_falls_back_to_the_bare_timestamp_with_no_machine_name():
@@ -39,8 +43,8 @@ def test_a_points_folder_name_falls_back_to_the_bare_timestamp_with_no_machine_n
 
 def test_an_unsafe_machine_name_is_made_safe_for_a_destination_folder():
     name = new_point_name("Accounts / Payroll: Q4?")
-    suffix = name[27:]                                          # the stamp is a fixed 26 characters, then "_", then the safe name
-    assert "/" not in suffix and ":" not in suffix and "?" not in suffix
+    prefix = name[:-27]                                         # the stamp is a fixed 26 characters, with "_" before it, right at the end
+    assert "/" not in prefix and ":" not in prefix and "?" not in prefix
 
 
 def test_a_full_backups_point_folder_on_disk_carries_the_machine_name(tmp_path, vault):
@@ -48,7 +52,41 @@ def test_a_full_backups_point_folder_on_disk_carries_the_machine_name(tmp_path, 
     key = vault.subkey("vmbk:vm1", 32)
     run_backup(tmp_path / "dest", {"disk0": src}, key, VM_META, "full", "vm1")
     folders = [p.name for p in (tmp_path / "dest").iterdir()]
-    assert folders and all(f.endswith("_vm1") for f in folders)
+    assert folders and all(f.startswith("vm1_") for f in folders)
+
+
+def test_list_points_sorts_by_each_points_own_moment_even_across_a_rename(tmp_path, vault):
+    """A point's folder name leads with the machine's own name at the moment it was made (new_point_name) -- human-readable, but a rename
+    between two backups would put them out of order if list_points just compared folder names as text. It doesn't: it sorts by each point's
+    own recorded moment instead."""
+    src = make(tmp_path, vault, "vm1")
+    key = vault.subkey("vmbk:vm1", 32)
+    older = run_backup(tmp_path / "dest", {"disk0": src}, key, {**VM_META, "name": "Zebra Desk"}, "full", "vm1")
+    src.write(0, sec(1))
+    newer = run_backup(tmp_path / "dest", {"disk0": src}, key, {**VM_META, "name": "Alpha Desk"}, "incremental", "vm1")
+    assert older["id"].startswith("Zebra_Desk_") and newer["id"].startswith("Alpha_Desk_")
+    assert sorted([older["id"], newer["id"]]) == [newer["id"], older["id"]]    # a plain name sort would get this backwards
+    points = list_points(tmp_path / "dest")
+    assert [p["id"] for p in points] == [older["id"], newer["id"]]            # list_points gets it right anyway
+
+
+def test_machine_dir_name_leads_with_the_machines_name_then_its_id():
+    assert machine_dir_name("a1b2c3d4e5", "Linux Mint 27") == "Linux_Mint_27_a1b2c3d4e5"
+    assert machine_dir_name("a1b2c3d4e5") == "a1b2c3d4e5"           # no name at hand: the bare id, same as every folder here before this existed
+
+
+def test_find_machine_dir_finds_either_naming_and_nothing_for_a_machine_with_none_yet(tmp_path):
+    (tmp_path / "Linux_Mint_27_a1b2c3d4e5").mkdir()
+    (tmp_path / "b2c3d4e5f6").mkdir()                                # a bare-id folder, from before machines had readable names here
+    assert find_machine_dir(tmp_path, "a1b2c3d4e5") == "Linux_Mint_27_a1b2c3d4e5"
+    assert find_machine_dir(tmp_path, "b2c3d4e5f6") == "b2c3d4e5f6"
+    assert find_machine_dir(tmp_path, "c3d4e5f6a7") is None
+
+
+def test_list_machines_reads_the_id_back_out_of_either_naming(tmp_path):
+    (tmp_path / "Linux_Mint_27_a1b2c3d4e5").mkdir()
+    (tmp_path / "b2c3d4e5f6").mkdir()
+    assert list_machines(tmp_path) == ["a1b2c3d4e5", "b2c3d4e5f6"]
 
 
 def test_full_backup_restores_onto_a_disk_with_different_keys(tmp_path, vault):

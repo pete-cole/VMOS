@@ -1,4 +1,4 @@
-"""The VM Backups & Disaster Recovery page in a real browser: turn on a destination, set up the plan, back a machine up, look inside the backup and
+"""The Backup and Disaster Recovery page in a real browser: turn on a destination, set up the plan, back a machine up, look inside the backup and
 search across backups, and restore it as a new machine. Run against a preview-mode copy of the program (see tools/demosite.py)."""
 import sys
 from pathlib import Path
@@ -21,7 +21,7 @@ def site(tmp_path):
 
 def test_opt_in_plan_backup_and_restore_on_its_own_page(browser, site):
     pg = open_console(browser, site, route="vmbackup")
-    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.wait_for_selector("h1:has-text('Backup and Disaster Recovery')")
     pg.wait_for_selector("text=Destinations")
     assert "No backup destination is turned on yet" in pg.inner_text("main, .main")
 
@@ -86,7 +86,7 @@ def test_opt_in_plan_backup_and_restore_on_its_own_page(browser, site):
 
 def test_the_schedule_and_new_full_cadence_save_and_survive_a_reload(browser, site):
     pg = open_console(browser, site, route="vmbackup")
-    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.wait_for_selector("h1:has-text('Backup and Disaster Recovery')")
     pg.click("label:has-text(\"This server's main drive\") input[type=checkbox]")
     approve(pg)
     until(lambda: pg.locator("label:has-text(\"This server's main drive\") input[type=checkbox]").is_checked())
@@ -117,7 +117,7 @@ def test_the_schedule_and_new_full_cadence_save_and_survive_a_reload(browser, si
 
     # reload the bare page, then reopen the plan through Edit and confirm the wizard reflects exactly what was saved
     pg.reload()
-    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.wait_for_selector("h1:has-text('Backup and Disaster Recovery')")
     until(lambda: "On day 10 of every month at 04:15" in pg.inner_text("main, .main"))
     pg.click("button:has-text('Edit…')")
     pg.wait_for_selector("dialog[open]")
@@ -135,7 +135,7 @@ def test_the_schedule_and_new_full_cadence_save_and_survive_a_reload(browser, si
 
 def test_the_guided_setup_wizard_walks_through_and_saves_a_plan(browser, site):
     pg = open_console(browser, site, route="vmbackup")
-    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.wait_for_selector("h1:has-text('Backup and Disaster Recovery')")
     pg.click("label:has-text(\"This server's main drive\") input[type=checkbox]")
     approve(pg)
     until(lambda: pg.locator("label:has-text(\"This server's main drive\") input[type=checkbox]").is_checked())
@@ -174,7 +174,7 @@ def test_the_guided_restore_wizard_walks_through_and_restores_as_a_new_machine(b
     site.core.vmbk.run_now(ADM, vid)
 
     pg = open_console(browser, site, route="vmbackup")
-    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.wait_for_selector("h1:has-text('Backup and Disaster Recovery')")
     pg.click("button:has-text('Guided restore…')")
     pg.wait_for_selector("dialog[open]")
 
@@ -214,7 +214,7 @@ def test_a_machine_dropped_from_the_plan_keeps_its_history_and_stays_restorable(
     assert site.core.vmbk.plan_get()["machines"] == [v2]
 
     pg = open_console(browser, site, route="vmbackup")
-    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.wait_for_selector("h1:has-text('Backup and Disaster Recovery')")
 
     card = pg.locator(".machine-card:has(b:has-text('Accounts desk'))")
     until(lambda: "Full" in card.inner_text())
@@ -255,11 +255,11 @@ def test_deleting_a_backup_through_the_page_needs_confirmation_and_removes_it_fo
     full = site.core.vmbk.run_now(ADM, vid)
     site.core._store(vid).write(4096, bytes([8]) * 4096)
     inc = site.core.vmbk.run_now(ADM, vid)
-    inc_dir = site.core.vmbk._dest_root("system") / vid / inc["id"]
+    inc_dir = site.core.vmbk._machine_root("system", vid) / inc["id"]
     assert inc_dir.exists()
 
     pg = open_console(browser, site, route="vmbackup")
-    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.wait_for_selector("h1:has-text('Backup and Disaster Recovery')")
     card = pg.locator(".machine-card:has(b:has-text('Test server'))")
     until(lambda: card.locator("table tr").count() == 2)
 
@@ -282,7 +282,7 @@ def test_deleting_a_backup_through_the_page_needs_confirmation_and_removes_it_fo
     assert full["id"] in card.inner_text()
     assert inc["id"] not in card.inner_text()
     assert not inc_dir.exists()                                         # the real files are gone, not just dropped from the list
-    assert (site.core.vmbk._dest_root("system") / vid / full["id"]).exists()   # the full it was built on is untouched
+    assert (site.core.vmbk._machine_root("system", vid) / full["id"]).exists()   # the full it was built on is untouched
     assert not pg.errors
 
 
@@ -303,12 +303,12 @@ def test_clean_up_stray_files_button_removes_a_backup_that_never_finished(browse
     site.core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
     site.core.vmbk.run_now(ADM, vid)
 
-    stray = site.core.vmbk._dest_root("system") / vid / "20260101-000000-000000_stray"
+    stray = site.core.vmbk._machine_root("system", vid) / "20260101-000000-000000_stray"
     stray.mkdir(parents=True)
     (stray / "disk0.plain").write_bytes(b"\0" * (1024 * 1024))
 
     pg = open_console(browser, site, route="vmbackup")
-    pg.wait_for_selector("h1:has-text('VM Backups & Disaster Recovery')")
+    pg.wait_for_selector("h1:has-text('Backup and Disaster Recovery')")
     pg.click("button:has-text('Clean up stray files…')")
     pg.wait_for_selector("dialog[open]:has-text('Clean up stray backup files?')")
     pg.click("dialog[open] button:has-text('Clean up')")

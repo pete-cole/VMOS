@@ -208,7 +208,7 @@ def test_delete_backup_removes_a_lone_full_for_real(core):
     core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
     core._store(vid).write(0, bytes([1]) * 4096)
     full = core.vmbk.run_now(ADM, vid)
-    point_dir = core.vmbk._dest_root("system") / vid / full["id"]
+    point_dir = core.vmbk._machine_root("system", vid) / full["id"]
     assert point_dir.exists()
 
     r = core.vmbk.delete_backup(ADM, vid, "system", full["id"])
@@ -253,8 +253,8 @@ def test_delete_backup_on_one_incremental_also_removes_every_incremental_after_i
     r = core.vmbk.delete_backup(ADM, vid, "system", inc1["id"])
     assert r == {"deleted": 2}                                          # inc1 and inc2 -- not the full
     assert [p["id"] for p in core.vmbk.points(vid, "system")] == [full["id"]]
-    assert (core.vmbk._dest_root("system") / vid / full["id"]).exists()
-    assert not (core.vmbk._dest_root("system") / vid / inc2["id"]).exists()
+    assert (core.vmbk._machine_root("system", vid) / full["id"]).exists()
+    assert not (core.vmbk._machine_root("system", vid) / inc2["id"]).exists()
     core.vmbk.restore_plan(vid, "system", full["id"])                   # the full is still restorable entirely on its own
 
 
@@ -297,7 +297,7 @@ def test_deleting_a_machines_last_backup_drops_it_from_backup_history(core):
 
     core.vmbk.delete_backup(ADM, vid, "system", full["id"])
     assert vid not in core.vmbk.machines_with_history()
-    assert not (core.vmbk._dest_root("system") / vid).exists()
+    assert not (core.vmbk._machine_root("system", vid)).exists()
 
 
 def ext4_point(core, vid, files):
@@ -447,7 +447,7 @@ def test_retention_runs_automatically_after_each_backup(core):
     # back-date the first chain so it reads as long expired, then make a new chain and let run_now's own retention call prune it
     import json
     import time
-    root = core.vmbk._dest_root("system") / vid
+    root = core.vmbk._machine_root("system", vid)
     row = json.loads((root / old_full["id"] / "point.json").read_text())
     row["time"] = time.time() - 10 * 86400
     (root / old_full["id"] / "point.json").write_text(json.dumps(row))
@@ -481,7 +481,7 @@ def test_new_full_cadence_forces_a_fresh_full_when_the_last_one_is_old_enough(co
     core._store(vid).write(0, bytes([6]) * 4096)
     old_full = core.vmbk.run_now(ADM, vid)
     assert old_full["type"] == "full"
-    root = core.vmbk._dest_root("system") / vid
+    root = core.vmbk._machine_root("system", vid)
     import json as _json
     row = _json.loads((root / old_full["id"] / "point.json").read_text())
     row["time"] = time.time() - 8 * 86400                  # older than the 7-day cadence
@@ -618,7 +618,7 @@ def test_machines_with_history_leaves_out_a_machine_with_only_a_stray_incomplete
     with "Backup History: No backups yet." under a "Not in the current plan" chip is confusing, not useful."""
     vid = machine(core, name="Linux Mint 27")
     core.vmbk.set_allowed(ADM, "system", True)
-    root = core.vmbk._dest_root("system") / vid
+    root = core.vmbk._machine_root("system", vid)
     stray = root / "20260101-000000-000000_stray"
     stray.mkdir(parents=True)
     (stray / "disk0.plain").write_bytes(b"\0" * 1024)                  # a point folder with no point.json: never finished, never restorable
@@ -901,7 +901,7 @@ def test_search_can_be_narrowed_to_a_date_range(core):
     core.vmbk.set_allowed(ADM, "system", True)
     core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
     old = ext4_point(core, vid, {"old_invoice.txt": "x"})
-    root = core.vmbk._dest_root("system") / vid
+    root = core.vmbk._machine_root("system", vid)
     row = json.loads((root / old["id"] / "point.json").read_text())
     row["time"] = time.time() - 30 * 86400
     (root / old["id"] / "point.json").write_text(json.dumps(row))
@@ -950,7 +950,7 @@ def test_run_backup_sweeps_an_incomplete_point_left_by_a_killed_run_before_start
     core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
     core._store(vid).write(0, bytes([1]) * 4096)
     full = core.vmbk.run_now(ADM, vid)
-    root = core.vmbk._dest_root("system") / vid
+    root = core.vmbk._machine_root("system", vid)
     stray = root / "20260101-000000-000000_stray"
     stray.mkdir()
     (stray / "disk0.plain").write_bytes(b"\0" * (1 << 20))                  # stands in for a huge, never-packed temp disk left by a killed run
@@ -969,7 +969,7 @@ def test_clean_stray_removes_incomplete_points_everywhere_but_never_a_point_actu
     core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
     core._store(vid).write(0, bytes([1]) * 4096)
     full = core.vmbk.run_now(ADM, vid)
-    root = core.vmbk._dest_root("system") / vid
+    root = core.vmbk._machine_root("system", vid)
     stray = root / "20260101-000000-000000_stray"
     stray.mkdir()
     (stray / "disk0.plain").write_bytes(b"\0" * 1024)
