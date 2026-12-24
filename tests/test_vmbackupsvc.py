@@ -1056,3 +1056,17 @@ def until(fn, secs=5):
             return
         time.sleep(0.05)
     raise AssertionError("condition was never met")
+
+
+def test_a_vm_backup_is_refused_when_the_servers_own_disk_is_near_full(core, monkeypatch):
+    """A backup to a cloud destination grows this server's own disk (the upload cache). It must never be the thing that fills the last of it
+    and takes the console down -- the 24 Dec 2026 incident."""
+    import collections
+    from vmos import core as C
+    DU = collections.namedtuple("DU", "total used free")
+    vid = machine(core)
+    core.vmbk.set_allowed(ADM, "system", True)
+    core.vmbk.plan_set(ADM, [vid], "system", 30, "incremental")
+    monkeypatch.setattr(C.shutil, "disk_usage", lambda p: DU(1_000_000_000_000, 950_000_000_000, 50_000_000_000))   # 95% full
+    with pytest.raises(VMOSError, match="full"):
+        core.vmbk.run_now(ADM, vid)

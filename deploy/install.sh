@@ -94,6 +94,13 @@ if [ -d /etc/modprobe.d ]; then
   [ -w /sys/module/kvm/parameters/ignore_msrs ] && echo 1 > /sys/module/kvm/parameters/ignore_msrs || true
   [ -w /sys/module/kvm/parameters/report_ignored_msrs ] && echo 0 > /sys/module/kvm/parameters/report_ignored_msrs || true
 fi
+# Cap the systemd journal so logs can never quietly eat the disk (seen 24 Dec 2026: /var/log had grown large alongside a runaway backup cache). 1G total,
+# a tenth of any one filesystem at most, kept for 30 days. Applied live too, so it takes effect without waiting for a reboot.
+if [ -d /etc/systemd/journald.conf.d ] || mkdir -p /etc/systemd/journald.conf.d 2>/dev/null; then
+  printf '# Written by the VMOS installer (deploy/install.sh): keep the journal from filling the disk.\n[Journal]\nSystemMaxUse=1G\nSystemKeepFree=2G\nMaxFileSec=30day\n' > /etc/systemd/journald.conf.d/vmos.conf
+  systemctl restart systemd-journald 2>/dev/null || true
+  journalctl --vacuum-size=1G >/dev/null 2>&1 || true
+fi
 install -d -o vmos -g vmos -m 0700 /var/lib/vmos /var/lib/vmos/vault /var/lib/vmos/backups
 install -d -o vmos -g vmos -m 0750 /var/lib/vmos/images
 install -d -m 0755 /var/lib/vmos/directory /var/lib/vmos/directory/images     # the directory service's system discs: made by root (the update helper), read-only for the web program, so a flaw in the web program can never change what the directory server boots from

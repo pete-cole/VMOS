@@ -294,6 +294,7 @@ class VMBackupManager:
             raise V.VMBackupError("This machine is not part of the VM Backups plan yet. Add it on the Storage page first.")
         if not plan["destination"]:
             raise V.VMBackupError("No backup destination is set up yet.")
+        self.c._guard_disk("A backup")          # a backup to a cloud destination grows this server's own disk (the upload cache); it must never be the thing that fills the last of it
         if not self.c.key_is_loaded(vid):
             raise V.VMBackupError("This machine is locked. Only the person it belongs to can back it up, by signing in.")
         if any(j["status"] in ("running", "cancelling") and j["vid"] == vid for j in self._jobs.values()):

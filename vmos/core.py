@@ -2228,6 +2228,7 @@ class VMOS:
             sets = [s for s in _backups.list_sets(self.cfg.backup_dir) if s["complete"]]
             if not sets:
                 raise VMOSError("There is nothing finished to archive yet.")
+            self._guard_disk("Archiving backups")   # a cloud archive is staged through this server's upload cache before the local copy is cleared, so it briefly grows the disk: don't start one with no room to stage it
             root = self._archive_dest_root(dest_id)
             root.mkdir(parents=True, exist_ok=True)
             name = _archive.archive_filename(time.time())
