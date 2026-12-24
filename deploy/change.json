@@ -1,19 +1,24 @@
 {
- "id": "c-20261224-110413",
- "title": "Backup History & Plans, and dropbox cleanup",
- "summary": "The backup list is now Backup History (oldest-first chains, machines with nothing left drop off the list), the plan is its own Backup Plans section you can edit or delete, and a new button cleans up the stray files -- unfinished backups and leftover search/browse folders -- that were filling Dropbox.",
+ "id": "c-20261224-114133",
+ "title": "Backup and Disaster Recovery, reorganized",
+ "summary": "Backups and archiving to storage moved off Security and Vulnerabilities onto their own Backup and Disaster Recovery page, with clearer names and a progress bar you can cancel.",
  "changes": [
-  "Renamed Existing Backups to Backup History; each chain now shows full-then-incrementals in chronological order",
-  "Added a Backup Plans section with Edit and Delete for the one plan",
-  "A machine with no backups left at all drops off the list instead of showing an empty card",
-  "A backup point from a run that was killed outright is now swept away automatically, and a Clean up stray files button removes every one plus leftover browse/search folders immediately",
-  "Restoring, browsing, searching and forgetting a backup now work even when its destination is currently turned off for new backups"
+  "Renamed the page to Backup and Disaster Recovery",
+  "Moved the server's own weekly backup and the monthly storage archive here, as YadoOne System Backup and DR and Archive System Backups",
+  "Security and Vulnerabilities' old \"Passwords & backups\" tab is now System Password Admin, with just the two admin passwords and the activity log",
+  "Archiving shows a percentage-complete progress bar and can be cancelled, cleaning up the partial archive at its destination",
+  "A machine with no finished backup no longer shows an empty card"
  ],
  "pages": [
   {
-   "title": "VM Backups & Disaster Recovery",
+   "title": "Backup and Disaster Recovery",
    "route": "vmbackup",
    "shot": "deploy/previews/vmbackup.png"
+  },
+  {
+   "title": "Security and Vulnerabilities",
+   "route": "security",
+   "shot": "deploy/previews/security.png"
   }
  ]
 }
