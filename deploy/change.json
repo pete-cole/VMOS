@@ -1,16 +1,23 @@
 {
- "id": "c-20261225-112122",
- "title": "Pen Test PDF: technical details fit the page",
- "summary": "In the e-mailed Pen Test report, the Full Technical Output section no longer runs off the right edge of the page. Long lines now continue on the next line, and stray control characters that showed as black squares are cleaned up.",
+ "id": "c-20261225-125858",
+ "title": "Directory Terminal: Bash and PowerShell for your directory",
+ "summary": "Directory Services has a new Terminal tab. It has a Bash window (white text on black) and a PowerShell window (light blue text on black). PowerShell Active Directory commands are translated into the commands Samba AD understands, and the real command is shown above each answer. A drop-down of best-practice maintenance and clean-up commands explains each one, and a Send button runs it. Commands that change things ask for the admin password. The directory server needs a newer system disc once before the Terminal can run commands.",
  "changes": [
-  "Pen Test PDF: long technical lines wrap inside the page",
-  "Pen Test PDF: black squares in the output are gone"
+  "New Terminal tab on Directory Services with Bash and PowerShell windows",
+  "PowerShell Active Directory and DNS commands are translated to samba-tool",
+  "Drop-down of maintenance and clean-up commands with a description and a Send button",
+  "Changing commands ask for the admin password; DNS commands ask for the domain Administrator password once"
  ],
  "pages": [
   {
-   "title": "Jobs",
-   "route": "jobs",
-   "shot": "deploy/previews/jobs.png"
+   "title": "Terminal (Bash)",
+   "route": "directory-terminal",
+   "shot": "deploy/previews/directory-terminal.png"
+  },
+  {
+   "title": "Terminal (PowerShell)",
+   "route": "directory-terminal-ps",
+   "shot": "deploy/previews/directory-terminal-ps.png"
   }
  ]
 }
