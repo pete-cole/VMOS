@@ -69,8 +69,24 @@ function shell() {
     h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...pvChip, ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, ...(pvm ? [] : [windowButton(), lock]), guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...shown.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   // The bottom menu bar on a phone is fixed over the page: tell the page how tall it really is, so the last thing on a page always scrolls clear of it.
+  tabTips();
   try { const tb = $(".tabbar"), set = () => document.documentElement.style.setProperty("--tabbar-h", `${Math.ceil(tb.getBoundingClientRect().height)}px`); set(); if (window.ResizeObserver) new ResizeObserver(set).observe(tb); else window.addEventListener("resize", set); } catch { /* the page keeps the default room */ }
   paintChrome();
+}
+/** Phone bottom menu (icons only): a bubble with the icon's name shows when a finger touches it. A quick tap also opens the page; holding for a moment (or sliding along the bar) keeps the bubble and does not open anything. Computers (wide windows) never see this. */
+function tabTips() {
+  const tb = $(".tabbar"); if (!tb || tb.dataset.tips) return; tb.dataset.tips = "1";
+  const phone = () => window.matchMedia("(max-width:760px)").matches;
+  const tip = h("div", { class: "tab-tip", role: "status", hidden: true }); document.body.append(tip);
+  let timer = 0, hide = 0, held = false, sx = 0, sy = 0, moved = false;
+  const show = (a) => { const r = a.getBoundingClientRect(); tip.textContent = a.getAttribute("aria-label") || ""; tip.hidden = false; const w = tip.offsetWidth; tip.style.left = `${Math.max(w / 2 + 6, Math.min(innerWidth - w / 2 - 6, r.left + r.width / 2))}px`; tip.style.top = `${r.top - 8}px`; };
+  const off = () => { clearTimeout(timer); clearTimeout(hide); tip.hidden = true; };
+  tb.addEventListener("pointerdown", (e) => { const a = e.target.closest(".nav"); if (!a || !phone()) return; held = false; moved = false; sx = e.clientX; sy = e.clientY; off(); show(a); timer = setTimeout(() => { held = true; }, 450); });
+  tb.addEventListener("pointermove", (e) => { if (!timer && tip.hidden) return; if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 10) { moved = true; clearTimeout(timer); tip.hidden = true; } });
+  const up = () => { clearTimeout(timer); timer = 0; clearTimeout(hide); hide = setTimeout(() => { tip.hidden = true; }, held ? 1500 : 900); };
+  tb.addEventListener("pointerup", up); tb.addEventListener("pointercancel", () => { off(); timer = 0; });
+  tb.addEventListener("click", (e) => { if (held && phone()) { e.preventDefault(); e.stopPropagation(); held = false; } }, true);
+  tb.addEventListener("contextmenu", (e) => { if (phone()) e.preventDefault(); });
 }
 function paintChrome() {
   const vm = active(), r = $(".resident"); if (!r) return;
