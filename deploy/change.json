@@ -1,17 +1,17 @@
 {
- "id": "c-20261225-095705",
- "title": "Phone bottom menu is icons only, with a name bubble",
- "summary": "On a phone the bottom menu now shows only icons. Touching an icon shows a small bubble with its name and opens the page; touching and holding shows the name without opening anything. Computers are unchanged. Earlier in this preview: the bar no longer covers the end of a page, and Reconnect lights up when storage fails.",
+ "id": "c-20261225-101128",
+ "title": "Damaged restore points no longer block machines",
+ "summary": "A restore point that was damaged (for example by the disk filling up) made its machine fail with 'undo log failed authentication'. Now the machine opens normally, the damaged restore point is marked Damaged and cannot be restored to, and there is a Check restore points button and a way to delete damaged ones. Also in this preview: phone bottom menu with icons only and name bubbles, room below pages on phones, and a Reconnect button that lights up when storage fails.",
  "changes": [
-  "Phone: bottom menu shows icons only",
-  "Phone: touching an icon shows its name in a bubble, and holding keeps the bubble without opening the page",
-  "Computers: left menu unchanged"
+  "A damaged restore point no longer stops a machine from opening",
+  "Damaged restore points are marked and cannot be restored to",
+  "Check restore points button, and delete damaged ones"
  ],
  "pages": [
   {
-   "title": "Network and cloud",
-   "route": "storage-network",
-   "shot": "deploy/previews/storage-network.png"
+   "title": "Restore points",
+   "route": "restore",
+   "shot": "deploy/previews/restore.png"
   }
  ]
 }
