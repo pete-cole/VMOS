@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 
-VERSION = 4                                  # 4: browsing DNS zones and records, and testing a DNS name (dns.*); 3: group policy objects (gpo.*) and the security id of each group
+VERSION = 5                                  # 5: the Terminal tab runs samba-tool and a few read-only tools (shell.run); 4: browsing DNS zones and records, and testing a DNS name (dns.*); 3: group policy objects (gpo.*) and the security id of each group
 ROOT = os.environ.get("VMOS_DIR_ROOT", "")
 NOSYSTEMD = os.environ.get("VMOS_DIR_NOSYSTEMD") == "1"
 MAX_LINE = 1 << 20
@@ -1592,6 +1592,52 @@ def cmd_shutdown(a, ev):
     return {"stopping": True}
 
 
+
+# ---- the Terminal tab: samba-tool and a few read-only helpers, run exactly as given (no shell), nothing else ------------------------------------
+# This allow-list is a copy of vmos/dirshell.py (SAMBA_ALLOWED, HELPERS): the host checks first, this checks again, and tests/test_dir_shell.py fails if the two differ.
+SHELL_SAMBA = {"user": {"create", "delete", "disable", "enable", "list", "move", "rename", "setexpiry", "setpassword", "show", "unlock"}, "group": {"add", "addmembers", "delete", "list", "listmembers", "move", "removemembers", "show", "stats"}, "computer": {"create", "delete", "list", "move", "show"}, "ou": {"create", "delete", "list", "listobjects", "move", "rename"}, "contact": {"create", "delete", "list", "show"}, "dns": {"add", "delete", "query", "roothints", "serverinfo", "update", "zonecreate", "zonedelete", "zoneinfo", "zonelist"}, "domain": {"info", "level", "passwordsettings", "schemaupgrade", "tombstones", "trust"}, "fsmo": {"show"}, "drs": {"bind", "options", "showrepl"}, "spn": {"add", "delete", "list"}, "gpo": {"fetch", "getlink", "list", "listall", "show"}, "ntacl": {"get", "sysvolcheck", "sysvolreset"}, "sites": {"list", "view"}, "delegation": {"add-service", "del-service", "for-any-protocol", "for-any-service", "show"}, "dbcheck": None, "time": None, "testparm": None, "processes": None, "visualize": {"ntdsconn"}, "schema": {"attribute", "objectclass"}}
+SHELL_HELPERS = {"wbinfo": {"--all-domains", "--domain-info", "--own-domain", "--ping-dc", "-D", "-P", "-g", "-p", "-t", "-u"}, "host": None, "dig": None, "klist": None}
+SHELL_OUT_MAX = 60000
+
+
+def shell_allowed(argv):
+    if not isinstance(argv, list) or not argv or not all(isinstance(x, str) and "\x00" not in x and len(x) <= 400 for x in argv) or len(argv) > 40:
+        return False
+    if argv[0] == "samba-tool":
+        if len(argv) < 2 or argv[1] not in SHELL_SAMBA:
+            return False
+        subs = SHELL_SAMBA[argv[1]]
+        if subs is not None and (len(argv) < 3 or argv[2] not in subs):
+            return False
+        if argv[1] == "domain" and argv[2] == "trust" and not (len(argv) > 3 and argv[3] in ("list", "show", "namespaces")):
+            return False
+        return not any(x in ("-U", "--username") or x.startswith("--username") or x.startswith("--password") for x in argv[2:])
+    if argv[0] in SHELL_HELPERS:
+        opts = SHELL_HELPERS[argv[0]]
+        return opts is None or all(x in opts for x in argv[1:] if x.startswith("-"))
+    return False
+
+
+def cmd_shell_run(a, ev):
+    need_running()
+    argv = a.get("argv")
+    if not shell_allowed(argv):
+        raise Bad("That command is not allowed in the terminal.")
+    argv = list(argv)
+    if "@DOMAIN_DN@" in " ".join(argv):
+        dn = str(samdb().get_default_basedn())
+        argv = [x.replace("@DOMAIN_DN@", dn) for x in argv]
+    env = {}
+    if argv[0] == "samba-tool" and argv[1] == "dns":
+        user = _dns_user(a)
+        pw = clean_password(a.get("password"), "The domain Administrator password")
+        argv += ["-U", user]
+        env["PASSWD"] = pw
+    rc, o, e = run(argv, 120, env=env)
+    text = (o or "") + (("\n" if o and e else "") + "\n".join(x for x in (e or "").splitlines() if "Unknown parameter" not in x and "Ignoring unknown" not in x) if e else "")
+    return {"exit": rc, "output": text[-SHELL_OUT_MAX:], "truncated": len(text) > SHELL_OUT_MAX}
+
+
 FAST = {"hello": cmd_hello, "time.set": cmd_time_set}
 COMMANDS = {"status": cmd_status, "provision": cmd_provision, "selftest": cmd_selftest, "integrity": cmd_integrity, "logs": cmd_logs, "policy.set": cmd_policy_set,
             "users.list": cmd_users_list, "users.verify": cmd_users_verify, "users.create": cmd_users_create, "users.setpassword": cmd_users_setpassword, "users.state": cmd_users_state, "users.delete": cmd_users_delete,
@@ -1599,7 +1645,7 @@ COMMANDS = {"status": cmd_status, "provision": cmd_provision, "selftest": cmd_se
             "computers.list": cmd_computers_list, "computers.delete": cmd_computers_delete, "krbtgt.renew": cmd_krbtgt_renew, "shutdown": cmd_shutdown,
             "gpo.list": cmd_gpo_list, "gpo.read": cmd_gpo_read, "gpo.write": cmd_gpo_write, "gpo.link": cmd_gpo_link, "gpo.delete": cmd_gpo_delete,
             "dns.zones": cmd_dns_zones, "dns.records": cmd_dns_records, "dns.test": cmd_dns_test, "trust.list": cmd_trust_list,
-            "privileged.audit": cmd_privileged_audit}
+            "privileged.audit": cmd_privileged_audit, "shell.run": cmd_shell_run}
 
 
 # ---- the conversation with the host ----------------------------------------------------------------------------------------------

@@ -275,6 +275,7 @@ def outdated(installed: list[dict], newest: dict) -> list[dict]:
 SEVERITY = {"critical": 3, "high": 2, "warn": 1, "info": 0}
 AGENT_POLICY = 3                           # the first version of the directory server's helper that can make and read Group Policy objects (gpo.*)
 AGENT_VERIFY = 2                            # the first version of the directory server's own helper that can check a password for the VMOS portal (users.verify)
+AGENT_SHELL = 5                             # the first version of the directory server's helper that can run the Terminal tab's commands (shell.run)
 AGENT_ADVANCED = 4                          # the first version of the directory server's helper that can browse DNS zones and test DNS (dns.*), for Advanced Services
 
 

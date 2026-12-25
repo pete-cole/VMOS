@@ -76,6 +76,17 @@ Two things to know. Settings that follow the **person** apply to the whole domai
 !!! note "A newer system disc is needed once"
     A directory server built before policies were added cannot manage them. The tab then says so and still lets you look around. Open the **Directory** tab, press **Build a newer system disc** (10 to 25 minutes, nothing is interrupted), then **Switch to the newer system**.
 
+## Terminal: Bash and PowerShell for the directory
+
+The **Terminal** tab is a command window for your directory, with two title tabs: **Bash** (white text on black) and **PowerShell** (light blue text on black). Type a command and press Enter. Above each answer Yado One shows the exact `samba-tool` line that was run, so you can see how a PowerShell command was understood.
+
+* **Bash** takes `samba-tool` commands, one per line (no pipes, `;`, `&&` or redirects), and a few read-only helpers: `wbinfo`, `host`, `dig` and `klist`.
+* **PowerShell** takes the common Active Directory and DNS commands, such as `Get-ADUser -Filter *`, `New-ADUser`, `Add-ADGroupMember`, `Get-ADDomain` and `Get-DnsServerZone`, and turns them into what Samba AD understands. If a command cannot be translated it says so. A `samba-tool` line typed in PowerShell runs as it is. Type `help` in either window for the list.
+* **Maintenance and clean-up list.** Choose a command from the list above the window: a plain description appears below it, saying what it does and whether it changes anything. Press **Send** (it lights up once something is chosen) to run it in the window that is open.
+* **Safety.** Commands that only look run straight away. Commands that change the directory ask for your admin password first. DNS commands ask once for the domain Administrator's password, which is used for that command only. Joining, demoting, restoring and similar big jobs are not available here; they are done from the Directory page.
+
+The directory server needs a newer system disc once before the Terminal works. If it does, the tab says so and tells you which two buttons to press on the Directory page.
+
 ## Connecting a computer
 
 **Windows PC or Windows Server.** The computer must be in a zone you allowed and get its settings from Yado One. Open PowerShell as Administrator and run the two commands the page shows: the first checks that the computer can find the domain, the second joins it (`Add-Computer`) and restarts. Sign in afterwards with `SHORTNAME\username`. Windows Server works in exactly the same way. To use the Windows administration tools (Active Directory Users and Computers, Group Policy) install **RSAT** on a joined Windows PC.

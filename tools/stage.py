@@ -86,7 +86,7 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 if dbsite is None:
                     dbsite, dbctx = _databases_site(b, tempfile.mkdtemp(prefix="vmos-demo-db-"))
                 where, page = dbsite, dbctx.new_page()
-            if route in ("directory-policy", "directory-policy-windows"):                 # the Policy tab of Directory Services: needs a running (made-up) directory, so it has its own copy in preview mode
+            if route in ("directory-policy", "directory-policy-windows", "directory-terminal", "directory-terminal-ps"):                 # the Policy and Terminal tabs of Directory Services: needs a running (made-up) directory, so it has its own copy in preview mode
                 if polsite is None:
                     polsite, polctx = _policy_site(b, tempfile.mkdtemp(prefix="vmos-demo-pol-"))
                 where, page = polsite, polctx.new_page()
@@ -94,7 +94,7 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 if stsite is None:
                     stsite, stctx = _storage_site(b, tempfile.mkdtemp(prefix="vmos-demo-stor-"))
                 where, page = stsite, stctx.new_page()
-            page.goto(where.url + ("/#/directory" if route.startswith("directory-policy") else "/#/storage" if route.startswith("storage") else "/#/security" if route.startswith("security-") else route if route.startswith("/") else f"/#/{route}"))
+            page.goto(where.url + ("/#/directory" if route.startswith(("directory-policy", "directory-terminal")) else "/#/storage" if route.startswith("storage") else "/#/security" if route.startswith("security-") else route if route.startswith("/") else f"/#/{route}"))
             if route.startswith("storage"):
                 _storage_tab(page, route)
             if route.startswith("security-"):
@@ -103,6 +103,16 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 page.wait_for_selector("#pol-dom-select", timeout=15000)
                 page.select_option("#pol-dom-select", index=1)                            # the first recommended policy, so the description under the drop-down is in the picture
                 page.wait_for_selector("#pol-domain .pol-desc", timeout=5000)
+            if route in ("directory-terminal", "directory-terminal-ps"):                  # the Terminal tab: pick a maintenance command, press Send, and show the answer
+                page.wait_for_selector(".dir-tab", timeout=15000)
+                page.locator(".dir-tab", has_text="Terminal").first.click()
+                page.wait_for_selector(".sh-term", timeout=15000)
+                if route == "directory-terminal-ps":
+                    page.locator(".sh-tab.powershell").click()
+                page.select_option(".sh-pick select", index=4)
+                page.locator(".sh-pick button.primary").click()
+                page.wait_for_selector(".sh-row.shown", timeout=15000)
+                page.wait_for_timeout(400)
             if route == "directory-policy-windows":                                       # "All Windows policies": made-up template files (never Microsoft's), imported the way the page does it, then a search with one setting open
                 _windows_policies(page, where)
             # The Performance page's processor grid now polls itself every eighth of a second (see performance.js), on purpose, for as long as the

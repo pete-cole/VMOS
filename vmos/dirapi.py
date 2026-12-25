@@ -172,6 +172,13 @@ class DnsZonesIn(BaseModel):
     password: str = Field("", max_length=130)
 
 
+class ShellIn(BaseModel):
+    mode: str = Field("bash", max_length=12)
+    line: str = Field("", max_length=700)
+    admin_password: str = Field("", max_length=200)
+    domain_password: str = Field("", max_length=130)
+
+
 class DnsRecordsIn(DnsZonesIn):
     zone: str = Field("", max_length=255)
 
@@ -458,6 +465,15 @@ def register(app, core, S):
     @app.post("/api/directory/snapshots/restore", dependencies=S)
     def dir_restore(b: RestoreIn):
         return svc().restore_snapshot(b.admin_password, b.id)
+
+    # ---- the Terminal tab: Bash and PowerShell lines turned into samba-tool commands -------------------------------------------------
+    @app.get("/api/directory/shell", dependencies=S)
+    def shell_catalog():
+        return svc().shell_catalog()
+
+    @app.post("/api/directory/shell/run", dependencies=S)
+    def shell_run(b: ShellIn):
+        return svc().shell_run(b.mode, b.line, b.admin_password, b.domain_password)
 
     # ---- Advanced Services: the catalog of less-common Active Directory areas, each with its own wizard ---------------------------
     @app.get("/api/directory/advanced", dependencies=S)

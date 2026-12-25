@@ -63,7 +63,7 @@ export function mount() {
   const keep = () => { try { sessionStorage.setItem(STORE, JSON.stringify(form)); } catch { /* private window */ } };
   const err = (e) => toast(e.message, "error");
   let tab = "windows", open = {}, dash = null, refreshPeople = () => {};
-  let section = (() => { try { const v = sessionStorage.getItem("vmos.dir.section"); sessionStorage.removeItem("vmos.dir.section"); return v === "people" ? "people" : (v === "policy" || v === "advanced") && !mode.preview ? v : "dir"; } catch { return "dir"; } })(), pp = null, ppKey = "", localApi = null, pol = null, polKey = "", adv = null, advKey = "";                 // "dir": the directory itself; "people": Users and groups (domain users, their computers, local accounts)
+  let section = (() => { try { const v = sessionStorage.getItem("vmos.dir.section"); sessionStorage.removeItem("vmos.dir.section"); return v === "people" ? "people" : (v === "policy" || v === "advanced" || v === "terminal") && !mode.preview ? v : "dir"; } catch { return "dir"; } })(), pp = null, ppKey = "", localApi = null, pol = null, polKey = "", adv = null, advKey = "", term = null, termKey = "";                 // "dir": the directory itself; "people": Users and groups (domain users, their computers, local accounts)
 
   const load = async () => {
     if (busy || dead) return;
@@ -90,6 +90,7 @@ export function mount() {
     if (section === "people") return paintPeople();
     if (section === "policy") return paintPolicy();
     if (section === "advanced") return paintAdvanced();
+    if (section === "terminal") return paintTerminal();
     const ph = st.phase;
     if (ph !== "ready" && ph !== "paused" && ph !== "starting" && ph !== "down") dash = null;
     if (ph === "off" || ph === "kept") return paint(ph === "kept" ? [keptCard(), wizard()] : [wizard()]);
@@ -123,7 +124,7 @@ export function mount() {
     tourBox.append(tourHost);
     if (!tourApi && !tourHost.dataset.vtMounted) import("../dirtour.js").then((m) => { if (!dead && tourHost && tourHost.isConnected && !tourApi) tourApi = m.mountTour(tourHost, { autoplay: tourWanted !== null || fresh }); }).catch(() => { tourHost.append(h("p", { class: "muted" }, "The tour could not be loaded. The How-To Guide has the same steps in writing.")); });
   }
-  const tabsBar = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Directory sections" }, [["dir", "Directory"], ["people", "Users and groups"], ...(mode.preview ? [] : [["policy", "Policy"], ["advanced", "Advanced Services"]])].map(([k, t]) =>
+  const tabsBar = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Directory sections" }, [["dir", "Directory"], ["people", "Users and groups"], ...(mode.preview ? [] : [["policy", "Policy"], ["advanced", "Advanced Services"], ["terminal", "Terminal"]])].map(([k, t]) =>
     h("button", { class: `dir-tab ${section === k ? "on" : ""}`, type: "button", role: "tab", "aria-selected": String(section === k), onclick: () => { section = k; draw(); scrollTo(0, 0); } }, t)));
   function head() {
     return h("div", {}, headTop(), tabsBar());
@@ -588,6 +589,19 @@ export function mount() {
     }
     if (el.childNodes.length !== 2 || el.childNodes[0] !== top || el.childNodes[1] !== adv.el) el.replaceChildren(top, adv.el);
   }
+  /** Terminal: Bash and PowerShell windows for the directory, with ready-made maintenance commands. Needs the running directory first. */
+  function paintTerminal() {
+    clear(top).append(head());
+    const live = st.phase === "ready" || st.phase === "paused";
+    if ((live ? "live" : "none") !== termKey || !term) {
+      termKey = live ? "live" : "none";
+      if (term && term.api) term.api.destroy();
+      term = { el: h("div", { class: "stack", style: { gap: "20px" } }), api: null };
+      if (live) import("./dirshell.js").then((m) => { if (!dead && term && !term.api) term.api = m.mountShell(term.el); }).catch((e) => term.el.append(note("bad", e.message)));
+      else term.el.append(h("div", { class: "card" }, h("h2", {}, "Terminal"), note("info", "The terminal can be used once your directory is running. ", h("button", { class: "btn sm", type: "button", onclick: () => { section = "dir"; draw(); } }, "Set up the directory"))));
+    }
+    if (el.childNodes.length !== 2 || el.childNodes[0] !== top || el.childNodes[1] !== term.el) el.replaceChildren(top, term.el);
+  }
   function dashboard() {
     if (!dash) {
       const slots = {};
@@ -609,5 +623,5 @@ export function mount() {
   }
 
   load();
-  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); clearTimeout(nameTimer); if (tourApi) tourApi.destroy(); if (localApi) localApi.destroy(); if (pol && pol.api) pol.api.destroy(); if (adv && adv.api) adv.api.destroy(); } };
+  return { el, update() { /* the page polls on its own */ }, destroy() { dead = true; clearTimeout(timer); clearTimeout(nameTimer); if (tourApi) tourApi.destroy(); if (localApi) localApi.destroy(); if (pol && pol.api) pol.api.destroy(); if (adv && adv.api) adv.api.destroy(); if (term && term.api) term.api.destroy(); } };
 }

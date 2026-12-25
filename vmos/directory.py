@@ -26,6 +26,7 @@ from .diradvancedsvc import AdvancedMixin
 from .dirchan import ChanError, Channel
 from .dirmodel import DIR_VID, DIR_ZONE, DirError
 from .dirpolicysvc import PolicyMixin
+from .dirshellsvc import ShellMixin
 from .dirrun import IMAGE_RE, NAME, PROTO, SERIAL, STORE, Runner, RunnerClient, RunnerError, build_dir_cmd  # noqa: F401 - re-exported: other modules and the tests use these names from here
 from .dirsec import Monitor
 from .fw import compile as C
@@ -89,7 +90,7 @@ def _worst(alerts) -> str:
     return {0: "ok", 1: "warn", 2: "high", 3: "critical"}[top] if top else "ok"
 
 
-class Directory(PolicyMixin, AdvancedMixin):
+class Directory(PolicyMixin, AdvancedMixin, ShellMixin):
     def __init__(self, core, spawn=subprocess.Popen, channel=Channel, qmp=Qmp, monitor=None, sleep=time.sleep, now=_now, runner=None):
         self.c = core
         self.mkchan, self.sleep, self.now = channel, sleep, now

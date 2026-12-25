@@ -637,3 +637,11 @@ button.db-engine{cursor:pointer}button.db-engine:hover{border-color:var(--faint)
 /* the numbered how-to steps (join the domain, database instructions) never grow wider than the screen: long lines of a command scroll sideways inside their own box and long text wraps */
 .dir-steps,.dir-steps>li,.dir-step,.dir-code{min-width:0;max-width:100%}.dir-steps>li{overflow-wrap:anywhere}.dir-code pre{max-width:100%;overflow-wrap:normal}
 .dir-join,.dir-done,.dir-flowcard,.stack>.card{min-width:0;max-width:100%}.dir-join{overflow-x:hidden}
+/* Directory Services: the Terminal tab. Bash is white on black, PowerShell is light blue on black. */
+.sh-pick{display:grid;gap:8px}.sh-pick label{font-weight:600}.sh-pick select{flex:1;min-width:0}.sh-about{display:grid;gap:6px;min-height:20px}.sh-about p{margin:0}.sh-cmd code{font-family:var(--mono);font-size:13px;color:var(--text);word-break:break-all}
+.sh-box{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#000}.sh-tabs{display:flex;gap:2px;background:#15171c;padding:6px 8px 0;overflow-x:auto}
+.sh-tab{display:inline-flex;align-items:center;gap:7px;padding:9px 16px;border:0;border-radius:9px 9px 0 0;background:transparent;color:#9aa3b2;font-weight:600;cursor:pointer;white-space:nowrap}.sh-tab.on{background:#000;color:#fff}.sh-tab.powershell.on{color:#8fd0ff}
+.sh-term{background:#000;color:#fff;font:13px/1.5 var(--mono);padding:12px 14px;min-height:340px;max-height:60vh;display:flex;flex-direction:column;cursor:text}.sh-term.powershell{color:#8fd0ff}
+.sh-out{flex:1;overflow:auto;min-height:0;white-space:pre-wrap;word-break:break-word;outline:none}.sh-row{margin:0}.sh-row.dim{opacity:.62}.sh-row.shown{opacity:.7;margin-top:2px}.sh-row.err{color:#ff8b8b}.sh-row.cmd{margin-top:8px;font-weight:600}
+.sh-line{display:flex;gap:8px;align-items:center;margin-top:8px}.sh-prompt{white-space:nowrap;opacity:.85}.sh-in{flex:1;min-width:0;background:transparent;border:0;outline:0;color:inherit;font:inherit;padding:2px 0;caret-color:currentColor}.sh-in:disabled{opacity:.5}
+.sh-about .chip{justify-self:start;width:fit-content}
