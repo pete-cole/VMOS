@@ -37,6 +37,30 @@ def _run(args, inp=None, timeout=15):
     return subprocess.run(args, input=inp, text=True, capture_output=True, timeout=timeout)
 
 
+def parse_conntrack(text: str) -> list[dict]:
+    """The lines of `conntrack -L` as dicts. Every line names a connection twice: first as it was OPENED (who started it, and to where), then the path its answers take, which after address
+    translation names this server's own outside address and not the machine. So the first src/dst/sport/dport is the connection, and the second is kept as reply_*.
+    bytes_out / bytes_in are what went each way, or None when the kernel is not counting (net.netfilter.nf_conntrack_acct)."""
+    out = []
+    for ln in text.splitlines():
+        f = ln.split()
+        if len(f) < 4:
+            continue
+        o, r = {}, {}
+        for x in f[3:]:
+            if "=" not in x or x.startswith("["):
+                continue
+            k, v = x.split("=", 1)
+            (r if k in o else o).setdefault(k, v)
+        if not o.get("src") or not o.get("dst"):
+            continue
+        num = lambda d, k: int(d[k]) if str(d.get(k, "")).isdigit() else None           # noqa: E731
+        out.append({"proto": f[0], "ttl": int(f[2]) if f[2].isdigit() else 0, "state": next((x for x in f[3:6] if x.isupper() and "=" not in x and not x.startswith("[")), ""),
+                    "src": o["src"], "dst": o["dst"], "sport": o.get("sport", ""), "dport": o.get("dport", ""), "bytes_out": num(o, "bytes"), "bytes_in": num(r, "bytes"),
+                    "reply_src": r.get("src", ""), "reply_dst": r.get("dst", ""), "replied": "[UNREPLIED]" not in f})
+    return out
+
+
 class Firewall(WizardMixin):
     def __init__(self, core, run=_run):
         self.c, self.run = core, run
@@ -145,7 +169,8 @@ class Firewall(WizardMixin):
             self.ix.kv_set(f"net:{vid}", json.dumps(a))
             return a
 
-    def machines(self, pol: dict | None = None, heal=True) -> list[dict]:
+    def machines(self, pol: dict | None = None, heal=True, tidy=True) -> list[dict]:
+        """tidy=False: only read (a caller outside the firewall's own lock must not remove records: a machine that is being made at this moment would lose its address)."""
         pol = pol or self.policy()
         zones = {z["id"] for z in M.bridge_zones(pol)}
         vms = {v["id"]: v for v in self.ix.vms()}
@@ -158,10 +183,12 @@ class Firewall(WizardMixin):
                 out.append({"vid": vid, "name": svc[vid], "zone": a["zone"], "ip": a["ip"], "mac": a["mac"], "role": "", "owner": "", "pin": True, "fixed": True})
                 continue
             if vid not in vms:
-                self.ix.kv_del(f"net:{vid}")
+                if tidy:
+                    self.ix.kv_del(f"net:{vid}")
                 continue
             if self.ix.kv_get(f"tplcopy:{vid}") is not None:
-                self.ix.kv_del(f"net:{vid}")                         # a template copy never starts, so it needs no address (the copy of an older one may have been given one)
+                if tidy:
+                    self.ix.kv_del(f"net:{vid}")                     # a template copy never starts, so it needs no address (the copy of an older one may have been given one)
                 continue
             if a["zone"] not in zones:
                 a = self.ensure(vid, pol) if heal else None
@@ -248,20 +275,30 @@ class Firewall(WizardMixin):
         """Who is cut off from VMOS (fw/seclude.py): the computers the health check has secluded, and the computers listed for the directory that are not enrolled in the health check yet,
         which may not reach the directory until they are. None when the health check is not running (locked, or the preview)."""
         h = getattr(self.c, "health", None)
-        if h is None:
+        sm = getattr(self.c, "smart", None)
+        if sm is not None:
+            iso = sm.firewall_plan(machines)
+        else:
+            # SmartSecurity is not running (it could not start): the machines it had quarantined stay quarantined all the same, straight from what is written down
+            from ..smartsec.service import plan_from
+            try:
+                iso = plan_from(json.loads(self.ix.kv_get("smart:iso", "") or "[]"), machines, {v["id"] for v in self.ix.vms()})
+            except Exception:
+                iso = plan_from([], machines)
+        if h is None and sm is None and not (iso["isolated"] or iso["isolated_macs"] or iso["isolated_taps"]):
             return None
         from . import outside as O
         from .. import dirmodel as D
-        hp = h.firewall_plan()
+        hp = h.firewall_plan() if h is not None else {"secluded": [], "enrolled": []}
         enrolled, hold = set(hp["enrolled"]), []
         for st in pol.get("setups", []):
-            if st.get("scenario") == "ad-outside" and st.get("enabled", True) and (st.get("answers") or {}).get("health"):
+            if h is not None and st.get("scenario") == "ad-outside" and st.get("enabled", True) and (st.get("answers") or {}).get("health"):
                 try:
                     hold += [c["ip"] for c in O.parse_computers(st["answers"].get("computers")) if c["ip"] not in enrolled]
                 except PolicyError:
                     pass
         dc = next((m for m in machines if m.get("vid") == D.DIR_VID and m.get("ip")), None)
-        return {"port": self.c.cfg.port, "secluded": hp["secluded"], "hold": sorted(set(hold)) if dc else [], "hold_to": [dc["ip"]] if dc else []}
+        return {"port": self.c.cfg.port, "secluded": hp["secluded"], "hold": sorted(set(hold)) if dc else [], "hold_to": [dc["ip"]] if dc else [], **iso}
 
     def _vpn_phones(self):
         """The plan for the phones that use the VPN app (fw/phonevpn.py), or None."""
@@ -1197,16 +1234,13 @@ class Firewall(WizardMixin):
         pol = self.policy()
         by_ip = {m["ip"]: m for m in self.machines(pol, heal=False)}
         out = []
-        for ln in r.stdout.splitlines():
-            f = ln.split()
-            if len(f) < 4:
+        for c in parse_conntrack(r.stdout):
+            src, dst = c["src"], c["dst"]
+            if c["reply_src"] in by_ip and dst not in by_ip:            # a published service: the visitor asked for this server's address and was passed on to the machine
+                dst = c["reply_src"]
+            if not (src in by_ip or dst in by_ip):
                 continue
-            kv = dict(x.split("=", 1) for x in f if "=" in x and not x.startswith("["))
-            src, dst = kv.get("src"), kv.get("dst")
-            if not src or not dst or not (src in by_ip or dst in by_ip):
-                continue
-            state = next((x for x in f[3:6] if x.isupper() and "=" not in x), "")
-            out.append({"proto": f[0], "src": src, "dst": dst, "sport": kv.get("sport", ""), "dport": kv.get("dport", ""), "state": state, "ttl": int(f[2]) if f[2].isdigit() else 0,
+            out.append({"proto": c["proto"], "src": src, "dst": dst, "sport": c["sport"], "dport": c["dport"], "state": c["state"], "ttl": c["ttl"],
                         "src_name": by_ip.get(src, {}).get("name", ""), "dst_name": by_ip.get(dst, {}).get("name", "")})
             if len(out) >= limit:
                 break

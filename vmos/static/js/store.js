@@ -1,5 +1,5 @@
 import { api, bus } from "./api.js";
-export const S = { info: null, previewPerson: { exists: false, on: false }, vms: [], shared: [], active: null, awake: [], several: false, last: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false, vuln: null };
+export const S = { info: null, previewPerson: { exists: false, on: false }, vms: [], shared: [], active: null, awake: [], several: false, last: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false, vuln: null, smart: null };
 const emit = () => bus.dispatchEvent(new Event("state"));
 let timer = null, busy = false;
 
@@ -22,9 +22,14 @@ export const awakeVms = () => S.vms.filter((v) => S.awake.includes(v.id));
 export async function refreshVuln() {
   try { S.vuln = await api("/api/vuln/summary"); emit(); } catch { /* the badge simply stays as it was */ }
 }
-let vtimer = null;
+/** The open SmartSecurity alerts (the pop-up). Quiet when it cannot be read. */
+export async function refreshSmart() {
+  try { S.smart = await api("/api/smart/alert"); emit(); } catch { /* not an administrator, or locked */ }
+}
+let vtimer = null, stimer = null;
 export function startPolling(ms = 3000) {
   stopPolling();
+  refreshSmart(); stimer = setInterval(() => { if (!document.hidden) refreshSmart(); }, 10000);
   refreshVuln(); vtimer = setInterval(() => { if (!document.hidden) refreshVuln(); }, 30000);
   timer = setInterval(async () => {
     if (document.hidden || busy) return;
@@ -32,4 +37,4 @@ export function startPolling(ms = 3000) {
     try { await refreshCore(); } catch { /* transient */ } finally { busy = false; }
   }, ms);
 }
-export function stopPolling() { clearInterval(timer); timer = null; clearInterval(vtimer); vtimer = null; }
+export function stopPolling() { clearInterval(timer); timer = null; clearInterval(vtimer); vtimer = null; clearInterval(stimer); stimer = null; }

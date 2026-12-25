@@ -53,7 +53,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Pool(self.cfg)           # a Pool: several machines may be awake at once (a single Runtime, as some tests give, keeps the older one-at-a-time way)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.stor = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.portal = self.vmbk = self.jobs = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.stor = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.smart = self.portal = self.vmbk = self.jobs = None
         self.previewer = Previewer(self)               # the Public Preview person and its comments (vmos/previewer.py)
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
@@ -162,6 +162,13 @@ class VMOS:
         from .health import Health
         self.health = Health(self)                             # before the firewall: its very first plan already includes the computers that are cut off (the Hot Staging Zone's firewall is never live, so nothing is cut off there)
         lap("health check")
+        from .smartsec.service import Smart
+        try:
+            self.smart = Smart(self)                           # SmartSecurity (vmos/smartsec/): before the firewall too, so machines it has quarantined stay cut off from the firewall's very first plan
+        except Exception as e:                                 # it must never be the reason Yado One cannot be unlocked. The machines it had quarantined stay cut off without it (fw/store.py _secluded_plan)
+            self.smart = None
+            self.audit.log("smart.start_failed", error=f"{type(e).__name__}: {e}"[:200])
+        lap("smartsecurity")
         from .fw.store import Firewall
         self.fw = Firewall(self)
         lap("firewall")
@@ -232,6 +239,9 @@ class VMOS:
             raise VMOSError("A job is running right now. Locking now could leave it halfway, or shut Kali down mid-scan. Wait for it to finish.")
         self.vuln = None
         self.health = None
+        if self.smart:
+            self.smart.close()                                 # writes the behaviour engine's pictures down
+        self.smart = None
         self.domacc = None
         self.phone = None                                  # no phone gets in while the vault is locked
         self.desktop = None
@@ -1294,6 +1304,8 @@ class VMOS:
             self.index.delete_vm(vid)
             self.index.x("DELETE FROM kv WHERE k IN (?,?,?,?,?,?)", f"drivers:{vid}", f"display:{vid}", f"disk:{vid}", f"offline:{vid}", f"tplcopy:{vid}", f"madefrom:{vid}")
             self.index.save()
+        if self.smart:
+            self.smart.forget(vid)                         # no longer quarantined (its address is free for the next machine), its alerts close, what was learned about it goes
         if self.fw:
             self.fw.forget(vid)
         if self.domacc:
@@ -2917,6 +2929,9 @@ class VMOS:
                 if time.time() - last_pvreset >= 300:                     # machines given to Preview that are overdue to go back to how they were given
                     last_pvreset = time.time()
                     self.previewer.tick()
+                sm = self.smart
+                if sm:                                                    # looks at what the firewall sees, reads the security sources, closes old alerts
+                    sm.tick()
                 hl = self.health
                 if hl:                                                    # codes that ran out; a lesser problem whose time has run out cuts a computer off
                     hl.tick()

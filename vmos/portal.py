@@ -306,6 +306,9 @@ class Portal:
         pv = self.core.previewer
         if pv.is_preview(s.uid):
             ids |= set(pv.given())                                       # the machines the administrator gave to Preview (not sealed: the administrator can open them too)
+        sm = getattr(self.core, "smart", None)
+        if sm:
+            ids -= sm.hidden()                                           # a machine SmartSecurity quarantined and replaced with a clean one is not shown to its person any more
         return ids
 
     def _prune(self):

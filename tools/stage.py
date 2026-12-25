@@ -79,7 +79,7 @@ def _shoot(pages, out_dir, shots, previewer=False):
             raise SystemExit("the demo site would not unlock")
         ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'later'); } catch (e) {}")        # no "Welcome to VMOS" question over the picture
         pg = ctx.new_page()
-        dbsite = dbctx = polsite = polctx = stsite = stctx = None
+        dbsite = dbctx = polsite = polctx = stsite = stctx = smsite = smctx = None
         for route, title in pages:
             where, page = site, pg
             if route == "databases":                                                      # behind the admin password, and only worth a picture once the database server and a sample database exist: made in preview mode
@@ -94,7 +94,11 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 if stsite is None:
                     stsite, stctx = _storage_site(b, tempfile.mkdtemp(prefix="vmos-demo-stor-"))
                 where, page = stsite, stctx.new_page()
-            page.goto(where.url + ("/#/directory" if route.startswith(("directory-policy", "directory-terminal")) else "/#/storage" if route.startswith("storage") else "/#/security" if route.startswith("security-") else route if route.startswith("/") else f"/#/{route}"))
+            if route in ("smartsecurity", "smartsecurity-normal"):                        # SmartSecurity: example alerts and pictures of normal life, made in preview mode, so it has its own copy
+                if smsite is None:
+                    smsite, smctx = _smart_site(b, tempfile.mkdtemp(prefix="vmos-demo-smart-"))
+                where, page = smsite, smctx.new_page()
+            page.goto(where.url + ("/#/smartsec" if route.startswith("smartsecurity") else "/#/directory" if route.startswith(("directory-policy", "directory-terminal")) else "/#/storage" if route.startswith("storage") else "/#/security" if route.startswith("security-") else route if route.startswith("/") else f"/#/{route}"))
             if route.startswith("storage"):
                 _storage_tab(page, route)
             if route.startswith("security-"):
@@ -113,6 +117,10 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 page.get_by_role("button", name="Send").click()
                 page.locator(".xterm-rows").filter(has_text="→").first.wait_for(timeout=15000)
                 page.wait_for_timeout(400)
+            if route == "smartsecurity-normal":                                           # "What is normal here": the Behaviour Engine's picture of one machine
+                page.wait_for_selector(".ss-m", timeout=15000)
+                page.locator(".ss-m").nth(2).get_by_role("button", name="What is normal here").click()
+                page.wait_for_selector("dialog[open] .ss-pic", timeout=15000)
             if route == "directory-policy-windows":                                       # "All Windows policies": made-up template files (never Microsoft's), imported the way the page does it, then a search with one setting open
                 _windows_policies(page, where)
             # The Performance page's processor grid now polls itself every eighth of a second (see performance.js), on purpose, for as long as the
@@ -127,7 +135,7 @@ def _shoot(pages, out_dir, shots, previewer=False):
                 page.evaluate("for (const id of ['vmos-preview-mark', 'vmos-preview-badge', 'vmos-preview-css']) { const e = document.getElementById(id); if (e) e.remove(); }")
             name = slug(route if not route.startswith("/") else route.strip("/") or "home")
             f = out_dir / f"{name}.png"
-            page.screenshot(path=str(f), full_page=True)                                       # the whole page, not only the top of it
+            page.screenshot(path=str(f), full_page=route != "smartsecurity-normal")           # the whole page, not only the top of it (a window opened over the page is taken as it is seen)
             im = Image.open(f).convert("RGB")
             for width in (1280, 1100, 960, 800):                                      # keep the picture small enough to travel with the commit
                 if width < im.width:
@@ -146,6 +154,8 @@ def _shoot(pages, out_dir, shots, previewer=False):
             polsite.stop()
         if stsite is not None:
             stsite.stop()
+        if smsite is not None:
+            smsite.stop()
         b.close()
     return shots
 
@@ -208,6 +218,18 @@ def _databases_site(b, tmp):
         post("/api/db/databases", {"admin_password": ADM, "form": {"engine": "mariadb", "app": "wordpress", "mode": "vm", "vid": vms[0]["vid"], "name": "wordpress", "label": f"WordPress on {vms[0]['name']}",
                                                                       "schedule": {"on": True, "every": "week", "day": 6, "time": "03:30", "level": "quick"}}})
     post("/api/db/databases", {"admin_password": ADM, "form": {"engine": "postgres", "mode": "later", "name": "reports", "label": "Reports, for a machine I will set up later"}})
+    return site, ctx
+
+
+def _smart_site(b, tmp):
+    """A throw-away copy in the Hot Staging Zone's preview mode (SmartSecurity then shows example alerts): signed in, with a few machines."""
+    from demosite import VOL, Site
+    site = Site(Path(tmp) / "smartsite", staging=True)
+    site.start()
+    ctx = b.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True, device_scale_factor=1)
+    ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'later'); } catch (e) {}")
+    if ctx.request.post(site.url + "/api/unlock", data=json.dumps({"volume_password": VOL}), headers={"X-VMOS": "1", "Content-Type": "application/json"}).status != 200:
+        raise SystemExit("the demo site would not unlock for SmartSecurity")
     return site, ctx
 
 

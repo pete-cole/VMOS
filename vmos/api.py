@@ -1662,7 +1662,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.cfg.setup_code = f"{code[:4]}-{code[4:]}"
         print(f"\n  Yado One setup code: {core.cfg.setup_code}\n  (enter it in the browser to create your vault)\n", file=sys.stderr, flush=True)
     app.state.core = core
-    from . import dbapi, devapi, dirapi, fwapi, healthapi, hubapi, jobsapi, phoneapi, storapi, vmbackupapi, vulnapi
+    from . import dbapi, devapi, dirapi, fwapi, healthapi, hubapi, jobsapi, phoneapi, smartapi, storapi, vmbackupapi, vulnapi
     fwapi.register(app, core, S)
     hubapi.register(app, core, S)
     def dev_ws_guard(sock):
@@ -1684,6 +1684,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     storapi.register(app, core, S)
     vmbackupapi.register(app, core, S)
     healthapi.register(app, core, S)
+    smartapi.register(app, core, S)
     jobsapi.register(app, core, S)
     if not core.cfg.staging:                      # fingerprint approval works while the vault is locked, so it is made here, with the app, not when the vault opens
         from .approvals import Approvals

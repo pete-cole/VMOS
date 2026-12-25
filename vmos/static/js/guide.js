@@ -10,7 +10,7 @@ export const guideUrl = (slug) => (slug && slug !== "index" ? `/guide/${slug}.ht
 /** The guide page for each screen of the console. Firewall and Security and Vulnerabilities are further split by tab (see tabGuide). */
 export const ROUTE_GUIDE = {
   home: "home", machines: "machines", templates: "templates", console: "screen", files: "find-files",
-  restore: "restore-points", share: "net-overview", security: "sec-vulns", performance: "performance", system: "system", help: "help", app: "phone-app", transfer: "file-transfer", developers: "developers", directory: "directory", databases: "databases", storage: "storage",
+  restore: "restore-points", share: "net-overview", security: "sec-vulns", smartsec: "smartsecurity", performance: "performance", system: "system", help: "help", app: "phone-app", transfer: "file-transfer", developers: "developers", directory: "directory", databases: "databases", storage: "storage",
   vmbackup: "vmbackup",
 };
 /** Tabs of Firewall (ids as in views/network.js) and of Security and Vulnerabilities (ids as in views/security.js). */

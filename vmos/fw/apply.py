@@ -141,6 +141,7 @@ class Applier:
         if Path(f"/sys/class/net/{LEGACY_TAP}").exists():
             self.run(["ip", "link", "del", LEGACY_TAP], check=False)
         self.run(["sysctl", "-qw", "net.ipv4.ip_forward=1"], check=False)
+        self.run(["sysctl", "-qw", "net.netfilter.nf_conntrack_acct=1"], check=False)       # count the bytes of each connection (SmartSecurity's behaviour engine reads them; nothing else changes)
 
     # ---- nftables
     def _windows(self):
@@ -180,13 +181,14 @@ class Applier:
 
     # ---- computers cut off by the health check: its own small table too (see fw/seclude.py)
     def secluded(self, plan, web_port) -> dict:
-        """plan is None (an older control service, locked, or never used): no table. Otherwise the table is replaced whole (or taken away if nobody is cut off)."""
+        """plan is None (an older control service, locked, or never used): no table. Otherwise the table is replaced whole (or taken away if nobody is cut off or quarantined)."""
         p = SC.check(plan, web_port)
         text = SC.ruleset(p) if p else SC.remove_text()
-        if p and (p["secluded"] or (p["hold"] and p["hold_to"])):
+        need = SC.active(p)
+        if need:
             self.run(["nft", "-c", "-f", "-"], inp=text)
-        self.run(["nft", "-f", "-"], inp=text, check=p is not None and bool(p["secluded"] or (p["hold"] and p["hold_to"])))
-        return {"secluded": len(p["secluded"]) if p else 0, "waiting": len(p["hold"]) if p else 0}
+        self.run(["nft", "-f", "-"], inp=text, check=p is not None and need)
+        return {"secluded": len(p["secluded"]) if p else 0, "waiting": len(p["hold"]) if p else 0, "quarantined": len(p["isolated"]) if p else 0}
 
     # ---- the VPN phones' door and tunnel (see fw/phonevpn.py): the table first, so the tunnel is never up without it
     def phonevpn(self, plan, web_port) -> dict:
@@ -472,6 +474,13 @@ class Applier:
                                              "phone": {"if": os.environ.get("VMOS_TS_IF", "tailscale0"), "port": int(os.environ.get("VMOS_PORT", 8443)), "devices": [], "enrolling": []}},      # before VMOS has been unlocked no phone may reach it
                      "dns": os.environ.get("VMOS_DNS", "")}
             res["version"] = int(d.get("version", 0))
+            web = int((d["state"].get("uplink") or {}).get("web_port") or 8443)
+            try:
+                # First, and by itself: a computer that must be cut off (secluded by the health check, quarantined by SmartSecurity) is cut off even when something else in this plan
+                # cannot be applied. It was the last step once, so a name service that refused its settings left a "quarantined" machine on the network.
+                res["secluded"] = self.secluded(d["state"].get("secluded"), web)
+            except Exception as e:
+                res["secluded_error"] = str(e)[:300]
             built = C.build(d["state"])
             self.bridges(built)
             self.firewall(built)
@@ -479,10 +488,10 @@ class Applier:
             self.filters(built, built["dns"])
             res["threat"] = self.threat(built)
             res["vpn"] = self.vpn(built, C.check_keys(d["state"].get("vpn_keys")))
-            web = int((d["state"].get("uplink") or {}).get("web_port") or 8443)
             res["phone"] = self.phone(d["state"].get("phone"), web)
             res["phonevpn"] = self.phonevpn(d["state"].get("phonevpn"), web)
-            res["secluded"] = self.secluded(d["state"].get("secluded"), web)
+            if res.get("secluded_error"):
+                raise RuntimeError("The table that cuts computers off could not be applied: " + res["secluded_error"])
             res["ok"] = True
         except Exception as e:                                           # reported to the administrator in plain words; nothing half-applied stays hidden
             res["error"] = str(e)[:600]
