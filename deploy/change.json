@@ -1,18 +1,15 @@
 {
- "id": "c-20261225-103223",
- "title": "Phone fixes: Directory join steps, restore points, menu, Reconnect",
- "summary": "Directory Services join steps now fit a phone screen (long commands scroll inside their own box). Also in this preview: damaged restore points no longer block a machine, the phone bottom menu is icons only with name bubbles, pages keep room above the bottom bar, and storage Reconnect lights up when a connection has failed.",
+ "id": "c-20261225-105905",
+ "title": "Pen Test keeps its results if the connection drops",
+ "summary": "If the connection to Kali drops while the Pen Test is running, the result is no longer just 'Connection lost'. What the scan had found up to then is kept, shown on the Jobs page and sent in the e-mailed PDF, with a clear note that it stopped early.",
  "changes": [
-  "Directory Services: join steps and commands fit a phone screen",
-  "Damaged restore points no longer block machines, and can be checked and deleted",
-  "Phone bottom menu: icons only, with a name bubble on touch",
-  "Storage Reconnect button lights up when a connection fails"
+  "Pen Test: a dropped connection keeps the partial results and still e-mails the report"
  ],
  "pages": [
   {
-   "title": "Restore points",
-   "route": "restore",
-   "shot": "deploy/previews/restore.png"
+   "title": "Jobs",
+   "route": "jobs",
+   "shot": "deploy/previews/jobs.png"
   }
  ]
 }
