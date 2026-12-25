@@ -117,16 +117,21 @@ async def _ssh_run_async(ip, port, user, pem, script, timeout, on_line=None):
 
         # on_line is given: read the script's combined stdout/stderr as it arrives (not just once it is all over), calling on_line(text)
         # for each line, so a caller can show a live tail while this runs -- used for the Pen Test job, which can run for many minutes.
+        chunks = []                                         # kept outside stream(): if the connection drops or the time runs out, what arrived so far is still returned
+
         async def stream():
-            chunks = []
             async with conn.create_process("bash -s", input=script, stderr=asyncssh.STDOUT) as proc:
                 async for line in proc.stdout:
                     chunks.append(line)
                     on_line(line.rstrip("\n"))
                 await proc.wait()
-                status = proc.exit_status
-            return status, "".join(chunks)
-        return await asyncio.wait_for(stream(), timeout=timeout)
+                return proc.exit_status
+        try:
+            status = await asyncio.wait_for(stream(), timeout=timeout)
+        except (asyncssh.Error, OSError, asyncio.TimeoutError, EOFError) as e:
+            chunks.append(f"\n[The connection to the machine ended before the scan did ({str(e) or type(e).__name__}). Everything above is what was collected up to that point.]\n")
+            return None, "".join(chunks)
+        return status, "".join(chunks)
 
 
 def _real_ssh_run(ip, port, user, pem, script, timeout=120, on_line=None):
@@ -617,7 +622,8 @@ class Jobs:
             if names:
                 notes.append(f"This put {names} to sleep while it ran; it is unaffected and will resume normally next time it is opened.")
         ok = status == 0
-        summary = "Scan finished." if ok else "The scan command reported an error -- see the report below."
+        summary = ("Scan finished." if ok else "The connection to Kali dropped before the scan finished -- the report below holds what was collected until then. Run it again for the rest."
+                   if status is None else "The scan command reported an error -- see the report below.")
         if notes:
             summary += " " + " ".join(notes)
         return summary, out
