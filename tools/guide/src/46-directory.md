@@ -78,7 +78,7 @@ Two things to know. Settings that follow the **person** apply to the whole domai
 
 ## Terminal: Bash and PowerShell for the directory
 
-The **Terminal** tab is a command window for your directory, with two title tabs: **Bash** (white text on black) and **PowerShell** (light blue text on black). Type a command and press Enter. Above each answer Yado One shows the exact `samba-tool` line that was run, so you can see how a PowerShell command was understood.
+The **Terminal** tab is a command window for your directory, with two title tabs: **Bash** (white text on black) and **PowerShell** (white text on the classic PowerShell blue). Type a command and press Enter. Above each answer Yado One shows the exact `samba-tool` line that was run, so you can see how a PowerShell command was understood.
 
 * **Bash** takes `samba-tool` commands, one per line (no pipes, `;`, `&&` or redirects), and a few read-only helpers: `wbinfo`, `host`, `dig` and `klist`.
 * **PowerShell** takes the common Active Directory and DNS commands, such as `Get-ADUser -Filter *`, `New-ADUser`, `Add-ADGroupMember`, `Get-ADDomain` and `Get-DnsServerZone`, and turns them into what Samba AD understands. If a command cannot be translated it says so. A `samba-tool` line typed in PowerShell runs as it is. Type `help` in either window for the list.
