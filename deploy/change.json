@@ -1,5 +1,5 @@
 {
- "id": "c-20261225-225932",
+ "id": "c-20261226-011710",
  "title": "SmartSecurity",
  "summary": "A new SmartSecurity page watches what every machine, and each program on it, does with data. It warns about what does not belong, cuts a machine off by itself when the signs are clear, and keeps work going meanwhile.",
  "changes": [
@@ -8,7 +8,8 @@
   "A flagged machine is cut off from the Internet and from every other machine by itself, with a pop-up that says why and what to do. The page says so in red if the firewall could not do it",
   "Work carries on: a learning time, This is normal for us (which shows what it teaches and can be taken back), a brake that never lets a large part of the business be cut off at once, and Quiet Swap to give the person a clean machine",
   "A small watcher for Windows and Linux machines tells which program did what. Horizon Brief reads ten security sources",
-  "Firewall, Connections: each connection is now listed from the machine that opened it (machines' Internet connections were missing before)"
+  "Firewall, Connections: each connection is now listed from the machine that opened it (machines' Internet connections were missing before)",
+  "Health check for outside computers: a check-in that comes in through the public address is still answered but no longer moves the computer's address, so a computer you cut off stays cut off. One odd address can no longer stop every other cut-off or a quarantine"
  ],
  "pages": [
   {
