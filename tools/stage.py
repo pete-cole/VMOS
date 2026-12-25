@@ -106,12 +106,12 @@ def _shoot(pages, out_dir, shots, previewer=False):
             if route in ("directory-terminal", "directory-terminal-ps"):                  # the Terminal tab: pick a maintenance command, press Send, and show the answer
                 page.wait_for_selector(".dir-tab", timeout=15000)
                 page.locator(".dir-tab", has_text="Terminal").first.click()
-                page.wait_for_selector(".sh-term", timeout=15000)
+                page.wait_for_selector(".xterm-rows", timeout=15000)
                 if route == "directory-terminal-ps":
-                    page.locator(".sh-tab.powershell").click()
-                page.select_option(".sh-pick select", index=4)
-                page.locator(".sh-pick button.primary").click()
-                page.wait_for_selector(".sh-row.shown", timeout=15000)
+                    page.get_by_role("tab", name="PowerShell").click()
+                page.select_option("select[aria-label^='Maintenance']", index=4)
+                page.get_by_role("button", name="Send").click()
+                page.wait_for_function("document.querySelectorAll('.xterm-rows').length && [...document.querySelectorAll('.xterm-rows')].some(e => e.offsetParent && /→/.test(e.innerText))", timeout=15000)
                 page.wait_for_timeout(400)
             if route == "directory-policy-windows":                                       # "All Windows policies": made-up template files (never Microsoft's), imported the way the page does it, then a search with one setting open
                 _windows_policies(page, where)
