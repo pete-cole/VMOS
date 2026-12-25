@@ -16,6 +16,7 @@ from vmos.crypto import PolicyError
 
 URL = "https://192.168.1.10:8443"
 IP = "192.168.1.50"
+INTERNET = "8.8.4.4"                # an address out on the Internet (203.0.113.x would not do: Python counts the documentation ranges as private)
 KEV = "CVE-2024-9999"
 
 
@@ -48,13 +49,14 @@ def enrol(h, name="Front desk", ip=IP, kind="windows"):
     return r["computer"]["id"], f"{out['id']}.{out['secret']}"
 
 
-def checkin(h, token, report=None, health=None, results=None, ip=IP):
+def checkin(h, token, report=None, health=None, results=None, ip=IP, how="direct"):
+    """how: the way the check-in reached the server (visitor.arrival). "public": through its public address; "passed": handed on by some other program."""
     body = {"agent": {"v": 1, "host": "FRONT"}, "health": health or hl_ok()}
     if report is not False:
         body["report"] = report or win_report()
     if results:
         body["results"] = results
-    return h.checkin(token, ip, body)
+    return h.checkin(token, ip, body, how)
 
 
 # ---- the rules on their own --------------------------------------------------------------------------------------------------------------------
@@ -220,6 +222,191 @@ def test_a_computer_that_changes_its_address_takes_its_cutting_off_with_it(lab):
     assert h.firewall_plan()["secluded"] == ["192.168.1.99"] and any("changed from" in e["t"] for e in h.computer(cid)["log"])
 
 
+# ---- where a check-in comes from: the record follows the computer's own connection, to an address the firewall can use ---------------------------
+def test_a_check_in_through_the_public_address_does_not_move_the_record_so_a_cut_off_by_hand_stays(lab):
+    op, core, h = lab
+    cid, token = enrol(h)
+    h.seclude(ADM, cid, "Seen scanning the network")                                           # by hand: no report, however healthy, lets it back in
+    r = checkin(h, token, ip=INTERNET, how="public")                                           # the same computer sends one check-in through the server's public address
+    assert r["status"] == "secluded" and h.computer(cid)["seen"]                               # the check-in itself counts: it is not turned away
+    assert h.firewall_plan() == {"secluded": [IP], "enrolled": [IP]} and h.computer(cid)["ip"] == IP
+    assert core.fw.state()["secluded"]["secluded"] == [IP]                                     # what the firewall is handed
+    log = [e["t"] for e in h.computer(cid)["log"]]
+    assert any("marked as coming through the public address" in t and INTERNET in t and t.endswith(f"stays {IP}.") for t in log) and not any("changed from" in t for t in log)
+    said = [e for e in core.audit.read(500) if e["event"] == "health.odd_address"]             # and in the log the administrator reads
+    assert len(said) == 1 and said[0]["seen"] == INTERNET and said[0]["kept"] == IP and said[0]["how"] == "public"
+    for claimed in ("192.168.1.99", "10.0.0.20", IP):                                          # ...and whatever address such a check-in shows: it came from the Internet
+        checkin(h, token, ip=claimed, how="public")
+        assert h.firewall_plan() == {"secluded": [IP], "enrolled": [IP]}
+
+
+def test_a_cut_off_the_computer_earned_itself_is_not_shaken_off_through_the_public_address_either(lab):
+    op, core, h = lab
+    cid, token = enrol(h)
+    checkin(h, token, win_report([upd([KEV])]))
+    assert h.firewall_plan()["secluded"] == [IP]
+    for how in ("public", "passed"):
+        assert checkin(h, token, win_report([upd([KEV])]), ip=INTERNET, how=how)["status"] == "secluded"
+        assert h.firewall_plan() == {"secluded": [IP], "enrolled": [IP]}
+    assert checkin(h, token, ip=INTERNET, how="public")["status"] == "healthy" and h.firewall_plan()["secluded"] == []        # fixed is still fixed, wherever the check-in came from
+
+
+def test_a_record_still_follows_the_computers_own_connection_and_a_local_address_another_program_handed_on(lab):
+    op, core, h = lab
+    cid, token = enrol(h)
+    for own in ("192.168.1.99", "100.64.0.7", INTERNET):                                       # another address from the network, a VPN's range, and (a server reached straight from the Internet) an address out there
+        checkin(h, token, ip=own)
+        assert h.computer(cid)["ip"] == own and h.firewall_plan()["enrolled"] == [own]
+    checkin(h, token, ip="10.0.0.20", how="passed")                                            # handed on, but an address an administrator could have enrolled: a forwarder that stands in front of Yado One
+    assert h.computer(cid)["ip"] == "10.0.0.20" and sum("changed from" in e["t"] for e in h.computer(cid)["log"]) == 4
+    checkin(h, token, ip="10.0.0.21", how="no such way")                                       # a way of arriving nobody knows counts as handed on, not as direct
+    assert h.computer(cid)["ip"] == "10.0.0.21"
+    checkin(h, token, ip="100.64.0.7", how="no such way")
+    assert h.computer(cid)["ip"] == "10.0.0.21"
+
+
+def test_nobody_enrols_a_computer_through_the_public_address_whatever_address_the_request_shows(lab):
+    op, core, h = lab
+    code = h.enrol(ADM, "Front desk", IP, "windows", URL)["code"]
+    with pytest.raises(HE.HealthError, match="not through the server's public address"):
+        h.agent_enrol(code, IP, "FRONT", 1, "public")                                         # even with the right code and what looks like the right address
+    with pytest.raises(HE.HealthError, match="not valid, was already used"):
+        h.agent_enrol("AAAA-BBBB-CCCC-DDDD", IP, "FRONT", 1, "public")                        # (a wrong code is told nothing more than before)
+    assert h.computer(h.overview()["computers"][0]["id"])["code_pending"]                     # the code was not used up
+    assert h.agent_enrol(code, IP, "FRONT", 1, "passed")["secret"]                            # a forwarder in front of Yado One that reports the computers' real addresses: as before
+
+
+@pytest.mark.parametrize("how", ["direct", "passed", "public"])
+@pytest.mark.parametrize("odd", ["2a02:1234:5678::9", "::1", "127.0.0.1", "169.254.7.7", "224.0.0.9", "0.0.0.0", "testclient", "1.2.3.4; flush ruleset", "8.8.4.4, 192.168.1.77", " 192.168.1.77"])
+def test_an_address_the_firewall_cannot_use_is_never_written_down_and_cannot_jam_the_cut_off_list(lab, odd, how):
+    op, core, h = lab
+    cid, token = enrol(h)
+    other, tok2 = enrol(h, "Second", "192.168.1.51")
+    checkin(h, tok2, win_report([upd([KEV])]), ip="192.168.1.51")
+    assert checkin(h, token, win_report([upd([KEV])]), ip=odd, how=how)["status"] == "secluded"
+    assert h.computer(cid)["ip"] == IP and h.firewall_plan()["secluded"] == [IP, "192.168.1.51"]
+    p = SC.check(core.fw.state()["secluded"])                                                  # the root helper's own check of what it is handed: before, one such address and it refused the whole list
+    assert p["secluded"] == [IP, "192.168.1.51"] and "elements = { 192.168.1.50, 192.168.1.51 }" in SC.ruleset(p)
+
+
+def test_a_record_that_already_holds_such_an_address_is_left_out_of_the_list_and_mends_at_the_next_check_in(lab):
+    op, core, h = lab
+    cid, token = enrol(h)
+    other, tok2 = enrol(h, "Second", "192.168.1.51")
+    checkin(h, tok2, win_report([upd([KEV])]), ip="192.168.1.51")
+    checkin(h, token, win_report([upd([KEV])]))
+    for old in ("2a02:1234:5678::9", "127.0.0.1", None, 7):                                     # as a version before this one could have written it down
+        h.st["computers"][cid]["ip"] = old
+        assert h.firewall_plan() == {"secluded": ["192.168.1.51"], "enrolled": ["192.168.1.51"]}
+        assert SC.check(core.fw.state()["secluded"])["secluded"] == ["192.168.1.51"]           # the other computer stays cut off
+    h.st["computers"][cid]["ip"] = "2a02:1234:5678::9"
+    checkin(h, token, win_report([upd([KEV])]))                                                # its next check-in from its own network
+    assert h.computer(cid)["ip"] == IP and h.firewall_plan()["secluded"] == [IP, "192.168.1.51"]
+
+
+def test_an_odd_address_goes_in_the_log_once_not_at_every_check_in_and_not_once_for_each_of_many(lab):
+    op, core, h = lab
+    t = [time.time()]
+    h.now = lambda: t[0]
+    cid, token = enrol(h)
+
+    def said():
+        return [e["t"] for e in h.computer(cid)["log"] if "check-in with its key" in e["t"]]
+    for _ in range(3):
+        checkin(h, token, ip=INTERNET, how="public")
+    assert len(said()) == 1
+    for n in range(20):
+        checkin(h, token, ip=f"8.8.{n}.1", how="public")                                       # whoever holds the key can send from as many addresses as they like
+    assert len(said()) == 1
+    t[0] += HE.ODD_EVERY + 1
+    checkin(h, token, ip="127.0.0.1", how="passed")                                            # a program on the server itself
+    t[0] += HE.ODD_EVERY + 1
+    checkin(h, token, ip="2a02:1234:5678:9abc:def0:1234:5678:9abc")
+    t[0] += HE.ODD_EVERY + 1
+    checkin(h, token, ip="x" * 5000, how="passed")                                             # anything at all can stand in a header
+    t[0] += HE.ODD_EVERY + 1
+    checkin(h, token, ip="2a02:1234:5678:9abc:def0:1234:5678:9abc", how="public")
+    lines = said()
+    assert len(lines) == 5 and "marked as coming through the public address (Cloudflare), from 2a02:" in lines[0] and "handed on to this server by another program, from an address that is not one" in lines[1]
+    assert "an address the firewall cannot use" in lines[2] and "came from this server itself" in lines[3] and INTERNET in lines[4]
+    assert all(len(x) < 200 and x.endswith(f"Its address here stays {IP}.") for x in lines)    # (a log line is cut at 200)
+    checkin(h, token)                                                                          # back where it belongs: the next odd one is said again, the same address too
+    t[0] += HE.ODD_EVERY + 1
+    checkin(h, token, ip="2a02:1234:5678:9abc:def0:1234:5678:9abc", how="public")
+    assert len(said()) == 6
+
+
+def test_what_counts_as_usable_here_is_exactly_what_the_root_helper_takes():
+    for a in ("192.168.1.50", "10.0.0.1", INTERNET, "100.64.0.7", "240.0.0.1", "127.0.0.1", "169.254.1.1", "224.0.0.1", "0.0.0.0", "::1", "2a02::1", "::ffff:192.168.1.50", "x", "", None, 7,
+              "1.2.3.4; flush ruleset", "192.168.1.050", " 192.168.1.50", "192.168.1.50 ", "192.168.1.50/24"):
+        try:
+            taken = SC.check({"secluded": [a]})["secluded"]
+        except PolicyError:
+            taken = []
+        assert taken == ([SC.usable(a)] if SC.usable(a) else []), a
+    for bad in ("0.0.0.0", "224.0.0.9", "127.0.0.1", "169.254.1.1", "8.8.8.8", "2a02::1"):     # and an administrator cannot enrol a computer at an address that could never be cut off
+        with pytest.raises(HE.HealthError):
+            HE.clean_ip(bad)
+    assert HE.clean_ip(" 192.168.1.50 ") == IP and HE.own_network("10.0.0.20") and not HE.own_network(INTERNET) and not HE.own_network("100.64.0.7")
+
+
+def test_one_odd_entry_from_any_of_its_lists_never_makes_the_helper_refuse_the_whole_plan(lab):
+    op, core, h = lab
+    from vmos import dirmodel as D
+    junk = {"port": 8443, "secluded": [IP, "2a02::1", "127.0.0.1", None, IP], "hold": ["169.254.10.10", "192.168.1.60", "x"], "hold_to": ["10.90.0.2", "::1"], "isolated": ["10.20.0.5", "junk", 7],
+            "isolated_macs": ["52:54:00:AA:bb:01", "zz", None, "52:54:00:aa:bb:01"], "isolated_taps": ["vt0123456789", "eth0", "vt01234567890", 5], "other": "kept"}
+    t = SC.tidy(junk)
+    assert t == {"port": 8443, "secluded": [IP], "hold": ["192.168.1.60"], "hold_to": ["10.90.0.2"], "isolated": ["10.20.0.5"], "isolated_macs": ["52:54:00:aa:bb:01"], "isolated_taps": ["vt0123456789"],
+                 "other": "kept"}
+    assert SC.check(t)["hold"] == ["192.168.1.60"] and "vt0123456789" in SC.ruleset(t) and junk["secluded"][1] == "2a02::1"          # (a new plan: the one handed in is left as it was)
+    with pytest.raises(PolicyError):
+        SC.check(junk)
+    for odd in (None, "text", 7, {"port": 8443}, {"secluded": "192.168.1.50"}, {"secluded": None, "isolated_macs": 5}):
+        got = SC.tidy(odd)
+        assert got == odd or got == {k: [] for k in odd}                                       # nothing is made up; what is not a list of entries becomes no entries
+    # the computers an administrator listed for the directory, one of them at the address Windows gives itself when the network gave it none: it used to stop every cut-off
+    cid, token = enrol(h)
+    checkin(h, token, win_report([upd([KEV])]))
+    pol = {"setups": [{"scenario": "ad-outside", "enabled": True, "answers": {"health": True, "computers": ["Desk|169.254.10.10|windows", "Till|192.168.1.60|windows", f"Front|{IP}|windows"]}}]}
+    plan = core.fw._secluded_plan(pol, [{"vid": D.DIR_VID, "ip": "10.90.0.2"}])
+    assert plan["secluded"] == [IP] and plan["hold"] == ["192.168.1.60"] and plan["hold_to"] == ["10.90.0.2"]
+    assert SC.check(plan)["secluded"] == [IP]
+
+
+def test_the_limiter_counts_each_thing_by_its_own_window_and_stands_being_asked_from_many_threads_at_once(lab):
+    op, core, h = lab
+    t = [1_000_000.0]
+    h.now = lambda: t[0]
+    for _ in range(3):
+        h._limit("in:abc", 3, 3600)
+    with pytest.raises(HE.HealthError, match="Too many"):
+        h._limit("in:abc", 3, 3600)
+    for n in range(2500):                                                                      # a crowd of addresses asking for the program
+        t[0] += 0.01
+        h._limit(f"script:10.{n >> 8}.{n & 255}.1", 20)
+    t[0] += 90                                                                                 # their minute is over, the computer's hour is not
+    h._limit("script:10.99.99.99", 20)
+    assert len(h.hits) < 100 and "in:abc" in h.hits
+    with pytest.raises(HE.HealthError, match="Too many"):
+        h._limit("in:abc", 3, 3600)                                                            # the hour's count was not forgotten when the crowd was swept out
+    t[0] += 3600
+    h._limit("in:abc", 3, 3600)
+    # from the web server's own thread and the check-in threads at once, with the sweep running: it used to be able to fail with "dictionary changed size during iteration"
+    import threading
+    h.now, errors = time.time, []
+
+    def many(i):
+        try:
+            for n in range(3000):
+                h._limit(f"enrol:{i}.{n}", 10)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+    ts = [threading.Thread(target=many, args=(i,)) for i in range(8)]
+    [x.start() for x in ts]
+    [x.join() for x in ts]
+    assert not errors
+
+
 # ---- Begin Remediation ------------------------------------------------------------------------------------------------------------------
 def test_begin_remediation_queues_only_the_fixed_words_the_computer_does_them_and_reports(lab):
     op, core, h = lab
@@ -285,12 +472,13 @@ def test_the_web_doors_work_end_to_end_and_the_script_comes_only_with_a_valid_co
     assert d["url"].endswith(":%d" % core.cfg.port) and d["commands"]["file"] == "vmos-health.py" and len(d["commands"]["steps"]) == 3
     s = op.get(f"/agent/script/linux/{code}")
     assert s.status_code == 200 and f'CODE = "{code}"' in s.text and "@@" not in s.text.replace('"@@" in CODE', "")
-    assert op.get(f"/agent/script/linux/{code[:-1]}X").status_code == 403 and op.get(f"/agent/script/windows/{code}").status_code == 403 and op.get("/agent/script/beos/x").status_code == 403
+    wrong = code[:-1] + ("X" if code[-1] != "X" else "Y")                                     # (one code in 32 ends in X already: this test then failed for no reason)
+    assert op.get(f"/agent/script/linux/{wrong}").status_code == 403 and op.get(f"/agent/script/windows/{code}").status_code == 403 and op.get("/agent/script/beos/x").status_code == 403
     assert post(op, "/agent/enrol", code="nope", host="x").status_code == 403
     assert op.post("/agent/checkin", json={}, headers={"X-VMOS": "1"}).status_code == 401
     assert op.post("/agent/checkin", json={}, headers={"X-VMOS": "1", "Authorization": "Bearer a.b"}).status_code == 401
     big = op.post("/agent/checkin", content=b"x" * (HE.MAX_BODY + 10), headers={"X-VMOS": "1", "Authorization": "Bearer a.b", "Content-Type": "application/json"})
-    assert big.status_code == 413
+    assert big.status_code == 401                                                             # a key nobody was given: turned away before what was sent is even read (test_health_door.py has the sizes)
     assert post(op, "/api/health/enrol", name="X", ip="1.2.3.4", kind="linux", admin_password=ADM).status_code == 400
     o = op.get("/api/health", headers=H).json()
     assert o["computers"][0]["name"] == "Laptop" and o["policy"]["grace_days"] == 7 and o["counts"]["waiting"] == 1

@@ -23,7 +23,7 @@ import threading
 import time
 
 from .agent import URL_RE
-from .fw import posture as PO
+from .fw import posture as PO, seclude as SC
 
 KV = "oh:state"
 KINDS = ("windows", "linux", "mac")
@@ -34,6 +34,7 @@ MAX_COMPUTERS = 100
 CODE_TTL = 24 * 3600
 INTERVAL, FAST = 3600, 120                  # seconds between check-ins; and while something is waiting to be done or the computer is cut off
 MAX_LOG = 30
+ODD_EVERY = 3600                            # an odd address at check-in is written down (and logged) at most this often for one computer: whoever holds its key can send as many as they like
 MAX_BODY = 4 << 20
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}\Z")
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
@@ -59,16 +60,34 @@ def clean_ip(ip: str) -> str:
         a = ipaddress.IPv4Address(str(ip).strip())
     except ValueError:
         raise HealthError("That is not an IPv4 address (like 192.168.1.50).") from None
-    if not a.is_private or a.is_loopback or a.is_link_local:
+    if not a.is_private or a.is_loopback or a.is_link_local or not SC.usable(a):
         raise HealthError("The address must be one on your own network (like 192.168.1.50 or 10.0.0.20).")
     return str(a)
+
+
+def own_network(ip: str) -> bool:
+    """Is this an address an administrator could have enrolled a computer at (clean_ip)."""
+    try:
+        clean_ip(ip)
+    except HealthError:
+        return False
+    return True
+
+
+def shown(ip) -> str:
+    """An address as it may be written in a log: it can be anything at all when a forwarder passed it on."""
+    try:
+        return str(ipaddress.ip_address(str(ip).strip().split("%")[0]))
+    except ValueError:
+        return "an address that is not one"
 
 
 class Health:
     def __init__(self, core, now=time.time):
         self.c, self.now = core, now
         self.mu = threading.RLock()
-        self.hits: dict[str, list[float]] = {}
+        self.hits: dict[str, tuple[float, list[float]]] = {}                 # the limiter: {what: (its window in seconds, when it was asked)}
+        self._hits_mu, self._swept = threading.Lock(), 0.0
         try:
             st = json.loads(core.index.kv_get(KV) or "{}")
         except (ValueError, TypeError):
@@ -91,23 +110,31 @@ class Health:
         c["log"] = ([{"at": self.now(), "t": text[:200]}] + c.get("log", []))[:MAX_LOG]
 
     def _limit(self, key: str, n: int, per: float = 60.0):
-        t = self.now()
-        h = [x for x in self.hits.get(key, []) if t - x < per]
-        if len(h) >= n:
-            raise HealthError("Too many requests. Wait a minute and try again.", 429)
-        h.append(t)
-        self.hits[key] = h
-        if len(self.hits) > 2000:
-            self.hits = {k: v for k, v in self.hits.items() if v and t - v[-1] < per}
+        """At most n in `per` seconds for this key, or 429. Asked by the web server's own thread (enrolling, fetching the program) and by the threads that take check-ins, at the same time:
+        hence a lock, of its own (nothing else is done while it is held). Old entries are swept out now and then, each by its own window, so that a crowd of addresses asking for the
+        program does not make the hour's count of a computer's check-ins be forgotten."""
+        with self._hits_mu:
+            t = self.now()
+            h = [x for x in self.hits.get(key, (per, []))[1] if t - x < per]
+            if len(h) >= n:
+                raise HealthError("Too many requests. Wait a minute and try again.", 429)
+            h.append(t)
+            self.hits[key] = (per, h)
+            if len(self.hits) > 2000 and not 0 <= t - self._swept < 5:
+                self._swept = t
+                self.hits = {k: v for k, v in self.hits.items() if v[1] and t - v[1][-1] < v[0]}
 
     def _vuln(self):
         return getattr(self.c, "vuln", None)
 
     # ---- the firewall's part ---------------------------------------------------------------------------------------------------------------
     def firewall_plan(self) -> dict:
-        """Who is cut off (the firewall adds who is waiting to enrol, because it knows the list of computers for the directory)."""
+        """Who is cut off (the firewall adds who is waiting to enrol, because it knows the list of computers for the directory). Only addresses the firewall can use: its helper refuses a
+        whole plan for one address it cannot, and then nothing in the plan is applied any more: no new cut-off, no letting back in, and no quarantine by SmartSecurity, which is sent with it."""
         with self.mu:
-            return {"secluded": sorted({c["ip"] for c in self.st["computers"].values() if c.get("secluded")}), "enrolled": sorted({c["ip"] for c in self.st["computers"].values() if c.get("key")})}
+            cs = list(self.st["computers"].values())
+            return {"secluded": sorted({a for a in (SC.usable(c.get("ip")) for c in cs if c.get("secluded")) if a}),
+                    "enrolled": sorted({a for a in (SC.usable(c.get("ip")) for c in cs if c.get("key")) if a})}
 
     def _republish(self):
         """Tell the firewall if the list of cut-off computers changed. Called without holding the lock: the firewall may be busy and asks us for the plan."""
@@ -167,8 +194,8 @@ class Health:
                 raise HealthError("That code is not valid, was already used, or has expired. Ask the administrator for a new one.", 403)
             return {"url": rec["url"], "kind": rec["kind"]}
 
-    def agent_enrol(self, code: str, ip: str, host: str, agent_v: int = 1) -> dict:
-        """The computer presents its one-time code. Returns what it keeps: {id, secret, interval}."""
+    def agent_enrol(self, code: str, ip: str, host: str, agent_v: int = 1, how: str = "direct") -> dict:
+        """The computer presents its one-time code. Returns what it keeps: {id, secret, interval}. how: the way the request reached this server (visitor.arrival)."""
         self._limit("enrol:" + ip, 10)
         h = _sha(str(code or "").strip().upper())
         with self.mu:
@@ -179,6 +206,8 @@ class Health:
             c = self.st["computers"].get(rec["cid"])
             if not c:
                 raise HealthError("That code is not valid, was already used, or has expired. Ask the administrator for a new one.", 403)
+            if how == "public":                                 # (it could not get past the next line either, as long as the address it shows is its real one: this does not lean on that)
+                raise HealthError("A computer is enrolled from your own network, straight to this server, not through the server's public address.", 403)
             if c["ip"] != ip:
                 raise HealthError(f"This code was made for the computer at {c['ip']}, but this computer is at {ip}. Give it that address (or ask the administrator to make a code for this address).", 403)
             del self.st["codes"][h]
@@ -213,8 +242,49 @@ class Health:
             raise HealthError("This computer is not recognised. Ask the administrator for a new one-time code.", 401)
         return c
 
-    def checkin(self, token: str, ip: str, body: dict) -> dict:
-        """What the program on a computer says. Returns what it must show and do: {status, level, message, findings, directives, next_in}."""
+    def known(self, token: str) -> str:
+        """The id of the computer this key belongs to, or 401. For the door, which asks before it reads a single byte of what was sent."""
+        with self.mu:
+            return self._who(token)["id"]
+
+    def _moved(self, c: dict, ip: str, how: str):
+        """A check-in came from another address than the one on record. Called with the lock held. how: the way it reached this server (visitor.arrival).
+
+        The record follows the computer (it was given another address by the network, say), because the address is what the firewall cuts off. But not anywhere:
+          * only to an address the firewall can use. One it cannot (IPv6, this server's own) would make its helper refuse the whole cut-off list, for every computer;
+          * never for a check-in that came in through the public address ("public"): that is from somewhere on the Internet, whatever address it shows;
+          * and for one that some other program handed on ("passed": the address is what that program said) only to an address on a local network.
+        A computer that an administrator cut off could otherwise let itself out with one check-in sent through the public address: its record would move to an address on the Internet, and
+        its real one would leave the cut-off list. The check-in itself counts either way: what a computer reports is believed because of its key, never because of where it came from."""
+        new = SC.usable(ip)
+        if new and (how == "direct" or (how == "passed" and own_network(new))):
+            self._note(c, f"Its address changed from {c['ip']} to {new}.")
+            c["ip"] = new
+            c.pop("odd", None)
+            return
+        seen, now, last = shown(ip), self.now(), c.get("odd_at")
+        if c.get("odd") == seen or (isinstance(last, (int, float)) and 0 <= now - last < ODD_EVERY):
+            return                                              # said once; not again at every check-in, and not a line for each of a thousand addresses
+        c["odd"], c["odd_at"] = seen, now
+        try:
+            local = ipaddress.ip_address(seen).is_loopback
+        except ValueError:
+            local = False
+        if how == "public":                                     # (said by what is known: the marks are on it. A computer on the network could have put them there itself)
+            what = f"arrived marked as coming through the public address (Cloudflare), from {seen}"
+        elif local:
+            what = "came from this server itself"
+        elif how == "passed":
+            what = f"was handed on to this server by another program, from {seen}"
+        else:
+            what = f"came from {seen}, an address the firewall cannot use"
+        self._note(c, f"A check-in with its key {what}. Its address here stays {c['ip']}.")
+        self._audit("health.odd_address", computer=c["id"], name=c["name"], seen=seen, kept=c["ip"], how=how)
+
+    def checkin(self, token: str, ip: str, body: dict, how: str = "direct") -> dict:
+        """What the program on a computer says. Returns what it must show and do: {status, level, message, findings, directives, next_in}.
+        ip is the address the check-in seems to come from; how is the way it reached this server (visitor.arrival), which says what that address is worth (see _moved). The door always
+        says how; left out, it is taken for the connection's own address, which is right only for a caller that holds exactly that."""
         if not isinstance(body, dict):
             raise HealthError("That is not a check-in.")
         with self.mu:
@@ -233,8 +303,9 @@ class Health:
             c = self._who(token)
             now, pol = self.now(), self.st["policy"]
             if ip and ip != c["ip"]:
-                self._note(c, f"Its address changed from {c['ip']} to {ip}.")
-                c["ip"] = ip
+                self._moved(c, ip, how if how in ("direct", "passed", "public") else "passed")
+            elif c.get("odd"):
+                del c["odd"]                                    # back at the address on record: a later odd one is said again
             c["seen"] = now
             a = body.get("agent") if isinstance(body.get("agent"), dict) else {}
             c["agent"] = a.get("v") if isinstance(a.get("v"), int) else c.get("agent", 1)

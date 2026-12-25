@@ -43,7 +43,7 @@ Open **Rules for cutting off** to change them (admin password): whether Yado One
 
 ## Good to know
 
-* **Cut-off is by address.** The firewall cuts off the computer's address on your network. Give computers a fixed address in your router (a reservation), as you do for the directory, otherwise a computer can get a new address and be let in again. The check-in program reports a change of address and Yado One follows it.
+* **Cut-off is by address.** The firewall cuts off the computer's address on your network. Give computers a fixed address in your router (a reservation), as you do for the directory, otherwise a computer can get a new address and be let in again. The check-in program reports a change of address and Yado One follows it. A check-in that reaches this server through its public address is answered like any other, but it does not move the computer's address: **What happened** on its card says where it came from. A computer could otherwise take itself off the cut-off list.
 * **Not a proof of who is who.** On a local network a computer can take another's address. Seclusion keeps healthy, enrolled computers in and the rest out; it is not a guard against someone who is already on your network on purpose.
 * **Linux** computers are not asked for an antivirus. They need `python3`. **Windows** needs PowerShell 5.1 (every supported Windows has it). **Mac** needs only what the system comes with.
 * **Updates Yado One finds out about** come from the computer's own update system (Windows Update, apt, dnf, Software Update). A security update the computer has not heard about yet is not seen.

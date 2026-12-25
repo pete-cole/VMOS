@@ -24,6 +24,42 @@ TAP_RE = re.compile(r"^vt[0-9a-f]{10}\Z")           # a machine's own network po
 MAX_IPS = 400
 
 
+def usable(x) -> str:
+    """The address as it would stand in a list here, or "" when it could not: IPv4 only, and not this server's own loopback, a link-local, multicast or empty address (the test of _ips below).
+    Whoever writes an address down for these lists asks first: check() refuses a WHOLE plan for one address like that. The table then stays as it was last applied: nobody new is cut off or
+    quarantined, and nobody is let back in, until the odd address is gone."""
+    try:
+        ip = ipaddress.IPv4Address(str(x))
+    except ValueError:
+        return ""
+    return "" if ip.is_loopback or ip.is_multicast or ip.is_unspecified or ip.is_link_local else str(ip)
+
+
+def tidy(plan):
+    """A plan with every entry left out that check() would refuse the whole plan for: an address it cannot use, a hardware address or a network port that is not one. The control service
+    passes what it sends through here. The lists come from different places (the health check, the computers an administrator typed for the directory, SmartSecurity's records), and one
+    odd entry in one of them must not stop every other computer and machine from being cut off. What is left out could not have been cut off by this table anyway. Anything that is not a
+    plan is handed back as it is, and so are its other fields: check() says what is wrong with them."""
+    if not isinstance(plan, dict):
+        return plan
+    out = dict(plan)
+
+    def kept(key, fit):
+        if key not in out:
+            return
+        vals, seen = out[key] if isinstance(out[key], (list, tuple, set)) else [], []
+        for x in vals:
+            v = fit(x)
+            if v and v not in seen:
+                seen.append(v)
+        out[key] = seen
+    for k in ("secluded", "hold", "hold_to", "isolated"):
+        kept(k, usable)
+    kept("isolated_macs", lambda x: str(x).lower() if MAC_RE.match(str(x).lower()) else "")
+    kept("isolated_taps", lambda x: str(x) if TAP_RE.match(str(x)) else "")
+    return out
+
+
 def _ips(raw, what: str) -> list[str]:
     out = []
     for x in list(raw or [])[:MAX_IPS + 1]:

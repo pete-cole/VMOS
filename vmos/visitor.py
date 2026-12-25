@@ -50,6 +50,8 @@ COUNTRIES = {
 }
 SPECIAL = {"T1": "Tor network"}                                             # Cloudflare's own codes: "XX" is "no country known", "T1" is a Tor exit
 TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+PASSED_ON = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip", "x-forwarded-host", "via")       # the marks a tunnel or a proxy puts on a request it passes on
+CLOUDFLARE = ("cf-ray", "cf-connecting-ip")                                 # on every request that came through Cloudflare: a visitor cannot take them off
 _ODD = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069<>]")
 
 
@@ -68,6 +70,29 @@ def _text(raw: str, limit: int = 80) -> str:
     except (UnicodeEncodeError, UnicodeDecodeError):
         pass
     return " ".join(_ODD.sub("", t).split())[:limit]
+
+
+def arrival(request) -> str:
+    """How a request reached this server, for whoever has to decide what the address it shows is worth:
+
+      "direct"  straight from the computer it seems to come from: the address is the connection's own;
+      "public"  through Cloudflare (it carries Cloudflare's marks): from somewhere on the Internet, whatever address it shows. A visitor cannot take the marks off; a computer on the
+                network can put them on its own request, which only makes its address count for less;
+      "passed"  handed on by some other program, so the address is only what that program said, or it cannot be told how it came.
+
+    A request is direct only if it arrived on one of this server's network addresses and carries no mark of having been passed on. One that arrived on the server's own loopback address
+    was handed over by a program on this server: the Cloudflare tunnel delivers every visitor of the public address that way. The web server (uvicorn) then takes the address from the last
+    entry of the X-Forwarded-For header that program wrote, or has only this server's own. Cloudflare writes the visitor's real address there, so a visitor cannot choose it, but it is still
+    an address somebody else reported; and a program that handed a visitor's own header on untouched would let the visitor choose. A Unix socket has no address at all: everything is
+    handed on then. None of these means refused. They say how much the address may be trusted for."""
+    if any(h in request.headers for h in CLOUDFLARE):
+        return "public"
+    srv = request.scope.get("server")
+    try:
+        here = ipaddress.ip_address(str(srv[0]).split("%")[0])
+    except (TypeError, ValueError, IndexError, KeyError):
+        return "passed"
+    return "passed" if here.is_loopback or any(h in request.headers for h in PASSED_ON) else "direct"
 
 
 def client_ip(request) -> str:

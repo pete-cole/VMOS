@@ -20,10 +20,10 @@ from .crypto import PolicyError
 from .healthapi import server_info
 from .smartsec import sensor as SN
 from .smartsec.service import SmartError
+from .visitor import PASSED_ON
 
 MAX_BODY = 1 << 20                     # a report: a few hundred kilobytes at the most
 MAX_ENROL = 4096                       # the enrolment message: one code
-PASSED_ON = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip", "x-forwarded-host", "via")
 
 
 class Pw(BaseModel):

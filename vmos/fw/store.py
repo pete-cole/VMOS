@@ -298,7 +298,9 @@ class Firewall(WizardMixin):
                 except PolicyError:
                     pass
         dc = next((m for m in machines if m.get("vid") == D.DIR_VID and m.get("ip")), None)
-        return {"port": self.c.cfg.port, "secluded": hp["secluded"], "hold": sorted(set(hold)) if dc else [], "hold_to": [dc["ip"]] if dc else [], **iso}
+        from . import seclude as SC
+        # (tidy: the root helper refuses a plan whole for one entry it cannot use. An address typed for a computer of the directory, 169.254.x.x say, must not stop a quarantine.)
+        return SC.tidy({"port": self.c.cfg.port, "secluded": hp["secluded"], "hold": sorted(set(hold)) if dc else [], "hold_to": [dc["ip"]] if dc else [], **iso})
 
     def _vpn_phones(self):
         """The plan for the phones that use the VPN app (fw/phonevpn.py), or None."""
