@@ -634,3 +634,6 @@ button.db-engine{cursor:pointer}button.db-engine:hover{border-color:var(--faint)
 
 /* phone bottom menu: icons only; a small bubble with the name shows while a finger is on an icon (see main.js, tabTips) */
 .tab-tip{position:fixed;z-index:60;transform:translate(-50%,-100%);padding:7px 12px;border-radius:10px;background:var(--surface2,#222);color:var(--text);border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.4);font-size:14px;font-weight:600;white-space:nowrap;pointer-events:none}.tab-tip[hidden]{display:none}
+/* the numbered how-to steps (join the domain, database instructions) never grow wider than the screen: long lines of a command scroll sideways inside their own box and long text wraps */
+.dir-steps,.dir-steps>li,.dir-step,.dir-code{min-width:0;max-width:100%}.dir-steps>li{overflow-wrap:anywhere}.dir-code pre{max-width:100%;overflow-wrap:normal}
+.dir-join,.dir-done,.dir-flowcard,.stack>.card{min-width:0;max-width:100%}.dir-join{overflow-x:hidden}
