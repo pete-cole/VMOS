@@ -1,12 +1,12 @@
 {
- "id": "c-20261225-125858",
+ "id": "c-20261225-130318",
  "title": "Directory Terminal: Bash and PowerShell for your directory",
- "summary": "Directory Services has a new Terminal tab. It has a Bash window (white text on black) and a PowerShell window (light blue text on black). PowerShell Active Directory commands are translated into the commands Samba AD understands, and the real command is shown above each answer. A drop-down of best-practice maintenance and clean-up commands explains each one, and a Send button runs it. Commands that change things ask for the admin password. The directory server needs a newer system disc once before the Terminal can run commands.",
+ "summary": "Directory Services has a new Terminal tab with a Bash window (white text on black) and a PowerShell window (white text on the classic PowerShell blue). PowerShell Active Directory commands are translated into the commands Samba AD understands, and the real command is shown above each answer. A drop-down of best-practice maintenance and clean-up commands explains each one, and a Send button runs it. Commands that change things ask for the admin password. The directory server needs a newer system disc once before the Terminal can run commands.",
  "changes": [
   "New Terminal tab on Directory Services with Bash and PowerShell windows",
+  "PowerShell window is white on classic PowerShell blue; Bash is white on black",
   "PowerShell Active Directory and DNS commands are translated to samba-tool",
-  "Drop-down of maintenance and clean-up commands with a description and a Send button",
-  "Changing commands ask for the admin password; DNS commands ask for the domain Administrator password once"
+  "Drop-down of maintenance and clean-up commands with a description and a Send button"
  ],
  "pages": [
   {
