@@ -1,11 +1,11 @@
 {
- "id": "c-20261225-094251",
- "title": "Bottom menu bar no longer covers the page on phones, and Reconnect lights up when storage fails",
- "summary": "On a phone the bottom menu bar sat over the last buttons of a page. The page now measures the bar's real height and always keeps that much room, plus a comfortable gap, below its last line, so everything can be scrolled clear of it. Also, each storage connection's Reconnect button is dimmed while the connection is good and lit when it has failed.",
+ "id": "c-20261225-095705",
+ "title": "Phone bottom menu is icons only, with a name bubble",
+ "summary": "On a phone the bottom menu now shows only icons. Touching an icon shows a small bubble with its name and opens the page; touching and holding shows the name without opening anything. Computers are unchanged. Earlier in this preview: the bar no longer covers the end of a page, and Reconnect lights up when storage fails.",
  "changes": [
-  "Phone: room below every page now follows the real height of the bottom menu bar, with a buffer",
-  "Phone: bottom menu labels stay on one line so the bar stays slim",
-  "Reconnect is dimmed when a storage connection is good and lit when it has failed"
+  "Phone: bottom menu shows icons only",
+  "Phone: touching an icon shows its name in a bubble, and holding keeps the bubble without opening the page",
+  "Computers: left menu unchanged"
  ],
  "pages": [
   {
