@@ -1,21 +1,19 @@
 {
- "id": "c-20261225-130318",
- "title": "Directory Terminal: Bash and PowerShell for your directory",
- "summary": "Directory Services has a new Terminal tab with a Bash window (white text on black) and a PowerShell window (white text on the classic PowerShell blue). PowerShell Active Directory commands are translated into the commands Samba AD understands, and the real command is shown above each answer. A drop-down of best-practice maintenance and clean-up commands explains each one, and a Send button runs it. Commands that change things ask for the admin password. The directory server needs a newer system disc once before the Terminal can run commands.",
+ "id": "c-20261225-132627",
+ "title": "Directory Terminal as real terminal windows",
+ "summary": "The Terminal tab on Directory Services is now a real terminal you type into: Bash (white on black, prompt Bash:/) and PowerShell (white on PowerShell blue, prompt ps:/). Ctrl+V pastes slowly, one key at a time. The maintenance drop-down and Send button remain.",
  "changes": [
-  "New Terminal tab on Directory Services with Bash and PowerShell windows",
-  "PowerShell window is white on classic PowerShell blue; Bash is white on black",
-  "PowerShell Active Directory and DNS commands are translated to samba-tool",
-  "Drop-down of maintenance and clean-up commands with a description and a Send button"
+  "Real typeable Bash and PowerShell windows with history and paste",
+  "Tab labels coloured to match each window"
  ],
  "pages": [
   {
-   "title": "Terminal (Bash)",
+   "title": "Bash terminal",
    "route": "directory-terminal",
    "shot": "deploy/previews/directory-terminal.png"
   },
   {
-   "title": "Terminal (PowerShell)",
+   "title": "PowerShell terminal",
    "route": "directory-terminal-ps",
    "shot": "deploy/previews/directory-terminal-ps.png"
   }
