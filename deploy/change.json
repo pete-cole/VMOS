@@ -1,11 +1,12 @@
 {
- "id": "c-20261225-101128",
- "title": "Damaged restore points no longer block machines",
- "summary": "A restore point that was damaged (for example by the disk filling up) made its machine fail with 'undo log failed authentication'. Now the machine opens normally, the damaged restore point is marked Damaged and cannot be restored to, and there is a Check restore points button and a way to delete damaged ones. Also in this preview: phone bottom menu with icons only and name bubbles, room below pages on phones, and a Reconnect button that lights up when storage fails.",
+ "id": "c-20261225-103223",
+ "title": "Phone fixes: Directory join steps, restore points, menu, Reconnect",
+ "summary": "Directory Services join steps now fit a phone screen (long commands scroll inside their own box). Also in this preview: damaged restore points no longer block a machine, the phone bottom menu is icons only with name bubbles, pages keep room above the bottom bar, and storage Reconnect lights up when a connection has failed.",
  "changes": [
-  "A damaged restore point no longer stops a machine from opening",
-  "Damaged restore points are marked and cannot be restored to",
-  "Check restore points button, and delete damaged ones"
+  "Directory Services: join steps and commands fit a phone screen",
+  "Damaged restore points no longer block machines, and can be checked and deleted",
+  "Phone bottom menu: icons only, with a name bubble on touch",
+  "Storage Reconnect button lights up when a connection fails"
  ],
  "pages": [
   {
