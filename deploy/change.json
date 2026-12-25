@@ -1,9 +1,10 @@
 {
- "id": "c-20261225-105905",
- "title": "Pen Test keeps its results if the connection drops",
- "summary": "If the connection to Kali drops while the Pen Test is running, the result is no longer just 'Connection lost'. What the scan had found up to then is kept, shown on the Jobs page and sent in the e-mailed PDF, with a clear note that it stopped early.",
+ "id": "c-20261225-112122",
+ "title": "Pen Test PDF: technical details fit the page",
+ "summary": "In the e-mailed Pen Test report, the Full Technical Output section no longer runs off the right edge of the page. Long lines now continue on the next line, and stray control characters that showed as black squares are cleaned up.",
  "changes": [
-  "Pen Test: a dropped connection keeps the partial results and still e-mails the report"
+  "Pen Test PDF: long technical lines wrap inside the page",
+  "Pen Test PDF: black squares in the output are gone"
  ],
  "pages": [
   {
