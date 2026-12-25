@@ -1,21 +1,25 @@
 {
- "id": "c-20261225-132627",
- "title": "Directory Terminal as real terminal windows",
- "summary": "The Terminal tab on Directory Services is now a real terminal you type into: Bash (white on black, prompt Bash:/) and PowerShell (white on PowerShell blue, prompt ps:/). Ctrl+V pastes slowly, one key at a time. The maintenance drop-down and Send button remain.",
+ "id": "c-20261225-225932",
+ "title": "SmartSecurity",
+ "summary": "A new SmartSecurity page watches what every machine, and each program on it, does with data. It warns about what does not belong, cuts a machine off by itself when the signs are clear, and keeps work going meanwhile.",
  "changes": [
-  "Real typeable Bash and PowerShell windows with history and paste",
-  "Tab labels coloured to match each window"
+  "New menu item SmartSecurity, on for every machine: 15 guards, each with a switch and a plain description of what it does",
+  "Behaviour Engine: learns where each machine and program normally sends data and how much, and flags an unusual amount going to an unusual place (Calculator sending data, a slow leak in small pieces)",
+  "A flagged machine is cut off from the Internet and from every other machine by itself, with a pop-up that says why and what to do. The page says so in red if the firewall could not do it",
+  "Work carries on: a learning time, This is normal for us (which shows what it teaches and can be taken back), a brake that never lets a large part of the business be cut off at once, and Quiet Swap to give the person a clean machine",
+  "A small watcher for Windows and Linux machines tells which program did what. Horizon Brief reads ten security sources",
+  "Firewall, Connections: each connection is now listed from the machine that opened it (machines' Internet connections were missing before)"
  ],
  "pages": [
   {
-   "title": "Bash terminal",
-   "route": "directory-terminal",
-   "shot": "deploy/previews/directory-terminal.png"
+   "title": "SmartSecurity",
+   "route": "smartsecurity",
+   "shot": "deploy/previews/smartsecurity.png"
   },
   {
-   "title": "PowerShell terminal",
-   "route": "directory-terminal-ps",
-   "shot": "deploy/previews/directory-terminal-ps.png"
+   "title": "What is normal here",
+   "route": "smartsecurity-normal",
+   "shot": "deploy/previews/smartsecurity-normal.png"
   }
  ]
 }
