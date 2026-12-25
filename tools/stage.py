@@ -111,7 +111,7 @@ def _shoot(pages, out_dir, shots, previewer=False):
                     page.get_by_role("tab", name="PowerShell").click()
                 page.select_option("select[aria-label^='Maintenance']", index=4)
                 page.get_by_role("button", name="Send").click()
-                page.wait_for_function("document.querySelectorAll('.xterm-rows').length && [...document.querySelectorAll('.xterm-rows')].some(e => e.offsetParent && /→/.test(e.innerText))", timeout=15000)
+                page.locator(".xterm-rows").filter(has_text="→").first.wait_for(timeout=15000)
                 page.wait_for_timeout(400)
             if route == "directory-policy-windows":                                       # "All Windows policies": made-up template files (never Microsoft's), imported the way the page does it, then a search with one setting open
                 _windows_policies(page, where)
