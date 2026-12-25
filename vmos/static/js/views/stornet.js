@@ -54,7 +54,7 @@ function connCard(ctx, c) {
       c.kind === "cloud" && c.platform ? h("button", { class: "btn sm", type: "button", onclick: () => ctx.openCloud({ pid: c.platform, connId: c.id, name: c.name, tab: "use" }) }, icon("terminal", 14), "How to use it") : null,
       c.can_pool ? h("button", { class: "btn sm", type: "button", disabled: !ok && !c.pool, onclick: () => poolToggle(ctx, c) }, icon("drive", 14), c.pool ? "Stop keeping volumes here" : "Keep machines' volumes here") : null,
       h("span", { style: { flex: 1 } }),
-      h("button", { class: "btn sm ghost", type: "button", onclick: () => reconnect(ctx, c) }, icon("refresh", 14), "Reconnect"),
+      h("button", { class: ok ? "btn sm ghost" : "btn sm primary", type: "button", disabled: ok, title: ok ? "The connection is good, so there is nothing to reconnect." : "Connect it again with the login that is kept.", onclick: () => reconnect(ctx, c) }, icon("refresh", 14), "Reconnect"),
       h("button", { class: "btn sm ghost", type: "button", onclick: () => settingsDialog(ctx, c) }, icon("sliders", 14), "Settings"),
       h("button", { class: "btn sm ghost", type: "button", onclick: () => disconnectDialog(ctx, c) }, icon("trash", 14), "Disconnect…")));
 }
