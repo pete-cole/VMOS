@@ -68,6 +68,8 @@ function shell() {
     h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, brandMark(64), wordmark()), ...shown.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
     h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...pvChip, ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, ...(pvm ? [] : [windowButton(), lock]), guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...shown.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
+  // The bottom menu bar on a phone is fixed over the page: tell the page how tall it really is, so the last thing on a page always scrolls clear of it.
+  try { const tb = $(".tabbar"), set = () => document.documentElement.style.setProperty("--tabbar-h", `${Math.ceil(tb.getBoundingClientRect().height)}px`); set(); if (window.ResizeObserver) new ResizeObserver(set).observe(tb); else window.addEventListener("resize", set); } catch { /* the page keeps the default room */ }
   paintChrome();
 }
 function paintChrome() {
