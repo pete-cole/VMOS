@@ -1,5 +1,5 @@
 {
- "id": "c-20261226-011710",
+ "id": "c-20261226-101939",
  "title": "SmartSecurity",
  "summary": "A new SmartSecurity page watches what every machine, and each program on it, does with data. It warns about what does not belong, cuts a machine off by itself when the signs are clear, and keeps work going meanwhile.",
  "changes": [
@@ -9,7 +9,9 @@
   "Work carries on: a learning time, This is normal for us (which shows what it teaches and can be taken back), a brake that never lets a large part of the business be cut off at once, and Quiet Swap to give the person a clean machine",
   "A small watcher for Windows and Linux machines tells which program did what. Horizon Brief reads ten security sources",
   "Firewall, Connections: each connection is now listed from the machine that opened it (machines' Internet connections were missing before)",
-  "Health check for outside computers: a check-in that comes in through the public address is still answered but no longer moves the computer's address, so a computer you cut off stays cut off. One odd address can no longer stop every other cut-off or a quarantine"
+  "Health check for outside computers: a check-in that comes in through the public address is still answered but no longer moves the computer's address, so a computer you cut off stays cut off. One odd address can no longer stop every other cut-off or a quarantine",
+  "A limit on how much anybody can send before the server answers: 1 MB, or 16 MB for a signed-in administrator, so a stranger can no longer fill the server's memory through the sign-in pages. Uploads of discs and of files into machines are unchanged",
+  "Public Preview visitor log: the place of a visitor who comes through the tunnel is shown again (it always said Unknown)"
  ],
  "pages": [
   {
