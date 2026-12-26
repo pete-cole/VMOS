@@ -1,12 +1,17 @@
 """Who a visitor is and where from, as far as one web request can tell.
 
 The address. Through the Cloudflare tunnel every visitor reaches Yado One from this server's own loopback address (cloudflared runs here), and Cloudflare puts the real address in
-``cf-connecting-ip``. That header is believed only when the request really arrives from loopback, and only if it holds a public address: a request from anywhere else could write
-anything in it. Otherwise the address the connection came from is used.
+``cf-connecting-ip``. That header is believed only when the request was really handed over on this server itself (``_from_this_server``), and only if it holds a public address: a
+request from anywhere else could write anything in it. Otherwise the address the connection came from is used.
+
+The web server (uvicorn, as ``vmos serve`` starts it) has usually put the visitor's address in place of the tunnel's loopback one by the time a request gets here, from the
+X-Forwarded-For header Cloudflare wrote. That address is then used as it is. For the place, "handed over on this server itself" is therefore told by the address the request ARRIVED ON
+being the loopback one, not only by the address it came from: looking only at where it came from took every visitor through the tunnel for one who had not come through it, and the
+place was always *Unknown*.
 
 The place. Cloudflare says which country a visitor is in (``cf-ipcountry``) on every request, and the city and region as well (``cf-ipcity``, ``cf-region``) when the "Add visitor
-location headers" setting is on for the domain. They are believed under the same rule as the address. Nothing is sent to any other company: an address that Cloudflare gives no place
-for is shown as *Unknown*. Addresses that are not on the internet are named for what they are (this server, the local network, Tailscale).
+location headers" setting is on for the domain. They are believed only for a request that was handed over on this server itself, and only when the address they are about
+(``cf-connecting-ip``) is the address being shown. Nothing is sent to any other company: an address that Cloudflare gives no place for is shown as *Unknown*. Addresses that are not on the internet are named for what they are (this server, the local network, Tailscale).
 """
 from __future__ import annotations
 
@@ -55,11 +60,25 @@ CLOUDFLARE = ("cf-ray", "cf-connecting-ip")                                 # on
 _ODD = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069<>]")
 
 
-def _loopback(addr: str) -> bool:
+def _loopback(addr) -> bool:
     try:
-        return ipaddress.ip_address(addr.split("%")[0]).is_loopback
+        return ipaddress.ip_address(str(addr or "").split("%")[0]).is_loopback
     except ValueError:
         return False
+
+
+def _peer(request) -> str:
+    """The address the web server gives for where the request came from ("" when it gives none)."""
+    return (request.client.host if request.client else "") or ""
+
+
+def _arrived_on(request) -> str:
+    """The address of this server that the request arrived on ("" when that cannot be told: a Unix socket, or something that is not a real request)."""
+    srv = (getattr(request, "scope", None) or {}).get("server")
+    try:
+        return str(srv[0] or "")
+    except (TypeError, IndexError, KeyError):
+        return ""
 
 
 def _text(raw: str, limit: int = 80) -> str:
@@ -87,17 +106,25 @@ def arrival(request) -> str:
     handed on then. None of these means refused. They say how much the address may be trusted for."""
     if any(h in request.headers for h in CLOUDFLARE):
         return "public"
-    srv = request.scope.get("server")
     try:
-        here = ipaddress.ip_address(str(srv[0]).split("%")[0])
-    except (TypeError, ValueError, IndexError, KeyError):
+        here = ipaddress.ip_address(_arrived_on(request).split("%")[0])
+    except ValueError:
         return "passed"
     return "passed" if here.is_loopback or any(h in request.headers for h in PASSED_ON) else "direct"
 
 
+def _from_this_server(request) -> bool:
+    """Was this request handed over by a program on this server itself, the way the Cloudflare tunnel hands over every visitor of the public address? Then, and only then, what
+    Cloudflare's headers say is believed. Either the connection came from this server's loopback address, or (the web server has already put the visitor's address in its place) it
+    arrived ON the loopback address. Nobody on the network or out on the Internet can make a connection arrive there."""
+    return _loopback(_peer(request)) or _loopback(_arrived_on(request))
+
+
 def client_ip(request) -> str:
-    """The address the visitor really came from (see the top of this file)."""
-    peer = request.client.host if request.client else ""
+    """The address the visitor really came from (see the top of this file). When the web server has already taken the visitor's address from what the tunnel wrote, that address is used
+    as it is: cf-connecting-ip is only turned to while the request still shows this server's own address. (A forwarder other than Cloudflare may hand a visitor's own cf-connecting-ip
+    on untouched, and the limits on signing in are counted by this address.)"""
+    peer = _peer(request)
     if _loopback(peer):
         try:
             seen = ipaddress.ip_address((request.headers.get("cf-connecting-ip") or "").strip())
@@ -120,9 +147,15 @@ def place_of(request, ip: str) -> str:
         return "Tailscale network"
     if not a.is_global:
         return "Local network"
-    peer = request.client.host if request.client else ""
-    if not _loopback(peer):                                                      # not through the tunnel: nobody has said where this address is
+    if not _from_this_server(request):                                           # not through the tunnel: nobody has said where this address is
         return "Unknown"
+    named = (request.headers.get("cf-connecting-ip") or "").strip()
+    if named:                                                                    # the place Cloudflare gives is the place of the address it names: is that this one?
+        try:
+            if ipaddress.ip_address(named) != a:
+                return "Unknown"
+        except ValueError:
+            return "Unknown"
     code = _text(request.headers.get("cf-ipcountry"), 2).upper()
     if code in SPECIAL:
         return SPECIAL[code]

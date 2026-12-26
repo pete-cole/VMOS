@@ -100,8 +100,11 @@ class LibSaveIn(BaseModel):
     id: str = Field("", max_length=40)
 
 
+MAX_TEMPLATES_B64 = 56_000_000                                                  # the zip as it is sent (base64): dirtemplates.MAX_ZIP and a third more. api.py lets this door take that much (bodylimit)
+
+
 class TemplatesIn(AdminIn):
-    file: str = Field(min_length=8, max_length=56_000_000)                      # the zip of the PolicyDefinitions folder, base64
+    file: str = Field(min_length=8, max_length=MAX_TEMPLATES_B64)               # the zip of the PolicyDefinitions folder, base64
     name: str = Field("", max_length=120)
     merge: bool = False
 

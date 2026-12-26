@@ -32,6 +32,7 @@ from .adminwin import CHOICES as WINDOW_CHOICES
 from .vault import AuthError, LockedOut, WINDOW_KEY
 from .stagemode import build_info
 from .squeeze import Squeeze
+from .bodylimit import BodyLimit, SLACK
 
 STATIC = Path(__file__).parent / "static"
 PUBLIC_FILES = ("/static/", "/guide/")                                              # the program's own files: kept by the browser, which asks each time whether they changed
@@ -424,6 +425,28 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 core.audit.log("preview.denied", method=request.method, path=p)
             except Exception:
                 pass
+
+    def admin_console(scope) -> bool:
+        """Does this request come from a signed-in administrator's console? Asked by the layer below before anything of the request is read, so it says what valid_token (further down)
+        will say once the request has been read, without counting as use. A console that was earned through a portal sign-in is an administrator's only while that sign-in is still there
+        and is an administrator's own. The Public Preview's limited console never is: not while its visitor is signed in, and not afterwards either, when the console's cookie outlives
+        the sign-in for a while (it would otherwise pass for an administrator's exactly then)."""
+        tok = Request(scope).cookies.get(CK)
+        if not tok or not alive(tok):
+            return False
+        lk = linked.get(tok)
+        if not lk:
+            return True                                                       # signed in with the volume password itself
+        try:
+            s = portal.session(lk, live=False)                                # (also brings the sign-in up to date: a role that was changed, an account that was switched off)
+        except (PortalAuth, PortalLocked, PortalMustChange):
+            return False
+        return s.kind == "admin" and not s.pending and not core.previewer.is_preview(s.uid)
+
+    # How much a request may send before it is answered (vmos/bodylimit.py). Added here, before the layer that screens requests, so that it sits inside it: what that layer turns away is
+    # never read at all, and an answer from here gets its headers. The two doors that take a whole file as one piece say themselves how much (their own limit for that field).
+    from . import devapi as _devapi, dirapi as _dirapi
+    app.add_middleware(BodyLimit, admin=admin_console, big={"/api/dev/config/check": _devapi.MAX_CONFIG_B64 + SLACK, "/api/directory/policies/templates/import": _dirapi.MAX_TEMPLATES_B64 + SLACK})
 
     @app.middleware("http")
     async def guard(request: Request, call_next):

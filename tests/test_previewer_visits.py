@@ -94,6 +94,31 @@ def test_the_cloudflare_headers_are_believed_only_when_the_request_comes_from_th
     assert c.get("/api/dev/preview").json()["visits"]["unique"] == 3
 
 
+def test_a_visitor_through_the_tunnel_is_placed_under_the_real_web_server_which_has_already_swapped_the_address_in(web, world):
+    """The log said "Unknown" for every visitor through the public address: the web server (uvicorn, as `vmos serve` starts it) replaces the tunnel's own address with the visitor's before the
+    program sees the request, and the place was only believed for a request that still showed the tunnel's address. Tried here with the real web server over real connections."""
+    import realserver as RS
+    c, app = web
+    core, _ = world
+    on(c)
+    me = RS.own_address()
+    sam, zoe, ann = next(_emails), next(_emails), next(_emails)
+    for e in (sam, zoe, ann):
+        join(core, e, PW)
+    with RS.Up(app, "127.0.0.1", *([me] if me else [])) as s:
+        tunnel = {"X-Forwarded-For": GOOD, "CF-Connecting-IP": GOOD, "CF-Ray": "8f1c2d3e-KBP", "CF-IPCountry": "UA", "CF-IPCity": "Kyiv", "CF-Region": "Kyiv City"}
+        assert RS.send("127.0.0.1", s.port["127.0.0.1"], "/api/portal/login", {"name": sam, "password": PW}, tunnel)[0] == 200
+        six = {"X-Forwarded-For": "2606:4700:4700::1111", "CF-Connecting-IP": "2606:4700:4700::1111", "CF-Ray": "8f1c2d3e-ZRH", "CF-IPCountry": "CH"}
+        assert RS.send("127.0.0.1", s.port["127.0.0.1"], "/api/portal/login", {"name": zoe, "password": PW}, six)[0] == 200
+        if me:                                                              # somebody on the network who writes the same headers on a request of their own: not believed
+            assert RS.send(me, s.port[me], "/api/portal/login", {"name": ann, "password": PW}, {**tunnel, "CF-Connecting-IP": OTHER, "X-Forwarded-For": OTHER})[0] == 200
+    got = [(i["ip"], i["place"], i["who"]) for i in c.get("/api/dev/preview").json()["visits"]["items"]]
+    assert got[-2:] == [("2606:4700:4700::1111", "Switzerland", member_name(zoe)), (GOOD, "Kyiv, Kyiv City, Ukraine", member_name(sam))]
+    if me:
+        import ipaddress
+        assert got[0] == (me, "Unknown" if ipaddress.ip_address(me).is_global else "Local network", member_name(ann))
+
+
 def test_comments_carry_the_time_the_address_and_the_place(web, world):
     c, app = web
     core, _ = world
@@ -187,10 +212,12 @@ def test_an_older_vault_gains_the_new_columns(tmp_path):
     assert again.q("SELECT COUNT(*) n FROM preview_visits")[0]["n"] == 0
 
 
-class Req:                                                           # just enough of a request for visitor.who: where it came from and what it said
-    def __init__(self, host, **headers):
+class Req:                                                           # just enough of a request for visitor.who: where it came from, which of the server's addresses it arrived on, and what it said
+    def __init__(self, host, on=None, **headers):
         self.client = type("C", (), {"host": host})() if host else None
         self.headers = {k.replace("_", "-"): v for k, v in headers.items()}
+        if on is not None:
+            self.scope = {"server": on}
 
 
 def test_what_each_kind_of_address_is_called():
@@ -208,4 +235,22 @@ def test_what_each_kind_of_address_is_called():
     assert who(Req("127.0.0.1", cf_connecting_ip="not an address", cf_ipcountry="UA")) == ("127.0.0.1", "This server")
     assert who(Req("8.8.8.8", cf_connecting_ip="1.1.1.1", cf_ipcountry="UA")) == ("8.8.8.8", "Unknown")                                      # written by somebody who reached us directly
     assert who(Req(None)) == ("", "")
+    # as the real web server hands a tunnel visitor on: it has already put the visitor's address in place of the tunnel's own, so the request is known by the address it ARRIVED ON
+    kyiv = dict(cf_connecting_ip="8.8.4.4", cf_ipcountry="UA", cf_ipcity="Kyiv", cf_region="Kyiv City")
+    assert who(Req("8.8.4.4", on=("127.0.0.1", 8443), **kyiv)) == ("8.8.4.4", "Kyiv, Kyiv City, Ukraine")
+    assert who(Req("2606:4700:4700::1111", on=("::1", 8443), cf_connecting_ip="2606:4700:4700::1111", cf_ipcountry="DE")) == ("2606:4700:4700::1111", "Germany")
+    assert who(Req("8.8.4.4", on=("127.0.0.1", 8443))) == ("8.8.4.4", "Unknown")                                                              # (the tunnel said nothing about the place)
+    assert who(Req("8.8.4.4", on=("192.168.1.10", 8443), **kyiv)) == ("8.8.4.4", "Unknown")                                                   # straight from outside, the headers written by the sender
+    assert who(Req("192.168.1.20", on=("192.168.1.10", 8443), **kyiv)) == ("192.168.1.20", "Local network")
+    for odd in (None, (), ("",), [None, 1], "x", ("not an address", 1)):                                                                      # where it arrived cannot be told: nothing is believed
+        assert who(Req("8.8.4.4", on=odd, **kyiv)) == ("8.8.4.4", "Unknown"), odd
+    # a forwarder on this server other than Cloudflare gave 9.9.9.9, and the sender wrote Cloudflare's headers about somebody else: the address stays the forwarder's (the limits on
+    # signing in are counted by it), and a place that is about another address is not shown for this one
+    other = dict(cf_connecting_ip="8.8.4.4", cf_ipcountry="UA", cf_ipcity="Kyiv")
+    assert who(Req("9.9.9.9", on=("127.0.0.1", 8443), **other)) == ("9.9.9.9", "Unknown") and client_ip(Req("9.9.9.9", on=("127.0.0.1", 8443), **other)) == "9.9.9.9"
+    assert who(Req("9.9.9.9", on=("127.0.0.1", 8443), cf_connecting_ip="junk", cf_ipcountry="UA")) == ("9.9.9.9", "Unknown")
+    assert who(Req("9.9.9.9", on=("127.0.0.1", 8443), cf_ipcountry="UA")) == ("9.9.9.9", "Ukraine")                                           # (Cloudflare set to keep the address to itself)
+    none = Req(None, on=("127.0.0.1", 8443))
+    none.client = type("C", (), {"host": None})()                                                                                             # (an older web server can hand on no address at all)
+    assert who(none) == ("", "")
     assert client_ip(Req("127.0.0.1", cf_connecting_ip="100.64.0.9")) == "127.0.0.1" and place_of(Req(None), "junk") == ""

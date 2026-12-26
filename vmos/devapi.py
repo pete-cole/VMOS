@@ -82,8 +82,11 @@ class UpdateIn(BaseModel):
     approved: bool = False
 
 
+MAX_CONFIG_B64 = 70_000_000                                                    # the saved set-up as it is sent (base64): configbak.MAX_FILE and a third more. api.py lets this door take that much (bodylimit)
+
+
 class ConfigCheckIn(BaseModel):
-    file: str = Field(min_length=8, max_length=70_000_000)                     # the saved file, base64
+    file: str = Field(min_length=8, max_length=MAX_CONFIG_B64)                 # the saved file, base64
     volume_password: str = Field(min_length=1, max_length=200)                 # the volume password of the server it was saved from
 
 

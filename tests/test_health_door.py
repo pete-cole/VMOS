@@ -8,19 +8,17 @@ addresses, as `vmos serve` starts it) and talks to it over real connections; the
 Not tried here: Cloudflare itself ("as Cloudflare hands it on" below is what its documentation says it sends, the visitor's real address last in X-Forwarded-For and its own marks, put on a
 request by hand); Windows PowerShell 5.1 and the Mac (the way Windows sends a report, waiting for the go-ahead, is played by hand over a plain connection)."""
 import datetime as dt
-import http.client
-import ipaddress
 import json
 import os
-import select
 import socket
-import threading
 import time
 
 import pytest
 from fastapi.testclient import TestClient
 
+import realserver as RS
 from conftest import ADM
+from realserver import Up, own_address
 from test_console_api import site            # noqa: F401,F811  (fixture)
 from test_health import INTERNET, IP, KEV, URL, enrol, hl_ok, lab, upd, win_report            # noqa: F401,F811  (lab is a fixture)
 from test_portal_api import post
@@ -174,54 +172,6 @@ def test_a_check_in_still_on_its_way_while_the_vault_is_locked_and_opened_again_
 
 
 # ---- the real web server, over real connections -------------------------------------------------------------------------------------------
-def own_address():
-    """An address of this computer that is not its loopback one, or None."""
-    for far in ("192.0.2.1", "10.255.255.255", "8.8.8.8"):
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            s.connect((far, 9))                                                       # (nothing is sent: this only asks which address would be used)
-            a = s.getsockname()[0]
-            if not ipaddress.ip_address(a).is_loopback:
-                return a
-        except OSError:
-            pass
-        finally:
-            s.close()
-    return None
-
-
-class Up:
-    """The program under the real web server, started the way `vmos serve` starts it (uvicorn's own defaults for forwarded addresses), listening on exactly the addresses asked for and on no
-    other, each on a free port: .port[address]."""
-
-    def __init__(self, app, *hosts, cert=None, keyfile=None):
-        import uvicorn
-        self.socks, self.port = [], {}
-        for host in hosts or ("127.0.0.1",):
-            s = socket.socket()
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            s.bind((host, 0))
-            self.socks.append(s)
-            self.port[host] = s.getsockname()[1]
-        kw = dict(ssl_certfile=str(cert), ssl_keyfile=str(keyfile)) if cert else {}
-        self.server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="off", ws_per_message_deflate=False, **kw))
-        self.t = threading.Thread(target=self.server.run, kwargs={"sockets": self.socks}, daemon=True)
-
-    def __enter__(self):
-        self.t.start()
-        for _ in range(400):
-            if self.server.started:
-                return self
-            time.sleep(0.025)
-        raise RuntimeError("the web server did not start")
-
-    def __exit__(self, *a):
-        self.server.should_exit = True
-        self.t.join(15)
-        for s in self.socks:
-            s.close()
-
-
 def watch(monkeypatch):
     """What the doors made of each request: [(how it arrived, the address it arrived on, the address it seems to come from)]."""
     seen = []
@@ -235,14 +185,7 @@ def watch(monkeypatch):
 
 
 def send(host, port, path, body, headers):
-    c = http.client.HTTPConnection(host, port, timeout=30)
-    try:
-        c.request("POST", path, json.dumps(body).encode(), {"Content-Type": "application/json", "X-VMOS": "1", **headers})
-        r = c.getresponse()
-        raw = r.read()
-        return r.status, (json.loads(raw) if raw[:1] == b"{" else {})
-    finally:
-        c.close()
+    return RS.send(host, port, path, body, headers)[:2]
 
 
 def test_what_the_real_web_server_makes_of_each_way_in_a_cut_off_stays_and_the_list_is_never_jammed(lab, monkeypatch):
@@ -287,42 +230,9 @@ def test_what_the_real_web_server_makes_of_each_way_in_a_cut_off_stays_and_the_l
         assert st == 403 and "public address" in d["error"] and h.code_info(code, "linux")["url"] == URL
 
 
-def pour(port, token, megabytes, host="127.0.0.1"):
-    """Offers a check-in of `megabytes` with no stated length, a quarter of a megabyte at a time, and stops as soon as the server answers. (bytes it took, status)"""
-    s = socket.create_connection((host, port), timeout=30)
-    s.sendall(f"POST /agent/checkin HTTP/1.1\r\nHost: {host}:{port}\r\nX-VMOS: 1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n".encode())
-    piece = b" " * (256 << 10)
-    frame = b"%x\r\n" % len(piece) + piece + b"\r\n"
-    took, left, answer, end = 0, b"", b"", time.time() + 60
-    s.setblocking(False)
-    try:
-        while time.time() < end and took < megabytes << 20:
-            r, w, _ = select.select([s], [s], [], 2)
-            if r:
-                try:
-                    answer = s.recv(65536)
-                except OSError:
-                    pass
-                break
-            if w:
-                left = left or frame
-                try:
-                    n = s.send(left)
-                except (BlockingIOError, InterruptedError):
-                    continue
-                except OSError:
-                    break                                                              # the server closed the connection under it
-                took, left = took + n, left[n:]
-        if not answer:
-            s.setblocking(True)
-            s.settimeout(10)
-            try:
-                answer = s.recv(65536)
-            except OSError:
-                answer = b""
-    finally:
-        s.close()
-    return took, (int(answer.split()[1]) if answer.startswith(b"HTTP/") else 0)
+def pour(port, token, megabytes):
+    """Offers a check-in of `megabytes` with no stated length and stops as soon as the server answers. (bytes it got rid of, status)"""
+    return RS.pour(port, "/agent/checkin", megabytes, {"Authorization": "Bearer " + token})
 
 
 def test_the_real_web_server_answers_a_key_nobody_has_at_once_and_stops_taking_a_report_in_at_the_limit(lab):
