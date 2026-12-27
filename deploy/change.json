@@ -1,16 +1,22 @@
 {
- "id": "c-20261227-144349",
- "title": "Invite an account by e-mail (1-hour link)",
- "summary": "Admins can add an account (including administrators) by e-mail: Yado One sends a single-use link, valid one hour, where the new person sets their own password. The admin never sees it.",
+ "id": "c-20261227-153136",
+ "title": "Approve patches with my phone",
+ "summary": "The Patch dialog now lets you approve a patch run with a number + fingerprint on your paired phone, instead of typing the admin password.",
  "changes": [
-  "Add a local account has an 'E-mail them a one-time set-up link' option",
-  "New /join page where the invited person chooses their own password; key made only then"
+  "New 'Approve this patch on my phone' button in the Patch dialog",
+  "Same security as the password: admin secret required, audited, one request per console",
+  "Hidden when an update still needs a decision (those still use the password)"
  ],
  "pages": [
   {
-   "title": "Directory Services",
-   "route": "directory",
-   "shot": "deploy/previews/directory.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "Security",
+   "route": "security",
+   "shot": "deploy/previews/security.png"
   }
  ]
 }
