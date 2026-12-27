@@ -847,3 +847,53 @@ def test_the_apps_version_is_learnt_from_its_daily_check_too_and_switching_off_f
     ok(call(w.c, f"/api/app/device/{w.p.device}/approvals/off"))
     assert w.p.device not in w.core.approvals.notice_state
     assert row(w)["appver"]["state"] in ("unlistened", "current")
+
+
+# ---- approving a patch run with a fingerprint --------------------------------------------------------------------------------------------------
+
+def test_a_fingerprint_approves_a_patch_run_and_carries_the_options(world):
+    w = world
+    switch_on(w)
+    tell_caps(w)                                                                                          # the app can answer "dev"-kind requests, which patch approval uses
+    seen = {}
+
+    def fake_patch(admin_pw, vids=None, cves=None, restart=None, restore_point=None, dry_run=False, kb_choices=None, approved=False):
+        seen.update(admin_pw=admin_pw, vids=vids, cves=cves, restart=restart, restore_point=restore_point, dry_run=dry_run, kb_choices=kb_choices, approved=approved)
+        return {"job": "p1", "state": "running"}
+
+    w.core.vuln.patch = fake_patch
+    r = w.c.post("/api/approve/patch", json={"vids": ["vm1"], "cves": ["CVE-1"], "restart": True, "restore_point": False, "dry_run": False}, headers=H)
+    assert r.status_code == 200, r.text
+    v = r.json()
+    req = wait_for(w.sim.requests)[0]
+    assert req[2]["p"] == "dev" and req[2]["code"] == v["code"]
+    w.sim.answer(req, secret=w.sim.s_vol)                                                                 # the volume secret, not the admin one
+    done = poll(w.c, f"/api/approve/patch/{v['token']}")
+    assert done.json()["state"] == "failed"                                                               # a patch is an admin action: the volume secret does not authorise it
+    assert not seen                                                                                       # and patch() never ran
+    time.sleep(4.1)
+    r = w.c.post("/api/approve/patch", json={"vids": ["vm1"], "cves": ["CVE-1"], "restart": True, "restore_point": False, "dry_run": False}, headers=H)
+    v = r.json()
+    w.sim.answer(wait_for(w.sim.requests)[0])                                                             # the right number and the admin secret
+    done = poll(w.c, f"/api/approve/patch/{v['token']}")
+    assert done.json()["state"] == "done", done.text
+    assert done.json()["res"] == {"job": "p1", "state": "running"}
+    assert seen["approved"] is True and seen["admin_pw"] is None                                          # patch ran with no admin password: the phone approval is the authorisation
+    assert seen["vids"] == ["vm1"] and seen["cves"] == ["CVE-1"] and seen["restart"] is True and seen["restore_point"] is False and seen["dry_run"] is False
+    assert seen["kb_choices"] is None                                                                     # a phone approval never carries kb decisions
+    ev = [e for e in w.core.audit.read(500) if e.get("action") == "vuln.patch"]
+    assert ev and ev[-1].get("via") == "phone" and ev[-1].get("phone") == w.p.device                      # written down, and by which phone
+
+
+def test_a_patch_approval_cannot_be_collected_by_another_console(world):
+    w = world
+    switch_on(w)
+    tell_caps(w)
+    w.core.vuln.patch = lambda *a, **k: {"job": "p2", "state": "running"}
+    r = w.c.post("/api/approve/patch", json={"vids": ["vm1"]}, headers=H)
+    v = r.json()
+    w.sim.answer(wait_for(w.sim.requests)[0])
+    other = TestClient(w.app)
+    assert other.post("/api/unlock", json={"volume_password": VOL}, headers=H).status_code == 200
+    assert other.get(f"/api/approve/patch/{v['token']}").status_code == 404                               # another signed-in console cannot pick up this one's approval
+    assert poll(w.c, f"/api/approve/patch/{v['token']}").json()["state"] == "done"

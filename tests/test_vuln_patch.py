@@ -144,6 +144,8 @@ def test_patching_needs_the_administrator_password_and_something_to_do(lab):
     with pytest.raises(VulnError, match="nothing to patch"):
         lab.svc.patch(ADM)                                                                                      # not read yet: nothing known
     lab.run(lambda: lab.svc.check("awake"))
+    with pytest.raises(VulnError, match="cannot be approved by phone"):
+        lab.svc.patch(None, [a], kb_choices=[{"kb": "5001234", "reject": True}], approved=True)            # a phone approval never carries a decision on a flagged update
     with pytest.raises(AuthError):
         lab.svc.patch("wrong-Admin-1!zz", [a])
     with pytest.raises(AuthError):

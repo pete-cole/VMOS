@@ -2,6 +2,7 @@
 import { h, icon, toast, modal, askAdmin, clear, adminHook } from "../dom.js";
 import { api, WINDOW_PW } from "../api.js";
 import { check, note, seg } from "./netkit.js";
+import { phonePanel } from "../phoneapprove.js";
 import { plural, names, whoHas, fixLine, kbNote, kbRows, kbWhy, loadKbInfo, decideKb, link } from "./vkit.js";
 
 /** The admin password field. While an admin window is open nothing is asked: the page fills the field in itself (api() sends that stand-in as an empty password, which the server accepts only while the window is open). */
@@ -54,13 +55,14 @@ export async function patchDialog(app, { vids = null, cves = null, title = "Patc
     note("warn", h("b", {}, `${plural(flagged.length, "update")} in this list ${flagged.length === 1 ? "is" : "are"} documented as having problems. `), "Choose for each one. A rejected update is left out of the install on every machine, and stays rejected until you approve it again under Sources & alerts. Windows still installs the other updates it offers. A practice run shows exactly what it would install. Yado One cannot read ", link("https://patchmanagement.org/", "patchmanagement.org"), ", so add what you find there under Sources & alerts."),
     ...flagged.map((f) => h("div", { class: "prow" }, h("div", { class: "hint" }, `For ${names(f.mine)}`), ...f.why.slice(0, 3).map((e) => kbNote(e)), f.why.length > 3 ? h("div", { class: "hint" }, `and ${f.why.length - 3} more listed problems: see Sources & alerts`) : null,
       h("div", { class: "row", style: { gap: "10px", marginTop: "8px" } }, h("b", {}, `KB${f.kb}:`), f.pick.el)))) : null;
+  const phoneSlot = h("div", {});
   const body = [h("p", { class: "muted", style: { marginBottom: "12px" } }, `${plural(plan.packages, "update")} will be installed on ${plural(work.length, "machine")}. Yado One reads every machine again afterwards to prove the weaknesses are gone.`),
     h("div", { class: "stack", style: { gap: "8px", marginBottom: "14px" } }, work.map(row)),
     disk.length ? note("info", h("b", {}, `${plural(disk.length, "machine")} will be shut down first. `), "Nothing is installed inside your machines: the update runs on the machine's disk from outside, so the machine has to be off. A machine that is open is asked to shut down the way its power button does, updated, and started again; whatever is open in it is closed, so save your work first.") : null,
     jobs.length ? note("info", h("b", {}, `${plural(jobs.length, "Windows machine")} will update itself. `), "Windows installs its own updates, so Yado One puts a one-time job on the machine's disk while it is switched off, starts it, and Windows runs the job once: it installs what Windows Update offers, restarts if it has to, and switches the machine off. Nothing stays installed in the machine afterwards. It usually takes 30 to 90 minutes, nobody can use the machine meanwhile, and it cannot be cancelled once Windows has started. A machine that is open is shut down first and started again afterwards; whatever is open in it is closed, so save your work first.") : null,
     flaggedBox,
     blocked.length ? note("warn", h("b", {}, "Left out. "), blocked.map((r) => `${r.name}: ${r.how_note}`).join(" ")) : null,
-    h("div", { class: "stack", style: { gap: "10px", margin: "14px 0" } }, rp.el, rs.el, dry ? dry.el : null), rest.length ? h("p", { class: "hint", style: { marginBottom: "12px" } }, `Left out: ${names(rest.map((r) => `${r.name} (${(r.how_note && !r.how ? "cannot be patched from here, see above" : (r.skip || "nothing to do")).replace(/\.$/, "").toLowerCase()})`))}.`) : null, pwBox(pw)];
+    h("div", { class: "stack", style: { gap: "10px", margin: "14px 0" } }, rp.el, rs.el, dry ? dry.el : null), rest.length ? h("p", { class: "hint", style: { marginBottom: "12px" } }, `Left out: ${names(rest.map((r) => `${r.name} (${(r.how_note && !r.how ? "cannot be patched from here, see above" : (r.skip || "nothing to do")).replace(/\.$/, "").toLowerCase()})`))}.`) : null, pwBox(pw), phoneSlot];
   const m = modal({ title: `${title}: ${plural(work.length, "machine")}`, kind: "admin", wide: true, body, actions: [{ label: "Cancel", kind: "ghost" },
     { label: work.length === 1 ? `Patch ${work[0].name}` : `Patch ${work.length} machines`, kind: "admin", icon: "key", close: false, onclick: async (e) => {
       if (!pw.value) { toast("Enter your admin password to approve.", "error"); pw.focus(); return false; }
@@ -70,6 +72,23 @@ export async function patchDialog(app, { vids = null, cves = null, title = "Patc
       try { await api("/api/vuln/patch", { admin_password: pw.value, vids: (practice ? jobs : work).map((r) => r.vid), cves, restart: rs.i.checked, restore_point: rp.i.checked, dry_run: practice, ...(kb_choices.length ? { kb_choices } : {}) }); pw.value = ""; m.close("ok"); app.watch(); toast(practice ? "The practice run has started. You can follow it here." : "Patching has started. You can follow it here.", "ok"); }
       catch (er) { b.disabled = false; toast(windowGone(pw, er), "error"); }
     } }] });
+  if (adminHook.phoneOk() && !flagged.length) {                 // approve this patch with a fingerprint on a paired phone (not available when some updates still need a decision)
+    const show = h("p", { class: "hint", role: "status", style: { marginTop: "8px" } });
+    const box = h("div", { class: "phoneunlock" });
+    const btn = h("button", { class: "btn block", type: "button" }, icon("phone", 18), "Approve this patch on my phone");
+    const idle = () => { box.replaceChildren(btn); btn.disabled = false; };
+    btn.addEventListener("click", () => {
+      btn.disabled = true; show.textContent = "";
+      const practice = !!(dry && dry.i.checked);
+      box.replaceChildren(phonePanel({
+        start: () => api("/api/approve/patch", { vids: (practice ? jobs : work).map((r) => r.vid), cves, restart: rs.i.checked, restore_point: rp.i.checked, dry_run: practice }),
+        poll: (t) => api(`/api/approve/patch/${t}`),
+        onEnd: (r) => { if (r.ok) { m.close("ok"); app.watch(); toast(practice ? "The practice run has started. You can follow it here." : "Patching has started. You can follow it here.", "ok"); } else { idle(); show.textContent = `${r.why} You can still type the admin password above.`; } },
+      }));
+    });
+    idle();
+    phoneSlot.append(h("div", { class: "orline" }, h("span", {}, "or")), box, show);
+  }
   setTimeout(() => pw.focus(), 50);
 }
 

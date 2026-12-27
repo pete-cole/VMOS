@@ -97,11 +97,14 @@ class PatchMixin:
         return {"commands": cmds, "packages": len(pk), "other": none, "restart": restart, "kernel": kernel, "unused": len(unused), "tidy": tidy}
 
     # ------------------------------------------------------------------------------------------------ patching
-    def patch(self, admin_pw, vids=None, cves=None, restart=None, restore_point=None, dry_run=False, kb_choices=None):
+    def patch(self, admin_pw, vids=None, cves=None, restart=None, restore_point=None, dry_run=False, kb_choices=None, approved=False):
         """Patch the listed machines (None = every machine that has something to install). One job, one machine at a time. kb_choices: the administrator's choice for each update that is
-        listed as having a problem ([{"kb", "reject"}]); it is stored first, so the install honours it."""
+        listed as having a problem ([{"kb", "reject"}]); it is stored first, so the install honours it. approved=True: the caller already authorised this on a paired phone (core.admin_phone),
+        so the admin-password gate is skipped (the phone approval is the authorisation and is already in the audit log)."""
         from .service import VulnError
         if kb_choices:
+            if approved:
+                raise VulnError("Updates that still need a decision cannot be approved by phone. Use the admin password for these.")
             self.kb_decide(admin_pw, kb_choices)
         prev = self.plan_preview(vids, cves)
         work = [r for r in prev["machines"] if r["plan"] and not r["plan"]["empty"] and r.get("how")]
@@ -120,7 +123,8 @@ class PatchMixin:
             raise VulnError(f"“{cur['name']}” belongs to a person who is using it now. Patching other machines would freeze their session. Try again when they have signed out.")
         s = self.settings()
         opts = {"restart": s["restart_after"] if restart is None else bool(restart), "restore_point": s["restore_point"] if restore_point is None else bool(restore_point), "dry": bool(dry_run)}
-        self.c.admin(admin_pw, "vuln.patch", vms=[r["vid"] for r in work][:20], cves=len(cves) if cves else "all", dry_run=bool(dry_run))
+        if not approved:                                        # a phone approval (core.admin_phone) has already authorised and audited this
+            self.c.admin(admin_pw, "vuln.patch", vms=[r["vid"] for r in work][:20], cves=len(cves) if cves else "all", dry_run=bool(dry_run))
         names = ", ".join(r["name"] for r in work[:3]) + (f" and {len(work) - 3} more" if len(work) > 3 else "")
         title = (f"Practice run on {names}" if len(work) <= 3 else f"Practice run on {len(work)} machines") if dry_run else f"Patching {names}" if len(work) <= 3 else f"Patching {len(work)} machines"
         order = [r["vid"] for r in sorted(work, key=lambda r: not r["awake"])]
