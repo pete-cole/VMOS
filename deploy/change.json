@@ -1,15 +1,16 @@
 {
- "id": "c-20261227-142329",
- "title": "Roles: intro trim + Local accounts button",
- "summary": "The Roles screen definition is tightened to 'what a role is', and the Users section now has a Local accounts button that takes you straight to where people are created.",
+ "id": "c-20261227-144349",
+ "title": "Invite an account by e-mail (1-hour link)",
+ "summary": "Admins can add an account (including administrators) by e-mail: Yado One sends a single-use link, valid one hour, where the new person sets their own password. The admin never sees it.",
  "changes": [
-  "Trimmed the Roles intro; added a Local accounts button in the Users section"
+  "Add a local account has an 'E-mail them a one-time set-up link' option",
+  "New /join page where the invited person chooses their own password; key made only then"
  ],
  "pages": [
   {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "Directory Services",
+   "route": "directory",
+   "shot": "deploy/previews/directory.png"
   }
  ]
 }
