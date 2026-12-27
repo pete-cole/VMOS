@@ -563,3 +563,27 @@ def test_the_linux_program_reads_this_computer_enrols_checks_in_and_obeys_only_t
     assert (tmp_path / "conf" / "status.txt").read_text().strip()
     assert ns["do"]("update-av")[0] and ns["do"]("restart")[0] and ns["do"]("rm -rf /") == (False, "Not something this program does.")
     assert ns["uninstall"]() == 0 and not (tmp_path / "conf").exists()
+
+
+def test_domain_enrolment_hands_a_computer_its_own_code_without_pre_registering_it(lab):
+    op, core, h = lab
+    assert h.domain_info()["set"] is False
+    with pytest.raises(HE.HealthError):
+        h.domain_code("anything", "192.168.1.90", "PC-1", "windows", URL)        # off: nothing enrols
+    secret = h.domain_secret_new(ADM)["secret"]
+    assert secret and h.domain_info()["set"] is True
+    before = len(h.st["computers"])
+    r = h.domain_code(secret, "192.168.1.90", "SALES-PC", "windows", URL)         # a computer presents the secret from its own address
+    assert r["code"] and r["url"] == URL
+    out = h.agent_enrol(r["code"], "192.168.1.90", "SALES-PC")                     # and the code works through the ordinary enrolment door
+    assert out["id"] and len(h.st["computers"]) == before + 1
+    h.domain_code(secret, "192.168.1.90", "SALES-PC", "windows", URL)             # the same computer asking again is reused, never duplicated
+    assert len(h.st["computers"]) == before + 1
+    with pytest.raises(HE.HealthError):
+        h.domain_code("wrong-secret", "192.168.1.91", "X", "windows", URL)        # a wrong secret is refused
+    with pytest.raises(HE.HealthError):
+        h.domain_code(secret, "192.168.1.92", "Y", "windows", URL, how="public")  # and so is a request through the public address
+    h.domain_secret_clear(ADM)
+    assert h.domain_info()["set"] is False
+    with pytest.raises(HE.HealthError):
+        h.domain_code(secret, "192.168.1.90", "SALES-PC", "windows", URL)         # revoked

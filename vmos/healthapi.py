@@ -84,7 +84,16 @@ def register(app, core, S):
     def health_overview(request: Request):
         d = hl().overview()
         d["server"] = {k: v for k, v in server_info(core, request).items() if k != "pins"}
+        d["domain"] = hl().domain_info()
         return d
+
+    @app.post("/api/health/domain/new", dependencies=S)
+    def health_domain_new(b: Pw):
+        return hl().domain_secret_new(b.admin_password)
+
+    @app.post("/api/health/domain/clear", dependencies=S)
+    def health_domain_clear(b: Pw):
+        return hl().domain_secret_clear(b.admin_password)
 
     @app.post("/api/health/enrol", dependencies=S)
     def health_enrol(b: EnrolIn, request: Request):
@@ -175,6 +184,14 @@ def register(app, core, S):
         how = not_public(request)
         b = await body_of(request, MAX_ENROL)
         return hl().agent_enrol(str(b.get("code") or ""), ip_of(request), str(b.get("host") or ""), b.get("v") if isinstance(b.get("v"), int) else 1, how)
+
+    @app.post("/agent/domain")
+    async def agent_domain(request: Request):
+        how = not_public(request)
+        b = await body_of(request, MAX_ENROL)
+        info = server_info(core, request)                           # the computer reaches this server on its LAN address, where the pinned certificate matches (not a public name)
+        url = f"{info['scheme']}://{info['host']}:{info['port']}" if info.get("host") else f"{info['scheme']}://{request.headers.get('host') or ''}"
+        return hl().domain_code(str(b.get("domain") or ""), ip_of(request), str(b.get("host") or ""), str(b.get("kind") or ""), url, how)
 
     @app.post("/agent/checkin")
     async def agent_checkin(request: Request):

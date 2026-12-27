@@ -27,7 +27,7 @@ from vmos import bodylimit as BL, devapi, dirapi
 
 BIG = {"/api/dev/config/check": devapi.MAX_CONFIG_B64 + BL.SLACK, "/api/directory/policies/templates/import": dirapi.MAX_TEMPLATES_B64 + BL.SLACK}
 OWN = {("PUT", "/api/images/{name}"), ("PUT", "/api/vms/{vid}/fs/upload/{batch}"), ("PUT", "/api/drop/{batch}"), ("PUT", "/api/portal/drop/{batch}"),
-       ("POST", "/agent/enrol"), ("POST", "/agent/checkin"), ("POST", "/smart/enrol"), ("POST", "/smart/enrol/auto"), ("POST", "/smart/report")}          # the only doors that are left to limits of their own
+       ("POST", "/agent/enrol"), ("POST", "/agent/domain"), ("POST", "/agent/checkin"), ("POST", "/smart/enrol"), ("POST", "/smart/enrol/auto"), ("POST", "/smart/report")}          # the only doors that are left to limits of their own
 JSON = {**H, "Content-Type": "application/json"}
 READS = re.compile(r"\.(?:stream|body|form)\(\)|await\s+[\w.]+\.json\(\)")       # reading what a request sent, whatever the request is called there
 
@@ -70,7 +70,7 @@ def largest_field(model) -> int:
     return max([m.max_length for f in model.model_fields.values() for m in f.metadata if isinstance(getattr(m, "max_length", None), int)] or [0])
 
 
-def test_every_door_of_the_program_is_under_a_limit_except_the_nine_that_keep_their_own(site):
+def test_every_door_of_the_program_is_under_a_limit_except_the_ten_that_keep_their_own(site):
     app, op, core, g = site
     own, by_hand, seen = set(), set(), 0
     for m, written, path, r in doors(app):

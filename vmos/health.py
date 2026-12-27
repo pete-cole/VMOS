@@ -92,7 +92,7 @@ class Health:
             st = json.loads(core.index.kv_get(KV) or "{}")
         except (ValueError, TypeError):
             st = {}
-        self.st = {"policy": PO.clean_settings(st.get("policy")), "computers": st.get("computers") or {}, "codes": st.get("codes") or {}, "auto_fix": bool(st.get("auto_fix"))}
+        self.st = {"policy": PO.clean_settings(st.get("policy")), "computers": st.get("computers") or {}, "codes": st.get("codes") or {}, "auto_fix": bool(st.get("auto_fix")), "domain": st.get("domain") or {}}
         self._plan_seen = json.dumps(self.firewall_plan(), sort_keys=True)
 
     # ---- keeping things ---------------------------------------------------------------------------------------------------------------
@@ -151,6 +151,85 @@ class Health:
                 self._audit("health.firewall_failed", error=str(e)[:200])
 
     # ---- enrolling ----------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _blank(cid: str, name: str, ip: str, kind: str, host: str = "") -> dict:
+        return {"id": cid, "name": name, "ip": ip, "kind": kind, "host": host, "added": time.time(), "enrolled": 0, "key": "", "seen": 0, "agent": 0, "os": "", "level": "unknown",
+                "found": [], "warn_since": {}, "due": 0, "exposure": {}, "secluded": None, "exempt_until": 0, "directives": [], "remediation": None, "log": []}
+
+    # ---- domain (bulk) enrolment ------------------------------------------------------------------------------------------------------
+    # A GPO that deploys the check-in program to many computers cannot carry a one-time code for each. Instead the administrator turns on
+    # a single domain enrolment secret; a computer that reaches this server straight over its own connection (never through the public
+    # address) and presents the secret is given a one-time code for itself, found or newly made by its address, which it then uses through
+    # the ordinary enrolment door. The secret is distributed by the policy (it lives in SYSVOL, readable by domain computers), so it only
+    # ever lets a computer enrol ITSELF for the health check (something it could report as anyway); it is revocable and only works on the
+    # local network.
+    def domain_info(self) -> dict:
+        return {"set": bool((self.st.get("domain") or {}).get("hash"))}
+
+    def domain_secret_new(self, admin_pw: str) -> dict:
+        self.c.admin(admin_pw, "health.domain_secret")
+        token = secrets.token_urlsafe(24)
+        with self.mu:
+            self.st["domain"] = {"hash": _sha(token), "at": self.now()}
+            self._save()
+        self._audit("health.domain_secret")
+        return {"secret": token}
+
+    def domain_secret_clear(self, admin_pw: str) -> dict:
+        self.c.admin(admin_pw, "health.domain_secret_clear")
+        with self.mu:
+            self.st["domain"] = {}
+            self._save()
+        self._audit("health.domain_secret_clear")
+        return {"ok": True}
+
+    def _domain_name(self, base: str) -> str:
+        base = re.sub(r"[^A-Za-z0-9 ._-]", "", str(base or "").strip())[:40].strip()
+        if not NAME_RE.match(base or ""):
+            base = "Computer"
+        names = {x["name"].lower() for x in self.st["computers"].values()}
+        if base.lower() not in names:
+            return base
+        for i in range(2, 1000):
+            cand = f"{base} {i}"[:40]
+            if cand.lower() not in names:
+                return cand
+        return base
+
+    def domain_code(self, secret: str, ip: str, host: str, kind: str, url: str, how: str = "direct") -> dict:
+        """A computer presents the domain secret and is handed a one-time code for itself (by its own address). Same answer whether the
+        computer is new or already known; a new one is made, an existing one at this address (or host name) is reused, never duplicated."""
+        self._limit(f"domain:{clean_ip(ip)}", 10)                   # raises 429 itself when over
+        dom = self.st.get("domain") or {}
+        if not dom.get("hash") or not secret or not hmac.compare_digest(dom["hash"], _sha(str(secret))):
+            raise HealthError("Domain enrolment is not turned on, or that secret is not right.", 403)
+        if how == "public":
+            raise HealthError("A computer enrols from your own network, straight to this server, not through the server's public address.", 403)
+        ip = clean_ip(ip)
+        if kind not in KINDS:
+            raise HealthError("Say whether it is a Windows, Linux or Mac computer.")
+        if not URL_RE.match(url or ""):
+            raise HealthError("Give the address the computer will use to reach this server, like https://192.168.1.10:8443.")
+        host = str(host or "").strip()[:60]
+        with self.mu:
+            c = next((x for x in self.st["computers"].values() if x["ip"] == ip), None)
+            if c is None and host:
+                c = next((x for x in self.st["computers"].values() if (x.get("host") or "").lower() == host.lower()), None)
+            if c is None:
+                if len(self.st["computers"]) >= MAX_COMPUTERS:
+                    raise HealthError(f"Yado One keeps up to {MAX_COMPUTERS} computers in the health check.")
+                cid = secrets.token_hex(4)
+                c = self.st["computers"][cid] = self._blank(cid, self._domain_name(host or ip), ip, kind, host)
+            else:
+                c.update(kind=kind, ip=ip, host=host or c.get("host", ""))
+            self.st["codes"] = {h: v for h, v in self.st["codes"].items() if v["cid"] != c["id"] and v["exp"] > self.now()}
+            code = new_code()
+            self.st["codes"][_sha(code)] = {"cid": c["id"], "exp": self.now() + CODE_TTL, "url": url, "kind": kind}
+            self._note(c, "A one-time code was made for it by domain enrolment.")
+            self._save()
+        self._audit("health.domain_code", computer=c["id"], ip=ip)
+        return {"code": code, "expires": self.now() + CODE_TTL, "url": url, "kind": kind}
+
     def enrol(self, admin_pw: str, name: str, ip: str, kind: str, url: str = "") -> dict:
         """A one-time code for a computer: new, or one that is enrolled already and needs its program put on again. url is the VMOS server's address as the computer will reach it (https://192.168.1.10:8443).
         Returns {code, expires, computer, url}."""
@@ -171,8 +250,7 @@ class Health:
                 if any(x["name"].lower() == name.lower() for x in self.st["computers"].values()):
                     raise HealthError("Another computer already has that name.")
                 cid = secrets.token_hex(4)
-                c = self.st["computers"][cid] = {"id": cid, "name": name, "ip": ip, "kind": kind, "host": "", "added": self.now(), "enrolled": 0, "key": "", "seen": 0, "agent": 0, "os": "", "level": "unknown",
-                                                 "found": [], "warn_since": {}, "due": 0, "exposure": {}, "secluded": None, "exempt_until": 0, "directives": [], "remediation": None, "log": []}
+                c = self.st["computers"][cid] = self._blank(cid, name, ip, kind)
             else:
                 c.update(name=name, kind=kind)
             self.st["codes"] = {h: v for h, v in self.st["codes"].items() if v["cid"] != c["id"] and v["exp"] > self.now()}

@@ -32,7 +32,7 @@ SMALL = 1 << 20                       # anybody: a megabyte. The largest thing a
 ADMIN = 16 << 20                      # an administrator's console: forms and policies are a few hundred kilobytes at the very most
 SLACK = 64 << 10                      # what a door's own limit for one field is given on top, for the rest of what is sent with it
 STREAMED = re.compile(r"^/api/(?:images/[^/]+|vms/[^/]+/fs/upload/[^/]+|drop/[^/]+|portal/drop/[^/]+)\Z")          # PUT: an upload. Sign-in checked first, written away as it arrives, own limit
-SELF = frozenset(("/agent/enrol", "/agent/checkin", "/smart/enrol", "/smart/enrol/auto", "/smart/report"))         # POST: counts for itself (a key looked at first and its own limit, or 4 KB for the first message)
+SELF = frozenset(("/agent/enrol", "/agent/domain", "/agent/checkin", "/smart/enrol", "/smart/enrol/auto", "/smart/report"))         # POST: counts for itself (a key looked at first and its own limit, or 4 KB for the first message)
 QUIET = ("GET", "HEAD", "OPTIONS")    # nothing is read of these
 
 TOO_MUCH = "That is more than Yado One takes in at once here."
