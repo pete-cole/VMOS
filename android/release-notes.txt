@@ -1,5 +1,1 @@
-The app is now Yado One, with a new logo, and every message says Yado One.
-The app can now also reach your server through its public name, with no Tailscale.
-The Yado One logo now shows its name and keeps moving.
-New Yado One name and logo.
-Checks once a day for a newer app and offers to update it.
+Unlock Yado One straight from the app (number + fingerprint), and a Check for updates button on the Phone app page.

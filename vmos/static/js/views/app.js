@@ -8,6 +8,8 @@ const POLL_MS = 3000;
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, Math.floor(s % 60))).padStart(2, "0")}`;
 const code = (text) => h("div", { class: "appcode" }, h("code", {}, text), h("button", { class: "btn sm", type: "button", onclick: () => copyText(text) }, icon("copy", 15), "Copy"));
 const TS_CHIP = { running: ["ok", "Connected"], "needs-login": ["warn", "Not signed in"], "needs-approval": ["warn", "Waiting for approval"], stopped: ["warn", "Switched off"], missing: ["bad", "Not installed"], "no-access": ["bad", "Needs one command"], error: ["bad", "Problem"] };
+// The Yado One app exposes this bridge when the console is open inside it; older app versions do not have checkForUpdates, so the button hides itself for them.
+const appUpdateBridge = () => (typeof window !== "undefined" && window.VMOSPhone && typeof window.VMOSPhone.checkForUpdates === "function") ? window.VMOSPhone : null;
 
 export function mount() {
   let d = null, dead = false, timer = null, tick = null, shown = null, signing = false, busy = false;
@@ -36,6 +38,11 @@ export function mount() {
           ? `On. ${n ? `${n} paired ${n === 1 ? "phone" : "phones"} can` : "Paired phones can"} reach Yado One over Tailscale. Nothing else on Tailscale can.`
           : "Off. Nothing can reach Yado One over Tailscale, and no new QR code can be made. Phones you paired stay paired.")),
       sw)));
+    const bridge = appUpdateBridge();
+    if (bridge) sections.top.append(h("div", { class: "card", style: { marginTop: "12px" } }, h("div", { class: "row", style: { gap: "16px", flexWrap: "nowrap", alignItems: "center" } },
+      h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, "This phone's app"),
+        h("p", { class: "hint", style: { marginTop: "4px" } }, "Yado One checks for a newer app by itself, but you can look now. If one is ready, the app offers it and Android asks you to confirm the install.")),
+      h("button", { class: "btn", type: "button", onclick: () => { try { bridge.checkForUpdates(); toast("Checking for an app update…", "ok"); } catch { toast("Could not ask the app to check.", "error"); } } }, icon("refresh", 16), "Check for updates"))));
   }
 
   function paintWarn() {

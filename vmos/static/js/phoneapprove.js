@@ -53,20 +53,21 @@ export function phonePanel({ start, poll, onEnd }) {
 }
 
 /** The sign-in page: below the password field, "Unlock with my phone" and the panel that takes its place while it waits. */
-export function unlockWithPhone({ done }) {
+export function unlockWithPhone({ done, auto = false }) {
   const note = h("p", { class: "hint", role: "status" });
   const box = h("div", { class: "phoneunlock" });
   const btn = h("button", { class: "btn block", type: "button" }, icon("phone", 18), "Unlock with my phone");
   const idle = () => { box.replaceChildren(btn, note); btn.disabled = false; };
-  btn.addEventListener("click", () => {
+  const go = () => {
     btn.disabled = true; note.textContent = "";
     box.replaceChildren(phonePanel({
       start: () => api("/api/approve/unlock", {}),
       poll: (t) => api(`/api/approve/unlock/${t}`),
       onEnd: (r) => { if (r.ok) { box.replaceChildren(h("p", { class: "ok", role: "status" }, "Approved. Opening Yado One…")); done(); } else { idle(); note.textContent = `${r.why} You can still type the volume password.`; } },
     }));
-  });
-  idle();
+  };
+  btn.addEventListener("click", go);
+  if (auto) go(); else idle();                                   // auto: inside the Yado One app, ask the phone straight away so there is no web button to tap
   return box;
 }
 

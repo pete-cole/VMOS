@@ -57,8 +57,8 @@ def world(tmp_path):
     rig.close()
 
 
-def new_page(browser, w, width=1100, height=900, signed_in=False):
-    ctx = browser.new_context(viewport={"width": width, "height": height}, ignore_https_errors=True)
+def new_page(browser, w, width=1100, height=900, signed_in=False, ua=None):
+    ctx = browser.new_context(viewport={"width": width, "height": height}, ignore_https_errors=True, **({"user_agent": ua} if ua else {}))
     ctx.add_init_script("try { localStorage.setItem('vmos.tour', 'done'); } catch (e) {}")
     if signed_in:
         r = ctx.request.post(w.site.url + "/api/unlock", data=json.dumps({"volume_password": VOL}), headers=H)
@@ -119,6 +119,23 @@ def test_the_sign_in_page_offers_the_phone_and_the_phone_unlocks_it(browser, wor
     pg.locator(".lockcard").wait_for(state="detached", timeout=25000)             # (the "Approved. Opening VMOS" line is only there for a moment)
     assert w.core.vault.unlocked and not pg.errors
     assert any(e.get("event") == "vault.unlock" and e.get("via") == "phone" for e in w.core.audit.read(300))
+    ctx.close()
+
+
+def test_inside_the_app_the_unlock_page_asks_the_phone_without_a_tap(browser, world):
+    w = world
+    w.core.lock()
+    ctx, pg = new_page(browser, w, ua="Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 VMOSApp/1")   # the Yado One app's web view
+    pg.goto(w.site.url + "/")
+    shown = shown_code(pg)                                                                       # the waiting panel is up on its own: no "Unlock with my phone" tap
+    assert len(shown) == 2
+    req = the_request(w)
+    assert req[2]["code"] == shown and req[2]["p"] == "unlock"
+    assert pg.get_by_label("Volume password").is_visible()                                       # the password is still there to fall back on
+    assert not w.core.vault.unlocked
+    answer(w, req)
+    pg.locator(".lockcard").wait_for(state="detached", timeout=25000)
+    assert w.core.vault.unlocked and not pg.errors
     ctx.close()
 
 

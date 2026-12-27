@@ -98,6 +98,7 @@ public class MainActivity extends Activity {
     };
     private long lastSession, lastAuto;
     private String base = "";
+    private volatile String lastToken = "";                // the pass from the last sign-in, so the "Check for updates" button can ask the server
     private boolean webShown;
     private volatile long lastTouch;                       // when a finger last touched the page: the clipboard is only handed over just after one
     private View fullView;                                  // the page's own full-screen view (the machine's screen), while it is shown
@@ -272,6 +273,13 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     return "";
                 }
+            }
+
+            // The console's APP page shows a "Check for updates" button when it is open inside this app; it calls this. The check runs on its own thread and, if a newer app is
+            // ready, shows the usual "Update now / Later" question (Android still asks you to confirm the install). Only VMOS is ever loaded in this web view, so only VMOS can call it.
+            @JavascriptInterface
+            public void checkForUpdates() {
+                if (updater != null && base.length() > 0) updater.checkNow(base, lastToken);
             }
         }, "VMOSPhone");
         CookieManager.getInstance().setAcceptCookie(true);
@@ -604,6 +612,7 @@ public class MainActivity extends Activity {
             public void run() {
                 String old = base;
                 base = where;
+                lastToken = token;
                 CookieManager cm = CookieManager.getInstance();
                 cm.setCookie(where, "vmos_dev=" + token + "; Path=/; Secure; HttpOnly");
                 cm.flush();
