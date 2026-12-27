@@ -1,11 +1,10 @@
 {
- "id": "c-20261227-155253",
- "title": "Phone app: unlock from the app + check for updates",
- "summary": "Open the app on a sealed vault and it asks your phone to approve right away (no web button to tap). A new Check for updates button on the Phone app page. (Also includes: approve patches with your phone.)",
+ "id": "c-20261227-231450",
+ "title": "Fix: remove the false directory self-test check",
+ "summary": "The 'SYSVOL works by the domain name too' self-test check was a false failure on a real server and was rolling back your directory's Samba security update. Removed.",
  "changes": [
-  "Unlock straight from the app: pick a number and touch the sensor, no 'Unlock with my phone' tap",
-  "'Check for updates' button on the Phone app page (install still needs your confirmation)",
-  "Also in this preview: approve a patch run with your phone"
+  "Removed the \\domain\\sysvol self-test check that smbclient can't satisfy from the DC",
+  "Your directory's updates (incl. the Samba security update) can apply again"
  ],
  "pages": [
   {
@@ -14,9 +13,9 @@
    "shot": "deploy/previews/home.png"
   },
   {
-   "title": "Phone app",
-   "route": "app",
-   "shot": "deploy/previews/app.png"
+   "title": "Directory",
+   "route": "directory",
+   "shot": "deploy/previews/directory.png"
   }
  ]
 }
