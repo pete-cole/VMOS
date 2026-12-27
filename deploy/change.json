@@ -1,11 +1,12 @@
 {
- "id": "c-20261227-091414",
- "title": "Watcher auto-add, Group Policy deploy, and pen-test Kali exemption",
- "summary": "SmartSecurity watchers set themselves up with no code and use the LAN address; pre-existing domain computers can be given the health check by a generated Group Policy script; and the Outside-In Pen Test's Kali machine is left out of SmartSecurity automatically.",
+ "id": "c-20261227-092448",
+ "title": "Watcher auto-add, Group Policy deploy, one-computer installers, Kali exemption",
+ "summary": "SmartSecurity watchers set themselves up with no code; pre-existing computers can be given the health check by Group Policy or by a one-computer installer for Windows, Linux or Mac that works every time; and the pen-test Kali is left out of SmartSecurity automatically.",
  "changes": [
-  "SmartSecurity watcher enrols itself (a machine built from a template becomes its own), uses the server's LAN address, and resists tampering by a non-admin user",
-  "Seclusion: 'Deploy to many…' makes a Group Policy start-up script that installs the check-in program on pre-existing domain computers, skipping any that already have it",
-  "The Outside-In Pen Test's Kali machine is left out of SmartSecurity automatically; if that Kali is destroyed, the job prompts for a new one and exempts it in turn"
+  "One-computer installers (Windows, Linux, Mac) on Seclusion that install or repair, skip a computer that already has it, and always use the server's LAN address so the certificate check passes",
+  "SmartSecurity watcher enrols itself and resists tampering by a non-admin user; the enrolment command uses the LAN address",
+  "Group Policy start-up script installs the check-in program on pre-existing domain computers",
+  "The Outside-In Pen Test's Kali machine is left out of SmartSecurity automatically; a destroyed Kali prompts for a replacement"
  ],
  "pages": [
   {
