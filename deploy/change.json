@@ -1,14 +1,18 @@
 {
- "id": "c-20261227-090727",
- "title": "Watchers enrol themselves; deploy to many by Group Policy",
- "summary": "The SmartSecurity watcher sets itself up with no code and uses the LAN address; and pre-existing domain computers can be given the health check by a generated Group Policy start-up script.",
+ "id": "c-20261227-091414",
+ "title": "Watcher auto-add, Group Policy deploy, and pen-test Kali exemption",
+ "summary": "SmartSecurity watchers set themselves up with no code and use the LAN address; pre-existing domain computers can be given the health check by a generated Group Policy script; and the Outside-In Pen Test's Kali machine is left out of SmartSecurity automatically.",
  "changes": [
-  "SmartSecurity watcher enrols itself (template copies become their own machine) and uses the server's LAN address so its certificate check passes",
-  "Best-effort tamper-resistance on the watcher (a non-admin user or ordinary malware cannot change, stop or remove it)",
+  "SmartSecurity watcher enrols itself (a machine built from a template becomes its own), uses the server's LAN address, and resists tampering by a non-admin user",
   "Seclusion: 'Deploy to many…' makes a Group Policy start-up script that installs the check-in program on pre-existing domain computers, skipping any that already have it",
-  "Domain (bulk) enrolment: no per-computer code needed; the secret works only on the local network and is revocable"
+  "The Outside-In Pen Test's Kali machine is left out of SmartSecurity automatically; if that Kali is destroyed, the job prompts for a new one and exempts it in turn"
  ],
  "pages": [
+  {
+   "title": "Jobs",
+   "route": "jobs",
+   "shot": "deploy/previews/jobs.png"
+  },
   {
    "title": "SmartSecurity",
    "route": "smartsec",
