@@ -1,11 +1,10 @@
 {
- "id": "c-20261227-105940",
- "title": "Smart SCRUM Board on the Developers page",
- "summary": "A new button at the top of the Developers page opens the Smart SCRUM Board — the living record of the build (dev, marketing and documentation) on a calendar. It is for the signed-in administrator only.",
+ "id": "c-20261227-111208",
+ "title": "Smart SCRUM Board — working, restyled button",
+ "summary": "The Smart SCRUM Board now opens and works (the calendar, cards and buttons were blank before). The Developers-page button matches the Refresh button and is renamed Smart SCRUM Board.",
  "changes": [
-  "Open the Smart SCRUM Board button at the top of the Developers page",
-  "The board opens in its own tab at /scrum, admin console only",
-  "The board is now the single, version-controlled source of truth, kept up to date with every change"
+  "Fixed the blank board — its calendar, cards and buttons now work",
+  "Button restyled to match Refresh and renamed Smart SCRUM Board, above the Refresh/Lock row"
  ],
  "pages": [
   {
