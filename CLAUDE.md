@@ -26,6 +26,12 @@ At the end of a piece of work:
 
 If `git fetch` shows `origin/main` has moved (they published, or rolled back), bring your work up to date with `git merge origin/main` before the next preview. `tools/stage.py` stops and says so if it is needed.
 
+## The Smart SCRUM board (the living record — keep it up to date)
+
+`vmos/scrumboard.html` is the single, version-controlled record of the build: one sticky per activity (dev, marketing, documentation — executive/technical summary creation, deployments, tests), on a calendar by date, with the type colour (green New, blue Improvement, yellow Fix/Change, red Removal, plus Deployments), the GitHub branch/commit, the file(s) touched and, for a doc or a post, its full text or image. It is served at **`/scrum`** (admin console only, never the Public Preview or the public — it holds internal material) and opened from the **Open the Smart SCRUM Board** button at the top of the Developers page. It replaced an ad-hoc txt file and this chat log, where information went missing: the board is now the source of truth.
+
+**This is a standing duty, not a one-off.** With every piece of work, update the board in the same commit/preview: add a sticky when an activity starts (status `todo`), move it to `prog` (In Progress) while it is underway, and to `done` when it is complete and staged. The board is a plain HTML file with its data in the `<script id="board-data" type="application/json">` block; edit that JSON (every `<` written as `\u003c`), then stage `vmos/scrumboard.html` with the rest of the change so the preview and Publish Live carry it. Do not let the board drift behind what actually happened.
+
 ## What not to do
 
 * Do not push to `main`, merge `staging` into `main`, force-push anything, or cut a GitHub release unless the administrator asks for that specifically (for example when the Developers page itself is broken or not installed yet, so it cannot publish).
@@ -36,6 +42,7 @@ If `git fetch` shows `origin/main` has moved (they published, or rolled back), b
 
 | Part | Files |
 |---|---|
+| Smart SCRUM board (the living record; served at `/scrum`, admin console only via `valid_token` and not `pv_console`, opened from the **Open the Smart SCRUM Board** button at the top of the Developers page; data in a `board-data` JSON script block; keep it up to date with every change — see "The Smart SCRUM board" above) | `vmos/scrumboard.html`, `vmos/api.py` (`scrum_board`, `GET /scrum`), `vmos/static/js/views/developers.js` (`.dv-scrum` button), `vmos/static/css/app.css` (`.dv-scrum`) |
 | The page (the Hot Staging Zone link: `stagingHost` in `developers.js` swaps a public name for the server's own LAN address from `staging.addresses`, because a tunnel name does not carry port 8444; `running` lists the awake machines that block publishing, with a *Shut down* button that uses `/api/workspace/shutdown?vm=`; **Hot Staging address**: the zone's own public name, e.g. `staging.yado.one`, a second Cloudflare tunnel route to `https://localhost:8444` with certificate verification off, saved in the vault index kv `dev:staging_host` by `Dev.set_staging_host`, `POST /api/dev/staging/address`; `POST /api/dev/staging/address/check` = `Dev.check_staging_host`/`_probe_staging`, which asks `https://<name>/api/system/info` from the server (public addresses only, certificate checked, answer must say `staging: true`) and explains dns / private / tls / connect / tunnel / live / access / other; the name wins over the LAN address in `stagingHost`) | `vmos/static/js/views/developers.js`, `vmos/dev.py` (logic), `vmos/devapi.py` (web API) |
 | Backup / Restore Config (the setup as one file, for a new server) | `vmos/configbak.py` (file), `vmos/dev.py` + `vmos/devapi.py` (buttons), `deploy/devops.py` (`config-read`, `config-write`: the certificate and the restart) |
 | The Hot Staging Zone | `vmos/stagemode.py` (PREVIEW layer, copy of the live site), `deploy/vmos-staging.service`, `deploy/staging.sh` |

@@ -54,6 +54,15 @@ def test_a_sealed_yado_keeps_the_unlock_screen_on_the_main_address(app):
     assert is_console(front(app)) and is_console(front(app, "/admin"))                # nothing to sign in to until it is unlocked: unlocking is what the visitor is here for
 
 
+def test_scrum_board_is_for_the_signed_in_administrator_only(app):
+    app.post("/api/init", json={"volume_password": VOL, "admin_password": ADM}, headers=H)
+    r = front(app, "/scrum")                                                         # the administrator who just signed in gets the board
+    assert r.status_code == 200 and "SCRUM" in r.text
+    app.cookies.clear()                                                              # anyone else: no board, sent to the admin door, and nothing of the internal page leaks
+    r = front(app, "/scrum")
+    assert r.status_code == 302 and r.headers["location"] == "/admin" and "SCRUM" not in r.text
+
+
 @pytest.fixture
 def site(tmp_path):
     s = Site(tmp_path / "s", staging=True)

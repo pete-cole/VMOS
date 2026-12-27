@@ -543,6 +543,15 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def admin_door():
         return FileResponse(STATIC / "index.html")
 
+    @app.get("/scrum")
+    def scrum_board(request: Request):
+        # The Smart SCRUM board: the living record of the build (dev, marketing, documentation), opened in its own tab from the Developers page.
+        # It holds internal material (whitepapers, exec summaries), so it is for a signed-in administrator's console only, never the Public Preview, and never the public.
+        tok = request.cookies.get(CK)
+        if not valid_token(tok) or pv_console(tok):
+            return RedirectResponse("/admin", status_code=302, headers={"Cache-Control": "no-store"})
+        return FileResponse(Path(__file__).parent / "scrumboard.html", headers={"Cache-Control": "no-store"})
+
     # The certificate, for a PC that should stop warning about it (vmos/trust.py). Public like the guide: it is the certificate every visitor is shown anyway, never the key.
     @app.get("/trust", response_class=HTMLResponse)
     def trust_page(request: Request):

@@ -756,7 +756,10 @@ export function mount() {
   function draw() {
     if (dead || !st) return;
     const ro = st.staging_mode;
-    clear(el).append(h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Developers"),
+    clear(el).append(
+      h("a", { class: "btn primary dv-scrum", href: "/scrum", target: "_blank", rel: "noopener", title: "Opens the Smart SCRUM board calendar in a new tab" },
+        icon("list", 20), h("span", { class: "dv-scrum-main" }, "Open the Smart SCRUM Board"), h("span", { class: "dv-scrum-sub" }, "The living record of the build — dev, marketing & documentation")),
+      h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Developers"),
         h("p", {}, "Try changes in the Hot Staging Zone first, publish them to GitHub when you are happy, and go back to an earlier version if something goes wrong.")),
       h("button", { class: "btn", disabled: refreshing || ro, onclick: refresh }, icon("refresh", 17), "Refresh"), h("button", { class: "btn ghost", onclick: leave }, icon("lock", 17), "Lock this page")),
       ro ? h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, h("b", {}, "You are looking at the Hot Staging Zone. "), "Publishing and going back only work on the live site. This is how the page will look there.")) : null,
