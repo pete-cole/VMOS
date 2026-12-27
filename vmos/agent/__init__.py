@@ -19,6 +19,8 @@ HERE = Path(__file__).resolve().parent
 FILES = {"windows": ("windows.ps1.tpl", "vmos-health.ps1"), "linux": ("linux.py.tpl", "vmos-health.py"), "mac": ("mac.sh.tpl", "vmos-health.sh")}
 URL_RE = re.compile(r"^https?://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:\d{1,5})?\Z")
 CODE_RE = re.compile(r"^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}\Z")
+DOMAIN_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}\Z")                       # the domain (bulk) enrolment secret: what secrets.token_urlsafe makes
+PIN_RE = re.compile(r"^[0-9A-Fa-f]{64}\Z")
 
 
 def pins(cert_path) -> dict:
@@ -71,3 +73,19 @@ def commands(kind: str, url: str, code: str, pin: dict | None) -> dict:
         {"title": "Open a window", "text": where, "code": ""},
         {"title": "Download the program", "text": "This fetches the program from your VMOS server and checks that it really is your server" + note, "code": get},
         {"title": "Run it", "text": "It enrols this computer with the one-time code (the code works once and stops working after a day), then checks in by itself from then on.", "code": run}]}
+
+
+def gpo_deploy_script(url: str, pin: str, domain: str) -> str:
+    """The Windows computer-startup script an administrator deploys by Group Policy to install the check-in program on many
+    pre-existing domain computers. It enrols each one with the domain (bulk) secret, and does nothing on a computer that
+    already has the program. url, pin and the secret are checked first: this runs as SYSTEM on every domain computer."""
+    if not URL_RE.match(url or ""):
+        raise ValueError("The server address is not valid.")
+    if pin and not PIN_RE.match(pin):
+        raise ValueError("The certificate pin is not valid.")
+    if not DOMAIN_RE.match(domain or ""):
+        raise ValueError("The domain enrolment secret is not valid.")
+    text = (HERE / "gpo-deploy.ps1.tpl").read_text()
+    for k, v in (("@@URL@@", url), ("@@PIN_SHA256@@", pin or ""), ("@@DOMAIN@@", domain), ("@@PS_PIN@@", PS_PIN)):
+        text = text.replace(k, v)
+    return text

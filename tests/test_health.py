@@ -587,3 +587,23 @@ def test_domain_enrolment_hands_a_computer_its_own_code_without_pre_registering_
     assert h.domain_info()["set"] is False
     with pytest.raises(HE.HealthError):
         h.domain_code(secret, "192.168.1.90", "SALES-PC", "windows", URL)         # revoked
+
+
+def test_the_group_policy_deploy_script_is_built_and_skips_a_computer_that_already_has_it():
+    url, pin, dom = "https://192.168.1.10:8443", "AB" * 32, "QVCjBFOlOOWTK3PGVvqdg4tV3uqOn-Nf"
+    s = AG.gpo_deploy_script(url, pin, dom)
+    assert url in s and pin in s and dom in s
+    assert "/agent/domain" in s and "vmos-health.ps1" in s and "exit 0" in s        # idempotent: it skips a computer that already has the program
+    for bad in [("ftp://x", pin, dom), (url, "nothex", dom), (url, pin, "short")]:
+        with pytest.raises(ValueError):
+            AG.gpo_deploy_script(*bad)
+
+
+def test_the_domain_setup_door_returns_a_deploy_script_and_turns_domain_enrolment_on(lab):
+    op, core, h = lab
+    r = post(op, "/api/health/domain/setup", admin_password=ADM)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["filename"].endswith(".ps1") and d["steps"] and "/agent/domain" in d["script"]
+    assert h.domain_info()["set"] is True and op.get("/api/health", headers=H).json()["domain"]["set"] is True
+    assert post(op, "/api/health/domain/setup", admin_password="wrong").status_code in (401, 403)

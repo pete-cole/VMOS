@@ -32,6 +32,30 @@ export function mount(app) {
         return false; } }] });
   }
 
+  function deployDialog(on) {
+    const out = h("div", {});
+    modal({ title: "Deploy to many computers with Group Policy", wide: true, body: h("div", { class: "stack" },
+      h("p", { class: "muted" }, "For computers already in place before Yado One (on your existing Active Directory), Group Policy can install the check-in program on all of them at start-up. It skips any computer that already has it, and needs no per-computer code."),
+      h("p", { class: "hint" }, "This makes one deployment secret and a ready-to-use start-up script, with the secret inside it. Keep it safe. Making it again replaces the secret, so a script you deployed earlier stops working."),
+      on ? note("ok", "Domain enrolment is on. You can make a fresh script below, or turn it off.") : null, out),
+      actions: [{ label: "Close", kind: "ghost" },
+        on ? { label: "Turn it off", kind: "danger", close: false, onclick: async () => {
+          if (!(await ask("Turn off domain enrolment?", h("p", {}, "Deployment scripts already in place stop working. Computers already set up keep checking in."), "Turn it off", "danger"))) return false;
+          const r = await change("Turn off domain enrolment.", (pw) => send("/api/health/domain/clear", pw, {}));
+          if (!r || r === true) return false;
+          app.stale && app.stale(); load();
+          clear(out).append(note("ok", "Domain enrolment is off."));
+          return false; } } : null,
+        { label: "Create the secret and script", kind: "primary", icon: "key", close: false, onclick: async () => {
+          const r = await change("Turn on domain enrolment and make a Group Policy deployment script.", (pw) => send("/api/health/domain/setup", pw, {}));
+          if (!r || r === true) return false;
+          app.stale && app.stale(); load();
+          clear(out).append(h("div", { class: "stack" }, note("ok", "Domain enrolment is on. Use the script below."),
+            h("ol", { class: "dir-steps" }, r.steps.map((t) => h("li", {}, t))),
+            h("div", { class: "field" }, h("label", {}, `Start-up script (${r.filename})`), code(r.script, "the deployment script"))));
+          return false; } }].filter(Boolean) });
+  }
+
   /** A small question with a body; resolves true on the main button. */
   async function ask(title, body, label, kind = "primary") {
     const m = modal({ title, body, actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label, kind, value: "yes" }] });
@@ -102,7 +126,9 @@ export function mount(app) {
     clear(root).append(
       h("div", { class: "card" }, h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon("shield", 22, "faint"), h("div", { style: { flex: 1 } }, h("h2", {}, "Seclusion"),
         h("p", { class: "muted", style: { margin: "4px 0 0" } }, total ? `${n.healthy} healthy · ${n.warning} need attention · ${n.secluded} cut off${n.waiting ? ` · ${n.waiting} waiting to enrol` : ""}.` : "Computers outside Yado One that are not kept up to date and protected can be cut off by themselves, and let back in when they are fixed. Nothing is watched yet.")),
-        h("button", { class: "btn primary", onclick: () => enrolDialog() }, icon("plus", 16), "Enrol a computer"))),
+        h("div", { class: "row", style: { gap: "8px", flexWrap: "nowrap" } },
+          h("button", { class: "btn", onclick: () => deployDialog(!!(d.domain && d.domain.set)) }, icon("shield", 16), "Deploy to many…"),
+          h("button", { class: "btn primary", onclick: () => enrolDialog() }, icon("plus", 16), "Enrol a computer")))),
       total ? h("div", { class: "stack" }, d.computers.map(card)) : h("div", { class: "card" }, h("p", { class: "muted" }, "No computers are enrolled. Enrol one to see how it works: it takes about a minute."),
         h("p", { class: "hint" }, "Computers inside Yado One (virtual machines) are checked on the Security page. This tab is for real computers on your local network.")),
       settings(d),
