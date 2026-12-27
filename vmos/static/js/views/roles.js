@@ -53,7 +53,9 @@ export function mount() {
     h("p", { class: "lead", style: { marginTop: "6px" } }, "A role is a reusable blueprint, not a person. It sets what someone gets the moment you add them: their account type (person, administrator or auditor), which machine is built for them and how big it is, and how long before they are locked out. You add the people themselves, and choose each one's role, under Directory Services \u2192 Users and groups (Local accounts) \u2014 this screen only defines the roles. A role never holds a key to anyone's machine."),
     h("div", { class: "dv-note", style: { marginTop: "12px" } }, icon("info", 16), h("div", {},
       h("b", {}, "What is applied today. "), "the kind of person, the machine built for them (template, memory, CPUs), and their idle lock and longest session. Recorded for later: the software list and the folder access. Installing software and mounting shared folders into machines is the next phase, so those two are listed on the role and shown to people but not enforced yet.")),
-    list);
+    list,
+    h("div", { class: "dv-note", style: { marginTop: "14px" } }, icon("user", 16), h("div", {},
+      h("b", {}, "Users. "), "Yado One users are created under Directory Services \u2192 Users and groups, in the \"Local accounts\" section (\"Add a local account\"). That's where you enter the person, pick their role (the roles defined above), and set their password. Their machine is then built from that role's template when they first sign in.")));
 
   function card(r) {
     const tpl = r.machine === "kiosk" ? `Browser only${r.mem ? ` · ${fmtMem(r.mem)}` : ""} · ${r.sites.length} site${r.sites.length === 1 ? "" : "s"} to choose from${r.restrict ? ` · nothing else can be opened${r.allow?.length ? `, except ${r.allow.length} more address${r.allow.length === 1 ? "" : "es"}` : ""}` : ""}` : r.template ? `${r.template_label || "template"}${r.mem ? ` · ${fmtMem(r.mem)}` : ""}${r.cpus ? ` · ${r.cpus} CPU${r.cpus > 1 ? "s" : ""}` : ""}` : (r.kind === "user" ? "none: people are added without a machine" : "none");
