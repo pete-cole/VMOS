@@ -1,28 +1,17 @@
 {
- "id": "c-20261227-092448",
- "title": "Watcher auto-add, Group Policy deploy, one-computer installers, Kali exemption",
- "summary": "SmartSecurity watchers set themselves up with no code; pre-existing computers can be given the health check by Group Policy or by a one-computer installer for Windows, Linux or Mac that works every time; and the pen-test Kali is left out of SmartSecurity automatically.",
+ "id": "c-20261227-105940",
+ "title": "Smart SCRUM Board on the Developers page",
+ "summary": "A new button at the top of the Developers page opens the Smart SCRUM Board — the living record of the build (dev, marketing and documentation) on a calendar. It is for the signed-in administrator only.",
  "changes": [
-  "One-computer installers (Windows, Linux, Mac) on Seclusion that install or repair, skip a computer that already has it, and always use the server's LAN address so the certificate check passes",
-  "SmartSecurity watcher enrols itself and resists tampering by a non-admin user; the enrolment command uses the LAN address",
-  "Group Policy start-up script installs the check-in program on pre-existing domain computers",
-  "The Outside-In Pen Test's Kali machine is left out of SmartSecurity automatically; a destroyed Kali prompts for a replacement"
+  "Open the Smart SCRUM Board button at the top of the Developers page",
+  "The board opens in its own tab at /scrum, admin console only",
+  "The board is now the single, version-controlled source of truth, kept up to date with every change"
  ],
  "pages": [
   {
-   "title": "Jobs",
-   "route": "jobs",
-   "shot": "deploy/previews/jobs.png"
-  },
-  {
-   "title": "SmartSecurity",
-   "route": "smartsec",
-   "shot": "deploy/previews/smartsec.png"
-  },
-  {
-   "title": "Firewall & Seclusion",
-   "route": "network",
-   "shot": "deploy/previews/network.png"
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
