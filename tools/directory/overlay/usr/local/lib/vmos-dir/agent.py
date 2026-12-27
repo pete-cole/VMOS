@@ -934,6 +934,9 @@ def cmd_selftest(a, ev):
         add("ldap_gssapi", "The directory (LDAP) answers signed-in users", rc == 0, clean_err(e) if rc else o.strip()[:80], "")
         rc, o, e = run(["smbclient", f"//{fqdn}/sysvol", "--use-kerberos=required", "-c", "ls"], 30, env=env)
         add("smb", "File sharing (SYSVOL) works with signing", rc == 0, clean_err(e) if rc else "", "Windows computers need this to apply policies and sign in.")
+        rc, o, e = run(["smbclient", f"//{realm}/sysvol", "--use-kerberos=required", "-c", "ls"], 30, env=env)
+        add("smb_dfs", "SYSVOL works by the domain name too", rc == 0, clean_err(e) if rc else "",
+            "Windows reads Group Policy from \\\\" + realm + "\\sysvol (a DFS path), not the server name. If only the server name works, gpupdate fails with a DFS 'path does not exist' error.")
     finally:
         run(["kdestroy"], 10, env=env)
         _test_user_cleanup(db)
