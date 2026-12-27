@@ -1,15 +1,20 @@
 {
- "id": "c-20261227-234930",
- "title": "Board: second-DC post-launch to-do",
- "summary": "Added a post-launch to-do capturing the optional second domain controller (your tabbed UI spec + the engineering notes). No functional change.",
+ "id": "c-20261228-002715",
+ "title": "Fix: threat blocklists could not be applied (nft keyword)",
+ "summary": "Turning on the threat blocklists failed with an nft error and applied nothing, because an internal rule set was named 'reserved' (a reserved word in newer nft). Renamed it; the blocklists apply again.",
  "changes": [
-  "SCRUM board: new backlog to-do for an optional second domain controller"
+  "Fixed the nftables error that blocked the threat blocklists from being applied"
  ],
  "pages": [
   {
    "title": "Home",
    "route": "home",
    "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "Firewall",
+   "route": "network",
+   "shot": "deploy/previews/network.png"
   }
  ]
 }
