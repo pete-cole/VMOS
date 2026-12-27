@@ -50,7 +50,7 @@ export function mount() {
   let data = { roles: [], templates: [], kiosk: null };
   const el = h("div", { id: "dv-roles" }, h("div", { class: "dv-head" }, h("h3", { style: { margin: 0, flex: 1 } }, "Roles"),
     h("button", { class: "btn primary", onclick: () => edit(null) }, icon("plus", 18), "New role")),
-    h("p", { class: "lead", style: { marginTop: "6px" } }, "A role decides what a person gets: which kind of person they are, which machine is built for them, how big it is, how long before they are locked out, and which software and folders they should have. Roles never hold a key to anyone's machine."),
+    h("p", { class: "lead", style: { marginTop: "6px" } }, "A role is a reusable blueprint, not a person. It sets what someone gets the moment you add them: their account type (person, administrator or auditor), which machine is built for them and how big it is, and how long before they are locked out. You add the people themselves, and choose each one's role, under Directory Services \u2192 Users and groups (Local accounts) \u2014 this screen only defines the roles. A role never holds a key to anyone's machine."),
     h("div", { class: "dv-note", style: { marginTop: "12px" } }, icon("info", 16), h("div", {},
       h("b", {}, "What is applied today. "), "the kind of person, the machine built for them (template, memory, CPUs), and their idle lock and longest session. Recorded for later: the software list and the folder access. Installing software and mounting shared folders into machines is the next phase, so those two are listed on the role and shown to people but not enforced yet.")),
     list);
