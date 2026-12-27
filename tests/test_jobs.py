@@ -357,3 +357,18 @@ def test_other_jobs_notify_mail_is_unchanged_by_the_pentest_report_work(core):
     wait_until_idle(core.jobs)
     assert len(sent) == 1
     assert list(sent[0].iter_attachments()) == []
+
+
+def test_the_pentest_kali_is_exempted_from_smartsecurity_and_a_destroyed_kali_prompts_for_a_new_one(core):
+    if getattr(core, "smart", None) is None:
+        pytest.skip("SmartSecurity not built in this configuration")
+    a = machine(core, "Kali Linux A")
+    b = machine(core, "Kali Linux B")
+    core.jobs.set_pentest_setup(ADM, a, "kali", 22)
+    assert a in core.smart.cfg()["exclude"]                          # the pen-test Kali is left out of SmartSecurity
+    core.jobs.set_pentest_setup(ADM, b, "kali", 22)                  # replacing the Kali moves the exemption to the new one
+    ex = core.smart.cfg()["exclude"]
+    assert b in ex and a not in ex
+    core.delete_vm(b, ADM)                                           # the Kali is destroyed
+    j = core.jobs.get("pentest-kali")
+    assert j["vm_gone"] is True and j["suggested_vm_id"] == a        # the job flags it and suggests the other Kali as a replacement

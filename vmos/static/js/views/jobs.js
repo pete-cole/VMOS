@@ -92,7 +92,7 @@ export function mount() {
   function setupDialog(j) {
     const vm = h("select", { class: "input" }, h("option", { value: "" }, "Choose a machine…"),
       S.vms.filter((v) => !v.private).map((v) => h("option", { value: v.id }, v.name)));
-    vm.value = j.vm_id || j.suggested_vm_id || "";
+    vm.value = (j.vm_gone ? "" : j.vm_id) || j.suggested_vm_id || "";       // the old Kali is gone: offer the suggested replacement, not the missing id
     const user = h("input", { class: "input", value: j.ssh_user || "kali", placeholder: "kali" });
     const port = h("input", { class: "input", type: "number", min: 1, max: 65535, value: j.ssh_port || 22 });
     // This job's own e-mail field: it lives here now, not in the generic "Edit schedule" dialog, so changing it never disturbs the
@@ -170,7 +170,9 @@ export function mount() {
         margin: "6px 0 0", padding: "7px 10px", background: "rgba(255,255,255,0.04)", border: "1px solid var(--line)", borderRadius: "8px",
         fontFamily: "monospace", fontSize: "11.5px", lineHeight: "1.5", color: "var(--muted)", whiteSpace: "pre-wrap", wordBreak: "break-all",
       } }, j.tail.join("\n")) : null,
-      j.kind === "ssh-vm" && !j.ready ? h("p", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "8px 10px", marginTop: "8px" } },
+      j.vm_gone ? h("button", { class: "chip bad", style: { whiteSpace: "normal", borderRadius: "14px", padding: "8px 10px", marginTop: "8px", textAlign: "left", cursor: "pointer" }, onclick: () => setupDialog(j) },
+        icon("alert", 15), "The Kali machine this job used no longer exists. Choose a new Kali machine \u2014 it is left out of SmartSecurity automatically.") : null,
+      j.kind === "ssh-vm" && !j.ready && !j.vm_gone ? h("p", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "8px 10px", marginTop: "8px" } },
         icon("alert", 15), "Needs the one-time connection set up below before it can run.") : null,
       h("div", { class: "row", style: { gap: "8px", marginTop: "12px", flexWrap: "wrap" } },
         h("button", { class: "btn sm", disabled: j.running || (j.kind === "ssh-vm" && !j.ready), onclick: () => runNow(j.id) }, icon("play", 15), "Run now"),

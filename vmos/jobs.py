@@ -308,7 +308,8 @@ class Jobs:
         out["schedule_text"] = describe_schedule(out["schedule"])
         if spec["kind"] == "ssh-vm":
             out["vm_id"] = d.get("vm_id", "")
-            out["suggested_vm_id"] = "" if out["vm_id"] else self._guess_kali_vid()
+            out["vm_gone"] = bool(out["vm_id"]) and not self._vm_exists(out["vm_id"])     # the Kali machine was destroyed: the page prompts for a new one
+            out["suggested_vm_id"] = self._guess_kali_vid() if (not out["vm_id"] or out["vm_gone"]) else ""
             out["ssh_user"] = d.get("ssh_user", "")
             out["ssh_port"] = d.get("ssh_port", 22)
             out["checked"] = d.get("checked")
@@ -415,7 +416,7 @@ class Jobs:
             raise VMOSError("The SSH port is a number from 1 to 65535 (normally 22).")
         prior = self._kv("pentest-kali") or {}
         changed = (prior.get("vm_id") or "") != vm_id or prior.get("ssh_user") != user or prior.get("ssh_port") != port
-        ch = {"vm_id": vm_id, "ssh_user": user, "ssh_port": port}
+        ch = {"vm_id": vm_id, "ssh_user": user, "ssh_port": port, "exempt_vid": vm_id}
         if changed:
             ch.update(checked=None, enabled=False)
         if notify is not None:
@@ -424,6 +425,18 @@ class Jobs:
                 raise VMOSError("That is not an e-mail address.")
             ch["notify"] = notify
         self._put("pentest-kali", **ch)
+        # A pen-test machine behaves like an attacker on purpose (scanning, probing), so it must be left out of SmartSecurity.
+        # Keep exactly the Kali this job now uses exempt: drop the exemption this job placed on the machine it used before (never
+        # one the administrator set by hand), and exempt the new one. SmartSecurity trouble must never stop setting the job up.
+        smart = getattr(self.c, "smart", None)
+        if smart is not None:
+            old = prior.get("exempt_vid") or ""
+            if old and old != vm_id:
+                try: smart.exempt(old, False)
+                except Exception: pass  # noqa: BLE001,E722
+            if vm_id:
+                try: smart.exempt(vm_id, True)
+                except Exception: pass  # noqa: BLE001,E722
         self.c.audit.log("jobs.ssh.setup", vm=vm_id, user=user, port=port, notify=bool(self.get("pentest-kali")["notify"]))
         return self.get("pentest-kali")
 

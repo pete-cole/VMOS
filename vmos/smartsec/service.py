@@ -339,6 +339,23 @@ class Smart:
         self._audit("smart.settings", changed=sorted(ch))
         return self.cfg()
 
+    def exempt(self, vid: str, on: bool = True) -> None:
+        """Leave a machine out of SmartSecurity, or put it back. Used by the Outside-In Pen Test job to exempt the Kali machine
+        it uses: a pen-test machine's whole purpose is to behave like an attacker (scanning, probing), so watching it would keep
+        cutting it off. No password of its own -- the caller is the pen-test job's Set up, which the administrator authenticates;
+        the change is audited either way."""
+        with self.mu:
+            cur = self.cfg()
+            ex = [x for x in cur.get("exclude", []) if x != vid]
+            if on and vid:
+                ex.append(vid)
+            if ex == cur.get("exclude", []):
+                return
+            d = {"features": dict(cur["features"]), **{k: cur[k] for k in ("sensitivity", "learn_hours", "maintenance_until", "notify_email", "notify_suspicious", "user_email_domain", "ai_ok")}, "exclude": ex[:200]}
+            self._put(KV_CFG, d)
+            self.ix.save()
+        self._audit("smart.exempt", vm=vid, on=bool(on))
+
     def set_key(self, admin_pw, key: str):
         key = (key or "").strip()
         if key and not re.fullmatch(r"[A-Za-z0-9._-]{8,80}", key):
