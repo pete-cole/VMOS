@@ -1,16 +1,16 @@
 {
- "id": "c-20261227-123928",
- "title": "Campaign login swapped to email sign-up",
- "summary": "The whole scheduled social campaign now points people to free email sign-up instead of the old shared preview login, and the SCRUM board records it.",
+ "id": "c-20261227-130946",
+ "title": "Debloat-the-reversible-way policy",
+ "summary": "Directory Services gets a ready-made policy that turns off Windows consumer bloat (OneDrive, web search, Widgets, Chat, suggested apps, telemetry) by Group Policy, so you don't have to strip it out of the image.",
  "changes": [
-  "All 125 scheduled Metricool posts switched to \"sign up free by email at https://yado.one\"",
-  "SCRUM board marketing lane gets a sticky logging the swap"
+  "New 'Debloat Windows the reversible way' ready-made under Privacy, time and browser",
+  "Four new reversible settings: no OneDrive, no web/Cortana search, no Widgets, no Chat icon"
  ],
  "pages": [
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
+   "title": "Directory Services",
+   "route": "directory",
+   "shot": "deploy/previews/directory.png"
   }
  ]
 }
