@@ -339,3 +339,62 @@ def test_the_windows_watcher_gathers_a_report_the_server_understands_and_does_no
     assert [os.path.basename(x) for x in d["more"] if "/eve/" in x] == ["Payroll 2026 (confidential).csv"] and not [x for x in d["more"] if "/mallory/" in x]
     # a person's whole profile removed: not a sign, and the decoys there are no longer watched
     assert d["gone"] == 0 and d["left"] == 0
+
+
+def test_a_vmos_vm_enrols_with_no_code_by_its_own_address_and_a_template_copy_becomes_itself(tmp_path):
+    from demosite import Site
+    from vmos.smartsec.service import SmartError
+    site = Site(tmp_path / "site")
+    site.start()
+    try:
+        core, sm = site.core, site.core.smart
+        a = core.create_vm("Box A", 0.01, 64, 1)["id"]
+        b = core.create_vm("Box B", 0.01, 64, 1)["id"]
+        core.fw.ensure(a)
+        core.fw.ensure(b)
+        real = sm._watched
+        ips = {a: "10.9.0.5", b: "10.9.0.6"}
+        sm._watched = lambda: [dict(w, ip=ips.get(w["vid"], w["ip"])) for w in real()]
+
+        # codeless enrolment: the server knows which of its OWN machines this is, from the address the request came in on
+        r = sm.auto_enrol("10.9.0.5")
+        tok_a = f"{a}.{r['secret']}"
+        assert r["id"] == a and r["secret"]
+        assert sm.admit(tok_a, "10.9.0.5") == a                        # the key works from that machine's own address
+        with pytest.raises(SmartError):
+            sm.admit(tok_a, "10.9.0.9")                                # and only from there (checked before the rate limiter)
+
+        # no machine at this address, or (a stale record) two: refused, never a guess
+        with pytest.raises(SmartError):
+            sm.auto_enrol("10.9.0.250")
+        sm._watched = lambda: [dict(w, ip="10.9.0.5") for w in real()]
+        with pytest.raises(SmartError):
+            sm.auto_enrol("10.9.0.5")
+        sm._watched = lambda: [dict(w, ip=ips.get(w["vid"], w["ip"])) for w in real()]
+
+        # a copy of A, built into machine B, carries A's token but sits at B's address: reporting as A from there is refused,
+        # so the watcher re-enrols by its own address and becomes B, while A's own record is left untouched
+        with pytest.raises(SmartError):
+            sm.admit(tok_a, "10.9.0.6")
+        copy = sm.auto_enrol("10.9.0.6")
+        assert copy["id"] == b and b != a
+        assert sm.admit(f"{b}.{copy['secret']}", "10.9.0.6") == b
+        assert sm._m(a)["sensor"]["key"] and sm._m(b)["sensor"]["key"] != sm._m(a)["sensor"]["key"]
+    finally:
+        site.stop()
+
+
+def test_the_codeless_door_refuses_a_request_passed_on_by_a_tunnel_or_proxy(tmp_path):
+    import urllib.error
+    import urllib.request
+    from demosite import Site
+    site = Site(tmp_path / "site")
+    site.start()
+    try:
+        req = urllib.request.Request(site.url + "/smart/enrol/auto", data=b"{}",
+                                     headers={"Content-Type": "application/json", "Cf-Connecting-Ip": "203.0.113.7"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=30)
+        assert e.value.code == 403                                     # ip_of refuses anything that did not arrive straight on the machine's own connection
+    finally:
+        site.stop()

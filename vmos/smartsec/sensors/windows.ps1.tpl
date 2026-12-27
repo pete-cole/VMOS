@@ -56,13 +56,34 @@ function Send($url, $path, $body, $token) {
   $h = @{ 'X-VMOS' = '1' }
   if ($token) { $h['Authorization'] = "Bearer $token" }
   $json = ConvertTo-Json -InputObject $body -Depth 8 -Compress
+  $script:LastStatus = 0
   try {
     return Invoke-RestMethod -Method Post -Uri ($url + $path) -Headers $h -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec 100
   } catch {
+    try { $script:LastStatus = [int]$_.Exception.Response.StatusCode } catch {}
     $msg = $_.Exception.Message
     try { $r = (New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())).ReadToEnd() | ConvertFrom-Json; if ($r.error) { $msg = $r.error } } catch {}
     throw $msg
   }
+}
+
+function Primary-Mac {
+  # A stable hardware fingerprint for this machine (the first physical network card's address). Yado One gives every machine
+  # its own, so a machine built from a template differs from its original: that is how the watcher knows it has become a new
+  # machine and must enrol again as itself. (External machines are never cloned by Yado One, so this simply stays put for them.)
+  try {
+    $a = Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True AND MACAddress IS NOT NULL' -ErrorAction Stop | Sort-Object DeviceID | Select-Object -First 1
+    if ($a -and $a.MACAddress) { return [string]$a.MACAddress }
+  } catch {}
+  return ''
+}
+
+function Reenrol($c, $mac) {
+  # Enrol with no one-time code: the server knows which machine this is from the address the request comes in on.
+  $r = Send $c.url '/smart/enrol/auto' @{ host = $env:COMPUTERNAME; os = 'Windows' } $null
+  @{ url = [string]$c.url; pin = [string]$c.pin; token = "$($r.id).$($r.secret)"; mac = [string]$mac } | ConvertTo-Json | Set-Content -Path $Conf -Encoding UTF8
+  & icacls $Conf /inheritance:r /grant:r 'SYSTEM:F' 'Administrators:F' | Out-Null
+  return (Get-Content $Conf -Raw | ConvertFrom-Json)
 }
 
 function Load-State {
@@ -287,7 +308,7 @@ function Install-Sensor {
   & icacls $Dir /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null
   Enable-Pin $Pin
   $r = Send $Url '/smart/enrol' @{ code = $Code; host = $env:COMPUTERNAME } $null
-  @{ url = $Url; pin = $Pin; token = "$($r.id).$($r.secret)" } | ConvertTo-Json | Set-Content -Path $Conf -Encoding UTF8
+  @{ url = $Url; pin = $Pin; token = "$($r.id).$($r.secret)"; mac = (Primary-Mac) } | ConvertTo-Json | Set-Content -Path $Conf -Encoding UTF8
   & icacls $Conf /inheritance:r /grant:r 'SYSTEM:F' 'Administrators:F' | Out-Null
   $txt = Get-Content -LiteralPath $PSCommandPath -Raw
   Set-Content -Path $Self -Value $txt.Replace("`$Code = '$Code'", "`$Code = ''") -Encoding UTF8
@@ -309,9 +330,18 @@ function Run-Sensor($rounds) {
   if (-not (Test-Path $Conf)) { throw 'This watcher is not set up. Run it with a one-time code first.' }
   $c = Get-Content $Conf -Raw | ConvertFrom-Json
   Enable-Pin $c.pin
+  $cur = Primary-Mac
+  if (-not $c.token -or ($cur -and $c.mac -and $cur -ne $c.mac)) { $c = Reenrol $c $cur }   # our hardware identity is not the one we enrolled under (built from a template, or moved): become ourselves again BEFORE reporting
   $s = Load-State
   $body = Gather $s $rounds
-  $r = Send $c.url '/smart/report' $body $c.token      # (anything but a yes from the server throws here: what was seen is kept and sent again next time)
+  try {
+    $r = Send $c.url '/smart/report' $body $c.token    # (anything but a yes from the server throws here: what was seen is kept and sent again next time)
+  } catch {
+    if ($script:LastStatus -eq 401 -or $script:LastStatus -eq 403) {   # not recognised, or the server does not believe this is the machine the token names: enrol again as who we are now, then report
+      $c = Reenrol $c $cur
+      $r = Send $c.url '/smart/report' $body $c.token
+    } else { throw }
+  }
   Rearm-Decoys $s $body.decoys
   Save-State $s
   if ($Host.Name -eq 'ConsoleHost' -and $r.ok) { Say 'Reported to Yado One.' }

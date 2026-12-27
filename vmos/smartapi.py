@@ -188,11 +188,17 @@ def register(app, core, S):
         sm().code_info(code, ip_of(request))                    # (refuses a code that is not valid: the watcher is only handed to whoever holds one)
         pins = AG.pins(os.environ.get("VMOS_TLS_CERT", "")) if os.environ.get("VMOS_TLS_CERT") else {}
         info = server_info(core, request)
-        url = f"{info['scheme']}://{request.headers.get('host') or info['host']}"
+        # The watcher pins THIS server's own certificate, which only matches on the server's own address on the
+        # local network: a public name in front of it (a Cloudflare tunnel, say) serves a different certificate and
+        # the pin would (correctly) refuse it. So the enrolment command always points at the LAN address, whatever
+        # address the administrator happened to be browsing; only when the server cannot tell its own LAN address do
+        # we fall back to the browsed host.
+        host = info.get("host")
+        url = f"{info['scheme']}://{host}:{info['port']}" if host else f"{info['scheme']}://{request.headers.get('host') or ''}"
         try:
             text = SN.render(kind, url, code.strip().upper(), pins)
         except ValueError:
-            text = SN.render(kind, f"{info['scheme']}://{info['host']}:{info['port']}", code.strip().upper(), pins)
+            text = SN.render(kind, f"{info['scheme']}://{request.headers.get('host') or info['host']}", code.strip().upper(), pins)
         return PlainTextResponse(text, headers={"Cache-Control": "no-store", "Content-Disposition": f'inline; filename="{SN.FILES[kind][1]}"', "X-Content-Type-Options": "nosniff"})
 
     @app.post("/smart/enrol")
@@ -200,6 +206,12 @@ def register(app, core, S):
         ip = ip_of(request)
         b = await body_of(request, MAX_ENROL)
         return sm().agent_enrol(str(b.get("code") or "")[:64], ip)
+
+    @app.post("/smart/enrol/auto")
+    async def smart_enrol_auto(request: Request):
+        ip = ip_of(request)                                 # ip_of refuses a request passed on by a tunnel or proxy: only a machine reaching this server directly, over its own connection, gets here
+        b = await body_of(request, MAX_ENROL)
+        return sm().auto_enrol(ip, str(b.get("os") or "")[:40])
 
     @app.post("/smart/report")
     async def smart_report(request: Request):

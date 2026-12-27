@@ -408,6 +408,22 @@ class Smart:
             raise SmartError("That code is not valid, was already used, or has expired. Ask the administrator for a new one.", 403)
         return c
 
+    def _issue_key(self, vid: str, os_name: str = "") -> tuple[dict, bool]:
+        """Give the machine a fresh watcher key and say whether this is its first enrolment. Shared by code enrolment and
+        automatic (address-matched) enrolment, so the two never drift apart in how they start a machine's learning time."""
+        secret = secrets.token_urlsafe(32)
+        with self.mu:
+            m = self._m(vid)
+            old = m["sensor"]
+            first = not old.get("key") and not old.get("n") and not m["base"].get("seeded")
+            m["sensor"] = {"key": sha(secret), "at": self.now(), "last": 0, "os": (str(os_name)[:40] or str(old.get("os") or "")), "n": 0 if first else int(old.get("n") or 0),
+                           "boot": old.get("boot", 0), "again": 0 if first else int(old.get("again") or 0) + 1}
+            if first:
+                B.restart(m["base"], self.now())              # what the watcher sees is new to Yado One: this machine's learning time starts now. Only the first time: a watcher installed
+            self._save_m(vid, m)                              # again (perhaps because something removed it) learns nothing afresh, and what it finds then is not "what was always there"
+            self.ix.save()
+        return {"id": vid, "secret": secret, "interval": 300}, first
+
     def agent_enrol(self, code: str, ip: str) -> dict:
         if not self._limit(f"enrol:{ip}", 5):
             raise SmartError("Too many tries. Wait a moment.", 429)
@@ -415,22 +431,31 @@ class Smart:
         w = next((x for x in self._watched() if x["vid"] == c["vid"]), None)
         if not w or w["ip"] != ip:
             raise SmartError("This code is for a different machine.", 403)
-        secret = secrets.token_urlsafe(32)
+        payload, first = self._issue_key(c["vid"])
         with self.mu:
-            m = self._m(c["vid"])
-            old = m["sensor"]
-            first = not old.get("key") and not old.get("n") and not m["base"].get("seeded")
-            m["sensor"] = {"key": sha(secret), "at": self.now(), "last": 0, "os": str(old.get("os") or ""), "n": 0 if first else int(old.get("n") or 0), "boot": old.get("boot", 0),
-                           "again": 0 if first else int(old.get("again") or 0) + 1}
-            if first:
-                B.restart(m["base"], self.now())              # what the watcher sees is new to Yado One: this machine's learning time starts now. Only the first time: a watcher installed
-            self._save_m(c["vid"], m)                         # again (perhaps because something removed it) learns nothing afresh, and what it finds then is not "what was always there"
             codes = self._codes()
             codes.pop(sha(code.strip().upper()), None)
             self._put(KV_CODES, codes)
             self.ix.save()
         self._audit("smart.sensor.enrolled", vm=c["vid"], again=not first)
-        return {"id": c["vid"], "secret": secret, "interval": 300}
+        return payload
+
+    def auto_enrol(self, ip: str, os_name: str = "") -> dict:
+        """Enrol with no one-time code, identifying the machine only by its own network address — so it can ever only be
+        the machine that is actually calling, enrolling as itself. This is how a watcher baked into a template enrols as its
+        new identity on first boot (a machine built from a template is a new, unique machine with its own id), and how a
+        watcher re-finds itself after it was moved or its install was repaired. The web door reaches this only for a request
+        that came straight to the server over the machine's own connection (visitor: direct); an address from the Internet or
+        one passed on by another program never gets here, so it cannot be used to enrol as some other machine from outside.
+        It only ever matches one of this server's OWN machines (the ones it already watches and knows the address of)."""
+        if not self._limit(f"autoenrol:{ip}", 5):
+            raise SmartError("Too many tries. Wait a moment.", 429)
+        matches = [x for x in self._watched() if x["ip"] and x["ip"] == ip]
+        if len(matches) != 1:                                 # exactly one of this server's machines owns this address; never guess when none or (a stale record) several do
+            raise SmartError("This machine could not be matched to one of this server's own machines by its address. Ask the administrator for a one-time code.", 403)
+        payload, first = self._issue_key(matches[0]["vid"], os_name)
+        self._audit("smart.sensor.enrolled", vm=matches[0]["vid"], again=not first, auto=True)
+        return payload
 
     def admit(self, token: str, ip: str) -> str:
         """Who is knocking: the machine's id, or SmartError. Asked before a report's body is even read (the web door reads nothing from somebody it does not know).

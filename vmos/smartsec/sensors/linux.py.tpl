@@ -37,6 +37,60 @@ SYSTEM = ("/usr/", "/bin/", "/sbin/", "/lib", "/opt/", "/snap/", "/nix/", "/var/
 ROUNDS, EVERY = 12, 20             # looks at the connections in one run, and the seconds between them
 
 
+class ServerSaid(RuntimeError):
+    def __init__(self, status, msg):
+        super().__init__(msg)
+        self.status = status
+
+
+def primary_mac():
+    """A stable hardware fingerprint for this machine: the first real network card's address. It is unique per machine
+    (Yado One gives every machine its own), so when a machine is built from a template the copy's fingerprint differs from
+    the original's, which is how the watcher knows it has become a new machine and must enrol again as itself."""
+    try:
+        for name in sorted(os.listdir("/sys/class/net")):
+            if name == "lo":
+                continue
+            try:
+                mac = open(f"/sys/class/net/{name}/address").read().strip()
+            except OSError:
+                continue
+            if mac and mac != "00:00:00:00:00:00":
+                return mac
+    except OSError:
+        pass
+    return ""
+
+
+def reenrol(conf, mac=""):
+    """Enrol with no one-time code: the server knows which machine this is from the address the request comes in on."""
+    r = post(conf, "/smart/enrol/auto", {"host": os.uname().nodename, "os": "Linux"})
+    conf["token"] = f"{r['id']}.{r['secret']}"
+    conf["mac"] = mac or primary_mac()
+    with open(CONF, "w") as f:                                       # the token file is kept writable by root (0600) so re-enrolment can rotate it; it is never made immutable
+        json.dump(conf, f)
+    os.chmod(CONF, 0o600)
+
+
+UNITS = ("/etc/systemd/system/yado-sensor.service", "/etc/systemd/system/yado-sensor.timer")
+
+
+def harden(dst):
+    """Best-effort: stop a non-privileged user or ordinary malware from changing, stopping or removing the watcher. Files are
+    owned by root with tight modes, and the program and its service files are made immutable (`chattr +i`) so even a careless
+    root script cannot quietly rewrite them. It does NOT stop a determined root user — real protection against root needs a
+    signed kernel module, which this watcher is not; a watcher that is silenced anyway is noticed by the server (it stops
+    reporting), which isolates the machine. Only a repair re-run (which clears immutability first) may change these files."""
+    for p, mode in ((CONF_DIR, 0o700), (LIB_DIR, 0o755), (dst, 0o700), (CONF, 0o600)):
+        try:
+            os.chown(p, 0, 0)
+            os.chmod(p, mode)
+        except OSError:
+            pass
+    for p in (dst,) + UNITS:
+        sh(["chattr", "+i", p])                                      # best-effort; silently ignored on a filesystem that does not support it
+
+
 def post(conf, path, body, token=None):
     u = urllib.parse.urlsplit(conf["url"])
     https = u.scheme == "https"
@@ -60,7 +114,7 @@ def post(conf, path, body, token=None):
         raw = r.read(4 << 20)
         out = json.loads(raw or b"{}")
         if r.status >= 400:
-            raise RuntimeError(out.get("error") or f"The server said {r.status}.")
+            raise ServerSaid(r.status, out.get("error") or f"The server said {r.status}.")
         return out
     finally:
         c.close()
@@ -280,11 +334,13 @@ def install():
     conf = {"url": URL, "pin": PIN}
     r = post(conf, "/smart/enrol", {"code": CODE, "host": os.uname().nodename})
     conf["token"] = f"{r['id']}.{r['secret']}"
+    conf["mac"] = primary_mac()
     with open(CONF, "w") as f:
         json.dump(conf, f)
     os.chmod(CONF, 0o600)
     src = open(os.path.abspath(__file__)).read().replace(f'CODE = "{CODE}"', 'CODE = ""')
     dst = os.path.join(LIB_DIR, "sensor.py")
+    sh(["chattr", "-i", dst])                                         # a repair re-run must be able to overwrite a program that an earlier install made immutable (no-op the first time)
     with open(dst, "w") as f:
         f.write(src)
     st = load_state()
@@ -295,6 +351,7 @@ def install():
         open("/etc/systemd/system/yado-sensor.timer", "w").write("[Unit]\nDescription=Yado One SmartSecurity sensor\n\n[Timer]\nOnBootSec=45s\nOnUnitActiveSec=5min\n\n[Install]\nWantedBy=timers.target\n")
         sh(["systemctl", "daemon-reload"])
         sh(["systemctl", "enable", "--now", "yado-sensor.timer"])
+        harden(dst)
     print("Yado One SmartSecurity is set up on this machine. It reports at start-up and every five minutes.")
     run(1)
 
@@ -303,16 +360,28 @@ def run(rounds=ROUNDS):
     with open(CONF) as f:
         conf = json.load(f)
     st = load_state()
+    cur = primary_mac()
+    if not conf.get("token") or (cur and conf.get("mac") and cur != conf["mac"]):
+        reenrol(conf, cur)                                            # this machine's hardware identity is not the one we enrolled under (it was built from a template, or moved): become ourselves again BEFORE reporting, so our data is never recorded against the machine we were copied from
     body = gather(st, rounds)
-    post(conf, "/smart/report", body, conf["token"])                  # (anything but a yes from the server stops here: what was seen is kept and sent again next time)
+    try:
+        post(conf, "/smart/report", body, conf["token"])             # (anything but a yes from the server stops here: what was seen is kept and sent again next time)
+    except ServerSaid as e:
+        if e.status in (401, 403):                                   # not recognised, or the server does not believe this is the machine the token names: enrol again as whoever we are now, then report
+            reenrol(conf, cur)
+            post(conf, "/smart/report", body, conf["token"])
+        else:
+            raise
     rearm(st, body["decoys"])
     st["last"] = time.time()
     json.dump(st, open(STATE, "w"))
 
 
 def uninstall():
+    for p in UNITS + (os.path.join(LIB_DIR, "sensor.py"),):
+        sh(["chattr", "-i", p])                                      # an administrator removing the watcher is allowed to: clear the immutable flag the hardening set, so the files can go
     sh(["systemctl", "disable", "--now", "yado-sensor.timer"])
-    for p in ("/etc/systemd/system/yado-sensor.service", "/etc/systemd/system/yado-sensor.timer"):
+    for p in UNITS:
         try:
             os.unlink(p)
         except OSError:
