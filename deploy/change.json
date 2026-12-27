@@ -1,11 +1,11 @@
 {
- "id": "c-20261227-153136",
- "title": "Approve patches with my phone",
- "summary": "The Patch dialog now lets you approve a patch run with a number + fingerprint on your paired phone, instead of typing the admin password.",
+ "id": "c-20261227-155253",
+ "title": "Phone app: unlock from the app + check for updates",
+ "summary": "Open the app on a sealed vault and it asks your phone to approve right away (no web button to tap). A new Check for updates button on the Phone app page. (Also includes: approve patches with your phone.)",
  "changes": [
-  "New 'Approve this patch on my phone' button in the Patch dialog",
-  "Same security as the password: admin secret required, audited, one request per console",
-  "Hidden when an update still needs a decision (those still use the password)"
+  "Unlock straight from the app: pick a number and touch the sensor, no 'Unlock with my phone' tap",
+  "'Check for updates' button on the Phone app page (install still needs your confirmation)",
+  "Also in this preview: approve a patch run with your phone"
  ],
  "pages": [
   {
@@ -14,9 +14,9 @@
    "shot": "deploy/previews/home.png"
   },
   {
-   "title": "Security",
-   "route": "security",
-   "shot": "deploy/previews/security.png"
+   "title": "Phone app",
+   "route": "app",
+   "shot": "deploy/previews/app.png"
   }
  ]
 }
