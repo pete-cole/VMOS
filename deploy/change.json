@@ -1,9 +1,9 @@
 {
- "id": "c-20261227-140436",
- "title": "Roles: add a Users section",
- "summary": "A short 'Users' note under the role cards explains that people are created under Directory Services, Users and groups (Local accounts), where you pick their role and set their password.",
+ "id": "c-20261227-142329",
+ "title": "Roles: intro trim + Local accounts button",
+ "summary": "The Roles screen definition is tightened to 'what a role is', and the Users section now has a Local accounts button that takes you straight to where people are created.",
  "changes": [
-  "Added a 'Users' section beneath the role cards pointing to where people are created"
+  "Trimmed the Roles intro; added a Local accounts button in the Users section"
  ],
  "pages": [
   {
