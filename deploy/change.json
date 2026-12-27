@@ -1,10 +1,11 @@
 {
- "id": "c-20261227-111208",
- "title": "Smart SCRUM Board — working, restyled button",
- "summary": "The Smart SCRUM Board now opens and works (the calendar, cards and buttons were blank before). The Developers-page button matches the Refresh button and is renamed Smart SCRUM Board.",
+ "id": "c-20261227-112323",
+ "title": "SCRUM board: colour-key filters at the top",
+ "summary": "The board's colour indicators are now sticky notes at the top in their correct colours, under a Filter label, and they work as the filters. The plain pill filters and the colourless bottom legend are gone.",
  "changes": [
-  "Fixed the blank board — its calendar, cards and buttons now work",
-  "Button restyled to match Refresh and renamed Smart SCRUM Board, above the Refresh/Lock row"
+  "Colour-key sticky-note filters moved to the top, under a Filter label",
+  "Fixed the missing colours on the indicator notes",
+  "Removed the old pill filters and the duplicate bottom legend"
  ],
  "pages": [
   {
