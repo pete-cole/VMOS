@@ -1,15 +1,16 @@
 {
- "id": "c-20261227-121941",
- "title": "New feature ads on the marketing board",
- "summary": "Eight new feature ads (Pen Test, Directory Terminal, SmartSecurity) are scheduled across Jan 5 - Feb 1 and now show on the Smart SCRUM board's marketing lane.",
+ "id": "c-20261227-123928",
+ "title": "Campaign login swapped to email sign-up",
+ "summary": "The whole scheduled social campaign now points people to free email sign-up instead of the old shared preview login, and the SCRUM board records it.",
  "changes": [
-  "Added 8 scheduled feature ads to the board marketing section"
+  "All 125 scheduled Metricool posts switched to \"sign up free by email at https://yado.one\"",
+  "SCRUM board marketing lane gets a sticky logging the swap"
  ],
  "pages": [
   {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
   }
  ]
 }
