@@ -1,15 +1,15 @@
 {
- "id": "c-20261227-132149",
- "title": "Directory health check covers domain SYSVOL (DFS)",
- "summary": "The directory self-test now reads SYSVOL by the domain name too, so a broken domain-DFS referral is caught on the server before it breaks Group Policy on every Windows PC.",
+ "id": "c-20261227-140103",
+ "title": "Roles: clearer definition",
+ "summary": "The Roles screen now explains in plain words that a role is a reusable blueprint (not a user), and points to where people are actually created and given a role.",
  "changes": [
-  "New self-test: SYSVOL reachable by the domain name (DFS path), not only the server name"
+  "Rewrote the Roles intro: role = blueprint; people are added under Directory Services, Users and groups"
  ],
  "pages": [
   {
-   "title": "Directory Services",
-   "route": "directory",
-   "shot": "deploy/previews/directory.png"
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
