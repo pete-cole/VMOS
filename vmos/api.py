@@ -480,7 +480,14 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         r.headers.update({"Cache-Control": "no-cache" if request.url.path.startswith(PUBLIC_FILES) else "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
                           "X-Content-Type-Options": "nosniff", "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
                           **({"Strict-Transport-Security": "max-age=31536000"} if request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https" else {}),
-                          "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+                          "Content-Security-Policy": (
+                              # The Smart SCRUM board is one self-contained internal page (admin only): it needs its own inline script and styles, and the brand font and post/media thumbnails it loads from fixed hosts. Scoped to /scrum alone.
+                              "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                              "img-src 'self' data: blob: https://static.metricool.com https://yado-media.pages.dev https://yado-media-2.pages.dev; "
+                              "media-src 'self' https://yado-media.pages.dev https://yado-media-2.pages.dev; font-src 'self' https://cdn.jsdelivr.net; "
+                              "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+                          ) if request.url.path == "/scrum" else
+                          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
         return r
 
     if core.cfg.staging:

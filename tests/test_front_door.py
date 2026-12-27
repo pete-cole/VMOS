@@ -58,6 +58,7 @@ def test_scrum_board_is_for_the_signed_in_administrator_only(app):
     app.post("/api/init", json={"volume_password": VOL, "admin_password": ADM}, headers=H)
     r = front(app, "/scrum")                                                         # the administrator who just signed in gets the board
     assert r.status_code == 200 and "SCRUM" in r.text
+    assert "script-src 'self' 'unsafe-inline'" in r.headers["content-security-policy"]  # the board is one self-contained inline page: its own script must be allowed to run, scoped to /scrum
     app.cookies.clear()                                                              # anyone else: no board, sent to the admin door, and nothing of the internal page leaks
     r = front(app, "/scrum")
     assert r.status_code == 302 and r.headers["location"] == "/admin" and "SCRUM" not in r.text
