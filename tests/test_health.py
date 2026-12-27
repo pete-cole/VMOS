@@ -593,7 +593,7 @@ def test_the_group_policy_deploy_script_is_built_and_skips_a_computer_that_alrea
     url, pin, dom = "https://192.168.1.10:8443", "AB" * 32, "QVCjBFOlOOWTK3PGVvqdg4tV3uqOn-Nf"
     s = AG.gpo_deploy_script(url, pin, dom)
     assert url in s and pin in s and dom in s
-    assert "/agent/domain" in s and "vmos-health.ps1" in s and "exit 0" in s        # idempotent: it skips a computer that already has the program
+    assert "/agent/domain" in s and "agent.json" in s and "exit 0" in s        # idempotent: it skips a computer that already has the program (its config present)
     for bad in [("ftp://x", pin, dom), (url, "nothex", dom), (url, pin, "short")]:
         with pytest.raises(ValueError):
             AG.gpo_deploy_script(*bad)
@@ -607,3 +607,24 @@ def test_the_domain_setup_door_returns_a_deploy_script_and_turns_domain_enrolmen
     assert d["filename"].endswith(".ps1") and d["steps"] and "/agent/domain" in d["script"]
     assert h.domain_info()["set"] is True and op.get("/api/health", headers=H).json()["domain"]["set"] is True
     assert post(op, "/api/health/domain/setup", admin_password="wrong").status_code in (401, 403)
+
+
+def test_the_one_computer_installers_use_the_domain_secret_lan_address_and_skip_or_repair():
+    url, pins, dom = "https://192.168.1.10:8443", {"sha256": "AB" * 32, "spki": "sha256//abc="}, "QVCjBFOlOOWTK3PGVvqdg4tV3uqOn-Nf"
+    win, lin, mac = (AG.domain_deploy(k, url, pins, dom) for k in ("windows", "linux", "mac"))
+    for it in (win, lin, mac):
+        assert url in it["script"] and dom in it["script"] and "/agent/domain" in it["script"] and it["filename"] and it["run"]
+    assert "already installed" in win["script"].lower() and "-Force" in win["script"]        # Windows: skip, and repair with -Force
+    assert "already installed" in lin["script"].lower() and "force" in lin["script"]          # Linux/Mac: skip, and repair with "force"
+    assert pins["spki"] in lin["script"] and pins["spki"] in mac["script"]                     # curl pins the server's certificate on Linux/Mac
+    assert "KIND='linux'" in lin["script"] and "KIND='mac'" in mac["script"]
+    for bad in [("linux", "ftp://x", pins, dom), ("mac", url, pins, "short")]:
+        with pytest.raises(ValueError):
+            AG.domain_deploy(*bad)
+
+
+def test_the_domain_setup_door_also_returns_one_computer_installers(lab):
+    op, core, h = lab
+    d = post(op, "/api/health/domain/setup", admin_password=ADM).json()
+    assert {it["kind"] for it in d["installers"]} == {"windows", "linux", "mac"}
+    assert all("/agent/domain" in it["script"] and it["filename"] for it in d["installers"])

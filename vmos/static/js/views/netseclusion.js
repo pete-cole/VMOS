@@ -50,9 +50,16 @@ export function mount(app) {
           const r = await change("Turn on domain enrolment and make a Group Policy deployment script.", (pw) => send("/api/health/domain/setup", pw, {}));
           if (!r || r === true) return false;
           app.stale && app.stale(); load();
-          clear(out).append(h("div", { class: "stack" }, note("ok", "Domain enrolment is on. Use the script below."),
+          const KN = { windows: "Windows", linux: "Linux (all flavours)", mac: "Mac" };
+          clear(out).append(h("div", { class: "stack" }, note("ok", "Domain enrolment is on. Use the Group Policy script, or the one-computer installers below."),
+            h("h4", { style: { margin: "6px 0 0" } }, "By Group Policy (many computers)"),
             h("ol", { class: "dir-steps" }, r.steps.map((t) => h("li", {}, t))),
-            h("div", { class: "field" }, h("label", {}, `Start-up script (${r.filename})`), code(r.script, "the deployment script"))));
+            h("div", { class: "field" }, h("label", {}, `Start-up script (${r.filename})`), code(r.script, "the deployment script")),
+            h("h4", { style: { margin: "10px 0 0" } }, "On one computer, by hand"),
+            h("p", { class: "hint" }, "Run as administrator. It installs or repairs, skips a computer that already has it, and needs no per-computer code. The same file works on every computer."),
+            ...(r.installers || []).map((it) => h("div", { class: "field" },
+              h("label", {}, `${KN[it.kind] || it.kind} \u2014 save as ${it.filename}, then run:  ${it.run}`),
+              code(it.script, `${it.kind} installer`)))));
           return false; } }].filter(Boolean) });
   }
 

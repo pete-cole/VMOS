@@ -5,7 +5,12 @@
  safe to leave linked. Otherwise it fetches the program from the Yado One server over a connection checked against the
  server's own certificate, enrols this computer with the domain enrolment secret (no per-computer code needed), and sets
  it up. The server is reached on its address on the local network, where its certificate matches.
+
+ Run by hand to install or repair on one computer, in PowerShell as Administrator:
+     powershell -ExecutionPolicy Bypass -File .\Yado-One-health-deploy.ps1
+ Add  -Force  to repair an install that is there but not working.
 #>
+param([switch]$Force)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Url = '@@URL@@'
@@ -14,10 +19,11 @@ $Domain = '@@DOMAIN@@'
 $Dir = Join-Path $env:ProgramData 'VMOS'
 
 # Already set up? Then do nothing. Group Policy runs this at every boot, so it must be safe to run again, and it must not
-# touch a computer that already has the watcher (skip, never re-install or enrol twice).
-$installed = Test-Path (Join-Path $Dir 'vmos-health.ps1')
+# touch a computer that already has the watcher (skip, never re-install or enrol twice) -- unless -Force is given, to repair.
+$installed = Test-Path (Join-Path $Dir 'agent.json')
 if (-not $installed) { & schtasks /Query /TN 'VMOS health check' *> $null; if ($LASTEXITCODE -eq 0) { $installed = $true } }
-if ($installed) { exit 0 }
+if ($installed -and -not $Force) { Write-Host 'The Yado One health check is already installed here. Nothing to do (use -Force to repair).'; exit 0 }
+if ($installed) { Write-Host 'Repairing the Yado One health check on this computer...' }
 
 @@PS_PIN@@
 if ($Pin) { [VP]::On($Pin) }

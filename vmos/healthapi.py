@@ -92,14 +92,16 @@ def register(app, core, S):
         secret = hl().domain_secret_new(b.admin_password)["secret"]          # (re)generates the secret; shown once, with the deployment script built from it
         info = server_info(core, request)
         url = f"{info['scheme']}://{info['host']}:{info['port']}" if info.get("host") else f"{info['scheme']}://{request.headers.get('host') or ''}"
-        pin = (info.get("pins") or {}).get("sha256", "")
+        pins = info.get("pins") or {}
+        pin = pins.get("sha256", "")
         script = AG.gpo_deploy_script(url, pin, secret)
+        installers = [AG.domain_deploy(k, url, pins, secret) for k in ("windows", "linux", "mac")]      # one-computer installers for pre-existing machines (skip if installed, repair with force)
         steps = ["In Group Policy Management on your domain, create a new policy (for example \u201cYado One health check\u201d) and link it to the computers to cover.",
                  "Edit it: Computer Configuration \u2192 Policies \u2192 Windows Settings \u2192 Scripts (Startup/Shutdown) \u2192 Startup \u2192 PowerShell Scripts.",
                  "Add the script below (save it as the file name shown and place it where the policy keeps its scripts).",
                  "The computers must be able to reach this server on its local-network address; the script checks the server\u2019s own certificate.",
                  "At their next start-up the program installs itself. A computer that already has it is left alone, and no per-computer code is needed."]
-        return {"url": url, "pin": pin, "script": script, "filename": "Yado-One-health-deploy.ps1", "steps": steps}
+        return {"url": url, "pin": pin, "script": script, "filename": "Yado-One-health-deploy.ps1", "steps": steps, "installers": installers}
 
     @app.post("/api/health/domain/clear", dependencies=S)
     def health_domain_clear(b: Pw):

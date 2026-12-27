@@ -89,3 +89,25 @@ def gpo_deploy_script(url: str, pin: str, domain: str) -> str:
     for k, v in (("@@URL@@", url), ("@@PIN_SHA256@@", pin or ""), ("@@DOMAIN@@", domain), ("@@PS_PIN@@", PS_PIN)):
         text = text.replace(k, v)
     return text
+
+
+def domain_deploy(kind: str, url: str, pins: dict | None, domain: str) -> dict:
+    """A one-computer installer that uses the domain (bulk) secret instead of a per-computer code, so the same file works on
+    every computer and every time, and can repair a broken install (it skips a computer that already has the program, unless
+    forced). Reaches the server on its local-network address, where the pinned certificate matches. {kind, filename, run, script}."""
+    pins = pins or {}
+    if kind == "windows":
+        return {"kind": "windows", "filename": "Yado-One-health-deploy.ps1",
+                "run": "powershell -ExecutionPolicy Bypass -File .\\Yado-One-health-deploy.ps1", "repair": "add  -Force  to repair",
+                "script": gpo_deploy_script(url, pins.get("sha256", ""), domain)}
+    if kind not in ("linux", "mac"):
+        raise ValueError("Unknown kind of computer.")
+    if not URL_RE.match(url or ""):
+        raise ValueError("The server address is not valid.")
+    if not DOMAIN_RE.match(domain or ""):
+        raise ValueError("The domain enrolment secret is not valid.")
+    fname = "vmos-health-install.sh"
+    text = (HERE / "domain-deploy.sh.tpl").read_text()
+    for k, v in (("@@URL@@", url), ("@@PIN_SHA256@@", pins.get("sha256", "")), ("@@PIN_SPKI@@", pins.get("spki", "")), ("@@DOMAIN@@", domain), ("@@KIND@@", kind), ("@@FILE@@", fname)):
+        text = text.replace(k, v)
+    return {"kind": kind, "filename": fname, "run": f"sudo sh ./{fname}", "repair": f"sudo sh ./{fname} force", "script": text}
