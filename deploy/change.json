@@ -1,21 +1,15 @@
 {
- "id": "c-20261227-231450",
- "title": "Fix: remove the false directory self-test check",
- "summary": "The 'SYSVOL works by the domain name too' self-test check was a false failure on a real server and was rolling back your directory's Samba security update. Removed.",
+ "id": "c-20261227-234930",
+ "title": "Board: second-DC post-launch to-do",
+ "summary": "Added a post-launch to-do capturing the optional second domain controller (your tabbed UI spec + the engineering notes). No functional change.",
  "changes": [
-  "Removed the \\domain\\sysvol self-test check that smbclient can't satisfy from the DC",
-  "Your directory's updates (incl. the Samba security update) can apply again"
+  "SCRUM board: new backlog to-do for an optional second domain controller"
  ],
  "pages": [
   {
    "title": "Home",
    "route": "home",
    "shot": "deploy/previews/home.png"
-  },
-  {
-   "title": "Directory",
-   "route": "directory",
-   "shot": "deploy/previews/directory.png"
   }
  ]
 }
