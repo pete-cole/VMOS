@@ -1,9 +1,9 @@
 {
- "id": "c-20261227-140103",
- "title": "Roles: clearer definition",
- "summary": "The Roles screen now explains in plain words that a role is a reusable blueprint (not a user), and points to where people are actually created and given a role.",
+ "id": "c-20261227-140436",
+ "title": "Roles: add a Users section",
+ "summary": "A short 'Users' note under the role cards explains that people are created under Directory Services, Users and groups (Local accounts), where you pick their role and set their password.",
  "changes": [
-  "Rewrote the Roles intro: role = blueprint; people are added under Directory Services, Users and groups"
+  "Added a 'Users' section beneath the role cards pointing to where people are created"
  ],
  "pages": [
   {
