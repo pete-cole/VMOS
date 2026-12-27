@@ -1,18 +1,23 @@
 {
- "id": "c-20261227-085037",
- "title": "Watchers enrol themselves; LAN address",
- "summary": "The SmartSecurity watcher now sets itself up on a machine with no one-time code, and the enrolment command points at this server's own local-network address so its certificate check passes.",
+ "id": "c-20261227-090727",
+ "title": "Watchers enrol themselves; deploy to many by Group Policy",
+ "summary": "The SmartSecurity watcher sets itself up with no code and uses the LAN address; and pre-existing domain computers can be given the health check by a generated Group Policy start-up script.",
  "changes": [
-  "Enrolment command points the watcher at the server's LAN address (its certificate only matches there, not behind a public tunnel name)",
-  "A machine built from a template installs the watcher once and it enrols itself on first boot as the new, unique machine",
-  "The watcher re-finds itself after it is moved or repaired, and never reports as the machine it was copied from",
-  "Best-effort tamper-resistance: a non-admin user or ordinary malware cannot change, stop or remove the watcher"
+  "SmartSecurity watcher enrols itself (template copies become their own machine) and uses the server's LAN address so its certificate check passes",
+  "Best-effort tamper-resistance on the watcher (a non-admin user or ordinary malware cannot change, stop or remove it)",
+  "Seclusion: 'Deploy to many…' makes a Group Policy start-up script that installs the check-in program on pre-existing domain computers, skipping any that already have it",
+  "Domain (bulk) enrolment: no per-computer code needed; the secret works only on the local network and is revocable"
  ],
  "pages": [
   {
    "title": "SmartSecurity",
    "route": "smartsec",
    "shot": "deploy/previews/smartsec.png"
+  },
+  {
+   "title": "Firewall & Seclusion",
+   "route": "network",
+   "shot": "deploy/previews/network.png"
   }
  ]
 }
