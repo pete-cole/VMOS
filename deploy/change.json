@@ -1,10 +1,9 @@
 {
- "id": "c-20261227-130946",
- "title": "Debloat-the-reversible-way policy",
- "summary": "Directory Services gets a ready-made policy that turns off Windows consumer bloat (OneDrive, web search, Widgets, Chat, suggested apps, telemetry) by Group Policy, so you don't have to strip it out of the image.",
+ "id": "c-20261227-132149",
+ "title": "Directory health check covers domain SYSVOL (DFS)",
+ "summary": "The directory self-test now reads SYSVOL by the domain name too, so a broken domain-DFS referral is caught on the server before it breaks Group Policy on every Windows PC.",
  "changes": [
-  "New 'Debloat Windows the reversible way' ready-made under Privacy, time and browser",
-  "Four new reversible settings: no OneDrive, no web/Cortana search, no Widgets, no Chat icon"
+  "New self-test: SYSVOL reachable by the domain name (DFS path), not only the server name"
  ],
  "pages": [
   {
