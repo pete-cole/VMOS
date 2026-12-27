@@ -53,7 +53,7 @@ class VMOS:
         self.windows = Windows(on_start=lambda k, m: self._log("admin.window.start", kind=k, minutes=m), on_end=lambda k, m, why: self._log("admin.window.end", kind=k, minutes=m, why=why))
         self.mu = threading.RLock()
         self.runtime = runtime or Pool(self.cfg)           # a Pool: several machines may be awake at once (a single Runtime, as some tests give, keeps the older one-at-a-time way)
-        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.stor = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.smart = self.portal = self.vmbk = self.jobs = None
+        self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.stor = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.smart = self.portal = self.vmbk = self.jobs = self.vmcare = None
         self.previewer = Previewer(self)               # the Public Preview person and its comments (vmos/previewer.py)
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
@@ -175,6 +175,8 @@ class VMOS:
         from .vuln.service import VulnService
         self.vuln = VulnService(self)
         lap("vulnerabilities")
+        from .vmcare.service import VmCare
+        self.vmcare = VmCare(self)                              # agentless VM health monitoring + alerting (reads the vulnerability scan and SmartSecurity); after vuln because it reads it
         self.vmkeys = {}
         self.stores = {}
         from .stor.manager import StorageManager
@@ -238,6 +240,7 @@ class VMOS:
         if self.jobs and self.jobs._running:
             raise VMOSError("A job is running right now. Locking now could leave it halfway, or shut Kali down mid-scan. Wait for it to finish.")
         self.vuln = None
+        self.vmcare = None
         self.health = None
         if self.smart:
             self.smart.close()                                 # writes the behaviour engine's pictures down
@@ -2935,6 +2938,9 @@ class VMOS:
                 hl = self.health
                 if hl:                                                    # codes that ran out; a lesser problem whose time has run out cuts a computer off
                     hl.tick()
+                vc = self.vmcare
+                if vc:                                                    # VM health: collect each machine's agentless signals and raise alerts (self-throttled, never raises)
+                    vc.tick()
                 ph = self.phone
                 if ph:                                                    # finds paired phones on Tailscale, forgets old passes
                     ph.tick()

@@ -55,6 +55,11 @@ class MultiIn(BaseModel):
     admin_password: str = ""
 
 
+class VmCareIn(BaseModel):
+    on: bool
+    admin_password: str = ""
+
+
 class CleanIn(BaseModel):
     ids: list[str] = []
     admin_password: str = ""      # empty is allowed only while this console's admin window is open
@@ -1077,6 +1082,15 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/multi", dependencies=S)
     def multi_set(b: MultiIn):
         return core.set_multi(b.enabled, b.admin_password)
+
+    @app.get("/api/vmcare", dependencies=S)
+    def vmcare_overview():
+        return core.vmcare.overview() if core.vmcare else {"on": False, "ran": 0.0, "machines": [], "counts": {}}
+
+    @app.post("/api/vmcare", dependencies=S)
+    def vmcare_set(b: VmCareIn):
+        core.vmcare.set_enabled(b.on, b.admin_password)
+        return core.vmcare.overview()
 
     @app.get("/api/performance", dependencies=S)
     def performance(since: float = 0.0):

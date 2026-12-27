@@ -1,0 +1,63 @@
+// VM Care: agentless health monitoring + alerting (auto-repair coming). One on/off switch; for each machine the administrator sees the condition,
+// what it means, and the best-practice fix. Nothing runs inside the machines.
+import { h, icon, clear, toast, askAdmin, ago } from "../dom.js";
+import { api } from "../api.js";
+
+const SEV = { critical: ["#ff5d5d", "Critical"], high: ["#ff9f45", "High"], medium: ["#ffd166", "Medium"], info: ["#8ab4ff", "Info"] };
+
+export function mount() {
+  let data = { on: false, machines: [], counts: {} }, poll = null;
+  const body = h("div", {});
+  const el = h("div", {},
+    h("div", { class: "pagehead" }, h("h1", {}, "VM Care"),
+      h("p", { class: "muted" }, "Keeps your Linux and Windows machines healthy, agentlessly. Yado One watches each machine from the outside, tells you the condition and the fix, and (soon) applies the safe fixes on its own. No app or helper runs inside your machines.")),
+    body);
+
+  async function load() {
+    try { data = await api("/api/vmcare"); } catch (e) { toast(e.message, "error"); return; }
+    paint();
+    if (data.on && !poll) poll = setInterval(load, 30000);
+    if (!data.on && poll) { clearInterval(poll); poll = null; }
+  }
+
+  async function toggle(on) {
+    const pw = await askAdmin(on ? "Turn VM Care on?" : "Turn VM Care off?");
+    if (pw == null) return;
+    try { data = await api("/api/vmcare", { on, admin_password: pw }); toast(on ? "VM Care is on." : "VM Care is off.", "ok"); paint(); }
+    catch (e) { toast(e.message, "error"); return; }
+    load();
+  }
+
+  function sevChip(sev) {
+    const [c, label] = SEV[sev] || SEV.info;
+    return h("span", { style: { background: c + "22", color: c, border: `1px solid ${c}55`, borderRadius: "10px", padding: "1px 9px", fontSize: "12px", fontWeight: "600" } }, label);
+  }
+
+  function machineCard(m) {
+    return h("div", { class: "card", style: { marginBottom: "12px" } },
+      h("div", { class: "row", style: { justifyContent: "space-between", alignItems: "center" } }, h("b", {}, m.name), sevChip(m.worst)),
+      ...m.alerts.map((a) => h("div", { style: { marginTop: "12px", paddingLeft: "12px", borderLeft: `3px solid ${(SEV[a.severity] || SEV.info)[0]}` } },
+        h("div", { class: "row", style: { gap: "8px", alignItems: "center" } }, h("b", {}, a.title), sevChip(a.severity)),
+        a.detail ? h("p", { class: "hint", style: { margin: "4px 0" } }, a.detail) : null,
+        h("p", { class: "muted", style: { margin: "4px 0" } }, a.why),
+        h("p", { style: { margin: "6px 0 0" } }, h("b", {}, "Fix: "), a.fix))));
+  }
+
+  function paint() {
+    clear(body);
+    const sw = h("button", { class: data.on ? "btn admin" : "btn", type: "button", onclick: () => toggle(!data.on) },
+      icon(data.on ? "check" : "bolt", 16), data.on ? "VM Care is on \u2014 turn off" : "Turn VM Care on");
+    body.append(h("div", { class: "card", style: { marginBottom: "16px" } },
+      h("div", { class: "row", style: { justifyContent: "space-between", alignItems: "center", flexWrap: "nowrap", gap: "16px" } },
+        h("div", {}, h("b", {}, data.on ? "Monitoring is on" : "Monitoring is off"),
+          h("p", { class: "hint", style: { margin: "4px 0 0" } },
+            data.on ? (data.ran ? "Last checked " + ago(data.ran) : "Checking shortly\u2026") : "Turn it on to watch your machines' health.")),
+        sw)));
+    if (!data.on) return;
+    if (!data.machines.length) { body.append(h("p", { class: "muted" }, "All clear \u2014 no health conditions found on your machines.")); return; }
+    for (const m of data.machines) body.append(machineCard(m));
+  }
+
+  load();
+  return { el, stop() { if (poll) clearInterval(poll); } };
+}
