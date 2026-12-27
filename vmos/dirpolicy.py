@@ -327,6 +327,16 @@ toggle("priv_consumer", P_, "No suggested apps, ads or tips", "Turns off the “
 toggle("time_sync", P_, "Keep the clock in step with the domain", "Sign-in only works when clocks agree within five minutes. This makes every computer follow the directory server.",
        [R("Software\\Policies\\Microsoft\\W32time\\Parameters", "Type", "NT5DS", "sz"), R("Software\\Policies\\Microsoft\\W32time\\TimeProviders\\NtpClient", "Enabled", 1)])
 
+# -- debloat (reversible: these switch Windows's consumer extras off through policy, nothing is removed, so a computer still updates, syncs time and applies policy normally)
+toggle("priv_onedrive", P_, "Do not install or run OneDrive", "Stops the personal OneDrive sync client from installing and running on the computer. Removing the policy lets it come back.",
+       [R("Software\\Policies\\Microsoft\\Windows\\OneDrive", "DisableFileSyncNGSC", 1)], [R("Software\\Policies\\Microsoft\\Windows\\OneDrive", "DisableFileSyncNGSC", 0)])
+toggle("priv_websearch", P_, "No web results or Cortana in search", "The Start-menu search looks only on this computer: no Bing web results and no Cortana.",
+       [R("Software\\Policies\\Microsoft\\Windows\\Windows Search", "DisableWebSearch", 1), R("Software\\Policies\\Microsoft\\Windows\\Windows Search", "ConnectedSearchUseWeb", 0), R("Software\\Policies\\Microsoft\\Windows\\Windows Search", "AllowCortana", 0)])
+toggle("priv_widgets", P_, "Hide the Widgets board (news and interests)", "Turns off the Widgets panel and its news feed on the taskbar.",
+       [R("Software\\Policies\\Microsoft\\Dsh", "AllowNewsAndInterests", 0)], [R("Software\\Policies\\Microsoft\\Dsh", "AllowNewsAndInterests", 1)])
+toggle("priv_chat", P_, "Remove the consumer Chat (Teams) taskbar icon", "Hides the built-in personal Microsoft Teams chat icon. The full Teams app, if installed, is unaffected.",
+       [R("Software\\Policies\\Microsoft\\Windows\\Windows Chat", "ChatIcon", 3)], [R("Software\\Policies\\Microsoft\\Windows\\Windows Chat", "ChatIcon", 0)])
+
 # -- browser
 toggle("edge_smartscreen", E_, "Edge warns about dangerous sites and downloads, and cannot be told to ignore it", "SmartScreen checks sites and files against Microsoft's list. People cannot click through the warning.",
        [R(EDGE, n, 1) for n in ("SmartScreenEnabled", "SmartScreenPuaEnabled", "PreventSmartScreenPromptOverride", "PreventSmartScreenPromptOverrideForFiles")])
@@ -698,6 +708,7 @@ _AUDIT = {"audit_logon": "on", "audit_accounts": "on", "audit_changes": "on", "a
 _LEGACY = {"net_smb1": "on", "net_guest": "on", "net_llmnr": "on", "signin_wdigest": "on"}
 _RDP = {"rdp_secure": "on", "rdp_idle": 30, "rdp_drives": "on"}
 _SIGNIN = {"signin_cad": "on", "signin_hide_last": "on", "signin_uac": "on"}
+_DEBLOAT = {"priv_consumer": "on", "priv_telemetry": "on", "priv_onedrive": "on", "priv_websearch": "on", "priv_widgets": "on", "priv_chat": "on"}
 SRC_MS = "Microsoft security baselines and CIS Benchmarks (Level 1)"
 
 # for the whole domain
@@ -757,6 +768,12 @@ tpl("dom_rdp", "domain", G7, "Safer Remote Desktop",
 tpl("dom_privacy", "domain", G8, "Less data sent, fewer distractions",
     "Windows sends only the required diagnostic data, and the suggested apps, advertising number and tips are switched off.", "Work PCs stay work PCs, and less data leaves the company.",
     "windows", {"priv_telemetry": "on", "priv_consumer": "on"}, "Microsoft privacy baseline")
+tpl("dom_debloat", "domain", G8, "Debloat Windows the reversible way",
+    "Switches off the consumer extras that clutter a work PC — suggested apps and ads, OneDrive personal sync, Bing and Cortana in search, the Widgets news board and the personal Chat icon — and holds diagnostic data to the minimum.",
+    "A policy turns these off and leaves Windows whole, so the computer still takes updates, sets its clock from the domain and applies policy normally. It is the safe alternative to stripping services or apps out of the image: that quietly breaks domain membership — time, locating a domain controller and reaching SYSVOL all depend on services a debloat script often removes — and cannot be undone without a rebuild.",
+    "windows", dict(_DEBLOAT), "Microsoft and CIS guidance",
+    notes=["Reversible: remove the policy and the extras return.", "Nothing is removed, so this cannot break domain join. Keep debloating out of the image itself and apply it here instead.",
+           "Blocking the Microsoft Store is deliberately left out, because it also stops legitimate app installs and updates; add it separately if you want it."])
 tpl("dom_time", "domain", G8, "Keep every clock in step", "Computers set their clock from the directory server. Sign-in stops working when a clock is more than five minutes out.",
     "Kerberos, the sign-in system, depends on clocks that agree.", "windows", {"time_sync": "on"}, "Microsoft domain time guidance")
 tpl("dom_edge", "domain", G8, "Safer browsing in Microsoft Edge",
