@@ -46,6 +46,14 @@ export function mountLocal(host) {
       actions: [{ label: "Copy the message for them", kind: "", icon: "copy", close: false, onclick: () => copyText(msg) }, { label: "Done", kind: "primary" }] });
   }
 
+  function invitedDialog(r) {
+    modal({ title: `Invitation sent to ${r.email}`, kind: "admin", wide: true, body: [
+      h("p", { class: "muted", style: { marginBottom: "14px" } }, `${r.name} will get a one-time link by e-mail. It works once and for one hour, and they choose their own password \u2014 which you never see or set. If it expires before they use it, add them again or use Resend on their row.`),
+      r.recovery_code ? h("div", { class: "given" }, h("div", { class: "chip warn", style: { whiteSpace: "normal", borderRadius: "14px", padding: "10px 12px" } }, icon("alert", 15), "Recovery code: keep it offline, and do NOT give it to the person. It is not shown again."),
+        h("div", { class: "kv" }, h("b", {}, "Recovery code"), h("code", {}, r.recovery_code), h("button", { class: "btn sm", onclick: () => copyText(r.recovery_code) }, icon("copy", 14), "Copy"))) : null],
+      actions: [{ label: "Done", kind: "primary" }] });
+  }
+
   async function addDialog() {
     try { roles = (await api("/api/roles")).roles; } catch (e) { return toast(e.message, "error"); }
     const name = h("input", { class: "input", autocomplete: "off", "aria-label": "User name", maxlength: 40 }), disp = h("input", { class: "input", autocomplete: "off", "aria-label": "Full name", maxlength: 60 });
@@ -54,6 +62,12 @@ export function mountLocal(host) {
     role.value = roles.some((r) => r.name === "user") ? "user" : roles[0].name;
     const info = h("div", { class: "hint", style: { whiteSpace: "pre-line" } });
     const rec = h("input", { type: "checkbox", id: "rec" });
+    const email = h("input", { class: "input", type: "email", autocomplete: "off", spellcheck: false, placeholder: "name@example.com", "aria-label": "E-mail address" });
+    const byEmail = h("input", { type: "checkbox", id: "byemail" });
+    const pwField = h("div", { class: "field" }, h("label", {}, "First password"), pw, h("span", { class: "hint" }, "Only gets them as far as choosing their own. It expires in 7 days."));
+    const emailField = h("div", { class: "field" }, h("label", {}, "E-mail address"), email, h("span", { class: "hint" }, "A one-time link (valid one hour) is e-mailed; they choose their own password, which you never see."));
+    const paintInvite = () => { const on = byEmail.checked; emailField.style.display = on ? "" : "none"; pwField.style.display = on ? "none" : ""; };
+    byEmail.addEventListener("change", paintInvite);
     const poolBox = h("div", { class: "stack", style: { gap: "6px" } }), extra = h("textarea", { class: "input", rows: 3, placeholder: "Payroll | https://payroll.example.com", "aria-label": "More web sites" });
     const sitesField = h("div", { class: "field" }, h("label", {}, "Web sites for this person"), poolBox, h("label", { class: "hint", style: { marginTop: "8px" } }, "More, just for them (one per line: Name | address)"), extra,
       h("span", { class: "hint" }, "These become the bookmarks in their browser. You can change them later with Sites on this page."));
@@ -69,13 +83,20 @@ export function mountLocal(host) {
       h("div", { class: "field" }, h("label", {}, "User name"), name, h("span", { class: "hint" }, "What they type to sign in. 3 to 40 letters, digits, dots or dashes; not case sensitive.")),
       h("div", { class: "field" }, h("label", {}, "Full name (optional)"), disp),
       h("div", { class: "field" }, h("label", {}, "Role"), role, info, h("span", { class: "hint" }, "Change what a role gives on the Roles screen.")), sitesField,
-      h("div", { class: "field" }, h("label", {}, "First password"), pw, h("span", { class: "hint" }, "Only gets them as far as choosing their own. It expires in 7 days.")),
+      h("label", { class: "row", style: { gap: "10px", alignItems: "flex-start", flexWrap: "nowrap" } }, byEmail, h("span", {}, h("b", {}, "E-mail them a one-time set-up link"), h("div", { class: "hint" }, "They choose their own password from the link (valid one hour), so you never see or set it. Recommended for administrators. Needs the public address and mail server set up (Developers page)."))),
+      emailField, pwField,
       h("label", { class: "row", style: { gap: "10px", alignItems: "flex-start", flexWrap: "nowrap" } }, rec, h("span", {}, h("b", {}, "Also make a recovery code for their machine"), h("div", { class: "hint" }, "Shown once, to you. Without one, a forgotten password means the machine can never be opened again.")))],
       actions: [{ label: "Cancel", kind: "ghost" }, { label: "Add account", kind: "admin", icon: "plus", close: false, onclick: async () => {
         const apw = await askAdmin("Adding a local account needs your admin password."); if (!apw) return;
-        try { const r = await api("/api/people", { name: name.value, display: disp.value, role: role.value, password: pw.value, recovery: rec.checked, ...(kioskOn() ? { sites: [...checks.filter(([c]) => c.checked).map(([, x]) => x), ...parseSites(extra.value)] } : {}), admin_password: apw }); m.close("ok"); givenDialog(r, `${r.user.name} is added`); load(); }
-        catch (e) { toast(e.message, "error"); } } }] });
-    role.onchange = () => { paint(); paintSites(); }; paint(); paintSites(); setTimeout(() => name.focus(), 30);
+        try {
+          if (byEmail.checked) {
+            const r = await api("/api/people/invite-email", { name: name.value, display: disp.value, role: role.value, email: email.value.trim(), recovery: rec.checked, admin_password: apw });
+            m.close("ok"); invitedDialog(r); load();
+          } else {
+            const r = await api("/api/people", { name: name.value, display: disp.value, role: role.value, password: pw.value, recovery: rec.checked, ...(kioskOn() ? { sites: [...checks.filter(([c]) => c.checked).map(([, x]) => x), ...parseSites(extra.value)] } : {}), admin_password: apw }); m.close("ok"); givenDialog(r, `${r.user.name} is added`); load();
+          }
+        } catch (e) { toast(e.message, "error"); } } }] });
+    role.onchange = () => { paint(); paintSites(); }; paint(); paintSites(); paintInvite(); setTimeout(() => name.focus(), 30);
   }
   async function editSites(u) {
     const box = h("textarea", { class: "input", rows: 8, placeholder: "Intranet | https://intranet.example.com", "aria-label": "Web sites" }); box.value = showSites(u.sites || []);

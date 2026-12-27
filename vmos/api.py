@@ -24,6 +24,7 @@ from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
 from .limits import Limiter
 from .previewer import NOT_ALLOWED, PREVIEW_CTX
 from .signup import Signup, SignupError
+from .staffinvite import StaffInvite, StaffInviteError
 from .rfbpump import RfbPump
 from . import previewgate, visitor
 from . import approveapi, selftest, syscheck, trust
@@ -269,6 +270,14 @@ class ReinviteIn(Pw):
     password: str = Field("", max_length=200)
 
 
+class InviteEmailIn(Pw):
+    name: str = Field(min_length=1, max_length=40)
+    display: str = Field("", max_length=60)
+    role: str = "user"
+    email: str = Field(max_length=254)
+    recovery: bool = False
+
+
 class NoteIn(BaseModel):
     kind: str = Field("comment", max_length=12)
     text: str = Field(min_length=1, max_length=4000)
@@ -319,6 +328,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     linked: dict[str, str] = {}              # operator cookie -> the portal session that earned it (an administrator who signed in at the portal)
     portal = Portal(core)
     core.signup = Signup(core)                        # joining the Public Preview by e-mail, and the portal sign-in switch (vmos/signup.py)
+    core.staff_invite = StaffInvite(core)             # inviting a real local account (administrator or person) by e-mail (vmos/staffinvite.py)
     login_lim = Limiter()                             # failed portal sign-ins, counted per network address
     core.portal = portal                              # so that a change in the directory can sign a domain user out of it
 
@@ -1380,6 +1390,16 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def person_reinvite(uid: str, b: ReinviteIn):
         return {**core.reinvite(uid, b.password, b.admin_password), "sign_in": "/portal", "days": 7}
 
+    @app.post("/api/people/invite-email", dependencies=S)
+    def person_invite_email(b: InviteEmailIn):
+        """Create a local account and e-mail the new person a one-time link (one hour) to choose their own password."""
+        return core.staff_invite.invite(b.name, b.role, b.email, b.admin_password, display=b.display, recovery=b.recovery)
+
+    @app.post("/api/people/{uid}/invite-resend", dependencies=S)
+    def person_invite_resend(uid: str, b: Pw):
+        """Send a fresh one-hour link to someone who was invited by e-mail but has not finished setting up yet."""
+        return core.staff_invite.resend(uid, b.admin_password)
+
     @app.post("/api/people/{uid}/provision", dependencies=S)
     def person_provision(uid: str, b: Pw):
         u = core.accounts.get(uid, visible=True)
@@ -1472,6 +1492,22 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         try:
             return core.signup.claim(b.token, b.password, visitor.who(request)[0])
         except SignupError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/join")
+    def join_page():
+        return FileResponse(STATIC / "join.html")
+
+    @app.get("/api/join/page")
+    def join_page_info():
+        return core.staff_invite.page()
+
+    @app.post("/api/join/claim")
+    def join_claim(b: ClaimIn, request: Request):
+        """A newly-invited person opens their one-time link and chooses their own password."""
+        try:
+            return core.staff_invite.claim(b.token, b.password, visitor.who(request)[0])
+        except StaffInviteError as e:
             raise HTTPException(400, str(e)) from None
 
     @app.get("/manifest.webmanifest")
