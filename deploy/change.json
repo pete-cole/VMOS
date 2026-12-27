@@ -1,11 +1,9 @@
 {
- "id": "c-20261227-112323",
- "title": "SCRUM board: colour-key filters at the top",
- "summary": "The board's colour indicators are now sticky notes at the top in their correct colours, under a Filter label, and they work as the filters. The plain pill filters and the colourless bottom legend are gone.",
+ "id": "c-20261227-121941",
+ "title": "New feature ads on the marketing board",
+ "summary": "Eight new feature ads (Pen Test, Directory Terminal, SmartSecurity) are scheduled across Jan 5 - Feb 1 and now show on the Smart SCRUM board's marketing lane.",
  "changes": [
-  "Colour-key sticky-note filters moved to the top, under a Filter label",
-  "Fixed the missing colours on the indicator notes",
-  "Removed the old pill filters and the duplicate bottom legend"
+  "Added 8 scheduled feature ads to the board marketing section"
  ],
  "pages": [
   {
