@@ -566,7 +566,7 @@ def threat_script(plan: dict, known: list, geo: list, bans=()) -> str:
     ifs = ", ".join(f'"{i}"' for i in plan["zone_ifs"])
     out = ["table inet vmosthreat", "delete table inet vmosthreat", "table inet vmosthreat {",
            f"  set zone_ifs {{ type ifname; {('elements = { ' + ifs + ' };') if ifs else ''} }}",
-           f"  set reserved {{ type ipv4_addr; flags interval; elements = {{ {', '.join(M.RESERVED_NETS)} }}; }}",
+           f"  set bogons {{ type ipv4_addr; flags interval; elements = {{ {', '.join(M.RESERVED_NETS)} }}; }}",   # not "reserved": that is a keyword in newer nft and the whole ruleset is rejected
            "  set exempt { type ipv4_addr; flags interval; }"]
     adds = []
     if plan["exempt"]:
@@ -594,7 +594,7 @@ def threat_script(plan: dict, known: list, geo: list, bans=()) -> str:
             except (ValueError, TypeError):
                 continue
     for d, src, tag in (("out", "daddr", "out"), ("in", "saddr", "in")):
-        rules = [f"ip {src} @exempt return", f"ip {src} @reserved return"]
+        rules = [f"ip {src} @exempt return", f"ip {src} @bogons return"]
         if use_known and kn[d]:
             rules.append(f'ip {src} @bad counter drop comment "known-bad-{tag}"')
         if use_geo and gn[d]:

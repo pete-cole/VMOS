@@ -291,7 +291,7 @@ def test_the_script_blocks_in_the_directions_chosen_and_never_judges_the_local_n
     nft_accepts(s)
     out_chain = s.split("chain block_out {")[1].split("}")[0]
     in_chain = s.split("chain block_in {")[1].split("}")[0]
-    assert "ip daddr @exempt return" in out_chain and "ip daddr @reserved return" in out_chain                   # exceptions and the local network come first
+    assert "ip daddr @exempt return" in out_chain and "ip daddr @bogons return" in out_chain                   # exceptions and the local network come first
     assert 'ip daddr @bad counter drop comment "known-bad-out"' in out_chain and "@geo" not in out_chain
     assert 'ip saddr @geo counter drop comment "country-in"' in in_chain and "@bad" not in in_chain
     assert "iifname @zone_ifs oifname != @zone_ifs ct direction original jump block_out" in s                   # replies of machines' own connections are never judged
