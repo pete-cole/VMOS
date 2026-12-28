@@ -83,7 +83,7 @@ public class VpnActivity extends Activity {
     private ScrollView panel;
     private TextView note, diag;
     private final TextView[] rows = new TextView[3];
-    private Button retry, diagBtn, copy, forget;
+    private Button retry, diagBtn, copy, forget, unlockBtn;
     private LinearLayout bar;                                // under the page: the state of fingerprint approval and the switch for it
     private TextView barText;
     private Button barBtn;
@@ -243,6 +243,12 @@ public class VpnActivity extends Activity {
                 forget.setVisibility(View.GONE);
             }
         });
+        unlockBtn = button("Unlock Yado One", new View.OnClickListener() {
+            public void onClick(View v) {
+                unlockVault();
+            }
+        });
+        unlockBtn.setVisibility(View.GONE);
         copy.setVisibility(View.GONE);
         forget.setVisibility(View.GONE);
         diag = text("", 12, DIM, false);
@@ -250,6 +256,7 @@ public class VpnActivity extends Activity {
         diag.setTextIsSelectable(true);
         diag.setVisibility(View.GONE);
         diag.setPadding(0, dp(12), 0, 0);
+        col.addView(unlockBtn);
         col.addView(retry);
         col.addView(diagBtn);
         col.addView(copy);
@@ -490,6 +497,80 @@ public class VpnActivity extends Activity {
         });
     }
 
+    /** The vault is sealed. The app holds the volume secret, so it can unlock Yado One itself: show the button rather than sending the person to the computer. */
+    private void offerUnlock() {
+        if (quiet) {                                                          // a background refresh: do not pop a prompt; it will be offered when the person next opens the app
+            Diag.log("vault locked; unlock offered on the next open");
+            return;
+        }
+        runOnUiThread(new Runnable() {
+            public void run() {
+                showPanel();
+                say("Yado One's vault is locked. Tap Unlock Yado One, pick the number and use your fingerprint \u2014 no need to go to the computer.", WARN);
+                unlockBtn.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    /** Start an unlock approval and poll it. The app's own approval service shows the number + fingerprint prompt; when the vault opens, sign in again and continue. */
+    private void unlockVault() {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                unlockBtn.setVisibility(View.GONE);
+            }
+        });
+        step(2, "\u2026", WARN, "Yado One: unlocking");
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    Http.Reply start = Http.post(base, "/api/approve/unlock", new JSONObject(), pin, 4000, 12000);
+                    if (start.code < 200 || start.code >= 300) {
+                        unlockFailed("Could not start the unlock (" + start.error() + ").");
+                        return;
+                    }
+                    JSONObject sj = start.json();
+                    String token = sj.optString("token"), code = sj.optString("code");
+                    if (token.length() == 0) {
+                        unlockFailed("Could not start the unlock.");
+                        return;
+                    }
+                    step(2, "\u2026", WARN, "Pick number " + code + ", then your fingerprint");
+                    long deadline = System.currentTimeMillis() + 120000;
+                    while (System.currentTimeMillis() < deadline) {
+                        Thread.sleep(1500);
+                        Http.Reply pr = Http.post(base, "/api/approve/unlock/" + token, null, pin, 4000, 12000);   // null body = GET
+                        if (pr.code < 200 || pr.code >= 300) continue;
+                        JSONObject pj = pr.json();
+                        String st = pj.optString("state");
+                        if (pj.optBoolean("unlocked", false) || st.equals("done")) {
+                            Diag.log("vault unlocked from the app; signing in");
+                            connect(false);                                   // the vault is open: run the sign-in again and continue into the app
+                            return;
+                        }
+                        if (st.equals("failed") || st.equals("denied") || st.equals("cancelled") || st.equals("expired") || st.equals("wrong")) {
+                            String why = pj.optString("why");
+                            unlockFailed("The unlock was not completed" + (why.length() == 0 ? "." : ": " + why));
+                            return;
+                        }
+                    }
+                    unlockFailed("The unlock timed out.");
+                } catch (Exception e) {
+                    unlockFailed("Could not unlock Yado One (" + e.getMessage() + ").");
+                }
+            }
+        }).start();
+    }
+
+    private void unlockFailed(final String why) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                showPanel();
+                say(why + " You can try again, or unlock Yado One at the computer.", BAD);
+                unlockBtn.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
     /** The addresses the phone was paired through (home Wi-Fi or Tailscale, written into the app by VMOS). Only used once, at pairing. */
     private List<String> pairingServers() {
         List<String> out = new ArrayList<String>();
@@ -553,6 +634,11 @@ public class VpnActivity extends Activity {
             return;
         }
         if (!s.ok) {
+            if (s.reached && s.data.optString("code").equals("locked")) {     // the vault is sealed: offer to unlock it from here (the app holds the volume secret) instead of sending the person to the computer
+                step(2, "✗", BAD, "Yado One: locked");
+                offerUnlock();
+                return;
+            }
             step(2, "✗", BAD, "Yado One: could not sign in");
             boolean gone = s.reached && (s.data.optString("code").equals("unknown-device") || s.data.optString("code").equals("revoked"));
             if (gone) {
