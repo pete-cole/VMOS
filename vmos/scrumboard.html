@@ -6826,6 +6826,23 @@
     "vmos/static/css/app.css",
     "tests/test_phoneapp_ui.py"
    ]
+  },
+  {
+   "id": "deploysignin",
+   "title": "After a live update, take the admin to the sign-in screen instead of sitting on 'Starting VMOS'",
+   "type": "fix",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "Pressing Publish Live could leave the progress card stuck on 'Installing: Starting VMOS'. The live site restarts mid-install, which signs this browser out; if the root helper is stopped by install.sh's own restart before it writes 'done', the status never advances and the page waited forever. Now, once the install step is reached and the site drops and comes back (or stops making progress), the page shows the update as finished and reloads to the sign-in / unlock screen.",
+   "details": "Page-side fix in vmos/static/js/views/developers.js (no server/install.sh change, which the sandbox can't test anyway). follow() now records the action; tick() marks watch.installing once step 4 ('Installing') is seen, sets watch.down when a poll fails after that, and on the next successful poll (server back) calls backToSignin(). Safety net: if the install step shows 'running' with no 'updated' progress for 45s, also go to sign-in. backToSignin() shows the done state, toasts 'Unlock it again to sign in', and location.reload() (which lands on the unlock screen while the vault is sealed). restartAction() scopes this to deploy + config-write. test_dev_ui.py: stick_helper() simulates the helper stopped mid-install; new test_a_deploy_whose_restart_stops_the_helper_still_sends_the_admin_to_the_sign_in_screen. Normal done->finish path unchanged (regression test still green). Not exercised live here: a real systemd restart (case 1, the dropped-connection path) - only the stuck-at-install path is covered by test.",
+   "files": [
+    "vmos/static/js/views/developers.js",
+    "tests/test_dev_ui.py"
+   ]
   }
  ]
 }</script>

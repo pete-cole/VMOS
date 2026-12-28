@@ -124,6 +124,28 @@ def play_helper(site, steps_seconds=1.2, ok=True, message="The new version is li
     return t
 
 
+def stick_helper(site):
+    """The helper reaches the install step and is then stopped by the site's own restart (install.sh's systemctl restart), so it never
+    writes 'done' and its 'updated' goes stale. The page must still take the administrator to the sign-in screen rather than wait forever."""
+    def go():
+        for _ in range(200):
+            if request_file(site).exists():
+                break
+            time.sleep(0.05)
+        req = json.loads(request_file(site).read_text())
+        request_file(site).unlink()
+        steps = ["Getting the latest version from GitHub", "Checking it is the version you approved", "Updating the VMOS folder (git pull)",
+                 "Saving a copy of your settings first", "Installing: Starting VMOS", "Writing down what changed"]
+        st = {"job": req["id"], "action": req["action"], "expect": req.get("expect", ""), "state": "running", "step": 4, "message": "",
+              "started": int(time.time()) - 90, "updated": int(time.time()) - 90, "finished": None,          # stale: no progress since the restart began
+              "steps": [{"title": t, "state": "done"} for t in steps]}
+        st["steps"][4]["state"], st["steps"][5]["state"] = "running", "pending"
+        (site.ops / "status.json").write_text(json.dumps(st))                                                # then nothing more is ever written
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    return t
+
+
 # ---- getting in ------------------------------------------------------------------------------------------------------------------------------------------------
 def test_the_top_bar_has_a_developers_button_and_the_page_asks_for_the_admin_password(browser, world):
     pg = open_console(browser, world, route="home")
@@ -280,6 +302,20 @@ def test_publishing_needs_the_tick_then_pushes_exactly_what_was_reviewed_and_fol
     pg.wait_for_selector(".toast:has-text('The live site was updated')", timeout=20000)
     helper.join(5)
     assert "Done" in pg.inner_text(".dv-progress")
+    assert pg.errors == []
+
+
+def test_a_deploy_whose_restart_stops_the_helper_still_sends_the_admin_to_the_sign_in_screen(browser, world):
+    # The live site restarts in the middle of the install. If install.sh's own restart stops the helper before it can write "done",
+    # the status is stuck at "Installing: Starting VMOS" with no further progress. The page must not sit there forever.
+    pg = open_console(browser, world)
+    enter(pg)
+    helper = stick_helper(world)
+    pg.click("button:has-text('Publish Live')")
+    pg.check("dialog[open] #dv-approve")
+    pg.click("dialog[open] button:has-text('Publish')")
+    pg.wait_for_selector(".toast:has-text('Unlock it again to sign in')", timeout=20000)                    # taken to the sign-in screen, not left spinning
+    helper.join(5)
     assert pg.errors == []
 
 

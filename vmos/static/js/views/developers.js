@@ -783,10 +783,12 @@ export function mount() {
 
   // ---- following an update: the site restarts in the middle of it, so this must cope with the site going away and coming back --------------------------------------
   // `job` is the helper's number for what was asked (so an older, finished job is never mistaken for this one).
+  const restartAction = (a) => a === "deploy" || a === "config-write";   // these restart the live site, so the person must sign in again afterwards
   function follow(expect, job, action) {
-    watch = { expect, job: job || "", since: Date.now(), seen: false };
+    const act = action || (st && st.deploy && st.deploy.action) || "deploy";
+    watch = { expect, job: job || "", since: Date.now(), seen: false, installing: false, down: false, action: act };
     if (!st) return;
-    st.deploy = { ...st.deploy, state: "running", action: action || st.deploy.action || "deploy", job: job || st.deploy.job || "pending", steps: st.deploy.steps || [], message: st.deploy.steps && st.deploy.steps.length ? "" : "Starting…" };
+    st.deploy = { ...st.deploy, state: "running", action: act, job: job || st.deploy.job || "pending", steps: st.deploy.steps || [], message: st.deploy.steps && st.deploy.steps.length ? "" : "Starting…" };
     draw();
     clearInterval(timer);
     timer = setInterval(tick, 1200);
@@ -795,16 +797,36 @@ export function mount() {
   async function tick() {
     if (!watch) return clearInterval(timer);
     let s;
-    try { s = await fetch("/api/dev/deploy-status", { cache: "no-store", credentials: "same-origin" }).then((r) => r.json()); } catch { if (st) { st.deploy.message = "The site is restarting…"; draw(); } return; }
+    try { s = await fetch("/api/dev/deploy-status", { cache: "no-store", credentials: "same-origin" }).then((r) => r.json()); }
+    catch {
+      if (watch.installing) watch.down = true;                                  // the restart has begun: the site went away mid-install
+      if (st) { st.deploy.message = "The site is restarting…"; draw(); }
+      return;
+    }
+    // The site went away during the restart and is answering again: the update is applied (and the helper may have been stopped by
+    // its own restart before it could write "done"). Either way, take the administrator to the sign-in screen, never sit forever.
+    if (watch.down && restartAction(watch.action)) return backToSignin(watch.action);
     if (!s || !s.state) return;
     const mine = !watch.job || s.job === watch.job;
     if (mine) watch.seen = true;
+    if (mine && restartAction(watch.action) && (s.step >= 4 || /^Installing/.test(((s.steps || [])[4] || {}).title || ""))) {
+      watch.installing = true;                                                  // reached the install step; a restart is expected from here on
+      if (s.state === "running" && s.updated && Date.now() / 1000 - s.updated > 45) return backToSignin(watch.action);   // stuck at install with no progress (the restart stopped the helper): move on
+    }
     if (!mine || s.state === "running") {
       if (!mine && Date.now() - watch.since > 60000) return finish({ state: "failed", message: "The update helper did not start. On the server, check it with: systemctl status vmos-devops.path" });
       if (mine && st) { Object.assign(st.deploy, { state: "running", action: s.action || st.deploy.action, steps: s.steps || st.deploy.steps, message: s.message || "" }); draw(); }
       return;
     }
     finish(s);
+  }
+  // The live site restarted during a deploy (or a config restore), so this browser is signed out: show the done state briefly, then reload to the sign-in / unlock screen.
+  function backToSignin(action) {
+    clearInterval(timer); timer = null; watch = null;
+    const msg = action === "config-write" ? "The configuration is restored. Unlock Yado One with the old server's volume password." : "The live site was updated. Unlock it again to sign in.";
+    if (st) { Object.assign(st.deploy, { state: "done", message: "Update finished — taking you to the sign-in screen…" }); draw(); }
+    toast(msg, "ok", 6000);
+    setTimeout(() => location.reload(), 1500);
   }
   async function finish(s) {
     clearInterval(timer); timer = null; watch = null;
