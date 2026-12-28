@@ -6808,6 +6808,24 @@
    "files": [
     "vmos/static/js/views/app.js"
    ]
+  },
+  {
+   "id": "stalevpn",
+   "title": "Flag a stale VPN phone so a re-pair doesn't leave a confusing twin",
+   "type": "improvement",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "Re-pairing the VPN app mints a fresh tunnel key, so the old pairing lingers as a second entry - one 'Up to date', the old one still saying 'Update ready', which is confusing. Now a VPN phone not seen for 7+ days shows a muted 'Not seen in a while. If you re-paired this phone, this older entry can be removed.' line, and its 'update ready' chip is greyed down instead of shouting in orange. The fact stays honest (still says an update exists), it just stops a dead entry competing for attention.",
+   "details": "View-only, no server change and no identity guessing (two phones of the same model are never assumed to be the same). vmos/static/js/views/app.js: vpnStale(p) = app vpn, not online, last_seen older than 7 days; appverBlock greys the update chip when stale (class warn -> plain); vpnRow adds the muted .appstale removal hint. CSS .appstale in app.css. Earlier same-turn button rename ('Send the update notice again' -> 'Push the update to this phone now' / 'Push the update again') also updated its test. tests/test_phoneapp_ui.py: fixed the button selector + added test_a_vpn_phone_not_seen_for_a_while_is_flagged_and_its_update_nudge_is_muted. Prompted by Pete seeing his HONOR phone listed twice (10.78.0.2 stale v1.6, 10.78.0.3 live v1.8).",
+   "files": [
+    "vmos/static/js/views/app.js",
+    "vmos/static/css/app.css",
+    "tests/test_phoneapp_ui.py"
+   ]
   }
  ]
 }</script>

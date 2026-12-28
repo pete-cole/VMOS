@@ -493,9 +493,22 @@ def test_a_phone_with_an_app_update_waiting_says_so_and_the_button_tells_it_agai
     assert "Update 9.9 is ready" in t and "Tap it and confirm the install" in t
     shot(page, "10-app-update-ready")
     assert not calls(page, "/api/app/device/p_5e6f7a8b/update-notice")                                  # looking is not doing
-    page.click(".appphone .appver button:has-text('Send the update notice again')")
+    page.click(".appphone .appver button:has-text('Push the update again')")
     page.wait_for_selector(".appphone .appver :text('Yado One is telling the phone')", timeout=8000)
     assert calls(page, "/api/app/device/p_5e6f7a8b/update-notice")[-1]["body"] == {}                      # no password: it only sends a notice, the phone still asks the person
+
+
+def test_a_vpn_phone_not_seen_for_a_while_is_flagged_and_its_update_nudge_is_muted(page):
+    page.evaluate("""() => { const S = window.S; S.enabled = true; S.vpn.ready = true; S.vpn.hub_host = '130.61.140.128';
+      S.vpn.applied = { up: true, error: '', phones: 1 }; S.vpn.phones = [{ id: 'p_stale01', ip: '10.78.0.9' }];
+      S.devices = [{ id: 'p_stale01', name: 'Pixel 8', created: 1, last_seen: Date.now() / 1000 - 10 * 86400, ip: '', node: '', state: 'ready', note: '', online: false, account: '', install: 'bbbb', auth: true, hw: true, app: 'vpn', vpn_ip: '10.78.0.9',
+        approvals: { on: false, armed: false, why_not: '' }, appver: { state: 'unlistened', ver: 6, ver_name: '1.6', latest: 9, latest_name: '1.8', can_notice: false },
+        rule: 'Allow 10.78.0.9 to reach Yado One on port 8443, inside the hub tunnel (vmoshub0), and nothing else' }]; }""")
+    page.wait_for_selector(".appphone", timeout=8000)
+    assert "If you re-paired this phone" in page.inner_text(".appphone .appstale")                         # the muted removal hint shows
+    assert page.locator(".appphone .appver .chip.warn").count() == 0                                       # the 'update ready' nudge is greyed down, not orange
+    assert "Update 1.8 is ready" in page.inner_text(".appphone .appver")                                   # but the fact is still shown honestly
+    shot(page, "10b-app-stale-vpn")
 
 
 def test_a_phone_with_the_newest_app_says_it_is_up_to_date_and_has_no_button(page):

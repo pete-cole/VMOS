@@ -328,6 +328,7 @@ textarea.input{height:auto;padding:10px 12px;line-height:1.45;resize:vertical}
 .appfp{display:flex;gap:14px;align-items:flex-start;padding:12px 14px;margin-bottom:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}.appfp .sw{flex:none;margin-top:2px}
 .appphone{padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--bg)}
 .apprule{display:flex;gap:6px;align-items:center;margin-top:4px}.apprule svg{color:var(--ok);flex:none}
+.appstale{display:flex;gap:6px;align-items:center;margin-top:4px;opacity:.72}.appstale svg{flex:none}
 .appfwrow{display:flex;gap:10px;align-items:center}.appfwrow code{font:14px var(--mono)}
 @media (max-width:760px){.appico{width:44px;height:44px}.qrbox{padding:12px;gap:16px}.appkv{grid-template-columns:minmax(0,1fr)}.appkv span{margin-top:6px}}
 .guidebar .appbtn.on{border-color:var(--lit);background:var(--lit-soft)}.guidebar .appbtn .i{color:var(--lit)}

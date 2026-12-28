@@ -252,9 +252,12 @@ export function mount() {
     try { await api(`/api/app/device/${p.id}/update-notice`, {}); toast("The phone has been told. It shows a notification: tap it and confirm the install.", "ok", 7000); } catch (e) { toast(e.message, "error"); }
     reload(true).catch(() => {});
   }
+  const STALE_AFTER = 7 * 86400;  // a VPN phone unseen this long is probably a leftover from a re-pair
+  function vpnStale(p) { return p.app === "vpn" && !p.online && p.last_seen && (Date.now() / 1000 - p.last_seen) > STALE_AFTER; }
   function appverBlock(p) {
     const v = p.appver;
     if (!v || !v.latest) return null;
+    const stale = vpnStale(p);
     const now = v.ver_name ? `version ${v.ver_name}` : v.ver ? `an older version (code ${v.ver})` : "";
     const say = { current: ["ok", "Up to date", `Version ${v.ver_name || v.latest_name}. Nothing to update.`],
       ready: ["warn", `Update ${v.latest_name} is ready`, "Yado One is telling the phone. It shows a notification: tap it and confirm the install."],
@@ -262,7 +265,7 @@ export function mount() {
       "too-old": ["warn", `Update ${v.latest_name} is ready`, `This phone runs ${now}, which cannot be told. It offers the update itself once a day, the first time it connects.`],
       unlistened: ["warn", `Update ${v.latest_name} is ready`, `This phone runs ${now}. It offers the update itself once a day, the first time it connects. With fingerprint approval on, Yado One can tell it at once.`],
       unknown: ["", "Version not known yet", "The app tells Yado One its version the next time it connects."] }[v.state] || ["", "", ""];
-    return h("div", { class: "appappr appver", style: { marginTop: "8px" } }, h("div", { class: "row", style: { gap: "8px" } }, h("b", { class: "hint" }, "App"), say[1] ? h("span", { class: `chip ${say[0]}` }, say[1]) : null),
+    return h("div", { class: "appappr appver", style: { marginTop: "8px" } }, h("div", { class: "row", style: { gap: "8px" } }, h("b", { class: "hint" }, "App"), say[1] ? h("span", { class: `chip ${stale ? "" : say[0]}` }, say[1]) : null),
       say[2] ? h("div", { class: "hint" }, say[2]) : null,
       v.can_notice ? h("button", { class: "btn", type: "button", style: { marginTop: "6px" }, onclick: () => sendNotice(p) }, icon("download", 15), v.state === "told" ? "Push the update again" : "Push the update to this phone now") : null);
   }
@@ -272,6 +275,7 @@ export function mount() {
         h("span", { class: `chip ${p.auth ? "ok" : "warn"}`, title: p.auth ? "The key can only be used after the fingerprint or screen lock." : "This phone's key is not locked." }, p.auth ? "Fingerprint lock" : "No fingerprint lock")),
         !p.auth && d.require_auth ? h("div", { class: "hint" }, "This phone was paired without the lock. Remove it and pair it again to lock it.") : null,
         h("div", { class: "hint" }, `Tunnel address ${p.vpn_ip} · last seen ${ago(p.last_seen)}`),
+        vpnStale(p) ? h("div", { class: "hint appstale" }, icon("clock", 14, "faint"), "Not seen in a while. If you re-paired this phone, this older entry can be removed.") : null,
         p.rule ? h("div", { class: "hint apprule" }, icon("shield", 14), p.rule) : null, p.note ? h("div", { class: "err" }, p.note) : null, approvalBlock(p), appverBlock(p)),
       removeBtn(p)));
   }
