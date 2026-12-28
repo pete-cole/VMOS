@@ -937,6 +937,8 @@ class VulnService(PatchMixin):
             rep = d.get("report")
             sev = {"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0}
             kevn = 0
+            fixnow = 0             # weaknesses with a fix in the standard channel (apt / Windows Update): these are what a normal update clears
+            fixnow_kev = 0         # of those, how many are being exploited
             if d.get("findings"):
                 meta = self.db.get([f["cve"] for f in d["findings"]])
                 for f in d["findings"]:
@@ -944,7 +946,12 @@ class VulnService(PatchMixin):
                         continue
                     m = meta.get(f["cve"], {})
                     sev[m.get("sev", "unknown")] = sev.get(m.get("sev", "unknown"), 0) + 1
-                    kevn += 1 if m.get("kev") else 0
+                    kev = bool(m.get("kev"))
+                    kevn += 1 if kev else 0
+                    standard = (f.get("how") == "apt" and f.get("pkgs")) or (f.get("how") == "windows-update" and f.get("kb"))
+                    if standard:
+                        fixnow += 1
+                        fixnow_kev += 1 if kev else 0
             a = att.get(t["vid"]) or {}
             if t["private"]:
                 cover, why = "private", "Belongs to one person, so it cannot be read from here. Patch its template, or ask the person to check it from their portal."
@@ -956,7 +963,7 @@ class VulnService(PatchMixin):
                 cover, why = "ok", ""
             out.append({"vid": t["vid"], "name": t["name"], "host": t["host"], "outside": bool(t.get("outside")), "template": t["template"], "label": t["label"], "state": t["state"], "private": t["private"], "cover": cover, "why": why,
                         "scanned": rep["at"] if rep else 0, "os": I.os_label(rep["os"]) if rep else "", "items": len(rep["items"]) if rep else 0, "family": rep["os"]["family"] if rep else "",
-                        "sev": sev, "open": sum(sev.values()), "exploited": kevn, "reboot": bool(rep and rep.get("reboot_required")), "reasons": (rep or {}).get("reboot_reasons", []),
+                        "sev": sev, "open": sum(sev.values()), "exploited": kevn, "fixable_now": fixnow, "exploited_fixable": fixnow_kev, "reboot": bool(rep and rep.get("reboot_required")), "reasons": (rep or {}).get("reboot_reasons", []),
                         "error": a.get("error", "") if not a.get("ok", True) else "", "pending": len(rep["pending"]) if rep else 0, "dropped": rep["dropped"] if rep else 0})
         return out
 

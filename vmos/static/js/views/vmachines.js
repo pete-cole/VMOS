@@ -56,13 +56,22 @@ export function mount(app) {
   const d = app.d;
   const fixable = (vid) => d.cves.some((g) => g.machines.some((m) => m.vid === vid && m.auto && m.state === "open"));
   const sevs = (m) => ["critical", "high", "medium", "low"].filter((s) => m.sev[s]).map((s) => h("span", { class: "sevn" }, sevChip(s), h("b", {}, String(m.sev[s]))));
+  // What a normal update actually clears vs what has no standard fix (Ubuntu Pro / ESM, or not yet published). Answers "I patched and the number did not move".
+  const fixSplit = (m) => {
+    const std = m.fixable_now || 0, none = Math.max(0, (m.open || 0) - std);
+    const proNote = m.family === "linux" ? " (Ubuntu Pro / ESM, or no fix published yet)" : " (no fix published yet)";
+    if (!std) return `None of these have a fix in the standard repositories yet${proNote} \u2014 a normal update will not change the count.`;
+    const where = m.host ? "the standard updates (your apt commands)" : "a standard update";
+    return `${std} ${std === 1 ? "has" : "have"} a fix in ${where} and clear${std === 1 ? "s" : ""} on the next update; the other ${none} ${none === 1 ? "has" : "have"} no standard fix yet${proNote}.`;
+  };
   const card = (m) => {
     const ready = !m.private && (m.scanned > 0);
     return h("div", { class: `card mcard ${m.exploited ? "hot" : ""}`, "data-vid": m.vid },
       h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon(m.host ? "cpu" : "cube", 22, "faint"), h("div", { style: { flex: 1, minWidth: 0 } }, h("h3", {}, m.name),
         h("div", { class: "hint" }, m.host ? "The computer Yado One runs on" : m.outside ? `Computer outside Yado One${m.os ? ` · ${m.os}` : ""}` : m.os || (m.private ? "" : "Not read yet"), m.label ? ` · ${m.label}` : "", m.template ? " · template" : "")), m.outside ? h("span", { class: "chip" }, icon("shield", 13), "Outside Yado One") : m.state === "active" && !m.host ? h("span", { class: "chip lit" }, "Awake") : null),
       h("div", { class: "chips", style: { margin: "12px 0" } }, coverChip(m), m.reboot ? h("span", { class: "chip warn" }, icon("refresh", 13), "Restart needed") : null, m.pending ? h("span", { class: "chip warn" }, `${plural(m.pending, "update")} waiting in Windows`) : null),
-      ready ? h("div", { class: "row", style: { gap: "10px", marginBottom: "10px" } }, m.open ? [...sevs(m), m.exploited ? h("span", { class: "chip bad" }, icon("alert", 13), `${m.exploited} being exploited`) : null] : h("span", { class: "chip ok" }, icon("check", 13), "No known weaknesses"), h("span", { class: "hint" }, `${m.items} programs checked`)) : null,
+      ready ? h("div", { class: "row", style: { gap: "10px", marginBottom: m.open ? "6px" : "10px" } }, m.open ? [...sevs(m), m.exploited ? h("span", { class: "chip bad" }, icon("alert", 13), `${m.exploited} being exploited${m.exploited_fixable ? ` \u00b7 ${m.exploited_fixable} with a standard fix` : ""}`) : null] : h("span", { class: "chip ok" }, icon("check", 13), "No known weaknesses"), h("span", { class: "hint" }, `${m.items} programs checked`)) : null,
+      ready && m.open ? h("p", { class: "hint", style: { margin: "0 0 10px" } }, fixSplit(m)) : null,
       m.why && m.cover !== "ok" ? h("p", { class: "hint", style: { marginBottom: "10px" } }, m.why) : null,
       h("div", { class: "row", style: { gap: "8px" } },
         !m.private && !m.outside ? h("button", { class: "btn sm", onclick: () => scanNow(app, m) }, icon("search", 14), m.scanned ? "Check now" : "Read it now") : null,

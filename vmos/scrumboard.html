@@ -7012,6 +7012,23 @@
     "vmos/static/js/views/developers.js",
     "vmos/static/js/dom.js"
    ]
+  },
+  {
+   "id": "vulnfixsplit",
+   "title": "Security page: show 'fixable now' vs 'no standard fix (Ubuntu Pro / ESM, or unpublished)'",
+   "type": "improvement",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "Pete patched Yado One's Ubuntu (apt-get dist-upgrade, reboot, re-scan) and the weakness counts barely moved - looking like the patch did nothing. The reason: the headline tiles count every weakness, and the vast majority (10,486 in his case) have no fix in the standard repositories - they're Ubuntu Pro / ESM-gated or simply not published upstream, so apt on the free tier cannot touch them. A dist-upgrade clears only the standard-repo-fixable subset, which is small relative to the total. Now each machine card says, in plain words, how many of its weaknesses have a fix in the standard updates (and clear on the next update) vs how many have no standard fix yet, and the 'being exploited' chip shows how many of those have a standard fix. So you can see your patching actually worked, and what's genuinely stuck.",
+   "details": "service.py machines(): per machine, counts fixnow = findings where the standard channel has a fix ((how=='apt' and pkgs) or (how=='windows-update' and kb)) and fixnow_kev (of those, exploited); exposed as fixable_now and exploited_fixable (additive; 15 test_vuln_service tests still green). vmachines.js: fixSplit(m) renders the plain-language line (OS-aware: Ubuntu Pro/ESM wording for linux, 'no fix published' for windows; host says 'your apt commands'), and the exploited chip gains '· N with a standard fix'. No change to the matching/counting itself. Context for Pete: I can't reach his server to run apt; the residual is largely Ubuntu-Pro/ESM, and Ubuntu Pro is free for personal use (up to 5 machines) - attaching it unlocks ESM patches. Honest caveat: can't run his real scan here, so if 'fixable now' does NOT drop after his dist-upgrade, that points to a version-matching bug to chase.",
+   "files": [
+    "vmos/vuln/service.py",
+    "vmos/static/js/views/vmachines.js"
+   ]
   }
  ]
 }</script>
