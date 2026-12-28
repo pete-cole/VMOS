@@ -264,7 +264,7 @@ export function mount() {
       unknown: ["", "Version not known yet", "The app tells Yado One its version the next time it connects."] }[v.state] || ["", "", ""];
     return h("div", { class: "appappr appver", style: { marginTop: "8px" } }, h("div", { class: "row", style: { gap: "8px" } }, h("b", { class: "hint" }, "App"), say[1] ? h("span", { class: `chip ${say[0]}` }, say[1]) : null),
       say[2] ? h("div", { class: "hint" }, say[2]) : null,
-      v.can_notice ? h("button", { class: "btn sm", type: "button", style: { marginTop: "6px" }, onclick: () => sendNotice(p) }, icon("download", 15), "Send the update notice again") : null);
+      v.can_notice ? h("button", { class: "btn", type: "button", style: { marginTop: "6px" }, onclick: () => sendNotice(p) }, icon("download", 15), v.state === "told" ? "Push the update again" : "Push the update to this phone now") : null);
   }
   function vpnRow(p) {
     return h("div", { class: "appphone" }, h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, h("span", { class: "appico sm" }, icon("phone", 20)),
