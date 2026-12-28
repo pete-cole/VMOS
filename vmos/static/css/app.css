@@ -654,3 +654,6 @@ button.db-engine{cursor:pointer}button.db-engine:hover{border-color:var(--faint)
 .ss-th{padding:12px 14px;border:1px solid var(--line);border-radius:10px}.ss-th p{margin:6px 0 0}.ss-heads{margin-top:8px}
 .ss-pop{display:flex;gap:8px;align-items:flex-start;margin-bottom:10px}
 .ss-pic{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+
+/* VM Care: a red medical cross in the menu (rail and phone bar), red where the other icons are grey. */
+#nav-vmcare svg, #tab-vmcare svg { color: #e5484d; }

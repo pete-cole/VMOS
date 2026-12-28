@@ -28,6 +28,18 @@ export function mount() {
     load();
   }
 
+  const FIX_ASK = { restart: "Start this machine again? A restore point is taken first.", rollback: "Roll this machine back to its last restore point? The current state is saved first, so this can be undone." };
+
+  async function doFix(vid, a) {
+    const pw = await askAdmin(FIX_ASK[a.action] || "Apply this fix? A restore point is taken first.");
+    if (pw == null) return;
+    let r;
+    try { r = await api("/api/vmcare/fix", { vid, condition: a.id, admin_password: pw }); }
+    catch (e) { toast(e.message, "error"); return; }
+    toast(r.result && r.result.ok ? (r.result.detail || "Done.") : ("Could not fix it: " + ((r.result && r.result.detail) || "unknown")), r.result && r.result.ok ? "ok" : "error");
+    load();
+  }
+
   function sevChip(sev) {
     const [c, label] = SEV[sev] || SEV.info;
     return h("span", { style: { background: c + "22", color: c, border: `1px solid ${c}55`, borderRadius: "10px", padding: "1px 9px", fontSize: "12px", fontWeight: "600" } }, label);
@@ -40,7 +52,10 @@ export function mount() {
         h("div", { class: "row", style: { gap: "8px", alignItems: "center" } }, h("b", {}, a.title), sevChip(a.severity)),
         a.detail ? h("p", { class: "hint", style: { margin: "4px 0" } }, a.detail) : null,
         h("p", { class: "muted", style: { margin: "4px 0" } }, a.why),
-        h("p", { style: { margin: "6px 0 0" } }, h("b", {}, "Fix: "), a.fix))));
+        h("p", { style: { margin: "6px 0 0" } }, h("b", {}, "Fix: "), a.fix),
+        a.action ? h("button", { class: "btn sm", type: "button", style: { marginTop: "8px" }, onclick: () => doFix(m.vid, a) },
+          icon("bolt", 14), a.action === "restart" ? "Start it again" : a.action === "rollback" ? "Roll back" : "Fix now") : null)),
+      m.last_fix ? h("p", { class: "hint", style: { marginTop: "12px" } }, (m.last_fix.ok ? "\u2713 " : "\u26a0 ") + (m.last_fix.detail || "")) : null);
   }
 
   function paint() {

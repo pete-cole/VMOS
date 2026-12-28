@@ -1595,6 +1595,8 @@ class VMOS:
                 self._after_stop(vid, "dormant")
                 if isinstance(code, int) and code < 0:
                     self.audit.log("vm.killed", vm=vid, signal=-code)          # not a shut down: the machine was killed from outside (usually the kernel, out of memory)
+                if isinstance(code, int) and code != 0 and self.vmcare:        # a non-clean guest exit (crash, panic, OOM-kill) - a clean power-off is code 0; admin stops don't pass through reap
+                    self.vmcare.note_crash(vid, code)
             for v in self.index.vms():
                 if v["state"] == "active" and not self.is_running(v["id"]):
                     self.index.set_state(v["id"], "dormant")

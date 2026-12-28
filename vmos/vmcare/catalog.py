@@ -37,7 +37,7 @@ _C = [
               "The machine will not start",
               "It was asked to start but did not reach a running state - often a boot-order or boot-device problem after a disk change.",
               "Check the machine's boot order and that its disk is attached. If it followed a disk-type change, the boot device may need putting back; a restore point from before the change is the safe way back.",
-              "fix-boot", True),
+              "rollback", True),
     Condition("low_memory", "both", "medium",
               "The machine is out of memory",
               "It is using virtually all the memory it was given, so it will be slow and programs inside it may be killed.",

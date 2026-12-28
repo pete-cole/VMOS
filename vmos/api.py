@@ -60,6 +60,12 @@ class VmCareIn(BaseModel):
     admin_password: str = ""
 
 
+class VmCareFixIn(BaseModel):
+    vid: str
+    condition: str
+    admin_password: str = ""
+
+
 class CleanIn(BaseModel):
     ids: list[str] = []
     admin_password: str = ""      # empty is allowed only while this console's admin window is open
@@ -1091,6 +1097,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def vmcare_set(b: VmCareIn):
         core.vmcare.set_enabled(b.on, b.admin_password)
         return core.vmcare.overview()
+
+    @app.post("/api/vmcare/fix", dependencies=S)
+    def vmcare_fix(b: VmCareFixIn):
+        return core.vmcare.fix(b.vid, b.condition, b.admin_password)
 
     @app.get("/api/performance", dependencies=S)
     def performance(since: float = 0.0):

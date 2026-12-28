@@ -7,17 +7,24 @@ in later slices; until then the engine simply does not judge the conditions whos
 """
 import time
 
-from . import engine
+from . import engine, repair
 
 KV_ON = "vmcare:on"
 EVERY = 60                         # seconds between collections
+CRASH_WINDOW = 1800               # a crash counts towards "crashed" / "keeps crashing" for this long (30 min)
 
 
 class VmCare:
     def __init__(self, core):
         self.c = core
         self._by_vid = {}          # vid -> {"vid", "name", "worst", "alerts": [dict]}
+        self._last_fix = {}        # vid -> the last auto-repair attempt and its result
+        self._crashes = {}         # vid -> [recent crash timestamps] (fed by core.reap via note_crash)
         self._ran = 0.0
+
+    def note_crash(self, vid, code):
+        """Called by core.reap when a guest's QEMU ended abnormally (non-zero exit). Recorded so the next collection can raise 'crashed' / 'keeps crashing'."""
+        self._crashes.setdefault(vid, []).append(time.time())
 
     # ---- on / off ----
     def enabled(self) -> bool:
@@ -31,6 +38,7 @@ class VmCare:
         self.c.index.kv_set(KV_ON, "1" if on else "0")
         if not on:
             self._by_vid = {}      # keep no stale alerts around while switched off
+            self._last_fix = {}
         else:
             self._ran = 0.0        # collect on the next tick, not up to a minute later
         return self.enabled()
@@ -49,14 +57,22 @@ class VmCare:
         except Exception:
             return False
 
-    def _obs(self, row: dict) -> dict:
+    def _obs(self, row: dict, now: float) -> dict:
         vid = row["vid"]
         sev = row.get("sev") or {}
-        obs = {
-            "os": (row.get("family") or ""),
-            "state": "running" if (row.get("state") == "awake" or self._running(vid)) else "stopped",
-            "patches": {"exploited": int(row.get("exploited") or 0), "critical": int(sev.get("critical") or 0)},
-        }
+        running = row.get("state") == "awake" or self._running(vid)
+        cr = [t for t in self._crashes.get(vid, []) if now - t < CRASH_WINDOW]
+        if cr:
+            self._crashes[vid] = cr                                    # prune to the window
+        else:
+            self._crashes.pop(vid, None)
+        obs = {"os": (row.get("family") or ""),
+               "patches": {"exploited": int(row.get("exploited") or 0), "critical": int(sev.get("critical") or 0)}}
+        if cr and not running:
+            obs["state"] = "crashed"                                   # it ended abnormally and is not running again
+            obs["recent_crashes"] = len(cr)
+        else:
+            obs["state"] = "running" if running else "stopped"
         sm = getattr(self.c, "smart", None)
         if sm is not None:
             try:
@@ -81,17 +97,43 @@ class VmCare:
             if not vid:
                 continue
             try:
-                alerts = engine.evaluate(self._obs(row))
+                alerts = engine.evaluate(self._obs(row, now))
             except Exception:
                 alerts = []
             if alerts:
+                adicts = []
+                for a in alerts:
+                    d = a.as_dict()                              # d["fix"] is the recommendation text (from the catalogue)
+                    d["action"] = repair.action_for(a.id)        # "" when recommend-only; otherwise the action the Fix now button runs
+                    adicts.append(d)
                 fresh[vid] = {"vid": vid, "name": row.get("name", vid),
-                              "worst": engine.worst_severity(alerts), "alerts": [a.as_dict() for a in alerts]}
+                              "worst": engine.worst_severity(alerts), "alerts": adicts}
         self._by_vid = fresh
+
+    # ---- admin-pressed "Fix now" (slice 2a): one agentless recovery action, a restore point taken first ----
+    def fix(self, vid, cid, admin_pw) -> dict:
+        self.c.admin(admin_pw, "vmcare.fix", vm=vid, cond=cid)       # authorise + audit
+        action = repair.action_for(cid)
+        if not action:
+            res = {"ok": False, "action": "", "detail": "There is no automatic fix for this; use the recommended fix."}
+        else:
+            res = repair.run_fix(self.c, vid, action, actor="vmcare")
+        self._last_fix[vid] = {**res, "cond": cid, "at": time.time(), "name": self._by_vid.get(vid, {}).get("name", vid)}
+        self._ran = 0.0                                             # re-collect on the next tick so the page reflects the result
+        return {"result": res, "last_fix": self._last_fix[vid]}
 
     # ---- what the page reads ----
     def overview(self) -> dict:
-        machines = sorted(self._by_vid.values(), key=lambda m: engine.RANK.get(m["worst"], 0), reverse=True)
+        machines, seen = [], set()
+        for m in sorted(self._by_vid.values(), key=lambda mm: engine.RANK.get(mm["worst"], 0), reverse=True):
+            mm = dict(m)
+            if m["vid"] in self._last_fix:
+                mm["last_fix"] = self._last_fix[m["vid"]]
+            machines.append(mm)
+            seen.add(m["vid"])
+        for vid, lf in self._last_fix.items():                        # a machine whose alert cleared after a fix: still show the outcome
+            if vid not in seen:
+                machines.append({"vid": vid, "name": lf.get("name", vid), "worst": "info", "alerts": [], "last_fix": lf})
         counts = {"critical": 0, "high": 0, "medium": 0, "info": 0}
         for m in machines:
             for a in m["alerts"]:
