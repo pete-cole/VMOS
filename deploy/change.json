@@ -1,10 +1,10 @@
 {
- "id": "c-20261228-100756",
- "title": "Push a phone update now",
- "summary": "On the APP page, a phone with a newer app waiting gets a clear button to push the install now instead of waiting for the automatic check.",
+ "id": "c-20261228-101820",
+ "title": "Push now + flag stale phones",
+ "summary": "The APP page gets a clear 'Push the update to this phone now' button, and a VPN phone not seen for a while is flagged as a likely leftover from a re-pair so it stops showing a confusing 'update ready' twin.",
  "changes": [
-  "New 'Push the update to this phone now' button on the VPN-app phone's row",
-  "Appears only when a newer app is ready for that phone"
+  "Clear 'Push the update to this phone now' button on a VPN phone with an update waiting",
+  "A VPN phone not seen for 7+ days shows a muted 'if you re-paired, this old entry can be removed' note, with its update chip greyed down"
  ],
  "pages": [
   {
