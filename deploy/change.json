@@ -1,15 +1,16 @@
 {
- "id": "c-20261228-110157",
- "title": "VPN app unlock after publish",
- "summary": "After a publish, the VPN app now shows the native 'Unlock Yado One' screen instead of a raw locked-JSON page.",
+ "id": "c-20261228-112511",
+ "title": "VM Care auto-restart",
+ "summary": "VM Care gets an off-by-default 'Auto-restart' switch: when on, a machine that crashes is restarted on its own (a restore point first). Rollback and other fixes still wait for you.",
  "changes": [
-  "VPN app catches the locked response over the tunnel and shows the native number + fingerprint unlock"
+  "New 'Auto-restart' sub-switch on VM Care, off by default, admin-password protected",
+  "Auto-restarts only a crashed machine, immediately; holds off if several go down at once"
  ],
  "pages": [
   {
-   "title": "The phone apps page",
-   "route": "app",
-   "shot": "deploy/previews/app.png"
+   "title": "VM Care",
+   "route": "vmcare",
+   "shot": "deploy/previews/vmcare.png"
   }
  ]
 }
