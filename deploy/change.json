@@ -1,10 +1,9 @@
 {
- "id": "c-20261228-121616",
- "title": "VM Care: what was checked",
- "summary": "The VM Care feed now shows the specifics: expand a check to see each machine's run state, patches and security, and every reading change is logged as a trail so you can review what led up to an issue.",
+ "id": "c-20261228-122039",
+ "title": "VM Care: host memory pressure",
+ "summary": "VM Care now also watches host memory pressure (agentless): a running machine is flagged when the server is short of memory for it, shown in 'what was checked' and the change trail.",
  "changes": [
-  "Expand the live check to see exactly what was read from each machine",
-  "A change-trail line whenever any reading moves, kept in full on days that had an issue"
+  "New agentless check: host memory pressure, flagged per running machine with its fix"
  ],
  "pages": [
   {
