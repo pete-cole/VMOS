@@ -7029,6 +7029,23 @@
     "vmos/vuln/service.py",
     "vmos/static/js/views/vmachines.js"
    ]
+  },
+  {
+   "id": "unlockgate",
+   "title": "VPN app unlock: the lock gate was blocking /api/approve/unlock while locked (the catch-22)",
+   "type": "fix",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "Tapping 'Unlock Yado One' in the VPN app failed with 'Could not start the unlock (Yado One is locked.)'. The phone-approval unlock endpoint was being refused by the tunnel lock gate precisely while the vault was locked - which is the one time it is needed. While locked, core.phone is None, so the gate falls back to a small allow-list (VPN_OPEN_PATHS) that didn't include /api/approve/unlock, so a request over the tunnel got the 'Yado One is locked.' refusal. Now that endpoint is on the allow-list, so the app can start and poll the unlock while the vault is sealed. The fingerprint approval is still the real guard, and the tunnel is already WireGuard-authenticated.",
+   "details": "Server-side only (no app change): phoneapp/service.py VPN_OPEN_PATHS and OPEN_PATHS now include '/api/approve/unlock' (startswith covers the /{token} poll too). The endpoint has no session dependency ('from the sign-in page, which has no session yet') and svc() is core.approvals, which is built by the web app and works while locked (core.phone is None while locked). So the already-installed app works once this is published - this breaks the update-loop for the unlock feature. test_phonevpn.py: extended the locked-gate test to assert /api/approve/unlock is not refused while locked. 125 tests (phonevpn + approvals_flow + attack_paths) green.",
+   "files": [
+    "vmos/phoneapp/service.py",
+    "tests/test_phonevpn.py"
+   ]
   }
  ]
 }</script>

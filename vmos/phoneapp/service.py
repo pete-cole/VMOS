@@ -54,11 +54,11 @@ TEMPLATE_VPN = Path(__file__).with_name("vmos-vpn-template.apk")
 APPS = ("tailscale", "vpn")
 INVITE_TTL, SESSION_TTL, NONCE_TTL, UPDATE_TTL = 15 * 60, 12 * 3600, 90, 15 * 60
 LANES_EVERY = 600                                                   # how often VMOS asks the hub again for each phone's lane (ports a hub that was rebuilt may have changed)
-VPN_OPEN_PATHS = ("/app/api/challenge", "/app/api/session")        # the only doors a phone inside the tunnel may knock on without a pass; pairing happens before the tunnel exists
+VPN_OPEN_PATHS = ("/app/api/challenge", "/app/api/session", "/api/approve/unlock")   # knockable without a pass inside the tunnel: pairing (before the tunnel exists) and starting/polling a phone-approval unlock (which must work precisely while the vault is locked; the fingerprint approval is the real guard)
 MAX_INVITES, MAX_DEVICES = 5, 20
 TAILNET4 = ipaddress.ip_network("100.64.0.0/10")
 TAILNET6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
-OPEN_PATHS = ("/app/api/enroll", "/app/api/challenge", "/app/api/session", "/app/i/")     # these prove themselves; everything else over Tailscale needs a pass
+OPEN_PATHS = ("/app/api/enroll", "/app/api/challenge", "/app/api/session", "/app/i/", "/api/approve/unlock")     # these prove themselves (plus phone-approval unlock, which must reach the server while locked); everything else over Tailscale needs a pass
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
 
 

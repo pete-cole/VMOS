@@ -340,6 +340,8 @@ def test_the_gate_judges_tunnel_addresses_when_vmos_is_locked_too(hubbed):
     t = tunnel_client(app, "10.78.0.2")
     r = t.get("/api/system/info")
     assert r.status_code == 403 and r.json()["code"] == "no-pass"
+    u = t.post("/api/approve/unlock")                                     # the phone-approval unlock must reach the server WHILE locked - the gate must not refuse it
+    assert not (u.status_code == 403 and u.json().get("code") == "no-pass")
     assert is_vpn("10.78.0.200") and is_vpn("::ffff:10.78.0.2") and not is_vpn("10.78.1.2") and not is_vpn("10.77.0.2") and not is_vpn("junk")
     assert is_phone_net("100.64.0.1") and is_phone_net("10.78.0.5") and not is_phone_net("192.168.1.1")
 
