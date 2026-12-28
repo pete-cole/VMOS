@@ -1,22 +1,16 @@
 {
- "id": "c-20261228-094249",
- "title": "VM Care slice 2a: auto-repair + red cross icon",
- "summary": "VM Care can now fix two problems for you with one press (a restore point taken first): restart a machine that crashed, and roll a crash-looping machine back to its last restore point. The menu icon is now a red medical cross.",
+ "id": "c-20261228-100059",
+ "title": "VPN app: unlock Yado One from the app",
+ "summary": "When the VPN app finds the vault locked, it now offers an Unlock Yado One button (pick a number, use your fingerprint) instead of telling you to go to the computer. Reuses the existing unlock approval; no server change.",
  "changes": [
-  "Fix now: restart a crashed machine, or roll a crash-looping one back a restore point - reversible",
-  "Live crash detection so these appear when a machine actually crashes",
-  "VM Care menu icon is now a red medical cross"
+  "Unlock Yado One from the VPN app with number + fingerprint when the vault is sealed",
+  "No more 'unlock it at the computer first' detour after an update"
  ],
  "pages": [
   {
    "title": "Home",
    "route": "home",
    "shot": "deploy/previews/home.png"
-  },
-  {
-   "title": "VM Care",
-   "route": "vmcare",
-   "shot": "deploy/previews/vmcare.png"
   }
  ]
 }
