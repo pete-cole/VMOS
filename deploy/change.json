@@ -1,16 +1,16 @@
 {
- "id": "c-20261228-102953",
- "title": "Update then sign-in screen",
- "summary": "After Publish Live, the Developers page now takes you to the sign-in screen when the update finishes, instead of sitting on 'Installing: Starting VMOS'.",
+ "id": "c-20261228-103929",
+ "title": "Fix VPN app unlock address",
+ "summary": "The VPN app's 'Unlock Yado One' button failed with 'only https addresses are used' and showed no fingerprint prompt. Fixed: it now uses the right address, so the number + fingerprint unlock appears.",
  "changes": [
-  "The update progress card detects the live-site restart and reloads to the unlock / sign-in screen",
-  "No more waiting forever if the helper is stopped by its own restart mid-install"
+  "VPN app in-app unlock now reaches Yado One instead of failing on an empty address",
+  "New VPN app version 2.0 (rebuilt); phones on 1.9 will be offered the update"
  ],
  "pages": [
   {
-   "title": "The Developers page",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "The phone apps page",
+   "route": "app",
+   "shot": "deploy/previews/app.png"
   }
  ]
 }
