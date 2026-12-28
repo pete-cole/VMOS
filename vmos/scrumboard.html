@@ -6803,6 +6803,26 @@
    ]
   },
   {
+   "id": "vmcaredetail",
+   "title": "VM Care feed: expandable 'what was checked' + a per-reading change trail",
+   "type": "improvement",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "The Activity window now shows the specifics, not just 'all clear'. The live 'Checked N machines' line expands ('what was checked') to show each machine and exactly what was read this cycle: run state, OS, patch counts (exploited / critical) and SmartSecurity status. And a change trail: whenever any reading moves (a patch count climbs, a machine goes running -> stopped, SmartSecurity quarantines one), that change is its own feed line - so for any day that had an issue (kept in full), you can scroll back and see exactly what led up to it. Quiet polls still collapse, so the trail doesn't flood.",
+   "details": "service.py: _readings_of(row, obs) snapshots state/os/exploited/critical/quarantined per machine each tick; _log_changes(prev, cur) writes a kind='change' line per moved field (first sighting = baseline, no line); overview() adds 'checked' (current readings for all watched machines, healthy included - machines[] only holds alerted ones). journal 'change' is non-eventful, so a quiet day still collapses but an eventful day keeps its full lead-up. vmcare.js: the last scan line gets an expand toggle (showChecked, persists across polls) revealing checkedBlock() pills; change lines render in the feed. app.css .vc-exp/.vc-checked/.vc-crow/.vc-pill. Answered Pete: checks run every 60s (agentless polling; crashes caught event-driven via core.reap, surfaced \u003c=60s). Tests: +1 service (change trail + checked surfaced); 49 vmcare green. NEXT (Pete chose): more collectors - but honestly most deep per-guest metrics (guest RAM used, disk-free, services) need in-guest access, which crosses 'nothing inside'; host_memory_pressure (from capacity) is the one genuinely-agentless collector ready to add. Raised the architecture fork with Pete.",
+   "files": [
+    "vmos/vmcare/service.py",
+    "vmos/vmcare/journal.py",
+    "vmos/static/js/views/vmcare.js",
+    "vmos/static/css/app.css",
+    "tests/test_vmcare_service.py"
+   ]
+  },
+  {
    "id": "backuprowscroll",
    "title": "Backup History table ran off the right edge on a phone",
    "type": "fix",

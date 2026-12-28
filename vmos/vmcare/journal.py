@@ -126,7 +126,7 @@ class Journal:
     def export(self, frm: str, to: str) -> str:
         """A plain-text log for the days in [frm, to] inclusive (YYYY-MM-DD). Readable, one line per entry, grouped by day."""
         lines = ["Yado One - VM Care activity log", f"Days {frm} to {to}", ""]
-        label = {"scan": "", "issue": "ISSUE", "cleared": "CLEARED", "repair": "AUTO-FIX", "held": "HELD", "clean": "", "info": ""}
+        label = {"scan": "", "issue": "ISSUE", "cleared": "CLEARED", "repair": "AUTO-FIX", "held": "HELD", "clean": "", "info": "", "change": "change"}
         for key in self._day_keys():
             day = key[len(PREFIX):]
             if day < frm or day > to:

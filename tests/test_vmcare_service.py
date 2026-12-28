@@ -283,6 +283,20 @@ def test_a_cleared_condition_is_logged():
     assert any(e["kind"] == "cleared" for e in care.overview()["feed"])
 
 
+def test_a_reading_change_is_logged_as_a_trail_line_and_readings_are_surfaced():
+    core = FakeCore([row("vm1", name="Win11", exploited=1)])
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")
+    care.tick(now=1000)                                       # baseline reading recorded, no change line yet
+    assert not [e for e in care.overview()["feed"] if e["kind"] == "change"]
+    checked = {c["vid"]: c for c in care.overview()["checked"]}
+    assert checked["vm1"]["exploited"] == 1 and checked["vm1"]["name"] == "Win11"   # "what was checked" surfaces the reading
+    core.vuln.rows = [row("vm1", name="Win11", exploited=3)]  # the exploited count moved
+    care.tick(now=1100)
+    changes = [e for e in care.overview()["feed"] if e["kind"] == "change"]
+    assert changes and "1 \u2192 3" in changes[-1]["text"]
+
+
 def test_an_auto_restart_is_written_to_the_feed():
     core = FakeCore([row("vm1", name="Kiosk")])
     care = VmCare(core)

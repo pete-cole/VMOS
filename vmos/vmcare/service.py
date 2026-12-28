@@ -24,6 +24,7 @@ class VmCare:
         self._last_fix = {}        # vid -> the last repair attempt and its result (manual or auto)
         self._crashes = {}         # vid -> [recent crash timestamps] (fed by core.reap via note_crash)
         self._auto_at = {}         # vid -> when auto-repair last acted on it (the cooldown)
+        self._readings = {}        # vid -> the last raw readings taken from each machine (for the "what was checked" detail and the change trail)
         self.journal = journal.Journal(core)   # the live, per-day activity feed
         self._ran = 0.0
 
@@ -49,6 +50,7 @@ class VmCare:
             self._by_vid = {}      # keep no stale alerts around while switched off
             self._last_fix = {}
             self._auto_at = {}
+            self._readings = {}
         else:
             self._ran = 0.0        # collect on the next tick, not up to a minute later
         return self.enabled()
@@ -119,15 +121,17 @@ class VmCare:
             rows = self._rows()
         except Exception:
             return                                                        # never raise from the scheduler
-        fresh = {}
+        fresh, readings = {}, {}
         for row in rows:
             vid = row.get("vid")
             if not vid:
                 continue
             try:
-                alerts = engine.evaluate(self._obs(row, now))
+                obs = self._obs(row, now)
+                alerts = engine.evaluate(obs)
             except Exception:
-                alerts = []
+                obs, alerts = {}, []
+            readings[vid] = self._readings_of(row, obs)                    # what was read from this machine this cycle
             if alerts:
                 adicts = []
                 for a in alerts:
@@ -138,8 +142,10 @@ class VmCare:
                               "worst": engine.worst_severity(alerts), "alerts": adicts}
         try:
             self._log_scan(self._by_vid, fresh, len(rows), now)           # heartbeat + what appeared / cleared since the last tick
+            self._log_changes(self._readings, readings, now)              # the change trail: a line for every reading that moved
         except Exception:
             pass
+        self._readings = readings
         self._by_vid = fresh
         try:
             self._auto_repair(len(rows), now)
@@ -149,6 +155,30 @@ class VmCare:
             self.journal.rollover(now)                                    # collapse finished quiet days, drop very old ones
         except Exception:
             pass
+
+    def _readings_of(self, row: dict, obs: dict) -> dict:
+        """A compact snapshot of what was read from one machine this cycle - shown in 'what was checked', and compared tick to tick for the change trail."""
+        p = obs.get("patches") or {}
+        sec = obs.get("security") or {}
+        return {"vid": row.get("vid"), "name": row.get("name", row.get("vid")), "os": obs.get("os", ""),
+                "state": obs.get("state", "?"), "exploited": int(p.get("exploited") or 0), "critical": int(p.get("critical") or 0),
+                "quarantined": bool(sec.get("quarantined"))}
+
+    def _log_changes(self, prev: dict, cur: dict, now: float):
+        """A feed line for every reading that moved since the last cycle. The first sighting of a machine only records a baseline (no line), so enabling does not flood."""
+        for vid, r in cur.items():
+            was = prev.get(vid)
+            if not was:
+                continue
+            name = r["name"]
+            if r["state"] != was["state"]:
+                self._jlog("change", f"{name}: {was['state']} \u2192 {r['state']}", "info", vid, name, now)
+            if r["exploited"] != was["exploited"]:
+                self._jlog("change", f"{name}: exploited-patch count {was['exploited']} \u2192 {r['exploited']}", "high" if r["exploited"] > was["exploited"] else "ok", vid, name, now)
+            if r["critical"] != was["critical"]:
+                self._jlog("change", f"{name}: critical-patch count {was['critical']} \u2192 {r['critical']}", "info", vid, name, now)
+            if r["quarantined"] != was["quarantined"]:
+                self._jlog("change", f"{name}: SmartSecurity {'quarantined it' if r['quarantined'] else 'released it'}", "high" if r["quarantined"] else "ok", vid, name, now)
 
     def _log_scan(self, prev: dict, fresh: dict, watched: int, now: float):
         """Write the live feed: a heartbeat for this check (repeats collapse), plus a line for each condition that has newly appeared or cleared."""
@@ -257,5 +287,6 @@ class VmCare:
             feed, days = self.journal.feed(), self.journal.days()
         except Exception:
             pass
+        checked = sorted(self._readings.values(), key=lambda r: (r.get("name") or "").lower())
         return {"on": self.enabled(), "auto": self.auto_enabled(), "ran": self._ran, "machines": machines, "counts": counts,
-                "feed": feed, "days": days, "today": self.journal.today()}
+                "feed": feed, "days": days, "today": self.journal.today(), "checked": checked}

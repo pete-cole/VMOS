@@ -7,8 +7,8 @@ const SEV = { critical: ["#ff5d5d", "Critical"], high: ["#ff9f45", "High"], medi
 const GREEN = "#39d98a";
 
 export function mount() {
-  let data = { on: false, machines: [], counts: {}, feed: [], days: [], today: "" }, poll = null, sig = "";
-  let liveLabel = null, rangeStart = "", rangeEnd = "";
+  let data = { on: false, machines: [], counts: {}, feed: [], days: [], today: "", checked: [] }, poll = null, sig = "";
+  let liveLabel = null, rangeStart = "", rangeEnd = "", showChecked = false;
   const feedEl = h("div", { class: "vc-feed" });              // one persistent node so its scroll position survives refreshes
   const body = h("div", {});
   const el = h("div", {},
@@ -68,17 +68,28 @@ export function mount() {
   }
 
   // ---- the live feed ----
-  function feedRow(e) {
+  function feedRow(e, expandable) {
     const tm = new Date(e.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     const green = e.kind === "clean" || e.sev === "ok";
     const col = green ? GREEN : (SEV[e.sev] || SEV.info)[0];
     const tag = { issue: "Issue", cleared: "Cleared", repair: "Auto-fix", held: "Held" }[e.kind] || "";
-    return h("div", { class: "vc-line" },
-      h("span", { class: "vc-tm" }, tm),
-      h("span", { class: "vc-dot", style: { background: col } }),
-      h("span", { class: "vc-tx", style: green ? { color: GREEN } : {} },
-        tag ? h("b", { style: { color: col } }, tag + ": ") : null,
-        (e.text || "") + (e.n > 1 ? ` \u00b7 \u00d7${e.n}` : "")));
+    const tx = h("span", { class: "vc-tx", style: green ? { color: GREEN } : {} },
+      tag ? h("b", { style: { color: col } }, tag + ": ") : null,
+      (e.text || "") + (e.n > 1 ? ` \u00b7 \u00d7${e.n}` : ""),
+      expandable && (data.checked || []).length
+        ? h("button", { class: "vc-exp", type: "button", title: "What was checked", onclick: () => { showChecked = !showChecked; fillFeed(data.feed); } }, showChecked ? " \u25be what was checked" : " \u25b8 what was checked")
+        : null);
+    return h("div", { class: "vc-line" }, h("span", { class: "vc-tm" }, tm), h("span", { class: "vc-dot", style: { background: col } }), tx);
+  }
+
+  function checkedBlock() {
+    const pill = (txt, cls) => h("span", { class: "vc-pill " + cls }, txt);
+    return h("div", { class: "vc-checked" }, (data.checked || []).map((c) => h("div", { class: "vc-crow" },
+      h("b", {}, c.name),
+      pill(c.state, c.state === "running" ? "ok" : c.state === "crashed" ? "bad" : ""),
+      pill((c.os || "unknown os"), ""),
+      pill(`patches: ${c.exploited} exploited / ${c.critical} critical`, c.exploited ? "bad" : c.critical ? "warn" : "ok"),
+      pill(c.quarantined ? "SmartSecurity: quarantined" : "SmartSecurity: clear", c.quarantined ? "bad" : "ok"))));
   }
 
   function fillFeed(entries) {
@@ -86,11 +97,14 @@ export function mount() {
     const keep = feedEl.scrollTop;
     clear(feedEl);
     if (!entries || !entries.length) { feedEl.append(h("div", { class: "vc-line muted" }, "Waiting for the first check\u2026")); return; }
+    let lastScan = -1;
+    entries.forEach((e, i) => { if (e.kind === "scan") lastScan = i; });
     let day = "";
-    for (const e of entries) {
+    entries.forEach((e, i) => {
       if (e.day && e.day !== day) { day = e.day; feedEl.append(h("div", { class: "vc-fday" }, day)); }
-      feedEl.append(feedRow(e));
-    }
+      feedEl.append(feedRow(e, i === lastScan));
+      if (i === lastScan && showChecked) feedEl.append(checkedBlock());
+    });
     feedEl.scrollTop = nearBottom ? feedEl.scrollHeight : keep;   // follow the newest while the viewer is at the bottom; leave them be if they scrolled up to read
   }
 
