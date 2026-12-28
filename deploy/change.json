@@ -1,16 +1,15 @@
 {
- "id": "c-20261228-130048",
- "title": "Fixable vs no-standard-fix",
- "summary": "Security cards now show how many weaknesses have a fix in the standard updates (cleared by a normal apt/dist-upgrade) vs how many have no standard fix (Ubuntu Pro / ESM, or unpublished) - so patching is legible.",
+ "id": "c-20261228-131125",
+ "title": "Fix in-app unlock gate",
+ "summary": "Tapping 'Unlock Yado One' in the VPN app no longer fails with 'Yado One is locked.' - the unlock endpoint is now reachable while the vault is sealed, which is when it's needed. Server-side fix; your installed app works once published.",
  "changes": [
-  "Each machine shows 'X have a standard fix, the other Y have no standard fix yet (Ubuntu Pro / ESM)'",
-  "The 'being exploited' chip shows how many are fixable by a standard update"
+  "The phone-approval unlock endpoint is reachable over the tunnel while the vault is locked"
  ],
  "pages": [
   {
-   "title": "Security and Vulnerabilities",
-   "route": "security",
-   "shot": "deploy/previews/security.png"
+   "title": "The phone apps page",
+   "route": "app",
+   "shot": "deploy/previews/app.png"
   }
  ]
 }
