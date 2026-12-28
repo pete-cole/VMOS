@@ -1,16 +1,15 @@
 {
- "id": "c-20261228-112511",
- "title": "VM Care auto-restart",
- "summary": "VM Care gets an off-by-default 'Auto-restart' switch: when on, a machine that crashes is restarted on its own (a restore point first). Rollback and other fixes still wait for you.",
+ "id": "c-20261228-114022",
+ "title": "Backup table fits the phone",
+ "summary": "The Backup History table no longer runs off the right edge on a phone \\u2014 it scrolls sideways within its card so Restore and Delete stay reachable.",
  "changes": [
-  "New 'Auto-restart' sub-switch on VM Care, off by default, admin-password protected",
-  "Auto-restarts only a crashed machine, immediately; holds off if several go down at once"
+  "Backup History table scrolls within its card on narrow screens instead of overflowing the page"
  ],
  "pages": [
   {
-   "title": "VM Care",
-   "route": "vmcare",
-   "shot": "deploy/previews/vmcare.png"
+   "title": "Backup and Disaster Recovery",
+   "route": "vmbackup",
+   "shot": "deploy/previews/vmbackup.png"
   }
  ]
 }
