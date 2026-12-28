@@ -7081,6 +7081,22 @@
     "vmos/static/js/dom.js",
     "vmos/static/css/app.css"
    ]
+  },
+  {
+   "id": "hscroll",
+   "title": "Home page could slide left/right on a narrow screen",
+   "type": "fix",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "On a narrow phone screen the whole page could be dragged sideways a little, as if it were wider than the screen. A stray element was spilling a few pixels past the edge. The page itself is now held to the screen width so it can't slide sideways; scrollable tables and code boxes keep their own left/right scroll.",
+   "details": "app.css: html,body now carry overflow-x:hidden (vertical scrolling is unaffected - overflow-y stays auto). Child scroll regions (.tscroll, .codebox, .dir-code, the mobile tab bar) have their own overflow and are unaffected. Separate from the logo-drag fix in the same preview.",
+   "files": [
+    "vmos/static/css/app.css"
+   ]
   }
  ]
 }</script>
