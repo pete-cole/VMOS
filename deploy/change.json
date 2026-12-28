@@ -1,9 +1,9 @@
 {
- "id": "c-20261228-131125",
- "title": "Fix in-app unlock gate",
- "summary": "Tapping 'Unlock Yado One' in the VPN app no longer fails with 'Yado One is locked.' - the unlock endpoint is now reachable while the vault is sealed, which is when it's needed. Server-side fix; your installed app works once published.",
+ "id": "c-20261228-131836",
+ "title": "Fix unlock poll crash",
+ "summary": "The VPN app's in-app unlock no longer crashes after the fingerprint \\u2014 the poll now uses a GET instead of a null-body POST. With the server gate fix (already live), in-app unlock works end to end.",
  "changes": [
-  "The phone-approval unlock endpoint is reachable over the tunnel while the vault is locked"
+  "VPN app unlock poll fixed (null-body request now sent as a GET); new app v2.3"
  ],
  "pages": [
   {
