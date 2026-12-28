@@ -154,8 +154,11 @@ public class ApprovalService extends Service implements Mailbox.Listener {
             Intent i = new Intent(this, VpnActivity.class).putExtra("update_now", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent pi = PendingIntent.getActivity(this, 7002, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Notification.Builder b = Notes.builder(this, Notes.UPDATES).setContentTitle("Yado One app update ready")
-                    .setContentText("Version " + (a.newName.length() > 0 ? a.newName : "" + a.newCode) + " is ready on your Yado One server. Tap to update.").setAutoCancel(true).setContentIntent(pi);
+                    .setContentText("Version " + (a.newName.length() > 0 ? a.newName : "" + a.newCode) + " is ready on your Yado One server. Tap to update.").setAutoCancel(true).setContentIntent(pi)
+                    .setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL).setCategory(Notification.CATEGORY_RECOMMENDATION);   // a heads-up banner (pre-channel phones too), like the approval prompt
             ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(7002, b.build());
+            // Also clear the in-app update check's once-a-day throttle, so that even if the OS hides the notification, opening the app and signing in offers the update at once (Updater reads "upd_next" in the "vmos" prefs).
+            try { getSharedPreferences("vmos", MODE_PRIVATE).edit().putLong("upd_next", 0L).apply(); } catch (Exception ex) { Diag.log("could not arm the in-app update check: " + ex); }
             Diag.log("Yado One says an update is ready: " + a.newName + " (" + a.newCode + "), this app is " + have);
         } else {
             Diag.log("Yado One says an update is ready, but this app is already " + have);

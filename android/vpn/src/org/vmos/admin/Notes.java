@@ -12,7 +12,7 @@ import android.os.Build;
 final class Notes {
     private Notes() {}
 
-    static final String ASK = "vmos-appr-ask", LISTEN = "vmos-appr-listen", UPDATES = "vmos-app-updates";
+    static final String ASK = "vmos-appr-ask", LISTEN = "vmos-appr-listen", UPDATES = "vmos-app-updates2";   // new id: a channel's importance is fixed once created, so raising it needs a fresh channel
 
     static void channels(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
@@ -24,8 +24,9 @@ final class Notes {
             cc.getMethod("enableVibration", boolean.class).invoke(ask, true);
             Object listen = cc.getConstructor(String.class, CharSequence.class, int.class).newInstance(LISTEN, "Waiting for requests", 2);   // IMPORTANCE_LOW: quiet
             cc.getMethod("setDescription", String.class).invoke(listen, "Shown while this phone waits for Yado One to ask for approval");
-            Object upd = cc.getConstructor(String.class, CharSequence.class, int.class).newInstance(UPDATES, "App updates", 3);                // IMPORTANCE_DEFAULT: a sound, no full-screen pop-up
+            Object upd = cc.getConstructor(String.class, CharSequence.class, int.class).newInstance(UPDATES, "App updates", 4);                // IMPORTANCE_HIGH: a heads-up banner with a sound, so a pushed update is actually seen
             cc.getMethod("setDescription", String.class).invoke(upd, "Yado One tells you when a newer version of this app is ready");
+            cc.getMethod("enableVibration", boolean.class).invoke(upd, true);
             NotificationManager.class.getMethod("createNotificationChannel", cc).invoke(nm, upd);
             NotificationManager.class.getMethod("createNotificationChannel", cc).invoke(nm, ask);
             NotificationManager.class.getMethod("createNotificationChannel", cc).invoke(nm, listen);

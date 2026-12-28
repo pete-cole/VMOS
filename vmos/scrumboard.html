@@ -6861,6 +6861,25 @@
     "android/vpn/AndroidManifest.xml",
     "vmos/phoneapp/vmos-vpn-template.apk"
    ]
+  },
+  {
+   "id": "updnotif",
+   "title": "VPN app: make the pushed 'update ready' notification actually appear, plus an in-app fallback",
+   "type": "fix",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "Pushing an app update from the console said 'the phone has been told', but no notification appeared on the phone. The update notice used a weak DEFAULT-importance channel (no heads-up banner), unlike the approval prompt which pops reliably. Now the update notice uses a HIGH-importance heads-up channel with sound/vibration, like the approval prompt. And a belt-and-suspenders: receiving a push also clears the in-app update check's once-a-day throttle, so even if the OS still hides the banner, opening the app and signing in offers the update straight away.",
+   "details": "VPN app only. Notes.java: UPDATES channel id -> 'vmos-app-updates2' (a channel's importance is locked after creation, so a fresh id is needed) at IMPORTANCE_HIGH (4) with vibration. ApprovalService.heardUpdate: notification gets setPriority(HIGH)+setDefaults(DEFAULT_ALL)+CATEGORY_RECOMMENDATION, and writes upd_next=0 into the 'vmos' prefs that Updater.check reads, so the next successful connect shows the in-app 'Update available' dialog (checkNow path). versionCode 11->12, versionName 2.0->2.1; APK rebuilt. test_phonevpn.py (35) green; APK compiled. NOT testable here: the Android notification/heads-up behaviour itself. Bootstrap note: the already-installed older app still has the weak notification, so for the current hop the person should pull down the shade (the notice is likely there, just silent) and tap it, or confirm the app's notifications are enabled; from the fixed version on, pushes pop as a banner.",
+   "files": [
+    "android/vpn/src/org/vmos/admin/Notes.java",
+    "android/vpn/src/org/vmos/admin/ApprovalService.java",
+    "android/vpn/AndroidManifest.xml",
+    "vmos/phoneapp/vmos-vpn-template.apk"
+   ]
   }
  ]
 }</script>
