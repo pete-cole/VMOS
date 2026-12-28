@@ -36,6 +36,7 @@ async function call(url, body, method) {
     if (r.status === 401 && (j.detail === "locked" || j.error === "locked")) bus.dispatchEvent(new Event("locked"));
     if (r.status === 401 && /^The admin window has ended/.test(j.error || "")) bus.dispatchEvent(new Event("windowended"));
     const err = new ApiError(msg === "locked" ? "Your session ended. Please unlock again." : msg, r.status); err.code = j.code;
+    if (msg === "locked") err.locked = true;      // the "locked" event already drives the unlock screen, so callers can skip toasting this one (it stacks, one per concurrent request)
     throw err;
   }
   return j;

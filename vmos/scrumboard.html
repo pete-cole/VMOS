@@ -6994,6 +6994,24 @@
     "android/vpn/AndroidManifest.xml",
     "vmos/phoneapp/vmos-vpn-template.apk"
    ]
+  },
+  {
+   "id": "lockedtoaststack",
+   "title": "Stop 'Your session ended' errors stacking on the Developers page after a lock",
+   "type": "fix",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "Opening the Developers page just after the vault sealed showed three or more repeating 'Your session ended. Please unlock again.' errors before the unlock screen settled. The page fires several requests at once (its loads and polls); when the session had ended, each one both triggered the unlock screen and toasted the same message, so they stacked. Now a session-end is handled once by the unlock screen and no longer toasted, and identical toasts never stack anyway.",
+   "details": "api.js: a 401 'locked' ApiError is marked err.locked (the existing 'locked' bus event already drives boot()/the unlock screen). developers.js: its err() helper skips toasting when e.locked. dom.js: toast() now dedupes - an identical message+kind that's already showing has its timer refreshed instead of a duplicate added (global safety for any burst of identical toasts). View-only. test_dev_ui.py toast-asserting tests (refused/failed/follows-update) still green.",
+   "files": [
+    "vmos/static/js/api.js",
+    "vmos/static/js/views/developers.js",
+    "vmos/static/js/dom.js"
+   ]
   }
  ]
 }</script>

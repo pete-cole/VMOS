@@ -106,7 +106,7 @@ export function mount() {
       }
     } finally { stopping = false; await refresh(); }
   }
-  const err = (e) => toast(e.message, "error");
+  const err = (e) => { if (e && e.locked) return; toast(e.message, "error"); };   // a session-end is handled by the unlock screen; don't also toast it (several polls hit it at once)
 
   // ---- the password gate ---------------------------------------------------------------------------------------------------------------
   function gate(note) {

@@ -104,8 +104,13 @@ export async function copyText(text) {
 }
 
 export function toast(msg, kind = "info", ms = 4200) {
+  const life = kind === "error" ? Math.max(ms, 7000) : ms;
+  const host = $("#toasts");
+  const same = typeof msg === "string" && [...host.children].find((c) => c._msg === msg && c._kind === kind);
+  if (same) { clearTimeout(same._tmr); same._tmr = setTimeout(() => same.remove(), life); return same; }   // don't stack identical toasts (e.g. several requests failing at once); refresh the one that's showing
   const t = h("div", { class: "toast " + kind }, icon(kind === "error" ? "alert" : kind === "ok" ? "check" : "info", 18), h("div", {}, msg));
-  $("#toasts").append(t); setTimeout(() => t.remove(), kind === "error" ? Math.max(ms, 7000) : ms); return t;
+  t._msg = msg; t._kind = kind;
+  $("#toasts").append(t); t._tmr = setTimeout(() => t.remove(), life); return t;
 }
 
 export function modal({ title, body, actions = [], wide = false, kind = "", closable = true } = {}) {
