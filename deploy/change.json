@@ -1,16 +1,16 @@
 {
- "id": "c-20261228-100059",
- "title": "VPN app: unlock Yado One from the app",
- "summary": "When the VPN app finds the vault locked, it now offers an Unlock Yado One button (pick a number, use your fingerprint) instead of telling you to go to the computer. Reuses the existing unlock approval; no server change.",
+ "id": "c-20261228-100756",
+ "title": "Push a phone update now",
+ "summary": "On the APP page, a phone with a newer app waiting gets a clear button to push the install now instead of waiting for the automatic check.",
  "changes": [
-  "Unlock Yado One from the VPN app with number + fingerprint when the vault is sealed",
-  "No more 'unlock it at the computer first' detour after an update"
+  "New 'Push the update to this phone now' button on the VPN-app phone's row",
+  "Appears only when a newer app is ready for that phone"
  ],
  "pages": [
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
+   "title": "The phone apps page",
+   "route": "app",
+   "shot": "deploy/previews/app.png"
   }
  ]
 }
