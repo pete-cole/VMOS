@@ -1,16 +1,16 @@
 {
- "id": "c-20261228-122547",
- "title": "No stacked session-ended errors",
- "summary": "Opening the Developers page right after the vault sealed no longer shows a stack of repeating 'Your session ended' errors \\u2014 the unlock screen handles it once.",
+ "id": "c-20261228-130048",
+ "title": "Fixable vs no-standard-fix",
+ "summary": "Security cards now show how many weaknesses have a fix in the standard updates (cleared by a normal apt/dist-upgrade) vs how many have no standard fix (Ubuntu Pro / ESM, or unpublished) - so patching is legible.",
  "changes": [
-  "A session-end is handled once by the unlock screen, not toasted several times over",
-  "Identical toasts no longer stack"
+  "Each machine shows 'X have a standard fix, the other Y have no standard fix yet (Ubuntu Pro / ESM)'",
+  "The 'being exploited' chip shows how many are fixable by a standard update"
  ],
  "pages": [
   {
-   "title": "The Developers page",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "Security and Vulnerabilities",
+   "route": "security",
+   "shot": "deploy/previews/security.png"
   }
  ]
 }
