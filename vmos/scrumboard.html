@@ -6880,6 +6880,24 @@
     "android/vpn/AndroidManifest.xml",
     "vmos/phoneapp/vmos-vpn-template.apk"
    ]
+  },
+  {
+   "id": "vpnlockedjson",
+   "title": "VPN app: after a publish, show the native unlock screen instead of raw locked JSON",
+   "type": "fix",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "After Publish Live, the site restarts and locks. In the VPN app the console webview reloaded /admin, but over the tunnel the phone gate blocks /admin while locked and returns {\"error\":\"Yado One is locked.\",\"code\":\"no-pass\"} - which the webview rendered as raw JSON instead of taking the person to sign in. Now the app catches that locked/not-signed-in response and re-runs the sign-in, which lands on the native 'Unlock Yado One' screen (number + fingerprint) when the vault is sealed, or re-opens the console once it is in.",
+   "details": "VPN app only. VpnActivity WebViewClient gained onReceivedHttpError: on a main-frame 401/403 it calls showPanel()+connect(false) (debounced by lastAuto, 15s), reusing the existing locked->offerUnlock path. Added import android.webkit.WebResourceResponse. Pairs with the earlier Developers-page backToSignin fix (location.reload lands on /admin): in a browser /admin serves the unlock HTML; in the VPN app over the tunnel it 403s and this handler recovers. versionCode 12->13, versionName 2.1->2.2; APK rebuilt. test_phonevpn.py (35) green; APK compiled. NOT testable here: the WebView/native flow itself (needs Android).",
+   "files": [
+    "android/vpn/src/org/vmos/admin/VpnActivity.java",
+    "android/vpn/AndroidManifest.xml",
+    "vmos/phoneapp/vmos-vpn-template.apk"
+   ]
   }
  ]
 }</script>

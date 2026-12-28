@@ -48,6 +48,7 @@ import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -327,6 +328,21 @@ public class VpnActivity extends Activity {
                         lastAuto = now;
                         connect(false);
                     }
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse resp) {
+                // The console answered, but with a locked/not-signed-in status (e.g. after a Publish Live restart the tunnel gate returns {"code":"no-pass"} for /admin). Don't render that raw
+                // JSON: re-run the sign-in, which lands on the native "Unlock Yado One" screen when the vault is sealed, or re-opens the console once it is in.
+                int sc = resp != null ? resp.getStatusCode() : 0;
+                if (!r.isForMainFrame() || (sc != 401 && sc != 403)) return;
+                Diag.log("console returned HTTP " + sc + "; re-checking Yado One (likely locked after a restart)");
+                long now = System.currentTimeMillis();
+                if (now - lastAuto > 15000) {
+                    lastAuto = now;
+                    showPanel();
+                    connect(false);
                 }
             }
         });
