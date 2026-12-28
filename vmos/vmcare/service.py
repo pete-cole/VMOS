@@ -10,16 +10,20 @@ import time
 from . import engine, repair
 
 KV_ON = "vmcare:on"
+KV_AUTO = "vmcare:auto"            # slice 2b: auto-repair sub-switch (default off); only ever runs the safe action (restart)
 EVERY = 60                         # seconds between collections
 CRASH_WINDOW = 1800               # a crash counts towards "crashed" / "keeps crashing" for this long (30 min)
+AUTO_COOLDOWN = 300               # do not auto-restart the same machine more than once in this long; a machine that keeps crashing becomes "crash_loop" (rollback, never auto) anyway
+BRAKE_MIN = 2                     # the Business Continuity Brake: with at least this many machines down at once (and a quarter of them), hold off auto-repair - a host-wide problem a restart will not fix
 
 
 class VmCare:
     def __init__(self, core):
         self.c = core
         self._by_vid = {}          # vid -> {"vid", "name", "worst", "alerts": [dict]}
-        self._last_fix = {}        # vid -> the last auto-repair attempt and its result
+        self._last_fix = {}        # vid -> the last repair attempt and its result (manual or auto)
         self._crashes = {}         # vid -> [recent crash timestamps] (fed by core.reap via note_crash)
+        self._auto_at = {}         # vid -> when auto-repair last acted on it (the cooldown)
         self._ran = 0.0
 
     def note_crash(self, vid, code):
@@ -39,9 +43,24 @@ class VmCare:
         if not on:
             self._by_vid = {}      # keep no stale alerts around while switched off
             self._last_fix = {}
+            self._auto_at = {}
         else:
             self._ran = 0.0        # collect on the next tick, not up to a minute later
         return self.enabled()
+
+    # ---- auto-repair sub-switch (slice 2b): when on, VM Care runs the safe action (restart) on its own, immediately, within the same guards as the Fix now button ----
+    def auto_enabled(self) -> bool:
+        try:
+            return self.c.index.kv_get(KV_AUTO) == "1"
+        except Exception:
+            return False
+
+    def set_auto(self, on: bool, admin_pw) -> bool:
+        self.c.admin(admin_pw, "vmcare.auto-on" if on else "vmcare.auto-off")   # authorise + audit
+        self.c.index.kv_set(KV_AUTO, "1" if on else "0")
+        if not on:
+            self._auto_at = {}
+        return self.auto_enabled()
 
     # ---- the machines we watch, and one machine's observations ----
     def _rows(self) -> list:
@@ -109,6 +128,40 @@ class VmCare:
                 fresh[vid] = {"vid": vid, "name": row.get("name", vid),
                               "worst": engine.worst_severity(alerts), "alerts": adicts}
         self._by_vid = fresh
+        try:
+            self._auto_repair(len(rows), now)
+        except Exception:
+            pass                                                          # never raise from the scheduler
+
+    def _auto_repair(self, watched: int, now: float):
+        """Slice 2b: with the sub-switch on, run the safe action (restart) on machines that need it, right away. rollback and every recommend-only
+        fix are never automatic. Guards: a per-machine cooldown, and a Business Continuity Brake so a host-wide outage does not trigger a storm of restarts."""
+        if not self.auto_enabled():
+            return
+        due = []                                                          # (vid, cond, action, name) for machines with a safe auto action pending and off cooldown
+        for m in self._by_vid.values():
+            vid = m["vid"]
+            if now - self._auto_at.get(vid, 0.0) < AUTO_COOLDOWN:
+                continue
+            for a in m["alerts"]:
+                if a.get("action") in repair.AUTO_OK:
+                    due.append((vid, a["id"], a["action"], m.get("name", vid)))
+                    break
+        if not due:
+            return
+        if len(due) >= max(BRAKE_MIN, max(1, watched) // 4):              # several down at once: likely the server itself - leave it to a person
+            for vid, cid, action, name in due:
+                self._last_fix[vid] = {"ok": False, "action": action, "auto": True, "held": True, "cond": cid, "at": now, "name": name,
+                                       "detail": f"{len(due)} machines are down at once, so VM Care did not auto-restart them \u2014 this usually means the server itself needs attention. Start them yourself once you have looked."}
+            return
+        for vid, cid, action, name in due:
+            self._auto_at[vid] = now
+            try:
+                res = repair.run_fix(self.c, vid, action, actor="vmcare-auto")
+            except Exception as e:
+                res = {"ok": False, "action": action, "detail": f"The automatic fix did not work: {e}"}
+            self._last_fix[vid] = {**res, "auto": True, "cond": cid, "at": now, "name": name}
+        self._ran = 0.0                                                   # re-collect promptly so the page shows the outcome
 
     # ---- admin-pressed "Fix now" (slice 2a): one agentless recovery action, a restore point taken first ----
     def fix(self, vid, cid, admin_pw) -> dict:
@@ -138,4 +191,4 @@ class VmCare:
         for m in machines:
             for a in m["alerts"]:
                 counts[a["severity"]] = counts.get(a["severity"], 0) + 1
-        return {"on": self.enabled(), "ran": self._ran, "machines": machines, "counts": counts}
+        return {"on": self.enabled(), "auto": self.auto_enabled(), "ran": self._ran, "machines": machines, "counts": counts}

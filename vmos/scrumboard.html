@@ -6762,6 +6762,25 @@
    "code": ""
   },
   {
+   "id": "vmcare2b",
+   "title": "VM Care slice 2b: auto-repair sub-switch (auto-restart a crashed VM, immediately)",
+   "type": "new",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "VM Care gets a second switch, 'Auto-restart', off by default. When on, VM Care restarts a machine that has crashed on its own, as soon as it sees it - a restore point is taken first. It only ever restarts: rolling back (crash-loop, won't-boot) and every recommend-only fix still wait for a button press. It holds off if several machines go down at once (a host-wide problem a restart won't fix), and won't hammer the same machine (a 5-minute cooldown; a machine that keeps crashing becomes crash-loop, which is never auto). Every auto-attempt and its outcome show on the page.",
+   "details": "service.py: KV_AUTO switch (auto_enabled/set_auto, admin password + audited vmcare.auto-on/off); tick() calls _auto_repair(watched, now) which finds machines whose pending action is in repair.AUTO_OK ({restart}), applies the Business Continuity Brake (>= max(2, watched//4) down -> hold, record held last_fix), honours a per-vid AUTO_COOLDOWN (300s), and runs repair.run_fix(..., actor='vmcare-auto'), recording last_fix with auto=True. overview() adds 'auto'. api.py: POST /api/vmcare/auto (VmCareIn). vmcare.js: a sub-toggle shown when monitoring is on, and auto/held outcome labels. Chosen by Pete: restart immediately, no maintenance window. Tests: test_vmcare_service.py +6 (auto default off/needs pw; auto-restart with restore-point-first; auto-off leaves it alone; crash-loop never auto; cooldown; brake). 39 vmcare tests + bodylimit (14) green. NEXT: slice 3 (in-guest fixes - recommend-only vs one-time boot repair disc, parked).",
+   "files": [
+    "vmos/vmcare/service.py",
+    "vmos/api.py",
+    "vmos/static/js/views/vmcare.js",
+    "tests/test_vmcare_service.py"
+   ]
+  },
+  {
    "id": "vmcare2a",
    "title": "VM Care slice 2a: auto-repair (restart + roll back), Fix now, crash detection, red-cross icon",
    "type": "new",

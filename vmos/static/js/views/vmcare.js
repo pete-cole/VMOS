@@ -28,6 +28,16 @@ export function mount() {
     load();
   }
 
+  async function setAuto(on) {
+    const pw = await askAdmin(on
+      ? "Let VM Care restart a crashed machine on its own? It only ever restarts (a restore point is taken first); rolling back always stays a button you press."
+      : "Stop VM Care restarting machines on its own?");
+    if (pw == null) return;
+    try { data = await api("/api/vmcare/auto", { on, admin_password: pw }); toast(on ? "Auto-restart is on." : "Auto-restart is off.", "ok"); paint(); }
+    catch (e) { toast(e.message, "error"); return; }
+    load();
+  }
+
   const FIX_ASK = { restart: "Start this machine again? A restore point is taken first.", rollback: "Roll this machine back to its last restore point? The current state is saved first, so this can be undone." };
 
   async function doFix(vid, a) {
@@ -55,7 +65,7 @@ export function mount() {
         h("p", { style: { margin: "6px 0 0" } }, h("b", {}, "Fix: "), a.fix),
         a.action ? h("button", { class: "btn sm", type: "button", style: { marginTop: "8px" }, onclick: () => doFix(m.vid, a) },
           icon("bolt", 14), a.action === "restart" ? "Start it again" : a.action === "rollback" ? "Roll back" : "Fix now") : null)),
-      m.last_fix ? h("p", { class: "hint", style: { marginTop: "12px" } }, (m.last_fix.ok ? "\u2713 " : "\u26a0 ") + (m.last_fix.detail || "")) : null);
+      m.last_fix ? h("p", { class: "hint", style: { marginTop: "12px" } }, (m.last_fix.ok ? "\u2713 " : "\u26a0 ") + (m.last_fix.auto ? (m.last_fix.held ? "Auto-repair held off: " : "Auto-repair: ") : "") + (m.last_fix.detail || "")) : null);
   }
 
   function paint() {
@@ -69,6 +79,15 @@ export function mount() {
             data.on ? (data.ran ? "Last checked " + ago(data.ran) : "Checking shortly\u2026") : "Turn it on to watch your machines' health.")),
         sw)));
     if (!data.on) return;
+    const asw = h("button", { class: data.auto ? "btn admin" : "btn", type: "button", onclick: () => setAuto(!data.auto) },
+      icon(data.auto ? "check" : "bolt", 16), data.auto ? "Auto-restart is on \u2014 turn off" : "Turn auto-restart on");
+    body.append(h("div", { class: "card", style: { marginBottom: "16px" } },
+      h("div", { class: "row", style: { justifyContent: "space-between", alignItems: "center", flexWrap: "nowrap", gap: "16px" } },
+        h("div", {}, h("b", {}, data.auto ? "Auto-restart is on" : "Auto-restart is off"),
+          h("p", { class: "hint", style: { margin: "4px 0 0" } },
+            data.auto ? "VM Care restarts a machine that has crashed, on its own, as soon as it sees it \u2014 a restore point is taken first. Rolling back, and every other fix, still waits for you."
+                      : "Let VM Care bring a crashed machine back by itself. It only ever restarts (never rolls back automatically), and holds off if several machines go down at once.")),
+        asw)));
     if (!data.machines.length) { body.append(h("p", { class: "muted" }, "All clear \u2014 no health conditions found on your machines.")); return; }
     for (const m of data.machines) body.append(machineCard(m));
   }

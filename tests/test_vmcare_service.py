@@ -66,7 +66,7 @@ def test_off_by_default_and_the_tick_does_nothing():
     care = VmCare(FakeCore([row("vm1", exploited=3)]))
     assert care.enabled() is False
     care.tick(now=1000)
-    assert care.overview() == {"on": False, "ran": 0.0, "machines": [], "counts": {"critical": 0, "high": 0, "medium": 0, "info": 0}}
+    assert care.overview() == {"on": False, "auto": False, "ran": 0.0, "machines": [], "counts": {"critical": 0, "high": 0, "medium": 0, "info": 0}}
 
 
 def test_enabling_needs_the_admin_password():
@@ -177,3 +177,78 @@ def test_fix_now_refuses_a_condition_with_no_action():
     care.set_enabled(True, "GOOD")
     out = care.fix("vm1", "missing_critical_patches", "GOOD")
     assert out["result"]["ok"] is False and core.repair_calls == []
+
+
+# ---- slice 2b: the auto-repair sub-switch ----
+def test_auto_is_off_by_default_and_needs_the_admin_password():
+    care = VmCare(FakeCore([]))
+    assert care.auto_enabled() is False
+    with pytest.raises(ValueError):
+        care.set_auto(True, "WRONG")
+    assert care.auto_enabled() is False
+    assert care.set_auto(True, "GOOD") is True
+    assert "vmcare.auto-on" in care.c.admin_calls
+    assert care.overview()["auto"] is True
+
+
+def test_auto_restarts_a_crashed_machine_on_its_own():
+    core = FakeCore([row("vm1", name="Win11")])              # stopped (not running)
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")
+    care.set_auto(True, "GOOD")
+    care.note_crash("vm1", 134)
+    care.tick(now=1000)
+    assert ("open_vm", "vm1") in core.repair_calls and core.repair_calls[0] == ("snapshot", "vm1")   # restore point first
+    lf = {m["vid"]: m for m in care.overview()["machines"]}["vm1"]["last_fix"]
+    assert lf["auto"] is True and lf["ok"] is True and lf["action"] == "restart"
+
+
+def test_auto_off_leaves_a_crashed_machine_alone():
+    core = FakeCore([row("vm1")])
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")                            # monitoring on, auto off
+    care.note_crash("vm1", 1)
+    care.tick(now=1000)
+    assert core.repair_calls == []                            # nothing restarted automatically
+    assert "crashed" in {a["id"] for a in care.overview()["machines"][0]["alerts"]}   # it is still alerted and offers the manual button
+
+
+def test_auto_never_rolls_back_a_crash_looping_machine():
+    core = FakeCore([row("vm1")])
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")
+    care.set_auto(True, "GOOD")
+    for _ in range(3):                                        # three crashes in the window -> crash_loop (rollback, not an auto action)
+        care.note_crash("vm1", 1)
+    care.tick(now=1000)
+    assert core.repair_calls == []                            # no open_vm, no restore: rollback is never automatic
+    assert "crash_loop" in {a["id"] for a in care.overview()["machines"][0]["alerts"]}
+
+
+def test_auto_restart_respects_a_cooldown():
+    core = FakeCore([row("vm1")])
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")
+    care.set_auto(True, "GOOD")
+    care.note_crash("vm1", 1)
+    care.tick(now=1000)
+    assert core.repair_calls.count(("open_vm", "vm1")) == 1
+    core.running.discard("vm1")                               # it crashed again very soon after
+    care.note_crash("vm1", 1)
+    care.tick(now=1120)                                      # still inside the cooldown: not restarted again
+    assert core.repair_calls.count(("open_vm", "vm1")) == 1
+    held = care.overview()["machines"][0]["last_fix"]
+    assert held["auto"] is True
+
+
+def test_the_brake_holds_off_when_several_machines_are_down_at_once():
+    core = FakeCore([row("vm1"), row("vm2")])                 # both crashed at the same time
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")
+    care.set_auto(True, "GOOD")
+    care.note_crash("vm1", 1)
+    care.note_crash("vm2", 1)
+    care.tick(now=1000)
+    assert core.repair_calls == []                            # a host-wide outage: nothing auto-restarted
+    for m in care.overview()["machines"]:
+        assert m["last_fix"]["held"] is True and m["last_fix"]["auto"] is True

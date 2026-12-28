@@ -1098,6 +1098,11 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         core.vmcare.set_enabled(b.on, b.admin_password)
         return core.vmcare.overview()
 
+    @app.post("/api/vmcare/auto", dependencies=S)
+    def vmcare_auto(b: VmCareIn):
+        core.vmcare.set_auto(b.on, b.admin_password)
+        return core.vmcare.overview()
+
     @app.post("/api/vmcare/fix", dependencies=S)
     def vmcare_fix(b: VmCareFixIn):
         return core.vmcare.fix(b.vid, b.condition, b.admin_password)
