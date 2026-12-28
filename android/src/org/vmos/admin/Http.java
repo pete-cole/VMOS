@@ -200,16 +200,20 @@ final class Http {
         HttpsURLConnection c = null;
         try {
             c = open(base, path, pin, connectMs, readMs);
-            c.setRequestMethod("POST");
             pass(c, pass);
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json");
             c.setRequestProperty("X-VMOS", "1");
             c.setRequestProperty("Accept", "application/json");
-            byte[] out = body.toString().getBytes("UTF-8");
-            OutputStream os = c.getOutputStream();
-            os.write(out);
-            os.close();
+            if (body != null) {
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                byte[] out = body.toString().getBytes("UTF-8");
+                OutputStream os = c.getOutputStream();
+                os.write(out);
+                os.close();
+            } else {
+                c.setRequestMethod("GET");                      // a null body means a GET (e.g. polling the unlock request); never call body.toString() on it
+            }
             int code = c.getResponseCode();
             InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
             return new Reply(code, in == null ? "" : slurp(in));

@@ -7046,6 +7046,24 @@
     "vmos/phoneapp/service.py",
     "tests/test_phonevpn.py"
    ]
+  },
+  {
+   "id": "httpnullget",
+   "title": "VPN app unlock: poll crashed with a null-body NPE (Http.post never did GETs)",
+   "type": "fix",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "With the gate fix live, the unlock now starts and the phone shows 'Pick number 92' - but after the fingerprint it failed with 'Could not unlock Yado One (Attempt to invoke virtual method java.lang.String org.json.JSONObject.toString() on a null object reference)'. The unlock poll calls Http.post with a null body meaning 'GET', but Http.post always did body.toString() and always sent a POST, so it crashed before sending (and the poll endpoint is a GET anyway). Http.post now sends a GET when the body is null. The in-app unlock now completes end to end.",
+   "details": "android/src/org/vmos/admin/Http.java (shared by both apps): the 7-arg post() now branches on body == null -> setRequestMethod('GET'), no setDoOutput, no body.toString(); non-null -> POST as before. Only caller passing null was VpnActivity's unlock poll (/api/approve/unlock/{token}, a GET on the server). versionCode 13->14, versionName 2.2->2.3; VPN APK rebuilt. test_phonevpn.py + test_phoneapp_java.py (36) green (both apps compile/run). App-side fix: needs v2.3 on the phone - reachable now via the working push notification. Pairs with the server gate fix (already live) that lets the unlock start while locked.",
+   "files": [
+    "android/src/org/vmos/admin/Http.java",
+    "android/vpn/AndroidManifest.xml",
+    "vmos/phoneapp/vmos-vpn-template.apk"
+   ]
   }
  ]
 }</script>
