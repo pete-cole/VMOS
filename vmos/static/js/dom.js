@@ -75,6 +75,7 @@ function drawMark(pic, size, dance) {
   const src = pic.replaceAll("@", `y${++logoCount}`).replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" `);
   const svg = document.importNode(new DOMParser().parseFromString(src, "image/svg+xml").documentElement, true);
   svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("draggable", "false");                        // the logo is decorative: a WebView otherwise lets you drag it around like an image
   svg.removeAttribute("role"); svg.removeAttribute("aria-label");
   if (!dance) svg.classList.add("still");
   return svg;

@@ -65,6 +65,8 @@ textarea.input{height:auto;padding:12px 14px;min-height:140px;resize:vertical;fo
 .mcard{position:relative;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:18px;overflow:hidden;transition:box-shadow .5s,border-color .5s,transform .25s}
 .mcard:hover{transform:translateY(-2px)}
 .mcard.lit{border-color:var(--lit);box-shadow:0 0 0 1px var(--lit),0 24px 70px -22px color-mix(in srgb,var(--lit) 55%,transparent)}
+img,svg{-webkit-user-drag:none;-webkit-touch-callout:none}   /* decorative images and logos are not draggable (a WebView otherwise drags them around) */
+.empty-art svg{pointer-events:none}                          /* the big welcome logo is purely decorative */
 .thumb{position:relative;aspect-ratio:16/10;background:var(--screen);overflow:hidden;display:grid;place-items:center}
 .thumb img{width:100%;height:100%;object-fit:contain;transition:filter .6s,opacity .6s;image-rendering:auto}
 .mcard:not(.lit) .thumb img{filter:saturate(.45) brightness(.75) blur(1.5px)}

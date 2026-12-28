@@ -7064,6 +7064,23 @@
     "android/vpn/AndroidManifest.xml",
     "vmos/phoneapp/vmos-vpn-template.apk"
    ]
+  },
+  {
+   "id": "logodrag",
+   "title": "Home page logo could be dragged around with a finger (WebView image-drag)",
+   "type": "fix",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "On the Home page (the big welcome logo in the empty memory bay), you could grab the logo and drag it around with your finger - the WebView was treating the inline SVG like an image you can drag, showing a moving ghost of it. The logo is decorative, so it's now fixed in place: it can't be dragged and doesn't respond to touch.",
+   "details": "dom.js drawMark(): the logo svg gets draggable='false'. app.css: img,svg {-webkit-user-drag:none;-webkit-touch-callout:none} globally (keeps clicks, blocks the native image drag and long-press callout), and .empty-art svg {pointer-events:none} so the big welcome logo is purely decorative. Static JS/CSS only - served by the live site, so no app update needed; the webview picks it up on publish.",
+   "files": [
+    "vmos/static/js/dom.js",
+    "vmos/static/css/app.css"
+   ]
   }
  ]
 }</script>
