@@ -1,16 +1,16 @@
 {
- "id": "c-20261228-101820",
- "title": "Push now + flag stale phones",
- "summary": "The APP page gets a clear 'Push the update to this phone now' button, and a VPN phone not seen for a while is flagged as a likely leftover from a re-pair so it stops showing a confusing 'update ready' twin.",
+ "id": "c-20261228-102953",
+ "title": "Update then sign-in screen",
+ "summary": "After Publish Live, the Developers page now takes you to the sign-in screen when the update finishes, instead of sitting on 'Installing: Starting VMOS'.",
  "changes": [
-  "Clear 'Push the update to this phone now' button on a VPN phone with an update waiting",
-  "A VPN phone not seen for 7+ days shows a muted 'if you re-paired, this old entry can be removed' note, with its update chip greyed down"
+  "The update progress card detects the live-site restart and reloads to the unlock / sign-in screen",
+  "No more waiting forever if the helper is stopped by its own restart mid-install"
  ],
  "pages": [
   {
-   "title": "The phone apps page",
-   "route": "app",
-   "shot": "deploy/previews/app.png"
+   "title": "The Developers page",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
