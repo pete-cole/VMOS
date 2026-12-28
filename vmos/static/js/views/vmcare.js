@@ -89,7 +89,8 @@ export function mount() {
       pill(c.state, c.state === "running" ? "ok" : c.state === "crashed" ? "bad" : ""),
       pill((c.os || "unknown os"), ""),
       pill(`patches: ${c.exploited} exploited / ${c.critical} critical`, c.exploited ? "bad" : c.critical ? "warn" : "ok"),
-      pill(c.quarantined ? "SmartSecurity: quarantined" : "SmartSecurity: clear", c.quarantined ? "bad" : "ok"))));
+      pill(c.quarantined ? "SmartSecurity: quarantined" : "SmartSecurity: clear", c.quarantined ? "bad" : "ok"),
+      pill(c.host_mem ? "host memory: tight" : "host memory: ok", c.host_mem ? "warn" : "ok"))));
   }
 
   function fillFeed(entries) {

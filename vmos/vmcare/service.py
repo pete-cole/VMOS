@@ -1,12 +1,14 @@
 """The VM Care service: an on/off switch, and a tick that collects each machine's agentless signals, runs the engine, and keeps the current alerts
 for the page to read. It never raises from the scheduler.
 
-This first slice feeds the signals that are reliably available from outside a machine today: missing exploited/critical patches and SmartSecurity's
-quarantine, plus the machine's OS and run state. The remaining collectors (crashes, memory, disk free space, Windows clock and services) are added
-in later slices; until then the engine simply does not judge the conditions whose signals are absent, so no false alerts.
+The signals collected today are the ones reliably available from outside a machine, with nothing read inside a guest: run state, crashes (event-driven
+via core.reap), missing exploited/critical patches, SmartSecurity's quarantine, and host-side memory pressure (from the capacity engine). Signals that
+live inside a guest (its own memory use, disk free space, Windows clock and services) need a way into the machine (an agent, or remote WMI/SSH with
+credentials) and are not collected yet; until then the engine simply does not judge the conditions whose signals are absent, so no false alerts.
 """
 import time
 
+from .. import capacity
 from . import engine, journal, repair
 
 KV_ON = "vmcare:on"
@@ -87,7 +89,15 @@ class VmCare:
         except Exception:
             return False
 
-    def _obs(self, row: dict, now: float) -> dict:
+    def _host_pressured(self) -> bool:
+        """True when the server is short of memory for its awake machines (actively waiting on memory, or over-committed after its reserve). Host-side only; nothing is read inside a guest."""
+        try:
+            st = self.c.capacity()
+            return float(st.get("pressure", 0) or 0) >= capacity.PRESSURE_LIMIT or float(st.get("mem_free", 1) or 0) <= 0
+        except Exception:
+            return False
+
+    def _obs(self, row: dict, now: float, host_pressured: bool = False) -> dict:
         vid = row["vid"]
         sev = row.get("sev") or {}
         running = row.get("state") == "awake" or self._running(vid)
@@ -103,6 +113,8 @@ class VmCare:
             obs["recent_crashes"] = len(cr)
         else:
             obs["state"] = "running" if running else "stopped"
+        if host_pressured and obs["state"] == "running":
+            obs["host_can_give"] = False                               # the server cannot comfortably give this awake machine its full memory while others are on
         sm = getattr(self.c, "smart", None)
         if sm is not None:
             try:
@@ -122,12 +134,13 @@ class VmCare:
         except Exception:
             return                                                        # never raise from the scheduler
         fresh, readings = {}, {}
+        pressured = self._host_pressured()                                # one host-side reading, shared by every machine this cycle
         for row in rows:
             vid = row.get("vid")
             if not vid:
                 continue
             try:
-                obs = self._obs(row, now)
+                obs = self._obs(row, now, pressured)
                 alerts = engine.evaluate(obs)
             except Exception:
                 obs, alerts = {}, []
@@ -162,7 +175,7 @@ class VmCare:
         sec = obs.get("security") or {}
         return {"vid": row.get("vid"), "name": row.get("name", row.get("vid")), "os": obs.get("os", ""),
                 "state": obs.get("state", "?"), "exploited": int(p.get("exploited") or 0), "critical": int(p.get("critical") or 0),
-                "quarantined": bool(sec.get("quarantined"))}
+                "quarantined": bool(sec.get("quarantined")), "host_mem": obs.get("host_can_give") is False}
 
     def _log_changes(self, prev: dict, cur: dict, now: float):
         """A feed line for every reading that moved since the last cycle. The first sighting of a machine only records a baseline (no line), so enabling does not flood."""
@@ -179,6 +192,8 @@ class VmCare:
                 self._jlog("change", f"{name}: critical-patch count {was['critical']} \u2192 {r['critical']}", "info", vid, name, now)
             if r["quarantined"] != was["quarantined"]:
                 self._jlog("change", f"{name}: SmartSecurity {'quarantined it' if r['quarantined'] else 'released it'}", "high" if r["quarantined"] else "ok", vid, name, now)
+            if r.get("host_mem") != was.get("host_mem"):
+                self._jlog("change", f"{name}: host memory {'is now tight for it' if r.get('host_mem') else 'is comfortable again'}", "medium" if r.get("host_mem") else "ok", vid, name, now)
 
     def _log_scan(self, prev: dict, fresh: dict, watched: int, now: float):
         """Write the live feed: a heartbeat for this check (repeats collapse), plus a line for each condition that has newly appeared or cleared."""

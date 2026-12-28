@@ -6823,6 +6823,24 @@
    ]
   },
   {
+   "id": "vmcarehostmem",
+   "title": "VM Care collector: host memory pressure (first agentless metric beyond run/patch/security)",
+   "type": "new",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "VM Care now also reads the one deeper metric it can get without touching a guest: host memory pressure. When the server is short of memory for its awake machines (actively waiting on memory, or over-committed after its own reserve), each running machine shows 'The server is low on memory for this machine', with the fix. It shows as a 'host memory: tight' pill in 'what was checked', and a change-trail line when it tightens or eases. Stopped machines are never flagged (they aren't demanding memory).",
+   "details": "Pete chose 'start hypervisor-side, decide later'. service.py: _host_pressured() reads core.capacity() (pressure >= capacity.PRESSURE_LIMIT 20%, or mem_free \u003c= 0); tick() computes it once and threads it into _obs(row, now, host_pressured), which sets obs['host_can_give']=False for running machines only -> the engine's existing host_memory_pressure condition fires. readings carry host_mem; the UI pill and change trail cover it. Deep in-guest metrics (guest RAM used, disk-free, services) still need an agent or remote WMI/SSH + creds - deferred by Pete's choice; module docstring updated to say so. Tests: +2 (flagged for a running machine, not for a stopped one); 51 vmcare green.",
+   "files": [
+    "vmos/vmcare/service.py",
+    "vmos/static/js/views/vmcare.js",
+    "tests/test_vmcare_service.py"
+   ]
+  },
+  {
    "id": "backuprowscroll",
    "title": "Backup History table ran off the right edge on a phone",
    "type": "fix",

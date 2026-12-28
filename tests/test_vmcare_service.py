@@ -40,6 +40,9 @@ class FakeCore:
         self.admin_calls = []
         self.snaps = {}            # vid -> newest-first list
         self.repair_calls = []
+        self.cap = {"pressure": 0.0, "mem_free": 10 << 30}   # host-side memory numbers (not pressured by default)
+    def capacity(self):
+        return self.cap
     def is_running(self, vid):
         return vid in self.running
     def admin(self, pw, action, *a, **k):
@@ -305,3 +308,25 @@ def test_an_auto_restart_is_written_to_the_feed():
     care.note_crash("vm1", 1)
     care.tick(now=1000)
     assert any(e["kind"] == "repair" and "Kiosk" in e["text"] for e in care.overview()["feed"])
+
+
+# ---- the one genuinely agentless collector: host memory pressure (from the capacity engine) ----
+def test_host_memory_pressure_is_flagged_for_a_running_machine():
+    core = FakeCore([row("vm1", name="Big")], running=["vm1"])
+    core.cap = {"pressure": 40.0, "mem_free": -1}             # the server is short of memory
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")
+    care.tick(now=1000)
+    m = {x["vid"]: x for x in care.overview()["machines"]}.get("vm1")
+    assert m and "host_memory_pressure" in {a["id"] for a in m["alerts"]}
+    assert {c["vid"]: c for c in care.overview()["checked"]}["vm1"]["host_mem"] is True
+
+
+def test_host_memory_pressure_is_not_flagged_for_a_stopped_machine():
+    core = FakeCore([row("vm1")])                             # stopped, so it is not demanding memory
+    core.cap = {"pressure": 99.0, "mem_free": -5}
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")
+    care.tick(now=1000)
+    ms = {x["vid"]: x for x in care.overview()["machines"]}
+    assert "vm1" not in ms or "host_memory_pressure" not in {a["id"] for a in ms["vm1"]["alerts"]}
