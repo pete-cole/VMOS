@@ -1,15 +1,16 @@
 {
- "id": "c-20261228-122039",
- "title": "VM Care: host memory pressure",
- "summary": "VM Care now also watches host memory pressure (agentless): a running machine is flagged when the server is short of memory for it, shown in 'what was checked' and the change trail.",
+ "id": "c-20261228-122547",
+ "title": "No stacked session-ended errors",
+ "summary": "Opening the Developers page right after the vault sealed no longer shows a stack of repeating 'Your session ended' errors \\u2014 the unlock screen handles it once.",
  "changes": [
-  "New agentless check: host memory pressure, flagged per running machine with its fix"
+  "A session-end is handled once by the unlock screen, not toasted several times over",
+  "Identical toasts no longer stack"
  ],
  "pages": [
   {
-   "title": "VM Care",
-   "route": "vmcare",
-   "shot": "deploy/previews/vmcare.png"
+   "title": "The Developers page",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
