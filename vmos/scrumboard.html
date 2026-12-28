@@ -6843,6 +6843,24 @@
     "vmos/static/js/views/developers.js",
     "tests/test_dev_ui.py"
    ]
+  },
+  {
+   "id": "vpnunlockbase",
+   "title": "Fix VPN app in-app unlock: it posted to an empty address ('only https addresses are used')",
+   "type": "fix",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "Tapping 'Unlock Yado One' in the VPN app after an update failed with 'Could not unlock Yado One (only https addresses are used)', and no number/fingerprint prompt appeared. The unlock calls used the signed-in base address, which is only set once sign-in succeeds - but while the vault is locked, sign-in never succeeds, so the address was empty and Http.post refused it. Now the app uses the https address the probe just reached, so the unlock request goes through and the number + fingerprint prompt appears.",
+   "details": "android/vpn/src/org/vmos/admin/VpnActivity.java: in connect()'s locked branch (code=='locked'), set base = s.base (the https URL the probe reached) before offerUnlock(), since the success path that normally sets base is not taken while locked. Made 'base' volatile (written on the connect worker thread, read on the unlock worker thread). versionCode 10->11, versionName 1.9->2.0; rebuilt vmos/phoneapp/vmos-vpn-template.apk. Validated: test_phonevpn.py (35) green and the APK compiled (which compiles VpnActivity.java). NOT testable here: the VpnActivity UI flow itself (needs Android); bootstrap note - an already-installed v1.9 must still be unlocked at the computer once to get VMOS up and publish v2.0, after which the in-app unlock works.",
+   "files": [
+    "android/vpn/src/org/vmos/admin/VpnActivity.java",
+    "android/vpn/AndroidManifest.xml",
+    "vmos/phoneapp/vmos-vpn-template.apk"
+   ]
   }
  ]
 }</script>

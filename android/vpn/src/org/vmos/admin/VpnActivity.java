@@ -113,7 +113,7 @@ public class VpnActivity extends Activity {
         }
     };
     private long lastSession, lastAuto;
-    private String base = "";
+    private volatile String base = "";   // written on the connect worker thread (success and locked paths), read on the unlock worker thread
     private boolean webShown;
     private volatile long lastTouch;
     private View fullView;
@@ -636,6 +636,7 @@ public class VpnActivity extends Activity {
         if (!s.ok) {
             if (s.reached && s.data.optString("code").equals("locked")) {     // the vault is sealed: offer to unlock it from here (the app holds the volume secret) instead of sending the person to the computer
                 step(2, "✗", BAD, "Yado One: locked");
+                base = s.base;                                                // the https address the probe just reached; the unlock calls (Http.post) use it, since the signed-in base is not set while the vault is locked
                 offerUnlock();
                 return;
             }
