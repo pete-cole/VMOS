@@ -1,10 +1,9 @@
 {
- "id": "c-20261228-105450",
- "title": "Fix update notification",
- "summary": "The pushed 'app update ready' notification now appears as a heads-up banner on the phone, and opening the app also offers the update as a fallback.",
+ "id": "c-20261228-110157",
+ "title": "VPN app unlock after publish",
+ "summary": "After a publish, the VPN app now shows the native 'Unlock Yado One' screen instead of a raw locked-JSON page.",
  "changes": [
-  "VPN app update notice now pops as a heads-up banner (like the approval prompt), with sound",
-  "A pushed update also arms the in-app update check, so opening the app offers it even if the banner is missed"
+  "VPN app catches the locked response over the tunnel and shows the native number + fingerprint unlock"
  ],
  "pages": [
   {
