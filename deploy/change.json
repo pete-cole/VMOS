@@ -1,15 +1,16 @@
 {
- "id": "c-20261228-114022",
- "title": "Backup table fits the phone",
- "summary": "The Backup History table no longer runs off the right edge on a phone \\u2014 it scrolls sideways within its card so Restore and Delete stay reachable.",
+ "id": "c-20261228-115727",
+ "title": "VM Care live activity feed",
+ "summary": "VM Care gets a live, scrollable activity feed of what is being checked and what happens. Quiet past days collapse to one green line; eventful days are kept. Download a date range to a file, or delete a day.",
  "changes": [
-  "Backup History table scrolls within its card on narrow screens instead of overflowing the page"
+  "Live Activity feed: heartbeat checks, conditions appearing/clearing, and auto-restarts, as they happen",
+  "Per-day retention (a calendar day; quiet days collapse to one green line), download by date range, and delete a day"
  ],
  "pages": [
   {
-   "title": "Backup and Disaster Recovery",
-   "route": "vmbackup",
-   "shot": "deploy/previews/vmbackup.png"
+   "title": "VM Care",
+   "route": "vmcare",
+   "shot": "deploy/previews/vmcare.png"
   }
  ]
 }
