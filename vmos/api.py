@@ -60,6 +60,10 @@ class VmCareIn(BaseModel):
     admin_password: str = ""
 
 
+class VmCareLogDeleteIn(BaseModel):
+    day: str
+
+
 class VmCareFixIn(BaseModel):
     vid: str
     condition: str
@@ -1106,6 +1110,23 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/vmcare/fix", dependencies=S)
     def vmcare_fix(b: VmCareFixIn):
         return core.vmcare.fix(b.vid, b.condition, b.admin_password)
+
+    @app.get("/api/vmcare/log/download", dependencies=S)
+    def vmcare_log_download(start: str = "", end: str = ""):
+        if not core.vmcare:
+            return Response("", media_type="text/plain")
+        today = core.vmcare.journal.today()
+        frm, to = (start or today), (end or start or today)
+        if frm > to:
+            frm, to = to, frm
+        text = core.vmcare.log_export(frm, to)
+        name = f"vmcare-log-{frm}.txt" if frm == to else f"vmcare-log-{frm}_to_{to}.txt"
+        return Response(text, media_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+    @app.post("/api/vmcare/log/delete", dependencies=S)
+    def vmcare_log_delete(b: VmCareLogDeleteIn):
+        return core.vmcare.log_delete(b.day) if core.vmcare else {"ok": True}
 
     @app.get("/api/performance", dependencies=S)
     def performance(since: float = 0.0):

@@ -6781,6 +6781,28 @@
    ]
   },
   {
+   "id": "vmcarefeed",
+   "title": "VM Care: live activity feed, 24-hour retention, download by date range, per-day delete",
+   "type": "new",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "VM Care now has a live, scrollable Activity feed so you can watch and review daily activity, not just that the page exists. Each check writes a heartbeat line (repeated 'all clear' checks collapse into one rolling line that keeps ticking); a condition appearing or clearing, and every auto-restart or held action, are their own lines. A 'day' is a calendar date (midnight-23:59). Finished days with no issues collapse to a single green 'No issues found.' line to save space; days that had issues are kept in full. Download the log for a date range (or one day) as a text file, and delete a day's log. The feed follows the newest entry while you're at the bottom, and leaves you be if you scroll up to read.",
+   "details": "New vmos/vmcare/journal.py (Journal): one index key per day (vmcare:log:YYYY-MM-DD) via kv_list/kv_del; add() with heartbeat collapse (kind=scan), rollover() collapses quiet past days to a 'clean' line and drops >90d, feed()/days()/export()/delete_day(). service.py: journal built in __init__; tick() calls _log_scan(prev, fresh, watched, now) (diffs alerts for issue/cleared, writes the heartbeat) then rollover(); _auto_repair and fix() and set_enabled/set_auto log repair/held/info; overview() adds feed, days, today; log_export/log_delete. api.py: GET /api/vmcare/log/download?start=&end= (text/plain attachment, S), POST /api/vmcare/log/delete (VmCareLogDeleteIn, S). vmcare.js: persistent feedEl, signature-based refresh (poll updates the feed in place, no flicker, keeps typed dates/scroll), feedRow/fillFeed, doDownload (blob), deleteDay (confirmDialog), Saved-days list. app.css .vc-* . Subtitle updated (auto-repair is real now). Tests: test_vmcare_journal.py (6) + 3 service feed tests; 48 vmcare + bodylimit (14) green. Times shown in the browser's timezone; days grouped by the server's local date (same box, same tz).",
+   "files": [
+    "vmos/vmcare/journal.py",
+    "vmos/vmcare/service.py",
+    "vmos/api.py",
+    "vmos/static/js/views/vmcare.js",
+    "vmos/static/css/app.css",
+    "tests/test_vmcare_journal.py",
+    "tests/test_vmcare_service.py"
+   ]
+  },
+  {
    "id": "backuprowscroll",
    "title": "Backup History table ran off the right edge on a phone",
    "type": "fix",

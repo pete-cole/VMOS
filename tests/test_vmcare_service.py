@@ -24,7 +24,11 @@ class FakeIndex:
     def kv_get(self, k, default=None):
         return self.kv.get(k, default)
     def kv_set(self, k, v):
-        self.kv[k] = v
+        self.kv[k] = str(v)
+    def kv_del(self, k):
+        self.kv.pop(k, None)
+    def kv_list(self, prefix):
+        return {k: v for k, v in self.kv.items() if k.startswith(prefix)}
 
 
 class FakeCore:
@@ -66,7 +70,9 @@ def test_off_by_default_and_the_tick_does_nothing():
     care = VmCare(FakeCore([row("vm1", exploited=3)]))
     assert care.enabled() is False
     care.tick(now=1000)
-    assert care.overview() == {"on": False, "auto": False, "ran": 0.0, "machines": [], "counts": {"critical": 0, "high": 0, "medium": 0, "info": 0}}
+    ov = care.overview()
+    assert ov["on"] is False and ov["auto"] is False and ov["ran"] == 0.0 and ov["machines"] == [] and ov["feed"] == [] and ov["days"] == []
+    assert ov["counts"] == {"critical": 0, "high": 0, "medium": 0, "info": 0}
 
 
 def test_enabling_needs_the_admin_password():
@@ -252,3 +258,36 @@ def test_the_brake_holds_off_when_several_machines_are_down_at_once():
     assert core.repair_calls == []                            # a host-wide outage: nothing auto-restarted
     for m in care.overview()["machines"]:
         assert m["last_fix"]["held"] is True and m["last_fix"]["auto"] is True
+
+
+# ---- the activity feed is fed from the tick ----
+def test_the_tick_writes_a_heartbeat_and_logs_a_new_condition_once():
+    core = FakeCore([row("vm1", name="Win11", exploited=1)])
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")
+    care.tick(now=1000)
+    care.tick(now=1100)                                       # same condition still there on the next collection
+    feed = care.overview()["feed"]
+    issues = [e for e in feed if e["kind"] == "issue"]
+    assert len(issues) == 1 and "Win11" in issues[0]["text"]  # logged when it appeared, not every tick
+    assert any(e["kind"] == "scan" for e in feed)             # and a heartbeat line is present
+
+
+def test_a_cleared_condition_is_logged():
+    core = FakeCore([row("vm1", name="Win11", exploited=1)])
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")
+    care.tick(now=1000)
+    core.vuln.rows = [row("vm1", name="Win11")]              # the weakness was patched
+    care.tick(now=1100)
+    assert any(e["kind"] == "cleared" for e in care.overview()["feed"])
+
+
+def test_an_auto_restart_is_written_to_the_feed():
+    core = FakeCore([row("vm1", name="Kiosk")])
+    care = VmCare(core)
+    care.set_enabled(True, "GOOD")
+    care.set_auto(True, "GOOD")
+    care.note_crash("vm1", 1)
+    care.tick(now=1000)
+    assert any(e["kind"] == "repair" and "Kiosk" in e["text"] for e in care.overview()["feed"])

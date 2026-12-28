@@ -7,7 +7,7 @@ in later slices; until then the engine simply does not judge the conditions whos
 """
 import time
 
-from . import engine, repair
+from . import engine, journal, repair
 
 KV_ON = "vmcare:on"
 KV_AUTO = "vmcare:auto"            # slice 2b: auto-repair sub-switch (default off); only ever runs the safe action (restart)
@@ -24,6 +24,7 @@ class VmCare:
         self._last_fix = {}        # vid -> the last repair attempt and its result (manual or auto)
         self._crashes = {}         # vid -> [recent crash timestamps] (fed by core.reap via note_crash)
         self._auto_at = {}         # vid -> when auto-repair last acted on it (the cooldown)
+        self.journal = journal.Journal(core)   # the live, per-day activity feed
         self._ran = 0.0
 
     def note_crash(self, vid, code):
@@ -40,6 +41,10 @@ class VmCare:
     def set_enabled(self, on: bool, admin_pw) -> bool:
         self.c.admin(admin_pw, "vmcare.enable" if on else "vmcare.disable")
         self.c.index.kv_set(KV_ON, "1" if on else "0")
+        try:
+            self.journal.add("info", "VM Care monitoring turned " + ("on." if on else "off."), "info")
+        except Exception:
+            pass
         if not on:
             self._by_vid = {}      # keep no stale alerts around while switched off
             self._last_fix = {}
@@ -58,6 +63,10 @@ class VmCare:
     def set_auto(self, on: bool, admin_pw) -> bool:
         self.c.admin(admin_pw, "vmcare.auto-on" if on else "vmcare.auto-off")   # authorise + audit
         self.c.index.kv_set(KV_AUTO, "1" if on else "0")
+        try:
+            self.journal.add("info", "Auto-restart turned " + ("on." if on else "off."), "info")
+        except Exception:
+            pass
         if not on:
             self._auto_at = {}
         return self.auto_enabled()
@@ -127,11 +136,44 @@ class VmCare:
                     adicts.append(d)
                 fresh[vid] = {"vid": vid, "name": row.get("name", vid),
                               "worst": engine.worst_severity(alerts), "alerts": adicts}
+        try:
+            self._log_scan(self._by_vid, fresh, len(rows), now)           # heartbeat + what appeared / cleared since the last tick
+        except Exception:
+            pass
         self._by_vid = fresh
         try:
             self._auto_repair(len(rows), now)
         except Exception:
             pass                                                          # never raise from the scheduler
+        try:
+            self.journal.rollover(now)                                    # collapse finished quiet days, drop very old ones
+        except Exception:
+            pass
+
+    def _log_scan(self, prev: dict, fresh: dict, watched: int, now: float):
+        """Write the live feed: a heartbeat for this check (repeats collapse), plus a line for each condition that has newly appeared or cleared."""
+        def ids(by):
+            return {vid: {a["id"]: a for a in m["alerts"]} for vid, m in by.items()}
+        pi, fi = ids(prev), ids(fresh)
+        for vid, m in fresh.items():
+            for aid, a in fi[vid].items():
+                if aid not in pi.get(vid, {}):
+                    self.journal.add("issue", f"{m['name']}: {a['title']}", a.get("severity", "high"), vid, m["name"], now)
+        for vid, m in prev.items():
+            for aid, a in pi[vid].items():
+                if aid not in fi.get(vid, {}):
+                    self.journal.add("cleared", f"{m['name']}: {a['title']} \u2014 cleared", "ok", vid, m["name"], now)
+        nalerts = sum(len(m["alerts"]) for m in fresh.values())
+        s = "s" if watched != 1 else ""
+        if not nalerts:
+            self.journal.add("scan", f"Checked {watched} machine{s} \u2014 all clear.", "ok", t=now)
+        else:
+            worst = "info"
+            for m in fresh.values():
+                if engine.RANK.get(m["worst"], 0) > engine.RANK.get(worst, 0):
+                    worst = m["worst"]
+            aff = len(fresh)
+            self.journal.add("scan", f"Checked {watched} machine{s} \u2014 {nalerts} condition{'s' if nalerts != 1 else ''} on {aff} machine{'s' if aff != 1 else ''}.", worst, t=now)
 
     def _auto_repair(self, watched: int, now: float):
         """Slice 2b: with the sub-switch on, run the safe action (restart) on machines that need it, right away. rollback and every recommend-only
@@ -153,6 +195,7 @@ class VmCare:
             for vid, cid, action, name in due:
                 self._last_fix[vid] = {"ok": False, "action": action, "auto": True, "held": True, "cond": cid, "at": now, "name": name,
                                        "detail": f"{len(due)} machines are down at once, so VM Care did not auto-restart them \u2014 this usually means the server itself needs attention. Start them yourself once you have looked."}
+            self._jlog("held", f"Held off auto-restart: {len(due)} machines down at once \u2014 the server may need attention.", "high", now=now)
             return
         for vid, cid, action, name in due:
             self._auto_at[vid] = now
@@ -161,7 +204,14 @@ class VmCare:
             except Exception as e:
                 res = {"ok": False, "action": action, "detail": f"The automatic fix did not work: {e}"}
             self._last_fix[vid] = {**res, "auto": True, "cond": cid, "at": now, "name": name}
+            self._jlog("repair", f"{name}: auto-restart \u2014 {res.get('detail', '')}", "ok" if res.get("ok") else "high", vid, name, now)
         self._ran = 0.0                                                   # re-collect promptly so the page shows the outcome
+
+    def _jlog(self, kind, text, sev="info", vid="", name="", now=None):
+        try:
+            self.journal.add(kind, text, sev, vid, name, now)
+        except Exception:
+            pass
 
     # ---- admin-pressed "Fix now" (slice 2a): one agentless recovery action, a restore point taken first ----
     def fix(self, vid, cid, admin_pw) -> dict:
@@ -171,9 +221,20 @@ class VmCare:
             res = {"ok": False, "action": "", "detail": "There is no automatic fix for this; use the recommended fix."}
         else:
             res = repair.run_fix(self.c, vid, action, actor="vmcare")
-        self._last_fix[vid] = {**res, "cond": cid, "at": time.time(), "name": self._by_vid.get(vid, {}).get("name", vid)}
+        name = self._by_vid.get(vid, {}).get("name", vid)
+        self._last_fix[vid] = {**res, "cond": cid, "at": time.time(), "name": name}
+        if action:
+            self._jlog("repair", f"{name}: {action} (you pressed Fix now) \u2014 {res.get('detail', '')}", "ok" if res.get("ok") else "high", vid, name)
         self._ran = 0.0                                             # re-collect on the next tick so the page reflects the result
         return {"result": res, "last_fix": self._last_fix[vid]}
+
+    # ---- the activity journal (the live feed, download and delete) ----
+    def log_export(self, frm: str, to: str) -> str:
+        return self.journal.export(frm, to)
+
+    def log_delete(self, day: str):
+        self.journal.delete_day(day)
+        return {"ok": True}
 
     # ---- what the page reads ----
     def overview(self) -> dict:
@@ -191,4 +252,10 @@ class VmCare:
         for m in machines:
             for a in m["alerts"]:
                 counts[a["severity"]] = counts.get(a["severity"], 0) + 1
-        return {"on": self.enabled(), "auto": self.auto_enabled(), "ran": self._ran, "machines": machines, "counts": counts}
+        feed, days = [], []
+        try:
+            feed, days = self.journal.feed(), self.journal.days()
+        except Exception:
+            pass
+        return {"on": self.enabled(), "auto": self.auto_enabled(), "ran": self._ran, "machines": machines, "counts": counts,
+                "feed": feed, "days": days, "today": self.journal.today()}
