@@ -6781,6 +6781,23 @@
    ]
   },
   {
+   "id": "backuprowscroll",
+   "title": "Backup History table ran off the right edge on a phone",
+   "type": "fix",
+   "lane": "dev",
+   "status": "done",
+   "date": "2026-12-28",
+   "branch": "staging",
+   "commit": "",
+   "commitFull": "",
+   "desc": "On a narrow phone screen, a Backup History row (date, type, destination, folder name, and the File Level Restore / Restore / Delete buttons) was wider than the screen, so it ran off the right edge and the Delete button was cut off. The table now scrolls sideways within its own card instead of pushing off the page, so every action is reachable with a swipe.",
+   "details": "vmbackup.js: wrapped the Backup History \u003ctable class=dir-table> in a \u003cdiv class=tscroll>. app.css: .tscroll{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}. View/CSS only. test_vmbackup_ui.py (9) still green (descendant selectors unaffected by the wrapper).",
+   "files": [
+    "vmos/static/js/views/vmbackup.js",
+    "vmos/static/css/app.css"
+   ]
+  },
+  {
    "id": "vmcare2a",
    "title": "VM Care slice 2a: auto-repair (restart + roll back), Fix now, crash detection, red-cross icon",
    "type": "new",

@@ -394,7 +394,7 @@ async function loadPoints(ctx, vid, box, name) {
   // its own chain in the order they were made -- not newest-first, which would split a run apart and show it back-to-front.
   const points = r.points.filter((p) => p.complete);
   clear(box).append(h("div", { class: "muted", style: { fontSize: "13px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.02em" } }, "Backup History"),
-    points.length ? h("table", { class: "dir-table", style: { width: "100%" } },
+    points.length ? h("div", { class: "tscroll" }, h("table", { class: "dir-table", style: { width: "100%" } },
     h("tbody", {}, points.map((p) => h("tr", {},
       h("td", {}, icon("clock", 14), " ", h("span", { title: ago(p.time) }, fmtDate(p.time))), h("td", {}, typeChip(p.type)),
       h("td", { class: "muted", style: { fontSize: "13px", whiteSpace: "nowrap" } }, icon("drive", 14), " ", p.destination_name || p.destination || "–"),
@@ -403,7 +403,7 @@ async function loadPoints(ctx, vid, box, name) {
       h("td", { style: { textAlign: "right", whiteSpace: "nowrap" } },
         h("button", { class: "btn sm ghost", type: "button", onclick: () => browseDialog(vid, name, p) }, icon("folder", 14), "File Level Restore…"), " ",
         h("button", { class: "btn sm ghost", type: "button", onclick: () => restoreDialog(ctx, vid, name, p, () => loadPoints(ctx, vid, box, name)) }, icon("download", 14), "Restore…"), " ",
-        h("button", { class: "btn sm ghost danger", type: "button", onclick: () => deleteBackup(vid, name, p, () => loadPoints(ctx, vid, box, name)) }, icon("trash", 14), "Delete…")))))) :
+        h("button", { class: "btn sm ghost danger", type: "button", onclick: () => deleteBackup(vid, name, p, () => loadPoints(ctx, vid, box, name)) }, icon("trash", 14), "Delete…"))))))) :
     h("p", { class: "muted", style: { margin: 0 } }, "No backups yet."));
 }
 
