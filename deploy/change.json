@@ -1,11 +1,11 @@
 {
- "id": "c-20261228-010038",
- "title": "VM Care: health monitoring + alerting (slice 1)",
- "summary": "A new VM Care page with one on/off switch that watches your Linux and Windows machines from the outside - no agent inside them - and shows each machine's condition and the best-practice fix. Auto-repair of the safe ones comes next.",
+ "id": "c-20261228-094249",
+ "title": "VM Care slice 2a: auto-repair + red cross icon",
+ "summary": "VM Care can now fix two problems for you with one press (a restore point taken first): restart a machine that crashed, and roll a crash-looping machine back to its last restore point. The menu icon is now a red medical cross.",
  "changes": [
-  "New VM Care page and menu item, with a single on/off switch",
-  "Agentless: shows missing exploited/critical patches and SmartSecurity quarantine per machine, with the recommended fix",
-  "No app or helper runs inside your machines"
+  "Fix now: restart a crashed machine, or roll a crash-looping one back a restore point - reversible",
+  "Live crash detection so these appear when a machine actually crashes",
+  "VM Care menu icon is now a red medical cross"
  ],
  "pages": [
   {
