@@ -1,10 +1,10 @@
 {
- "id": "c-20261228-103929",
- "title": "Fix VPN app unlock address",
- "summary": "The VPN app's 'Unlock Yado One' button failed with 'only https addresses are used' and showed no fingerprint prompt. Fixed: it now uses the right address, so the number + fingerprint unlock appears.",
+ "id": "c-20261228-105450",
+ "title": "Fix update notification",
+ "summary": "The pushed 'app update ready' notification now appears as a heads-up banner on the phone, and opening the app also offers the update as a fallback.",
  "changes": [
-  "VPN app in-app unlock now reaches Yado One instead of failing on an empty address",
-  "New VPN app version 2.0 (rebuilt); phones on 1.9 will be offered the update"
+  "VPN app update notice now pops as a heads-up banner (like the approval prompt), with sound",
+  "A pushed update also arms the in-app update check, so opening the app offers it even if the banner is missed"
  ],
  "pages": [
   {
