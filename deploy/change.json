@@ -1,15 +1,15 @@
 {
- "id": "c-20261228-131836",
- "title": "Fix unlock poll crash",
- "summary": "The VPN app's in-app unlock no longer crashes after the fingerprint \\u2014 the poll now uses a GET instead of a null-body POST. With the server gate fix (already live), in-app unlock works end to end.",
+ "id": "c-20261228-132749",
+ "title": "Logo no longer draggable",
+ "summary": "The big welcome logo on the Home page can no longer be dragged around with a finger \\u2014 it's decorative and now fixed in place.",
  "changes": [
-  "VPN app unlock poll fixed (null-body request now sent as a GET); new app v2.3"
+  "The Home page welcome logo is no longer draggable in the app's browser"
  ],
  "pages": [
   {
-   "title": "The phone apps page",
-   "route": "app",
-   "shot": "deploy/previews/app.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
   }
  ]
 }
