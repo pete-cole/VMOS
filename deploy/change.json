@@ -1,9 +1,10 @@
 {
- "id": "c-20261228-132749",
- "title": "Logo no longer draggable",
- "summary": "The big welcome logo on the Home page can no longer be dragged around with a finger \\u2014 it's decorative and now fixed in place.",
+ "id": "c-20261228-133719",
+ "title": "No sideways page scroll on phones",
+ "summary": "On a narrow phone the Home page could be dragged sideways; it's now held to the screen width. (Also includes the logo-drag fix.)",
  "changes": [
-  "The Home page welcome logo is no longer draggable in the app's browser"
+  "The Home page no longer slides left/right on a narrow phone screen",
+  "The big welcome logo is no longer draggable"
  ],
  "pages": [
   {
