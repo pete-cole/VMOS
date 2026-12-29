@@ -252,6 +252,25 @@ def test_a_visitor_cannot_make_its_own_machine_but_sees_the_one_it_was_given(bro
     assert pg.errors == []
 
 
+def test_a_visitor_sees_only_the_settings_it_may_change_and_a_working_performance_page(browser, site):
+    core = site.core
+    vid = core.previewer.given()[0]
+    pg = portal_as_preview(browser, site)
+    pg.wait_for_selector(".pv-welcome")
+    pg.goto(site.url + "/admin#/machines")
+    pg.wait_for_selector("h1:has-text('Machines')")
+    pg.evaluate("""async (id) => { const s = await import('/static/js/store.js'); const a = await import('/static/js/actions.js'); await s.refreshCore(); a.machineSettingsDialog(s.S.vms.find((v) => v.id === id)); }""", vid)
+    pg.wait_for_selector("dialog #sn")
+    t = pg.inner_text("dialog")
+    assert "Memory" in t and "CPUs" in t and "Hardware type" not in t and "Network" not in t and "Drivers Disk" not in t
+    pg.fill("dialog #sn", "Renamed by a visitor")
+    pg.click("dialog button:has-text('Save')")
+    until(lambda: core.index.vm(vid)["name"] == "Renamed by a visitor")
+    pg.goto(site.url + "/admin#/performance")
+    pg.wait_for_selector("text=Nothing is waiting to be cleared")
+    assert pg.errors == []
+
+
 def test_an_administrator_who_signs_in_at_the_portal_is_taken_to_the_admin_page(browser, site):
     site.core.create_user("pete", "Pete-Admin-Pass-2026!x", "admin", ADM)
     ctx = browser.new_context(viewport={"width": 1200, "height": 900}, ignore_https_errors=True)

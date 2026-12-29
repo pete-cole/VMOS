@@ -31,7 +31,7 @@ V = r"^/api/vms/(?P<v>[^/]+)"
 # (method, pattern): the machine id in the path has to be one of its own
 OWN = (
     ("PATCH", V + r"$"),
-    ("POST", V + r"/(open|delete|install-done|reindex|assign|snapshots|snapshots/override|rollback/clear)$"),
+    ("POST", V + r"/(open|delete|reindex|assign|snapshots|snapshots/override|rollback/clear)$"),
     ("POST", V + r"/snapshots/[^/]+/(restore|rollback)$"),
     ("GET", V + r"/(thumb|fs|fs/list|fs/download|snapshots|rollback|assign)$"),
     ("PUT", V + r"/fs/upload/[^/]+$"), ("DELETE", V + r"/fs/upload/[^/]+$"), ("POST", V + r"/fs/upload/[^/]+/finish$"),
@@ -40,7 +40,7 @@ OWN = (
 OWN_QUERY = (("GET", "/api/console"), ("GET", "/api/preview"), ("POST", "/api/workspace/suspend"), ("POST", "/api/workspace/shutdown"), ("POST", "/api/workspace/poweroff"))
 
 # the answers that are cut down on their way out (see redact)
-REDACTED = frozenset({"/api/vms", "/api/overview", "/api/pending", "/api/search", "/api/journey", "/api/vuln", "/api/vuln/summary", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/multi", "/api/storage"})
+REDACTED = frozenset({"/api/vms", "/api/overview", "/api/pending", "/api/search", "/api/journey", "/api/vuln", "/api/vuln/summary", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/multi", "/api/templates", "/api/roles", "/api/images", "/api/storage"})
 # the two POSTs it may make whose answers can name addresses: only the addresses are replaced (see scrub_addresses)
 REDACTED_POST = frozenset({"/api/fw/wizard/plan", "/api/fw/test"})
 
@@ -103,8 +103,16 @@ def redact(path: str, data, pv):
         data = _directory(data)
     elif p == "/api/multi":
         data = {**data, "machines": [m for m in data.get("machines", []) if (m.get("id") or m.get("vid")) in own]}
-    elif p == "/api/storage":
-        data = {**data, "uses": [u for u in data.get("uses", []) if u.get("key") != "backups"]}
+    elif p == "/api/storage":                                                # how full the disk is and with what kind of thing; not which machines, discs and folders there are
+        data = {**data, "path": "", "uses": [u for u in data.get("uses", []) if u.get("key") != "backups"], "machines": [m for m in data.get("machines", []) if m.get("id") in own],
+                "cleanup": {"items": [], "safe_bytes": 0}}
+    elif p == "/api/templates":
+        data = {"templates": _templates(data.get("templates")), "jobs": []}
+    elif p == "/api/roles":                                                  # the built-in roles only: yours are named after your people's work
+        data = {**data, "roles": [r for r in data.get("roles", []) if r.get("builtin")], "templates": _templates(data.get("templates"))}
+        data["roles"] = [{**r, "template": "", "template_label": ""} for r in data["roles"]]
+    elif p == "/api/images":
+        data = {**data, "lan_ip": ""}
     return data
 
 
@@ -132,6 +140,12 @@ def scrub_addresses(o):
     if isinstance(o, dict):
         return {k: scrub_addresses(v) for k, v in o.items()}
     return o
+
+
+def _templates(items):
+    """The templates as they are, under made-up names: the real ones say what you run and which machine each was copied from."""
+    return [{**t, "label": f"Example template {i}", "vm_name": f"Example template {i}", "note": "", "from_name": "a machine" if t.get("from_name") else "", "roles": []}
+            for i, t in enumerate(items or [], 1)]
 
 
 def _only_own(items, own):

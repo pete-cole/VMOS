@@ -785,6 +785,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             v["template_label"] = tpls[v["id"]]["label"] if v["id"] in tpls else ""
             v["private"] = core.accounts.keyed(v["id"])
             v["given_to_preview"] = core.previewer.is_given(v["id"])                          # shared with the Public Preview person (Assign to Preview)
+            v["preview_held"] = core.previewer.held(v["id"]) if v["given_to_preview"] else ""      # why visitors are kept out of it, if they are
             v["drivers"] = bool(core.index.kv_get(f"drivers:{v['id']}"))                    # the Windows drivers disc is attached to it
             v["display"] = "virtio" if core.index.kv_get(f"display:{v['id']}") == "virtio" else "std"
             v["disk"] = "virtio" if core.index.kv_get(f"disk:{v['id']}") == "virtio" else "std"

@@ -294,6 +294,8 @@ class Signup:
             self._drop_silently(uid)
         if stale:
             self.c.audit.log("preview.member_expired", count=len(stale))
+            self.c.previewer.reset_soon()                                    # what they left on the shared machine goes with them
+            self.c.previewer.tick()
         return len(stale)
 
     def test_mail(self, to: str):

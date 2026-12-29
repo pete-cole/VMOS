@@ -157,7 +157,7 @@ def test_the_machines_page_gives_and_takes_back_a_machine_and_the_visitors_conso
     assert c.post(f"/api/vms/{vid}/preview", json={"admin_password": ADM}).status_code == 200
     r = c.get("/api/vms").json()
     assert next(v for v in r["vms"] if v["id"] == vid)["given_to_preview"] is True and next(v for v in r["vms"] if v["id"] == vid)["private"] is False
-    assert c.get("/api/dev/preview").json()["machines"] == [{"id": vid, "name": "Demo box", "state": "dormant", "alone": False, "given": True}]
+    assert c.get("/api/dev/preview").json()["machines"] == [{"id": vid, "name": "Demo box", "state": "dormant", "alone": False, "given": True, "held": ""}]
     join(core, "visitor@example.com", PW)
     v = visitor(app)
     assert v.post("/api/portal/login", json={"name": "visitor@example.com", "password": PW}).status_code == 200

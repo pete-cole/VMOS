@@ -12,7 +12,7 @@ from . import backuparchive as _archive, backups as _backups, catalog as _catalo
     kiosk as _kiosk, prefetch, unattend as _unattend, vmbackup as _vmbackup
 from .stor import cmds as _storcmds
 from .accounts import Accounts, make_password
-from .previewer import NOT_ALLOWED, PREVIEW_CTX, Previewer
+from .previewer import MAX_CPUS as PREVIEW_CPUS, MAX_MEM as PREVIEW_MEM, NOT_ALLOWED, PREVIEW_CTX, Previewer
 from .adminwin import Windows
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, IntegrityError, RotationBlocked
@@ -1271,14 +1271,18 @@ class VMOS:
                 raise VMOSError("This machine is a template for new people. Preview would change a template everyone is built from. Make a machine from the template, and give that one.")
             if vm["name"] == SELFTEST_NAME or vid in self._cloning or vid in self._assigning:
                 raise VMOSError("This machine is in use by Yado One right now. Try again in a moment.")
+            if self.stor and any(a["vm"] == vid and not a.get("ro") for v in self.stor.volumes_raw() for a in v.get("attach", [])):
+                raise VMOSError("This machine has an extra volume it can write to, and a volume is not put back when the machine is reset. Take the volume off it on the Storage page first.")
             self.admin(admin_pw, "vm.preview_give", vm=vid, to="Preview")
             self.previewer.give(vid)
-            try:                                              # a restore point of right now, protected, so the machine can go back to it every RESET_HOURS -- not fatal if this fails
+            try:                                              # a restore point of right now, protected, so the machine can go back to it every RESET_HOURS. Without one it is not given at all
                 s = self.snapshot(vid, kind="manual")
                 self.protect(vid, s["id"], admin_pw, on=True)
                 self.previewer.mark_given_baseline(vid, s["id"])
-            except VMOSError as e:
+            except Exception as e:
+                self.previewer.ungive(vid)
                 self.audit.log("preview.given_no_baseline", vm=vid, why=str(e)[:160])
+                raise VMOSError(f"It was not given to Preview, because the clean restore point it has to go back to could not be made: {e}") from e
 
     def take_from_preview(self, vid, admin_pw):
         """Take a machine back from the Public Preview. Whoever is signed in as Preview is signed out, which freezes the machine if it was awake."""
@@ -1782,6 +1786,8 @@ class VMOS:
         only changes what the machine starts with, never anything inside it. internet: False cuts the machine off from every network."""
         with self.mu:
             self.index.vm(vid)
+            if PREVIEW_CTX.get() and self.previewer.is_given(vid):
+                self._visitor_limits(vid, mem_mb, cpus, {"profile": profile, "drivers": drivers, "display": display, "disk": disk, "internet": internet})
             if self.is_running(vid):
                 raise VMOSError("Shut down or suspend the machine before changing its settings")
             if profile and profile not in ("virtio", "compat"):
@@ -1816,8 +1822,77 @@ class VMOS:
                 else:
                     self.index.kv_set(f"offline:{vid}", 1)
             self.audit.log("vm.update", vm=vid, name=name, mem=mem_mb, cpus=cpus, profile=profile, drivers=drivers, display=display, disk=disk, internet=internet)
+            if not PREVIEW_CTX.get() and self.previewer.is_given(vid):          # the administrator's own change to a machine visitors use: a reset must not undo it
+                now = self.vm_settings(vid)
+                self.previewer.change_settings(vid, {k: now[k] for k, v in {"name": name, "mem": mem_mb, "cpus": cpus, "profile": profile, "drivers": drivers, "display": display, "disk": disk,
+                                                                            "internet": internet}.items() if v is not None})
             self.index.save()
             return self.index.vm(vid)
+
+    def _visitor_limits(self, vid, mem_mb, cpus, hardware):
+        """A Public Preview visitor may rename the shared machine and give it a little more or less memory and processors. The rest could stop it from starting for everybody, or open its network."""
+        now, base = self.vm_settings(vid), self.previewer.settings(vid)
+        if any(v is not None and v != now[k] for k, v in hardware.items()):
+            raise PolicyError("In the Public Preview you can change this machine's name, memory and processors. Its hardware and network stay as they are.")
+        top_mem, top_cpus = max(PREVIEW_MEM, base.get("mem", 0)), max(PREVIEW_CPUS, base.get("cpus", 0))
+        if (mem_mb or 0) > top_mem or (cpus or 0) > top_cpus:
+            raise PolicyError(f"In the Public Preview this machine can have up to {top_mem / 1024:g} GB of memory and {top_cpus} processors.")
+
+    def vm_settings(self, vid):
+        vm = self.index.vm(vid)
+        return {**{k: vm[k] for k in ("name", "mem", "cpus", "profile")}, "drivers": bool(self.index.kv_get(f"drivers:{vid}")), "display": self.index.kv_get(f"display:{vid}") or "std",
+                "disk": self.index.kv_get(f"disk:{vid}") or "std", "internet": not self.index.kv_get(f"offline:{vid}")}
+
+    def _put_settings(self, vid, s):
+        self.index.update_vm(vid, **{k: s[k] for k in ("name", "mem", "cpus", "profile") if k in s})
+        for k, key, on in (("drivers", "drivers", 1), ("display", "display", "virtio"), ("disk", "disk", "virtio"), ("internet", "offline", 1)):
+            if k in s:
+                if (not s[k]) if k == "internet" else s[k] in (True, "virtio"):
+                    self.index.kv_set(f"{key}:{vid}", on)
+                else:
+                    self.index.kv_del(f"{key}:{vid}")
+
+    def keep_nvram(self, vid):
+        """A copy of the machine's start-up (firmware) memory, for reset_given to put back."""
+        p = self._vmdir(vid) / "nvram.base.enc"
+        p.unlink(missing_ok=True)
+        if (self._vmdir(vid) / "nvram").is_dir():
+            st = self._store(vid, "nvram")
+            p.write_bytes(wrap(self._vsub(vid, f"nvram-base:{vid}"), st.read(0, st.size), b"nvram"))
+
+    def reset_given(self, vid, sid, settings):
+        """Put a machine the Public Preview shares back to exactly how it was given: disk, settings, start-up memory; and drop what visitors left around it (edits waiting to be written, files on
+        their way in, the last picture of its screen, their restore points). Raises when it cannot; previewer.tick then keeps visitors out of it."""
+        with self.mu:
+            for o in self.index.q("SELECT blob FROM overlay WHERE vm_id=?", vid):       # before it stops: stopping is what would write them into the disk
+                (self._vmdir(vid) / "overlay" / o["blob"]).unlink(missing_ok=True)
+            self.index.x("DELETE FROM overlay WHERE vm_id=?", vid)
+            if self.is_running(vid):
+                self.stop_active(vid)
+            self._can_restore(vid)
+            if sid not in [s["id"] for s in self._store(vid).snaps]:
+                raise VMOSError("The clean restore point it goes back to is gone.")
+            now = time.time()
+            job = self._rolling[vid] = {"status": "running", "vm": vid, "vm_name": self.index.vm(vid)["name"], "sid": sid, "step": "check", "done": 0, "total": 1, "pct": 0, "eta": None, "error": "",
+                                        "started": now, "finished": 0, "seconds": 0, "marks": {"check": now}}        # nobody can start it meanwhile
+        try:
+            self._restore_now(vid, sid, lambda step, done, total: self._roll_note(job, step, done, total))
+            self._store(vid).forget_after(sid)
+            with self.mu:
+                d = self._vmdir(vid)
+                self._put_settings(vid, settings)
+                self.index.kv_del(f"autoeject:{vid}")
+                if (d / "nvram.base.enc").exists():
+                    st, data = self._store(vid, "nvram"), unwrap(self._vsub(vid, f"nvram-base:{vid}"), (d / "nvram.base.enc").read_bytes(), b"nvram")
+                    if st.read(0, st.size) != data:
+                        st.write(0, data)
+                        st.flush()
+                (d / "thumb.enc").unlink(missing_ok=True)
+                for p in (self._xfer_dir(vid), self._drop_dir(vid)):
+                    shutil.rmtree(p, ignore_errors=True)
+                self.index.save()
+        finally:
+            self._rolling.pop(vid, None)
 
     def _save_thumb(self, vid):
         try:
@@ -2548,7 +2623,12 @@ class VMOS:
 
     def snapshots(self, vid):
         self._not_private(vid)
-        return [self._api_snap(s) for s in reversed(self._store(vid).snaps)]    # slot 1 = newest
+        hide = self.previewer.hidden_points(vid) if PREVIEW_CTX.get() else ()
+        return [self._api_snap(s) for s in reversed(self._store(vid).snaps) if s["id"] not in hide]    # slot 1 = newest
+
+    def _visitor_point(self, vid, sid):
+        if PREVIEW_CTX.get() and sid in self.previewer.hidden_points(vid):
+            raise PolicyError(NOT_ALLOWED)
 
     def verify_snapshots(self, vid):
         """Health-check this machine's restore points on demand, flagging any that are damaged (e.g. an undo log lost when the disk filled up)."""
@@ -2611,6 +2691,7 @@ class VMOS:
 
     def restore(self, vid, sid, progress=None):
         """Roll a machine's disk back and wait for it. progress(step, done, total) is told how far it has got (see DiskStore.restore); "index" is added for the file list."""
+        self._visitor_point(vid, sid)
         self._can_restore(vid)
         return self._restore_now(vid, sid, progress)
 
@@ -2636,6 +2717,7 @@ class VMOS:
 
     def restore_start(self, vid, sid):
         """Starts a rollback and returns at once; roll_status() says how far it has got."""
+        self._visitor_point(vid, sid)
         with self.mu:
             self._can_restore(vid)
             if sid not in [s["id"] for s in self._store(vid).snaps]:

@@ -9,7 +9,7 @@ visitor who joins by e-mail is made with the same role.
 
 Its machine. Preview is given no machine by its role. You give it one yourself, from the Machines page (**Assign to Preview**): an ordinary machine of yours, shared with every visitor who has
 joined by e-mail, and *not* sealed under a key of its own. You can still open, back up and restore it; a visitor signs in at the portal and opens it there, and in their limited console they can
-use it but never delete it, hand it to themselves or rotate its restore points. It also goes back to how it stood when it was given, on its own, about once a day. **Take back** (Machines page)
+use it but never delete it, hand it to themselves or rotate its restore points. It also goes back to how it stood when it was given (disk, settings, restore points), on its own: once a day, and whenever a visitor's own time is over. **Take back** (Machines page)
 ends both. Machines made by a visitor are theirs (though nothing lets a visitor make one any more, now that the only way in is an e-mail address of their own).
 
 Turning it off signs everyone out and stops anyone joining or signing in; the account and the machines are kept, and turning it on again brings them back. **Revert all Previewer changes** signs
@@ -33,7 +33,6 @@ import time
 import uuid
 
 from .accounts import make_password
-from .blockstore import IntegrityError
 from .crypto import PolicyError
 from .visitor import csv_bytes
 
@@ -42,7 +41,7 @@ PREVIEW_CTX: contextvars.ContextVar[bool] = contextvars.ContextVar("yado_preview
 MAX_GB, MAX_MEM, MAX_CPUS = 16.0, 2048, 2                           # the size of a machine it makes
 MAX_MADE = 3                                                       # machines the Preview person may have at once (made in the console, or given to itself)
 NOT_ALLOWED = "This Action is Not Allowed"                        # what the Preview sign-in is told when it tries anything that belongs to an administrator
-RESET_HOURS = 24                                                  # a machine given to Preview goes back to how it was when it was given, this often
+RESET_HOURS = 24                                                  # a machine given to Preview goes back to how it was when it was given, at least this often (and when a visitor's time is over: signup.expire_stale)
 
 
 class PreviewError(PolicyError):                                   # a PolicyError, so the web API answers it as a plain 400 with this message
@@ -162,7 +161,7 @@ class Previewer:
         have = {m["id"] for m in out}
         out += [{"id": i, "name": names[i]["name"], "state": names[i]["state"], "alone": True} for i in self.made() if i not in have]       # made in the console, not given to itself yet
         have |= {m["id"] for m in out}
-        out += [{"id": i, "name": names[i]["name"], "state": names[i]["state"], "alone": False, "given": True} for i in self.given() if i not in have and i in names]      # yours, shared with it
+        out += [{"id": i, "name": names[i]["name"], "state": names[i]["state"], "alone": False, "given": True, "held": self.held(i)} for i in self.given() if i not in have and i in names]      # yours, shared with it
         return out
 
     # ---- what the Preview person owns: machines it can open from the portal (made for it), and machines it made in the console and has not given to itself yet ----------------
@@ -206,16 +205,18 @@ class Previewer:
             self.c.index.save()
         self.c.audit.log("preview.given", vm=vid)
 
+    def ungive(self, vid: str):
+        with self.mu:
+            self._set("given", json.dumps([i for i in self.given() if i != vid]))
+        self.clear_reset(vid)
+
     def take(self, vid: str) -> int:
         """Take a machine back. Whoever is signed in as Preview is signed out (that freezes the machine if it was awake). Returns how many were signed out."""
         uid = self.uid()
         if vid not in self.given():
             raise PreviewError("That machine is not one Preview was given.")
         n = (self.end_sessions(uid) if uid else 0) + self.end_member_sessions()      # the portal's lock is never taken while holding the core's
-        with self.mu:
-            self._set("given", json.dumps([i for i in self.given() if i != vid]))
-            self.c.index.save()
-        self.clear_reset(vid)
+        self.ungive(vid)
         self.c.audit.log("preview.taken_back", vm=vid, signed_out=n)
         return n
 
@@ -234,13 +235,62 @@ class Previewer:
         with self.mu:
             self._set(f"resetpoint:{vid}", sid)
             self._set(f"lastreset:{vid}", str(self.now()))
+            self._remember(vid)
             self.c.index.save()
+
+    def _remember(self, vid: str):
+        """What a reset puts back besides the disk: the machine's settings and its start-up (firmware) memory. The restore points there are now are the administrator's: visitors never see them."""
+        self._set(f"settings:{vid}", json.dumps(self.c.vm_settings(vid)))
+        self.c.keep_nvram(vid)
+        self.hide_points(vid)
+
+    def _json(self, k, d):
+        try:
+            v = json.loads(self._kv(k) or "null")
+        except ValueError:
+            v = None
+        return v if isinstance(v, type(d)) else d
+
+    def settings(self, vid: str) -> dict:
+        return self._json(f"settings:{vid}", {})
+
+    def change_settings(self, vid: str, changed: dict):
+        """The administrator changed these settings of a given machine: that is how it is from now on, and a reset keeps it."""
+        with self.mu:
+            self._set(f"settings:{vid}", json.dumps({**(self.settings(vid) or self.c.vm_settings(vid)), **changed}))
+
+    def hide_points(self, vid: str):
+        base = self.reset_point(vid)
+        self._set(f"old:{vid}", json.dumps([s["id"] for s in self.c.snapshots(vid) if s["id"] != base]))
+
+    def hidden_points(self, vid: str) -> set[str]:
+        """Restore points a visitor may neither see nor go back to: the administrator's own from before, and any kept from before the last reset."""
+        return set(self._json(f"old:{vid}", []))
+
+    def held(self, vid: str) -> str:
+        """Why visitors cannot use this machine just now ('' when they can): it is being reset, or its last reset did not work, so it may still hold what an earlier visitor left."""
+        return self._kv(f"held:{vid}")
+
+    def _hold(self, vid: str, why: str, event: str = ""):
+        if self.held(vid) == why:
+            return
+        self._set(f"held:{vid}", why)
+        self.c.index.save()
+        if event:
+            self.c.audit.log(event, vm=vid, why=why[:160])
+
+    def reset_soon(self):
+        """A visitor's time is over: every given machine is due now, whatever the clock says."""
+        with self.mu:
+            for vid in self.given():
+                if self.reset_point(vid):
+                    self._set(f"lastreset:{vid}", "0")
 
     def clear_reset(self, vid: str):
         """Called when a machine is taken back: it is no longer reset on a schedule. The restore point itself is left alone."""
         with self.mu:
-            self.c.index.kv_del(f"preview:resetpoint:{vid}")
-            self.c.index.kv_del(f"preview:lastreset:{vid}")
+            for k in ("resetpoint", "lastreset", "settings", "old", "held"):
+                self.c.index.kv_del(f"preview:{k}:{vid}")
             self.c.index.save()
 
     def due_for_reset(self) -> list[str]:
@@ -248,30 +298,32 @@ class Previewer:
         return [vid for vid in self.given() if self.reset_point(vid) and now - self.last_reset(vid) >= RESET_HOURS * 3600]
 
     def tick(self):
-        """Rolls every overdue given machine back to the point it was given at, stopping it first if it is awake. Best-effort: one machine's trouble never stops the others, and is tried again
-        next time rather than raised to whoever happens to be running the scheduler."""
+        """Puts every overdue given machine back to how it was given (core.reset_given), stopping it first if it is awake. One machine's trouble never stops the others and is never raised to
+        whoever runs the scheduler: that machine is closed to visitors (held) until a later try works, so nobody is ever handed what an earlier visitor left. A machine whose clean restore point
+        is damaged or gone stays closed until the administrator takes it back and gives it again."""
         if not self.c.index or not self.c.vault.unlocked:
             return
         self._drop_phones()                                                  # the phone app is not part of the Public Preview: any phone a visitor paired before it was closed goes
+        for vid in self.given():
+            if not self.reset_point(vid):
+                self._hold(vid, "It has no clean restore point to go back to. Take it back, then give it again.", "preview.auto_reset_failed")
+            elif not self.settings(vid):                                     # given before resets covered settings: as it is now is how it stays
+                self._remember(vid)
+                self.c.index.save()
         for vid in self.due_for_reset():
+            was = self.held(vid)
             try:
-                if self.c.is_running(vid):
-                    self.c.stop_active(vid)
-                try:
-                    self.c.restore(vid, self.reset_point(vid))
-                except IntegrityError:
-                    # The point this machine should reset to is damaged (e.g. a restore point lost to the disk filling up), so it can never be
-                    # rolled back to -- and retrying every tick would just fail forever and spam the log. Re-baseline to the machine's current
-                    # state so resets work again from here. Preview's current changes are kept this once; the admin sees it in the audit log.
-                    fresh = self.c.snapshot(vid, kind="manual")
-                    self._set(f"resetpoint:{vid}", fresh["id"])
-                    self.c.audit.log("preview.reset_rebaselined", vm=vid, to=fresh["id"])
+                if not was:
+                    self._hold(vid, "It is being put back to a clean copy.")
+                self.c.reset_given(vid, self.reset_point(vid), self.settings(vid))
+                self.hide_points(vid)
                 self._set(f"lastreset:{vid}", str(self.now()))
+                self.c.index.kv_del(f"preview:held:{vid}")
                 self.c.index.save()
                 self.c.audit.log("preview.auto_reset", vm=vid)
             except Exception as e:
                 try:
-                    self.c.audit.log("preview.auto_reset_failed", vm=vid, why=str(e)[:160])
+                    self._hold(vid, "Its last reset did not work: " + (str(e) or e.__class__.__name__)[:200], "preview.auto_reset_failed")
                 except Exception:
                     pass
 
@@ -282,7 +334,8 @@ class Previewer:
         return keyed | set(self.made()) | set(self.given())
 
     def owns(self, vid: str) -> bool:
-        return vid in self.own_ids()
+        """May a visitor use this machine now? Not while it is held (being reset, or not reset properly)."""
+        return vid in self.own_ids() and not self.held(vid)
 
     def room_for_one_more(self):
         if len(self.own_ids() - set(self.given())) >= MAX_MADE:                  # the machines you gave it do not use up what it may make

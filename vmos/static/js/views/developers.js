@@ -413,9 +413,9 @@ export function mount() {
       h("div", { class: "dv-facts" },
         h("div", {}, h("span", { class: "hint" }, "Signed in now"), h("b", {}, String(pv.sessions))),
         h("div", { id: "pv-machines" }, h("span", { class: "hint" }, "Its machines"),
-          mine.length ? mine.map((m) => h("b", { style: { display: "block" } }, `${m.name} · ${m.state}`, h("small", { class: "hint", style: { marginLeft: "6px" } }, m.given ? "yours, given to it" : "made by Preview")))
+          mine.length ? mine.map((m) => h("b", { style: { display: "block" } }, `${m.name} · ${m.state}`, h("small", { class: "hint", style: { marginLeft: "6px" } }, m.given ? "yours, given to it" : "made by Preview"), m.held ? h("small", { class: "hint", style: { display: "block" } }, `Closed to visitors. ${m.held}`) : null))
             : [h("b", {}, "None yet"), h("small", { class: "hint" }, "Give it one from the Machines page: a machine's menu, Assign to Preview.")],
-          mine.some((m) => m.given) ? h("small", { class: "hint", style: { display: "block", marginTop: "4px" } }, "A machine you gave it goes back to how it was when you gave it, automatically, every 24 hours (stopping it first if it is awake), so visitors never build on what an earlier one left behind.") : null),
+          mine.some((m) => m.given) ? h("small", { class: "hint", style: { display: "block", marginTop: "4px" } }, "A machine you gave it goes back to how it was when you gave it, automatically: every 24 hours, and whenever a visitor's own time is over. Its disk, settings and restore points all go back, and anyone using it at that moment is stopped. Restore points you make on it later go too, unless you lock them.") : null),
         h("div", {}, h("span", { class: "hint" }, "Last set back"), h("b", {}, pv.reverted ? fmtDate(pv.reverted) : "Never"))),
       h("div", { class: "pv-row", style: { marginTop: "12px" } },
         pv.on ? h("button", { class: "btn", type: "button", disabled: ro, onclick: pvOff }, icon("power", 17), "Turn off") : h("button", { class: "btn primary", type: "button", disabled: ro, onclick: pvOn }, icon("power", 17), "Turn on"),

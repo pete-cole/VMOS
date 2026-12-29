@@ -361,6 +361,26 @@ class DiskStore:
             while len(self.snaps) > self.max and not self.snaps[0].get("sig"):
                 self._drop(0)
 
+    def forget_after(self, sid) -> bool:
+        """Right after restore(sid): the disk IS that restore point now, so everything saved since (earlier visitors' work on a machine of the Public Preview) can go for good, and the
+        point starts an empty log. Says False, with nothing removed, when a later point is locked: a locked point is never removed by itself."""
+        with self.lock:
+            i = [s["id"] for s in self.snaps].index(sid)
+            later = self.snaps[i + 1:]
+            if any(s.get("sig") for s in later):
+                return False
+            self.flush()
+            del self.snaps[i + 1:]
+            self._save()                                    # the list first: until the files below are gone, the kept point's own log still leads back to exactly this disk
+            for s in later:
+                self._lp(s["id"]).unlink(missing_ok=True)
+            if self._logfd is not None:
+                os.close(self._logfd)
+                self._logfd = None
+            self._lp(sid).unlink(missing_ok=True)
+            self._attach_log()
+            return True
+
     # ---- sealing under other keys ---------------------------------------------------------------------------------
     def _extent_bytes(self):
         return sum(b - a for a, b in self.data_extents()) + sum(os.path.getsize(self._lp(s["id"])) for s in self.snaps if self._lp(s["id"]).exists())

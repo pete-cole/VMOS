@@ -5,7 +5,7 @@ import { api } from "./api.js";
 const root = $("#root");
 const POLICY = "At least 12 characters, with upper and lower case letters, a digit and a symbol.";
 let info = { open: false, signup: false, portal: false, ttl_hours: 24 };
-const sharedNote = () => "Everyone trying the Public Preview shares one demo machine. It is set back to a clean copy on its own, about once a day (sooner if it is in the middle of something), so please do not leave anything on it you want to keep, and know that someone else may have left things there before you.";
+const sharedNote = () => "Everyone trying the Public Preview shares one demo machine. It is set back to a clean copy on its own, at least once a day and whenever somebody's time is over, even while you are using it, so please do not leave anything on it you want to keep, and know that someone else may have left things there before you.";
 const ttlNote = () => info.ttl_hours ? ` If you join by e-mail, your own sign-in also stops working after ${info.ttl_hours} hour${info.ttl_hours === 1 ? "" : "s"} — just ask for a new link here to start again.` : "";
 
 function card(...kids) {

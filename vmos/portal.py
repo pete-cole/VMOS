@@ -380,6 +380,8 @@ class Portal:
     def _start_for(self, s, vid):
         """Wake a person's machine (their key first). Raises, with the key forgotten again, when it cannot be started."""
         c = self.core
+        if c.previewer.is_preview(s.uid) and c.previewer.held(vid):
+            raise VMOSError("This machine is being put back to a clean copy. Please try again in a few minutes.")
         own = not s.domain and not (c.previewer.is_preview(s.uid) and c.previewer.is_given(vid))
         if own:
             c.unlock_vm(vid, s.uid, bytes(s.priv))            # a domain computer, or a machine given to Preview, has no key of a person's: the people who run VMOS can open it too

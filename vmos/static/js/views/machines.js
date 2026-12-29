@@ -45,6 +45,7 @@ export function mount() {
       title.textContent = v.name; t.img.alt = `Screen of ${v.name}`;
       clear(specs).append(h("span", {}, `${v.cpus} CPU${v.cpus > 1 ? "s" : ""}`), h("span", {}, `${(v.mem / 1024).toFixed(1)} GB memory`), h("span", {}, fmtBytes(v.size)), h("span", {}, OS_NAME[v.profile || "virtio"].split(" &")[0]), v.template ? h("span", { class: "chip ice", title: "New people get a copy of this machine" }, icon("box", 13), `Template: ${v.template_label}`) : null, v.made_from ? h("span", { class: "chip ice", title: "This machine was made from a template on the Templates page" }, icon("box", 13), `Made from ${v.made_from}`) : null);
       if (v.given_to_preview) specs.append(h("span", { class: "chip ice", title: "Visitors who sign in as Preview can use this machine. It is still yours: you can open, back up and restore it. Take it back from the machine menu." }, "Given to Preview"));
+      if (v.preview_held) specs.append(h("span", { class: "chip warn", title: v.preview_held }, mode.preview ? "Being cleaned" : "Closed to visitors"));
       if (v.offline) specs.append(h("span", { class: "chip warn", title: "This machine has no network at all. Change it in the machine's settings." }, "No network"));
       if (v.db_maint) {                                          // a database that belongs to this machine is being looked after (Databases page): quick leaves the app running, full closes the database to it
         const m = v.db_maint, full = m.level === "full";
@@ -52,7 +53,7 @@ export function mount() {
           m.state === "stuck" ? "Database still closed" : full ? "Database in maintenance" : "Database check"));
       }
       clear(disc);
-      if (v.has_cdrom) disc.append(icon("disc", 15), h("span", { style: { flex: 1 } }, "Install disc attached"), h("button", { class: "btn sm", title: "Press this when the new system has finished installing", onclick: () => installDoneDialog(cur) }, "Installation finished…"));
+      if (v.has_cdrom) disc.append(icon("disc", 15), h("span", { style: { flex: 1 } }, "Install disc attached"), mode.preview ? null : h("button", { class: "btn sm", title: "Press this when the new system has finished installing", onclick: () => installDoneDialog(cur) }, "Installation finished…"));
       disc.style.display = v.has_cdrom ? "" : "none";
       clear(drv);                                                 // Windows: the Drivers Disk is an extra CD drive that installs itself; once it has run the display can be switched to one that resizes
       if (v.drivers) {
