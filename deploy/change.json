@@ -1,26 +1,22 @@
 {
- "id": "c-20261229-125908",
- "title": "Public Preview: visitors make their own machine, with Download an operating system",
- "summary": "A visitor can make one machine of their own by downloading an operating system from the list, like you do. Only that visitor can see or use it. The machine and its installer are deleted 20 minutes after it is ready.",
+ "id": "c-20261229-133029",
+ "title": "Logo: the light glides across the roof's triangles",
+ "summary": "The left-to-right light on the logo's roof now fills each black triangle instead of drawing a thick bar over it, and moves smoothly from one to the next.",
  "changes": [
-  "Visitors can use Download an operating system; up to eight visitors can do it at the same time, even with the same system",
-  "The downloaded installer file is deleted as soon as it is inside the machine, and the machine is powered off and deleted after 20 minutes",
-  "Visitors' downloads have places of their own, so they and you never wait for each other",
-  "Limits for a visitor's machine: one at a time, 16 GB disk, 4 GB memory, 2 processors, no network, installers up to 8 GB, no Windows",
-  "Visitors cannot see or use each other's machines or downloads; you see them all, with who made them",
-  "The pages explain the 20 minutes, with a countdown in the top bar, and mention a shared demo machine only while there is one",
-  "Fixed: two downloads of the same system at once could delete each other's file"
+  "Each black triangle of the roof glows orange in turn, in its own shape",
+  "Each one fades in as the one before it fades out, at an even pace",
+  "Everything else in the logo's animation is unchanged"
  ],
  "pages": [
   {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
   },
   {
-   "title": "Join page",
-   "route": "preview",
-   "shot": "deploy/previews/preview.png"
+   "title": "Sign-in page",
+   "route": "portal",
+   "shot": "deploy/previews/portal.png"
   }
  ]
 }
