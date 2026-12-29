@@ -1,11 +1,11 @@
 {
- "id": "c-20261229-133242",
+ "id": "c-20261229-133405",
  "title": "Logo: the roof's triangles light up one at a time",
  "summary": "The left-to-right light on the logo's roof now lights each black triangle in its own shape, one at a time, instead of drawing a thick bar over them.",
  "changes": [
   "Each black triangle of the roof turns orange in turn, in its own shape, one at a time with no fade",
-  "All 21 take part at the same even, quick pace",
-  "Everything else in the logo's animation is unchanged"
+  "All 21 take part at an even, quick pace, and the small blocks under the roof follow right after",
+  "The chip lights and the name are unchanged"
  ],
  "pages": [
   {
