@@ -15,7 +15,7 @@ const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["di
 let shown = ROUTES;                                                                         // the menu: the Public Preview gets it without the Databases, Storage and VM Backups pages (it asks for the admin password)
 /** Screens that are not in the menu: reached from a button in the top bar. */
 const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"], ["developers", "Developers", "terminal"]];
-const appButton = () => h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install Yado One on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
+const appButton = () => mode.preview ? null : h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install Yado One on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
 const devButton = () => mode.preview ? null : h("a", { class: "btn sm appbtn", id: "dev-btn", href: "#/developers", title: "Developers: try changes in the Hot Staging Zone, publish them, or go back to an earlier version (admin password)", "aria-label": "Developers" }, icon("terminal", 16), h("span", { class: "gl" }, "DEV"));
 /** Sign out, the last button in the top bar. The console's sign-in ends and the browser goes to the sign-in page; Yado One stays unlocked (the lock button is for locking it). */
 async function signOut() {
@@ -127,7 +127,7 @@ for (const ev of ["pointerover", "focusin", "touchstart"]) addEventListener(ev, 
 async function route() {
   if (here() === "people") { try { sessionStorage.setItem("vmos.dir.section", "people"); } catch { /* private window */ } location.replace("#/directory"); return; }      // the People page is now Users and groups on the Directory page
   if (here() === "roles") { location.replace("#/developers"); return; }      // Roles moved onto the Developers page
-  if (mode.preview && here() === "developers") { location.replace("#/home"); return; }              // the Public Preview never gets the Developers page
+  if (mode.preview && ["developers", "app"].includes(here())) { location.replace("#/home"); return; }              // the Public Preview never gets the Developers page or the phone app
   const all = shown.concat(EXTRA), id = all.find((r) => r[0] === here()) ? here() : "home";
   setHowto(ROUTE_GUIDE[id], all.find((r) => r[0] === id)[1]);
   for (const [bid, rid] of [["app-btn", "app"], ["dev-btn", "developers"]]) { const b = document.getElementById(bid); if (b) { b.classList.toggle("on", id === rid); id === rid ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); } }          // the "How to use this page" link follows the screen (tabs refine it)

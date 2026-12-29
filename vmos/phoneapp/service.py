@@ -499,14 +499,10 @@ class PhoneApp:
         app = (app or "tailscale").strip().lower()
         if app not in APPS:
             raise PhoneError("That app is not one VMOS knows.", 400, "bad-app")
-        pv = PREVIEW_CTX.get()
-        if pv and app != "tailscale":
-            raise PhoneError(NOT_ALLOWED, 403, "not-allowed")                          # the Public Preview pairs the Yado One app only: the VPN app changes the firewall
+        if PREVIEW_CTX.get():
+            raise PhoneError(NOT_ALLOWED, 403, "not-allowed")                          # the phone app is not part of the Public Preview
         self._admin(admin_pw, "phone.invite", app=app)
         with self.mu:
-            if pv and (sum(1 for i in self.st["invites"].values() if i.get("owner") == "preview" and i["state"] in ("waiting", "downloaded"))
-                       + sum(1 for d in self.st["devices"].values() if d.get("owner") == "preview" and not d.get("revoked"))) >= 2:
-                raise PhoneError("The Public Preview can have two phones (or QR codes) at a time. Remove one first.", 409, "too-many")
             if not self.st["enabled"]:
                 raise PhoneError("Switch phone access on first (the switch at the top of this page).", 409, "disabled")
             https = self.https()
@@ -537,8 +533,6 @@ class PhoneApp:
             iid = "i_" + secrets.token_hex(3)
             inv = {"id": iid, "hash": _h(token), "label": (label or "My phone").strip()[:40] or "My phone", "created": self.now(), "expires": self.now() + INVITE_TTL, "state": "waiting",
                    "install": str(uuid.uuid4()), "host": host, "device": "", "app": app}
-            if pv:
-                inv["owner"] = "preview"                                              # the Public Preview's own: it sees, and removes, only these
             self.st["invites"][iid] = inv
             self._save()
         url = f"https://{host}/app/i/{token}" if host == self.st["public_host"] else f"https://{host}:{self.c.cfg.port}/app/i/{token}"      # the public name has no port: Cloudflare answers on 443
@@ -549,8 +543,8 @@ class PhoneApp:
         return {"id": iid, "url": url, "apk_url": apk_url, "qr": qr_data_uri(apk_url), "expires": inv["expires"], "label": inv["label"], "host": host, "tailscale": bool(ts_ip and host == ts_ip), "public": bool(host and host == self.st["public_host"]), "app": app}
 
     def _own_only(self, rec):
-        """The Public Preview may take away its own QR codes and phones, and no one else's."""
-        if PREVIEW_CTX.get() and (not rec or rec.get("owner") != "preview"):
+        """The phone app is not part of the Public Preview: its sign-in may not touch any QR code or phone."""
+        if PREVIEW_CTX.get():
             raise PhoneError(NOT_ALLOWED, 403, "not-allowed")
 
     def revoke_invite(self, iid: str, admin_pw: str = "") -> dict:
@@ -574,7 +568,7 @@ class PhoneApp:
             self._sweep()
             for i in self.st["invites"].values():
                 if secrets.compare_digest(i["hash"], h):
-                    if i["state"] in states:
+                    if i["state"] in states and i.get("owner") != "preview":            # a code a Public Preview visitor made before the phone app was closed to them
                         return i
                     raise PhoneError("This QR code has already been used or has run out. Make a new one in VMOS.", 410, "gone")
         raise PhoneError("This QR code is not valid. Make a new one in VMOS.", 404, "unknown")
@@ -800,7 +794,7 @@ class PhoneApp:
         d = self.st["devices"].get(did) if DEV_RE.match(did or "") else None
         if not d:
             raise PhoneError("VMOS does not know this phone. Scan a new QR code to pair it again.", 403, "unknown-device")
-        if d.get("revoked"):
+        if d.get("revoked") or d.get("owner") == "preview":                                   # (a phone a Public Preview visitor paired before the phone app was closed to them)
             raise PhoneError("This phone was removed from VMOS. Scan a new QR code to pair it again.", 403, "revoked")
         return d
 
@@ -893,6 +887,12 @@ class PhoneApp:
         self._own_only(self.st["devices"].get(did))
         self._admin(admin_pw, "phone.remove", device=did)
         return self._remove(did)
+
+    def has_owned(self, owner: str) -> bool:
+        """Is there any live QR code or phone that belongs to `owner`? (Asked often, so that nothing is saved when there is nothing to take away.)"""
+        with self.mu:
+            return any(i.get("owner") == owner and i["state"] in ("waiting", "downloaded") for i in self.st["invites"].values()) or any(
+                d.get("owner") == owner and not d.get("revoked") for d in self.st["devices"].values())
 
     def drop_owned(self, owner: str) -> int:
         """Take away every QR code and phone that belongs to `owner` (the Public Preview's: Revert all Previewer changes). No password: the administrator asked from the Developers page."""

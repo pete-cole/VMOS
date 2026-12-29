@@ -30,7 +30,7 @@ from . import capacity as _cap
 from .vault import AuthError, Vault
 
 
-PREVIEW_ACTIONS = frozenset({"vm.delete", "vm.assign", "snapshot.override", "file.upload", "phone.invite", "phone.invite.cancel", "phone.bind", "phone.remove"})      # all the Preview sign-in may do that asks for the admin password
+PREVIEW_ACTIONS = frozenset({"vm.delete", "vm.assign", "snapshot.override", "file.upload"})      # all the Preview sign-in may do that asks for the admin password
 DISK_WARN_PCT = 85      # the console shows a warning once the drive Yado One lives on is this full
 DISK_BLOCK_PCT = 92     # above this, space-growing operations (a backup, a download, a new machine) are refused, so none of them can fill the last of the disk and take things down; reading, deleting and shutting down are never blocked
 

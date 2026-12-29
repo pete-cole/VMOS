@@ -210,11 +210,13 @@ def test_the_preview_landing_has_its_machine_and_a_way_to_the_limited_admin_page
     pg.wait_for_url("**/admin")
     pg.wait_for_selector(".pv-topchip")
     assert "Public Preview" in pg.inner_text(".pv-topchip")
-    for gone in ("#dev-btn", "#lock-btn"):
-        assert pg.locator(gone).count() == 0                                                 # no Developers button, no lock for everyone
+    for gone in ("#dev-btn", "#lock-btn", "#app-btn"):
+        assert pg.locator(gone).count() == 0                                                 # no Developers button, no lock for everyone, no phone app
     assert pg.locator("#nav-databases").count() == 0                                         # a page that asks for the admin password is not in its menu
     pg.goto(site.url + "/admin#/developers")
     pg.wait_for_selector("text=Welcome to")                                                  # the Developers page sends it back Home
+    pg.goto(site.url + "/admin#/app")
+    pg.wait_for_url("**/admin#/home")                                                        # and so does the Phone app page
     pg.goto(site.url + "/admin#/machines")
     pg.wait_for_selector("h1:has-text('Machines')")
     pg.wait_for_timeout(500)

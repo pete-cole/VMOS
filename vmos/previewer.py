@@ -252,6 +252,7 @@ class Previewer:
         next time rather than raised to whoever happens to be running the scheduler."""
         if not self.c.index or not self.c.vault.unlocked:
             return
+        self._drop_phones()                                                  # the phone app is not part of the Public Preview: any phone a visitor paired before it was closed goes
         for vid in self.due_for_reset():
             try:
                 if self.c.is_running(vid):
@@ -383,9 +384,11 @@ class Previewer:
 
     def _drop_phones(self):
         """The QR codes and phones it paired go too (outside the core's lock: the firewall is told)."""
-        if self.c.phone:
+        ph = self.c.phone
+        if ph:
             try:
-                self.c.phone.drop_owned("preview")
+                if ph.has_owned("preview"):
+                    ph.drop_owned("preview")
             except Exception:
                 pass
 

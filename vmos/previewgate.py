@@ -6,6 +6,7 @@ The Preview person is a shared sign-in for visitors. It is let into the administ
   people's machines, changing a setting) answers "This Action is Not Allowed".
 * **Look, but not change.** Settings pages are read-only. What names other people or other machines is cut out of what it is shown (see `redact`).
 * **Its own machines.** A machine it made, or was given, can be started, watched, searched, restored and deleted. Any other machine id is refused.
+* **No phone app.** It cannot open the Phone app page, make a QR code or pair a phone, and a phone one of its visitors paired before this was closed is refused and removed (phoneapp/service.py).
 * **No admin password.** It does not know it. The few actions it may take that ask for the password (core.PREVIEW_ACTIONS) go through without one, and any other action that asks for it is refused
   by core.admin() as well, so a route missed here still cannot do harm.
 """
@@ -21,7 +22,7 @@ from .previewer import NOT_ALLOWED  # noqa: F401  (the one message, also used by
 OPEN_GET = (
     "/api/system/info", "/api/status", "/api/window", "/api/overview", "/api/journey", "/api/pending", "/api/images", "/api/catalog", "/api/downloads", "/api/drivers", "/api/multi",
     "/api/performance", "/api/storage", "/api/selftest", "/api/system/check", "/api/roles", "/api/templates", "/api/vms", "/api/search", "/api/favorites", "/api/vuln",
-    "/api/vuln/summary", "/api/vuln/job", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/app",
+    "/api/vuln/summary", "/api/vuln/job", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory",
 )
 # the few things that are done with no machine in them
 OPEN_POST = ("/api/logout", "/api/portal/active", "/api/portal/logout", "/api/preview/comments", "/api/vms", "/api/fw/wizard/plan", "/api/fw/test")
@@ -37,16 +38,13 @@ OWN = (
 )
 # (method, path): the machine is named in the query (`?vm=`), and has to be its own. Without one these would act on whichever machine is in front, which may be somebody else's.
 OWN_QUERY = (("GET", "/api/console"), ("GET", "/api/preview"), ("POST", "/api/workspace/suspend"), ("POST", "/api/workspace/shutdown"), ("POST", "/api/workspace/poweroff"))
-# the phone app: the QR codes and phones it made itself (see phoneapp/service.py: owner)
-PHONE = (("POST", r"^/api/app/invite$"), ("POST", r"^/api/app/invite/[^/]+/cancel$"), ("POST", r"^/api/app/device/[^/]+/(remove|bind)$"))
 
 # the answers that are cut down on their way out (see redact)
-REDACTED = frozenset({"/api/vms", "/api/overview", "/api/pending", "/api/search", "/api/journey", "/api/vuln", "/api/vuln/summary", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/app", "/api/multi", "/api/storage"})
+REDACTED = frozenset({"/api/vms", "/api/overview", "/api/pending", "/api/search", "/api/journey", "/api/vuln", "/api/vuln/summary", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/multi", "/api/storage"})
 # the two POSTs it may make whose answers can name addresses: only the addresses are replaced (see scrub_addresses)
 REDACTED_POST = frozenset({"/api/fw/wizard/plan", "/api/fw/test"})
 
 _OWN = [(m, re.compile(p)) for m, p in OWN]
-_PHONE = [(m, re.compile(p)) for m, p in PHONE]
 
 
 def decide(method: str, path: str, query, pv) -> bool:
@@ -65,9 +63,6 @@ def decide(method: str, path: str, query, pv) -> bool:
     for m, q in OWN_QUERY:
         if m == method and p == q:
             return pv.owns(query.get("vm") or "")
-    for m, rx in _PHONE:
-        if m == method and rx.match(p):
-            return True                                                   # whose phone it is, is checked where the phone is looked up
     return False
 
 
@@ -106,8 +101,6 @@ def redact(path: str, data, pv):
         data = _wizard(data, own)
     elif p == "/api/directory":
         data = _directory(data)
-    elif p == "/api/app":
-        data = _app(data, pv)
     elif p == "/api/multi":
         data = {**data, "machines": [m for m in data.get("machines", []) if (m.get("id") or m.get("vid")) in own]}
     elif p == "/api/storage":
@@ -211,26 +204,6 @@ def _vuln(d, own):
     for k in ("cves", "notes", "kb", "history"):
         if isinstance(d.get(k), list):
             d[k] = [x for x in d[k] if not isinstance(x, dict) or (x.get("vid") or x.get("vm")) in own or not (x.get("vid") or x.get("vm"))]
-    return d
-
-
-def _app(d, pv):
-    """Its own QR codes and phones only; the administrator's phones, the Tailscale account and the VPN's phones are not shown."""
-    d = dict(d)
-    mine = "preview"
-    for k in ("devices", "invites"):
-        if isinstance(d.get(k), list):
-            d[k] = [x for x in d[k] if x.get("owner") == mine]
-    d["enrolling"] = []
-    ts = dict(d.get("tailscale") or {})
-    for k in ("account", "tailnet", "me", "auth_url", "operator_cmd", "install_cmd", "installer_cmd"):
-        if k in ts:
-            ts[k] = None if k == "me" else ""
-    d["tailscale"] = ts
-    vpn = dict(d.get("vpn") or {})
-    if "phones" in vpn:
-        vpn["phones"] = [x for x in vpn["phones"] if x.get("owner") == mine]
-    d["vpn"] = vpn
     return d
 
 

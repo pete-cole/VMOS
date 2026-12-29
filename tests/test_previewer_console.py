@@ -94,21 +94,44 @@ def test_what_it_is_shown_has_the_other_people_and_machines_cut_out(pv):
     assert [m["vid"] for m in v.get("/api/vuln").json()["machines"]] == [mid]            # only its own given machine, never anybody else's
 
 
-def test_its_phones_are_its_own_and_it_cannot_remove_the_administrators(pv):
+def _phone(did, **kw):
+    return {"id": did, "name": did, "label": "x", "created": 1, "install": "i" * 36, "revoked": False, "ip": "", "app": "tailscale", "auth": True, **kw}
+
+
+def test_the_phone_app_is_closed_to_it_altogether(pv):
     c, v, core, mid = pv
     ph = core.phone
-    ph.st["devices"]["p_admin"] = {"id": "p_admin", "name": "Pete's phone", "label": "x", "created": 1, "install": "i" * 36, "revoked": False, "ip": "", "app": "tailscale", "auth": True}
-    ph.st["devices"]["p_mine"] = {"id": "p_mine", "name": "Visitor phone", "label": "x", "created": 2, "install": "j" * 36, "revoked": False, "ip": "", "app": "tailscale", "auth": True, "owner": "preview"}
-    seen = [d["name"] for d in v.get("/api/app").json()["devices"]]
-    assert seen == ["Visitor phone"]                                                        # the administrator's phone is not shown to it
-    r = v.post("/api/app/device/p_admin/remove", json={"admin_password": ""})
-    assert r.status_code == 403 and "Not Allowed" in r.text
-    assert not ph.st["devices"]["p_admin"]["revoked"]
-    assert v.post("/api/app/device/p_mine/remove", json={"admin_password": ""}).status_code == 200
-    assert ph.st["devices"]["p_mine"]["revoked"]
-    for path in ("/api/app/enable", "/api/app/security", "/api/app/public", "/api/app/tailscale/login"):
-        assert v.post(path, json={"on": True, "admin_password": ""}).status_code == 403, path    # the settings are the administrator's
-    assert not ph.st["devices"]["p_admin"]["revoked"]
+    ph.st["devices"]["p_admin"] = _phone("p_admin")
+    ph.st["devices"]["p_mine"] = _phone("p_mine", owner="preview")
+    assert v.get("/api/app").status_code == 403                                             # it cannot even look at the page's data
+    for path in ("invite", "invite/i_1/cancel", "device/p_mine/remove", "device/p_mine/bind", "device/p_admin/remove", "enable", "security", "public", "tailscale/login"):
+        r = v.post("/api/app/" + path, json={"on": True, "label": "x", "admin_password": ""})
+        assert r.status_code == 403 and r.json()["detail"] == NOT_ALLOWED, path
+    tok = PREVIEW_CTX.set(True)                                                             # and the service refuses by itself, if a route were ever missed
+    try:
+        for call in (lambda: ph.new_invite("x", ""), lambda: ph._own_only(ph.st["devices"]["p_mine"])):
+            with pytest.raises(Exception, match="Not Allowed"):
+                call()
+    finally:
+        PREVIEW_CTX.reset(tok)
+    assert c.get("/api/app").status_code == 200                                             # the administrator keeps it
+
+
+def test_a_phone_or_code_a_visitor_made_before_is_refused_and_cleared_away(pv):
+    from vmos.phoneapp.service import PhoneError, _h
+    c, v, core, mid = pv
+    ph = core.phone
+    ph.st["enabled"] = True
+    ph.st["devices"]["p_admin"] = _phone("p_admin")
+    ph.st["devices"]["p_0000aaaa"] = _phone("p_0000aaaa", owner="preview")
+    ph.st["invites"]["i_1"] = {"id": "i_1", "hash": _h("tok"), "label": "x", "created": ph.now(), "expires": ph.now() + 600, "state": "waiting", "install": "k", "host": "h", "device": "", "app": "tailscale", "owner": "preview"}
+    with pytest.raises(PhoneError):
+        ph.landing("tok")
+    with pytest.raises(PhoneError):
+        ph.challenge({"device": "p_0000aaaa"}, "100.64.0.9")
+    core.previewer.tick()
+    assert ph.st["invites"]["i_1"]["state"] == "revoked" and not ph.has_owned("preview")
+    assert not ph.st["devices"]["p_admin"]["revoked"]                                        # the administrator's phone is untouched
 
 
 def test_revert_deletes_its_phones_but_leaves_a_given_machine_alone(pv):
