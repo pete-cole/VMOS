@@ -134,7 +134,7 @@ class Signup:
         """What the public /preview page may know."""
         ok = bool(self.c.vault.unlocked and self.c.index)
         return {"open": ok and self.c.previewer.enabled(), "signup": ok and self.available(), "portal": ok and self.portal_open(),
-                "ttl_hours": self.ttl_hours() if ok else 0}
+                "ttl_hours": self.ttl_hours() if ok else 0, "shared": ok and bool(self.c.previewer.given())}
 
     def status(self) -> dict:
         pv = self.c.previewer

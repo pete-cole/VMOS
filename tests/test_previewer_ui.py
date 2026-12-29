@@ -324,6 +324,22 @@ def test_a_visitor_sees_only_the_settings_it_may_change_and_a_working_performanc
     assert pg.errors == []
 
 
+def test_with_no_shared_machine_the_pages_do_not_promise_one(browser, site):
+    core = site.core
+    for vid in core.previewer.given():
+        core.delete_vm(vid, ADM)
+    pg = portal_as_preview(browser, site)
+    pg.wait_for_selector(".pv-welcome")
+    body = pg.inner_text("body")
+    assert "You have no machine yet" in body and "Ask the person" not in body
+    other = browser.new_context(ignore_https_errors=True).new_page()
+    other.goto(site.url + "/preview")
+    other.wait_for_selector("text=You can make a machine of your own")
+    t = other.inner_text("body")
+    assert "shares one demo machine" not in t and "deleted 20 minutes after it is made" in t
+    assert pg.errors == []
+
+
 def test_an_administrator_who_signs_in_at_the_portal_is_taken_to_the_admin_page(browser, site):
     site.core.create_user("pete", "Pete-Admin-Pass-2026!x", "admin", ADM)
     ctx = browser.new_context(viewport={"width": 1200, "height": 900}, ignore_https_errors=True)

@@ -103,7 +103,7 @@ export function mount() {
     for (const [id, c] of cards) if (!ids.has(id)) { c.root.remove(); c.destroy(); cards.delete(id); }
     for (const v of S.vms) { let c = cards.get(v.id); if (!c) { c = build(v); cards.set(v.id, c); } else c.update(v); grid.append(c.root); }   // append keeps order, DOM nodes persist so CSS transitions play
     empty.style.display = S.vms.length ? "none" : "";
-    if (!S.vms.length && !empty.firstChild) empty.append(emptyState("cube", "No machines yet", "Create one from an installer (ISO) or import a disk you already have.", h("button", { class: "btn primary", onclick: createMachineDialog }, icon("plus", 18), "Create your first machine")));
+    if (!S.vms.length && !empty.firstChild) empty.append(emptyState("cube", "No machines yet", mode.preview ? "Create one from an installer in the library, or start empty." : "Create one from an installer (ISO) or import a disk you already have.", h("button", { class: "btn primary", onclick: createMachineDialog }, icon("plus", 18), "Create your first machine")));
   }
   draw();
   return { el, update: () => { intro.textContent = introText(); draw(); }, destroy: () => { cap.destroy(); dl.destroy(); cards.forEach((c) => c.destroy()); } };
