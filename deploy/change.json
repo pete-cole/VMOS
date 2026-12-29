@@ -1,12 +1,13 @@
 {
- "id": "c-20261229-123644",
+ "id": "c-20261229-124047",
  "title": "Public Preview: visitors can make their own machine for 20 minutes",
  "summary": "A visitor can make one small machine of their own. Only that visitor can see or use it, and it is switched off and deleted 20 minutes after it is made. The page says so before they start, and a countdown shows the time left.",
  "changes": [
   "Visitors can make one machine at a time: up to 16 GB disk, 2 GB memory and 2 processors, with no network, from an installer in your image library or empty",
   "It is powered off and deleted 20 minutes after it is made, or as soon as the visitor's access ends",
-  "Visitors cannot see or use each other's machines; only the machine you assign to Preview is shared",
+  "Visitors cannot see or use each other's machines; only a machine you assign to Preview is shared",
   "The New machine window, Machines page, portal and join page explain the 20 minutes, with a countdown in the top bar",
+  "The pages mention a shared demo machine only while there is one",
   "You see visitors' machines on your Machines page, with who made them and the time left",
   "A visitor starting a machine can no longer put somebody else's to sleep, and messages no longer name other people's machines"
  ],
