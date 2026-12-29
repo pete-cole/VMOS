@@ -1,15 +1,15 @@
 {
- "id": "c-20261229-124047",
- "title": "Public Preview: visitors can make their own machine for 20 minutes",
- "summary": "A visitor can make one small machine of their own. Only that visitor can see or use it, and it is switched off and deleted 20 minutes after it is made. The page says so before they start, and a countdown shows the time left.",
+ "id": "c-20261229-125908",
+ "title": "Public Preview: visitors make their own machine, with Download an operating system",
+ "summary": "A visitor can make one machine of their own by downloading an operating system from the list, like you do. Only that visitor can see or use it. The machine and its installer are deleted 20 minutes after it is ready.",
  "changes": [
-  "Visitors can make one machine at a time: up to 16 GB disk, 2 GB memory and 2 processors, with no network, from an installer in your image library or empty",
-  "It is powered off and deleted 20 minutes after it is made, or as soon as the visitor's access ends",
-  "Visitors cannot see or use each other's machines; only a machine you assign to Preview is shared",
-  "The New machine window, Machines page, portal and join page explain the 20 minutes, with a countdown in the top bar",
-  "The pages mention a shared demo machine only while there is one",
-  "You see visitors' machines on your Machines page, with who made them and the time left",
-  "A visitor starting a machine can no longer put somebody else's to sleep, and messages no longer name other people's machines"
+  "Visitors can use Download an operating system; up to eight visitors can do it at the same time, even with the same system",
+  "The downloaded installer file is deleted as soon as it is inside the machine, and the machine is powered off and deleted after 20 minutes",
+  "Visitors' downloads have places of their own, so they and you never wait for each other",
+  "Limits for a visitor's machine: one at a time, 16 GB disk, 4 GB memory, 2 processors, no network, installers up to 8 GB, no Windows",
+  "Visitors cannot see or use each other's machines or downloads; you see them all, with who made them",
+  "The pages explain the 20 minutes, with a countdown in the top bar, and mention a shared demo machine only while there is one",
+  "Fixed: two downloads of the same system at once could delete each other's file"
  ],
  "pages": [
   {
