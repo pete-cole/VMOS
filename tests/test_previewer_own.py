@@ -95,7 +95,7 @@ def test_one_visitor_never_sees_or_reaches_anothers_machine(two):
 def test_it_is_small_has_no_network_and_nothing_else_asked_for_counts(two):
     c, ann, ben, core, mid = two
     m = make(ann, size_gb=4000, mem_mb=200000, cpus=64, internet=True, owner="somebody", recovery=True)
-    assert m["size"] == 16 << 30 and m["mem"] == 2048 and m["cpus"] == 2 and "recovery_code" not in m
+    assert m["size"] == 16 << 30 and m["mem"] == 4096 and m["cpus"] == 2 and "recovery_code" not in m
     assert core.vm_settings(m["id"])["internet"] is False and not core.accounts.keyed(m["id"])
     assert ann.patch(f"/api/vms/{m['id']}", json={"internet": True}).status_code == 400
     assert ann.patch(f"/api/vms/{m['id']}", json={"mem_mb": 65536}).status_code == 400

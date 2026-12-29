@@ -35,6 +35,7 @@ import uuid
 
 from .accounts import make_password
 from .crypto import PolicyError
+from .fetcher import VISITOR_MAX_ISO
 from .limits import Limiter
 from .visitor import csv_bytes
 
@@ -42,7 +43,8 @@ from .visitor import csv_bytes
 PREVIEW_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("yado_preview", default="")     # for the length of one request from a visitor's console: that visitor's person id; otherwise empty
 MAX_GB, MAX_MEM, MAX_CPUS = 16.0, 2048, 2                           # the size of a machine it makes
 MADE_MINUTES = 20                                                  # a machine a visitor makes is switched off and deleted this long after it was made
-MAX_MADE, MAX_MADE_ALL = 1, 6                                      # how many such machines one visitor, and all visitors together, may have at once
+MAX_MADE, MAX_MADE_ALL = 1, 8                                      # how many such machines one visitor, and all visitors together, may have at once
+OWN_MEM = 4096                                                     # memory of a machine a visitor makes: enough for a live desktop
 MADE_PER_HOUR = 6                                                  # and how many one visitor may make in an hour
 NOT_ALLOWED = "This Action is Not Allowed"                        # what the Preview sign-in is told when it tries anything that belongs to an administrator
 RESET_HOURS = 24                                                  # a machine given to Preview goes back to how it was when it was given, at least this often (and when a visitor's time is over: signup.expire_stale)
@@ -82,6 +84,9 @@ class Visitor:
 
     def made(self, vid: str) -> bool:
         return vid in self.pv.made_by(self.uid)
+
+    def downloading(self, jid: str) -> bool:
+        return any(j["id"] == jid and j["by"] == self.uid for j in self.pv.c.downloads.list()) if self.uid else False
 
 
 class Previewer:
@@ -223,15 +228,18 @@ class Previewer:
         if not self.c.index or not self.c.vault.unlocked:
             return
         now, people = self.now(), self.members()
+        off = not self.enabled()
+        self.c.downloads.tidy_visitors(lambda by: off or by not in people, MADE_MINUTES * 60)
+        full = self.c.disk_status()["block"]                                 # the server's drive is nearly full: what strangers put on it goes first
         for vid, m in self._made().items():
-            if m.get("until", 0) > now and m.get("by") in people:
+            if m.get("until", 0) > now and m.get("by") in people and not full:
                 continue
             if vid in self.c._cloning or (self.c._rolling.get(vid) or {}).get("status") == "running":
                 continue                                                     # its disc is still being copied in, or its disk rolled back: a moment later
             try:
                 self.c._purge_vm(vid)
                 self._stuck.discard(vid)
-                self.c.audit.log("preview.made_deleted", vm=vid, why="time" if m.get("until", 0) <= now else "visitor gone")
+                self.c.audit.log("preview.made_deleted", vm=vid, why="time" if m.get("until", 0) <= now else "disk full" if full else "visitor gone")
             except Exception as e:
                 if vid not in self._stuck:
                     self._stuck.add(vid)
@@ -395,10 +403,13 @@ class Previewer:
         return Visitor(self, uid)
 
     def room_for_one_more(self, uid: str):
-        made = self._made()
-        if sum(1 for m in made.values() if m.get("by") == uid) >= MAX_MADE:
+        coming = self.c.downloads.active_by()                                 # a download that has not ended is a machine that is on its way
+        if uid in coming:
+            raise PreviewError("Your machine is still being downloaded. You can have one of your own at a time: wait for it, or cancel the download on the Machines page.")
+        made = [m.get("by") for m in self._made().values()]
+        if made.count(uid) >= MAX_MADE:
             raise PreviewError("In the Public Preview you can have one machine of your own at a time. Delete it first, or wait until its time is over.")
-        if len(made) >= MAX_MADE_ALL:
+        if len(made) + len(coming) >= MAX_MADE_ALL:
             raise PreviewError(f"Other visitors are using all the room there is for new machines. Each one is deleted after {MADE_MINUTES} minutes, so please try again shortly.")
 
     def limit_new(self, size_gb, mem_mb, cpus, iso):
@@ -409,7 +420,46 @@ class Previewer:
                 raise PreviewError("In the Public Preview a new machine starts from an installer disc in the library, or empty.")
             if fetcher.is_windows_disc(iso):
                 raise PreviewError("A Windows machine needs 64 GB and 4 GB of memory, which is more than the Public Preview allows. Try a Linux one.")
-        return min(float(size_gb), MAX_GB), min(int(mem_mb), MAX_MEM), min(int(cpus), MAX_CPUS)
+        return min(float(size_gb), MAX_GB), min(int(mem_mb), OWN_MEM), min(int(cpus), MAX_CPUS)
+
+    def check_rate(self, uid: str):
+        if not self.lim.allow(f"make:{uid}", MADE_PER_HOUR, 3600):
+            raise PreviewError("You have made several machines in the last hour. Please try again later.")
+
+    @staticmethod
+    def why_not(entry: dict) -> str:
+        """Why a visitor cannot download this system, or '' when they can."""
+        if entry.get("family") in ("windows", "custom") or entry.get("guided"):
+            return "Windows needs more memory and disk than the Public Preview allows." if entry.get("family") == "windows" else "Your own links are not part of the Public Preview."
+        if entry.get("size", 0) > VISITOR_MAX_ISO:
+            return f"Larger than the {VISITOR_MAX_ISO >> 30} GB the Public Preview allows."
+        return ""
+
+    @staticmethod
+    def needs_net(entry: dict) -> bool:
+        """Does its installer fetch the system over the network? (A visitor's machine has none.)"""
+        s = f"{entry.get('edition', '')} {str(entry.get('url', '')).rsplit('/', 1)[-1]}".lower()
+        return entry.get("family") == "arch" or bool(re.search(r"net[-_ ]?inst|netboot|network|everything|(^|[-_ ])net([-_ .]|$)|[-_ ]boot[-_ .]|mini\.iso", s))
+
+    def catalog_for(self, snap: dict) -> dict:
+        """The list of systems as a visitor sees it: what they cannot have says why, and what will not install without a network says so."""
+        return {**snap, "entries": {k: [{**e, "no": self.why_not(e), "net": self.needs_net(e)} for e in v] for k, v in snap.get("entries", {}).items()}}
+
+    def start_download(self, uid: str, entry: dict, name: str, size_gb, mem_mb, cpus, profile) -> dict:
+        """A visitor makes a machine by downloading a system from the list. The clock of MADE_MINUTES starts when the machine is ready, not while it downloads."""
+        c = self.c
+        if not self.enabled() or uid not in self.members():
+            raise PreviewError(NOT_ALLOWED)
+        if why := self.why_not(entry):
+            raise PreviewError(why)
+        size_gb, mem_mb, cpus = self.limit_new(size_gb, mem_mb, cpus, None)
+        with c.mu:                                                          # the count and the start in one go: two requests at once still make one machine
+            self.room_for_one_more(uid)
+            c._guard_disk("A new machine", int(size_gb * (1 << 30)))
+            self.check_rate(uid)
+            job = c.downloads.start(entry, name.strip() or "My machine", size_gb, mem_mb, cpus, profile, internet=False, by=uid)
+        c.audit.log("preview.download", actor=uid, title=job["title"])
+        return job
 
     def _sessions(self, uid: str) -> list:
         p = self.c.portal
@@ -511,6 +561,7 @@ class Previewer:
             raise PreviewError("The Preview person has not been made yet.")
         self.end_sessions(uid)
         self.end_member_sessions()
+        self.c.downloads.tidy_visitors(lambda by: True, 0)
         with self.mu, self.c.mu:
             gone = self._wipe(uid)
             ac, on = self.c.accounts, self._kv("on") == "1"

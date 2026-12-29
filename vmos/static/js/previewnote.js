@@ -6,8 +6,8 @@ const MAX = 2000;
 
 /** What a visitor is told wherever a machine can be made. */
 export const madeNote = (minutes, made = false) => h("div", { class: "dv-note pv-made", style: { margin: "0 0 14px" } }, icon("clock", 18), h("div", {},
-  h("b", {}, `${made ? "Your own machine is" : "A machine you make here is"} switched off and deleted ${minutes} minutes after it is made. `),
-  "Everything in it goes with it and cannot be brought back, so do not keep anything in it you need. Only you can see and use it: other visitors cannot, and you cannot see theirs. It has no network, and you can have one at a time."));
+  h("b", {}, `${made ? "Your own machine is" : "A machine you make here is"} switched off and deleted ${minutes} minutes after it is ready. `),
+  "Everything in it goes with it, the downloaded installer too, and cannot be brought back, so do not keep anything in it you need. Only you can see and use it: other visitors cannot, and you cannot see theirs. It has no network, and you can have one at a time."));
 /** "12:34" until `end` (server time); `clock` is how far the server's clock is ahead of this one. */
 export function timeLeft(end, clock = 0) { const s = Math.max(0, Math.round(end - clock - Date.now() / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
 /** A chip that counts down by itself, and stops when it is taken off the page. */

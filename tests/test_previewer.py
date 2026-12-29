@@ -136,7 +136,7 @@ def test_its_console_is_a_limited_one_and_never_the_developers_page(world, web):
         r = v.get(path)
         assert r.status_code == 403 and r.json()["detail"] == "This Action is Not Allowed", path
     for path in ("/api/dev/enter", "/api/dev/preview/revert", "/api/dev/preview/off", "/api/dev/preview/visits/download", "/api/dev/preview/visits/delete", "/api/lock", "/api/audit", "/api/backup", "/api/credentials/admin",
-                 "/api/credentials/volume", "/api/users", "/api/roles", "/api/people", "/api/multi", "/api/workspace/shutdown", "/api/workspace/restore", "/api/vms/import", "/api/downloads",
+                 "/api/credentials/volume", "/api/users", "/api/roles", "/api/people", "/api/multi", "/api/workspace/shutdown", "/api/workspace/restore", "/api/vms/import",
                  "/api/templates", "/api/storage/clean", "/api/selftest", "/api/window/start", "/api/fw/wizard/apply"):
         r = v.post(path, json={"admin_password": ADM, "approved": True, "text": "x"})
         assert r.status_code == 403 and r.json()["error"] == "This Action is Not Allowed", path

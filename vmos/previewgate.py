@@ -26,7 +26,7 @@ OPEN_GET = (
     "/api/vuln/summary", "/api/vuln/job", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory",
 )
 # the few things that are done with no machine in them
-OPEN_POST = ("/api/logout", "/api/portal/active", "/api/portal/logout", "/api/preview/comments", "/api/vms", "/api/fw/wizard/plan", "/api/fw/test")
+OPEN_POST = ("/api/logout", "/api/portal/active", "/api/portal/logout", "/api/preview/comments", "/api/vms", "/api/downloads", "/api/fw/wizard/plan", "/api/fw/test")
 
 V = r"^/api/vms/(?P<v>[^/]+)"
 # (method, pattern): the machine id in the path has to be one of its own
@@ -39,16 +39,19 @@ OWN = (
 )
 # the same, but only for a machine this visitor made: on the shared one it would throw the installer disc away for everybody
 MADE = (("POST", V + r"/install-done$"),)
+# a download: only the visitor's own
+DOWNLOAD = (("POST", r"^/api/downloads/(?P<j>[^/]+)/cancel$"), ("DELETE", r"^/api/downloads/(?P<j>[^/]+)$"))
 # (method, path): the machine is named in the query (`?vm=`), and has to be its own. Without one these would act on whichever machine is in front, which may be somebody else's.
 OWN_QUERY = (("GET", "/api/console"), ("GET", "/api/preview"), ("POST", "/api/workspace/suspend"), ("POST", "/api/workspace/shutdown"), ("POST", "/api/workspace/poweroff"))
 
 # the answers that are cut down on their way out (see redact)
-REDACTED = frozenset({"/api/vms", "/api/overview", "/api/pending", "/api/search", "/api/journey", "/api/vuln", "/api/vuln/summary", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/multi", "/api/templates", "/api/roles", "/api/images", "/api/storage", "/api/performance", "/api/favorites", "/api/downloads"})
+REDACTED = frozenset({"/api/vms", "/api/overview", "/api/pending", "/api/search", "/api/journey", "/api/vuln", "/api/vuln/summary", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/multi", "/api/templates", "/api/roles", "/api/images", "/api/storage", "/api/performance", "/api/favorites"})
 # the two POSTs it may make whose answers can name addresses: only the addresses are replaced (see scrub_addresses)
 REDACTED_POST = frozenset({"/api/fw/wizard/plan", "/api/fw/test"})
 
 _OWN = [(m, re.compile(p)) for m, p in OWN]
 _MADE = [(m, re.compile(p)) for m, p in MADE]
+_DOWNLOAD = [(m, re.compile(p)) for m, p in DOWNLOAD]
 
 
 def decide(method: str, path: str, query, pv) -> bool:
@@ -67,6 +70,9 @@ def decide(method: str, path: str, query, pv) -> bool:
     for m, rx in _MADE:
         if m == method and (g := rx.match(p)):
             return pv.made(g.group("v"))
+    for m, rx in _DOWNLOAD:
+        if m == method and (g := rx.match(p)):
+            return pv.downloading(g.group("j"))
     for m, q in OWN_QUERY:
         if m == method and p == q:
             return pv.owns(query.get("vm") or "")
@@ -114,8 +120,6 @@ def redact(path: str, data, pv):
         data = {**data, "uses": [{**u, "label": "A machine"} if u.get("kind") == "machine" else u for u in data.get("uses", [])]}
     elif p == "/api/favorites":
         data = {"favorites": [f for f in data.get("favorites", []) if f.get("vm_id") in own]}
-    elif p == "/api/downloads":
-        data = {"jobs": []}
     elif p == "/api/storage":                                                # how full the disk is and with what kind of thing; not which machines, discs and folders there are
         data = {**data, "path": "", "uses": [u for u in data.get("uses", []) if u.get("key") != "backups"], "machines": [m for m in data.get("machines", []) if m.get("id") in own],
                 "cleanup": {"items": [], "safe_bytes": 0}}

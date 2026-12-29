@@ -12,7 +12,7 @@ from . import backuparchive as _archive, backups as _backups, catalog as _catalo
     kiosk as _kiosk, prefetch, unattend as _unattend, vmbackup as _vmbackup
 from .stor import cmds as _storcmds
 from .accounts import Accounts, make_password
-from .previewer import MADE_PER_HOUR as PREVIEW_MADE_PER_HOUR, MAX_CPUS as PREVIEW_CPUS, MAX_MEM as PREVIEW_MEM, NOT_ALLOWED, PREVIEW_CTX, Previewer
+from .previewer import MAX_CPUS as PREVIEW_CPUS, MAX_MEM as PREVIEW_MEM, OWN_MEM as PREVIEW_OWN_MEM, NOT_ALLOWED, PREVIEW_CTX, Previewer
 from .adminwin import Windows
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, IntegrityError, RotationBlocked
@@ -1140,9 +1140,9 @@ class VMOS:
             finally:
                 self._forget_key(vid)
 
-    def create_for_visitor(self, uid, name, size_gb, mem_mb, cpus, iso_path=None, profile="virtio"):
+    def create_for_visitor(self, uid, name, size_gb, mem_mb, cpus, iso_path=None, profile="virtio", downloaded=False):
         """A machine a Public Preview visitor makes for themselves: small, with no network at all, and deleted previewer.MADE_MINUTES after it is ready (previewer.expire_made). The installer disc is
-        copied in without holding the core's lock, so a visitor making a machine does not make everybody else wait."""
+        copied in without holding the core's lock, so a visitor making a machine does not make everybody else wait. downloaded: it comes from previewer.start_download, which has already counted it."""
         pv = self.previewer
         if not pv.enabled() or uid not in pv.members():
             raise PolicyError(NOT_ALLOWED)
@@ -1150,10 +1150,11 @@ class VMOS:
         if iso_path and (why := fetcher.not_installer(iso_path)):
             raise VMOSError(why)
         with self.mu:                                          # from the count to the entry in the list in one go: two requests at once still make one machine
-            pv.room_for_one_more(uid)
+            if not downloaded:
+                pv.room_for_one_more(uid)
             self._guard_disk("A new machine", int(size_gb * (1 << 30)) + (os.path.getsize(iso_path) if iso_path else 0))
-            if not pv.lim.allow(f"make:{uid}", PREVIEW_MADE_PER_HOUR, 3600):
-                raise PolicyError("You have made several machines in the last hour. Please try again later.")
+            if not downloaded:
+                pv.check_rate(uid)
             vm = self.create_vm(name.strip() or "My machine", size_gb, mem_mb, cpus, None, profile, firmware=fetcher.firmware_for(iso_path) if iso_path else None, internet=False)
             vid = vm["id"]
             pv.mark_made(vid, uid)
@@ -1874,7 +1875,7 @@ class VMOS:
         now, base = self.vm_settings(vid), self.previewer.settings(vid)
         if any(v is not None and v != now[k] for k, v in hardware.items()):
             raise PolicyError("In the Public Preview you can change this machine's name, memory and processors. Its hardware and network stay as they are.")
-        top_mem, top_cpus = max(PREVIEW_MEM, base.get("mem", 0)), max(PREVIEW_CPUS, base.get("cpus", 0))
+        top_mem, top_cpus = max(PREVIEW_OWN_MEM if self.previewer.until(vid) else PREVIEW_MEM, base.get("mem", 0)), max(PREVIEW_CPUS, base.get("cpus", 0))
         if (mem_mb or 0) > top_mem or (cpus or 0) > top_cpus:
             raise PolicyError(f"In the Public Preview this machine can have up to {top_mem / 1024:g} GB of memory and {top_cpus} processors.")
 

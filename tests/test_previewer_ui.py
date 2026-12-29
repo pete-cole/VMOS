@@ -254,13 +254,13 @@ def test_a_visitor_makes_a_machine_is_told_it_lasts_twenty_minutes_and_sees_it_g
     pg.evaluate("localStorage.setItem('vmos.tour', 'done')")                                        # (the first-visit tour would open over the window)
     pg.goto(site.url + "/admin#/machines")
     pg.wait_for_selector("h1:has-text('Machines')")
-    said = "switched off and deleted 20 minutes after it is made"
+    said = "switched off and deleted 20 minutes after it is ready"
     assert said in pg.inner_text("#page") and "Only you can see and use it" in pg.inner_text("#page")
     assert pg.locator("button:has-text('Image library')").count() == 0
     pg.click("#new-machine-btn")
     pg.wait_for_selector("dialog .pv-made")
     t = pg.inner_text("dialog")
-    assert said in t and "Download an operating system" not in t and "Bring an existing machine" not in t
+    assert said in t and "Download an operating system" in t and "Bring an existing machine" not in t
     pg.wait_for_timeout(400)
     shot(pg, "new1")
     pg.click("dialog button:has-text('Start empty')")
@@ -324,6 +324,58 @@ def test_a_visitor_sees_only_the_settings_it_may_change_and_a_working_performanc
     assert pg.errors == []
 
 
+def test_a_visitor_downloads_a_system_from_the_list_and_gets_a_machine(browser, site, monkeypatch):
+    import http.server
+    import threading
+    import vmos.catalog as C
+    from test_catalog import ISO, Handler
+    core = site.core
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    monkeypatch.setattr(C, "check_url", lambda u: None)
+    monkeypatch.setattr(core.catalog, "scan", lambda force=False: False)
+    core.catalog.entries["debian"] = [C.entry("debian", "13", "Live desktop (GNOME)", base + "/slow.iso", mem_mb=4096, cpus=2, size_gb=40), C.entry("debian", "13", "Small installer (netinst)", base + "/debian-netinst.iso"),
+                                      C.entry("debian", "13", "Everything DVD", base + "/dvd.iso", size=12 << 30)]
+    core.catalog.status["debian"] = {"status": "ok", "count": 3, "error": "", "at": 1}
+    try:
+        pg = portal_as_preview(browser, site)
+        pg.wait_for_selector(".pv-welcome")
+        pg.evaluate("localStorage.setItem('vmos.tour', 'done')")
+        pg.goto(site.url + "/admin#/machines")
+        pg.click("#new-machine-btn")
+        pg.click("dialog button:has-text('Download an operating system')")
+        pg.wait_for_selector(".osfam:has-text('Debian')")
+        t = pg.inner_text("dialog")
+        assert "Something else" not in t and "not in the Public Preview" in pg.inner_text(".osfam:has(b:text-is('Windows'))") and pg.locator(".osfam:has(b:text-is('Windows'))").is_disabled()
+        pg.wait_for_timeout(400)
+        shot(pg, "pick1")
+        pg.click(".osfam:has-text('Debian')")
+        pg.click(".vchip:has-text('13')")
+        pg.wait_for_selector("text=Live desktop (GNOME)")
+        assert pg.locator("button.opt:has-text('Everything DVD')").is_disabled() and "Larger than" in pg.inner_text("dialog")
+        assert "needs a network" in pg.inner_text("button.opt:has-text('netinst')")
+        pg.locator("button.opt:has-text('netinst')").scroll_into_view_if_needed()
+        shot(pg, "pick2")
+        pg.click("button.opt:has-text('Live desktop')")
+        pg.click("dialog button:has-text('Continue')")
+        pg.wait_for_selector("text=What kind of system will it run?")
+        pg.click("dialog button:has-text('Continue')")
+        pg.wait_for_selector("dialog #mname")
+        t = pg.inner_text("dialog")
+        assert "Keep a copy" not in t and "4.0 GB" in t and "deleted 20 minutes after it is ready" in t
+        pg.click("dialog button:has-text('Download and install')")
+        pg.wait_for_selector(".dl:has-text('Downloading')")
+        shot(pg, "downloading")
+        pg.wait_for_selector(".dl:has-text('The downloaded installer file has been deleted')", timeout=20000)
+        pg.wait_for_selector("#pv-left .pv-left")
+        vid = core.previewer.made()[0]
+        assert core.index.vm(vid)["has_cdrom"] and core.index.vm(vid)["mem"] == 4096 and not [p for p in core.cfg.images_dir.iterdir() if ".dl-" in p.name]
+        assert pg.errors == []
+    finally:
+        srv.shutdown()
+
+
 def test_with_no_shared_machine_the_pages_do_not_promise_one(browser, site):
     core = site.core
     for vid in core.previewer.given():
@@ -336,7 +388,7 @@ def test_with_no_shared_machine_the_pages_do_not_promise_one(browser, site):
     other.goto(site.url + "/preview")
     other.wait_for_selector("text=You can make a machine of your own")
     t = other.inner_text("body")
-    assert "shares one demo machine" not in t and "deleted 20 minutes after it is made" in t
+    assert "shares one demo machine" not in t and "deleted 20 minutes after it is ready" in t
     assert pg.errors == []
 
 

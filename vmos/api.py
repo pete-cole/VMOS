@@ -1012,11 +1012,20 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     # ---- online OS catalog + downloads
     @app.get("/api/catalog", dependencies=S)
     def catalog_get(refresh: bool = False):
+        if PREVIEW_CTX.get():                                          # visitors share one forced scan every ten minutes: the vendors' sites are not theirs to hammer
+            core.catalog.scan(force=refresh and core.previewer.lim.allow("catalog", 1, 600))
+            return core.previewer.catalog_for(core.catalog.snapshot())
         core.catalog.scan(force=refresh)
         return core.catalog.snapshot()
 
     @app.post("/api/downloads", dependencies=S)
     def dl_start(b: DownloadIn):
+        if PREVIEW_CTX.get():                                          # a visitor: a system from the list only, never an address of their own
+            e = core.catalog.get(b.entry_id)
+            if not e:
+                raise VMOSError("Pick a system from the list. If it was there a moment ago, press Rescan.")
+            j = core.previewer.start_download(PREVIEW_CTX.get(), e, b.name, b.size_gb, b.mem_mb, b.cpus, b.profile)
+            return {k: v for k, v in j.items() if k != "by"}
         if b.entry_id == "custom":
             if not b.url:
                 raise VMOSError("Paste the https:// address of the installer.")
@@ -1031,7 +1040,13 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.get("/api/downloads", dependencies=S)
     def dl_list():
-        return {"jobs": core.downloads.list()}
+        me, out = PREVIEW_CTX.get(), []
+        for j in core.downloads.list():
+            by = j.pop("by", "")
+            if me and by != me:
+                continue                                                # a visitor sees their own downloads and nobody else's
+            out.append(j if me or not by else {**j, "visitor": core.previewer.members().get(by, {}).get("email", "a visitor")})
+        return {"jobs": out}
 
     @app.post("/api/downloads/{jid}/cancel", dependencies=S)
     def dl_cancel(jid: str):

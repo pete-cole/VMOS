@@ -26,6 +26,7 @@ class Config:
     max_drop_mb: int = int(os.environ.get("VMOS_MAX_DROP_MB", 512))        # files sent into a running machine from the browser (kept in RAM until the machine stops), per drop
     max_upload_mb: int = int(os.environ.get("VMOS_MAX_UPLOAD_MB", 512))     # File transfer: the most one upload into a machine may hold (it is kept in memory until written)
     max_downloads: int = int(os.environ.get("VMOS_MAX_DOWNLOADS", 2))     # OS downloads that run at once; more wait in a queue
+    max_visitor_downloads: int = int(os.environ.get("VMOS_MAX_VISITOR_DOWNLOADS", 8))     # the same for Public Preview visitors, who have slots of their own: neither side waits for the other
     dl_mbit: float = float(os.environ.get("VMOS_DL_MBIT", 0))             # optional cap on ALL downloads together, megabits/s (0 = no cap, share what the line gives)
     qemu_bin: str = os.environ.get("VMOS_QEMU", "qemu-system-x86_64")
     qemu_img: str = os.environ.get("VMOS_QEMU_IMG", "qemu-img")

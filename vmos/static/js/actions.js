@@ -137,7 +137,7 @@ export async function libraryDialog() {
 /* ---------- create a machine ---------- */
 const PRESETS = { light: { cpus: 1, mem: 2048, disk: 20, t: "Light", d: "Browsing, small tools, terminals" }, standard: { cpus: 2, mem: 4096, disk: 60, t: "Standard", d: "Everyday desktop use" }, heavy: { cpus: 4, mem: 8192, disk: 120, t: "Heavy", d: "Development, big apps, Windows 11-class" } };
 export function createMachineDialog() {
-  const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16, maxCpu = Math.max(2, Math.min(16, S.overview?.cpus || 8));
+  const ram = S.overview ? S.overview.ram_total / 1024 ** 3 : 16, maxCpu = mode.preview ? 2 : Math.max(2, Math.min(16, S.overview?.cpus || 8));
   const pvw = mode.preview;                                          // a visitor: a small machine from the library or empty, for a short while
   const first = pvw || ram < 8 ? "light" : "standard";                      // never default to a size the server can't give
   const st = { step: 0, source: null, image: null, profile: "virtio", preset: first, cpus: PRESETS[first].cpus, mem: PRESETS[first].mem, disk: PRESETS[first].disk, name: "", autoName: "", keep: false, bypass: true, os: null, osOk: false, owner: "", recovery: false, people: [], internet: !pvw };
@@ -148,7 +148,7 @@ export function createMachineDialog() {
   const tile = (ico, title, desc, on, click) => h("button", { class: "opt", role: "radio", "aria-checked": on ? "true" : "false", onclick: click }, h("span", { class: "ico" }, icon(ico, 22)), h("span", {}, h("b", {}, title), h("span", { class: "d" }, desc)));
 
   const alive = () => m.el.isConnected;
-  const memMax = () => Math.max(2048, Math.floor(ram * 0.75) * 1024);
+  const memMax = () => pvw ? 4096 : Math.max(2048, Math.floor(ram * 0.75) * 1024);
   function applyPicked(o) {                      // a download choice sets sensible defaults, without overriding a name the user typed
     if (!o.entry || o.applied === o.entry.id) return;
     o.applied = o.entry.id;
@@ -158,7 +158,7 @@ export function createMachineDialog() {
       const auto = `${lead} ${e.version} ${e.edition}`.replace(/\s+/g, " ").replace(/\s*\(.*?\)\s*/g, " ").trim().slice(0, 80);
       if (!st.name || st.name === st.autoName) st.name = auto;
       st.autoName = auto;
-      Object.assign(st, { mem: Math.min(e.mem_mb || 2048, memMax()), cpus: Math.min(e.cpus || 2, maxCpu), disk: e.size_gb || 20, preset: "", profile: e.profile || (e.family === "windows" ? "compat" : "virtio") });
+      Object.assign(st, { mem: Math.min(e.mem_mb || 2048, memMax()), cpus: Math.min(e.cpus || 2, maxCpu), disk: Math.min(e.size_gb || 20, pvw ? 15 : 500), preset: "", profile: e.profile || (e.family === "windows" ? "compat" : "virtio") });
     }
   }
   async function draw(soft = false) {
@@ -177,8 +177,8 @@ export function createMachineDialog() {
       if (picker) { content = [h("div", { class: "row", style: { gap: "10px", marginBottom: "2px" } }, h("h3", { style: { margin: "6px 0", flex: 1 } }, "Download an operating system"),
           h("button", { class: "btn sm", onclick: () => { st.source = null; draw(); } }, "Other ways to start")), pick]; ok = picker.ok; }
       else content = [h("h3", { style: { margin: "6px 0 12px" } }, "What do you want to run?"), h("div", { class: "choice", role: "radiogroup" },
-        pvw ? null : tile("download", "Download an operating system", "Pick Ubuntu, Debian, Fedora, Rocky, Windows and more from a live list. Yado One downloads it, checks it, and deletes the installer when you're done.", st.source === "online", () => { st.source = "online"; st.image = null; draw(); }),
-        tile("disc", "Install a new operating system", pvw ? "Pick an installer disc from the library on this server. Yado One acts like a CD drive." : "You have an installer file (.iso) for Linux, Windows or similar. Yado One acts like a CD drive.", st.source === "iso", () => { st.source = "iso"; st.image = null; draw(); }),
+        tile("download", "Download an operating system", "Pick Ubuntu, Debian, Fedora, Rocky, Windows and more from a live list. Yado One downloads it, checks it, and deletes the installer when you're done.", st.source === "online", () => { st.source = "online"; st.image = null; draw(); }),
+        pvw && !S.images.some((i) => i.kind === "cd") ? null : tile("disc", "Install a new operating system", pvw ? "Pick an installer disc from the library on this server. Yado One acts like a CD drive." : "You have an installer file (.iso) for Linux, Windows or similar. Yado One acts like a CD drive.", st.source === "iso", () => { st.source = "iso"; st.image = null; draw(); }),
         pvw ? null : tile("drive", "Bring an existing machine", "You have a disk file from VMware, VirtualBox, Hyper-V or a raw image. Yado One encrypts and imports it.", st.source === "disk", () => { st.source = "disk"; st.image = null; draw(); }),
         tile("box", "Start empty", "A blank machine with no system on it. For advanced use.", st.source === "blank", () => { st.source = "blank"; st.image = null; draw(); })), pick];
       if (!picker) ok = st.source === "blank" || (st.source && st.image);
@@ -191,11 +191,11 @@ export function createMachineDialog() {
       const slider = (lbl, val, min, max, step, unit, set) => { const out = h("b", {}, unit(val)); return h("div", { class: "field" }, h("label", {}, lbl, " ", out), h("input", { class: "range", type: "range", min, max, step, value: val, "aria-label": lbl, oninput: (e) => { set(+e.target.value); out.textContent = unit(+e.target.value); warn(); } })); };
       const w = h("div", { class: "err" }); const warn = () => { w.textContent = st.mem / 1024 > (S.overview ? S.overview.ram_available / 1024 ** 3 : 99) ? `This server only has ${(S.overview.ram_available / 1024 ** 3).toFixed(1)} GB of memory free right now. The machine may be slow or fail to start.` : ""; }; warn();
       content = [h("h3", { style: { margin: "6px 0 12px" } }, "How much power, and what to call it?"), pvw ? null : h("div", { class: "grid g3", style: { marginBottom: "16px" } }, Object.entries(PRESETS).map(([k, p]) => h("button", { class: "opt", role: "radio", "aria-checked": st.preset === k ? "true" : "false", style: { display: "block" }, onclick: () => { Object.assign(st, { preset: k, cpus: p.cpus, mem: p.mem, disk: p.disk }); draw(); } }, h("b", {}, p.t), h("span", { class: "d", style: { display: "block" } }, `${p.cpus} CPU · ${p.mem / 1024} GB memory · ${p.disk} GB disk`), h("span", { class: "d", style: { display: "block", marginTop: "4px" } }, p.d)))),
-        h("div", { class: "grid g3" }, slider("CPUs", st.cpus, 1, pvw ? 2 : maxCpu, 1, (v) => String(v), (v) => (st.cpus = v, st.preset = "")), slider("Memory", st.mem, 1024, pvw ? 2048 : Math.max(2048, Math.floor(ram * 0.75) * 1024), 512, (v) => `${(v / 1024).toFixed(1)} GB`, (v) => (st.mem = v, st.preset = "")), slider("Disk", st.disk, 5, pvw ? 15 : 500, 5, (v) => `${v} GB`, (v) => (st.disk = v, st.preset = ""))), w,
+        h("div", { class: "grid g3" }, slider("CPUs", st.cpus, 1, maxCpu, 1, (v) => String(v), (v) => (st.cpus = v, st.preset = "")), slider("Memory", st.mem, 1024, pvw ? 4096 : Math.max(2048, Math.floor(ram * 0.75) * 1024), 512, (v) => `${(v / 1024).toFixed(1)} GB`, (v) => (st.mem = v, st.preset = "")), slider("Disk", st.disk, 5, pvw ? 15 : 500, 5, (v) => `${v} GB`, (v) => (st.disk = v, st.preset = ""))), w,
         h("p", { class: "hint", style: { marginBottom: "14px" } }, "Disk space is only used as the machine fills it, so a big disk costs nothing up front."),
         st.source === "online" && st.os?.entry?.win11 ? h("label", { class: "check", style: { margin: "0 0 12px" } }, h("input", { type: "checkbox", checked: st.bypass, onchange: (e) => { st.bypass = e.target.checked; } }),
           h("span", {}, " Skip Windows 11's TPM, Secure Boot and memory checks automatically ", h("span", { class: "hint" }, "(recommended: Yado One attaches a small setup disc, and it is removed with the installer)"))) : null,
-        st.source === "online" ? h("label", { class: "check", style: { margin: "0 0 14px" } }, h("input", { type: "checkbox", checked: st.keep, onchange: (e) => { st.keep = e.target.checked; } }),
+        st.source === "online" && !pvw ? h("label", { class: "check", style: { margin: "0 0 14px" } }, h("input", { type: "checkbox", checked: st.keep, onchange: (e) => { st.keep = e.target.checked; } }),
           " Keep a copy of the installer in my image library ", h("span", { class: "hint" }, "(unencrypted; by default it is deleted once sealed in the vault)")) : null,
         h("div", { class: "field" }, h("label", { for: "mname" }, "Name"), h("input", { class: "input", id: "mname", value: st.name, placeholder: "e.g. Work Linux", maxlength: 80, oninput: (e) => { st.name = e.target.value; refresh(); } })),
         st.source !== "disk" && !pvw ? h("div", { class: "field", role: "radiogroup", "aria-label": "Does this machine need internet access?" }, h("label", {}, "Does this machine need internet access?"),
@@ -236,7 +236,7 @@ export function createMachineDialog() {
         if (e.custom && o.sha) body.sha256 = o.sha;
         await api("/api/downloads", body);
         m.close("ok"); bus.dispatchEvent(new Event("downloads")); go("machines");
-        toast("Download started. You can leave this page; Yado One keeps going and will tell you when it's ready.", "info", 6500);
+        toast("Download started. You can leave this page; Yado One keeps going and will tell you when it's ready." + (pvw ? ` Your ${S.madeMinutes} minutes start when the machine is ready, not while it downloads.` : ""), "info", pvw ? 12000 : 6500);
       } catch (er) { toast(er.message, "error"); draw(); }
       return;
     }
@@ -288,7 +288,7 @@ export function machineSettingsDialog(vm) {
   }
   const m = modal({ title: "Machine settings", body: [locked ? h("p", { class: "chip warn", style: { marginBottom: "14px", whiteSpace: "normal" } }, icon("lock", 14), vm.state === "suspended" ? "This machine is frozen. Resume it, shut it down, then change hardware settings. You can still rename it." : "Shut the machine down to change its hardware settings. You can still rename it.") : null,
     h("div", { class: "field" }, h("label", { for: "sn" }, "Name"), h("input", { class: "input", id: "sn", value: st.name, maxlength: 80, oninput: (e) => (st.name = e.target.value) })),
-    h("div", { class: "field" }, h("label", {}, "Memory ", memOut), h("input", { class: "range", type: "range", min: 1024, max: mode.preview ? Math.max(2048, vm.mem) : Math.max(2048, Math.floor(ram * 0.75) * 1024), step: 512, value: st.mem, disabled: locked, oninput: (e) => { st.mem = +e.target.value; memOut.textContent = `${(st.mem / 1024).toFixed(1)} GB`; } })),
+    h("div", { class: "field" }, h("label", {}, "Memory ", memOut), h("input", { class: "range", type: "range", min: 1024, max: mode.preview ? Math.max(vm.preview_until ? 4096 : 2048, vm.mem) : Math.max(2048, Math.floor(ram * 0.75) * 1024), step: 512, value: st.mem, disabled: locked, oninput: (e) => { st.mem = +e.target.value; memOut.textContent = `${(st.mem / 1024).toFixed(1)} GB`; } })),
     h("div", { class: "field" }, h("label", {}, "CPUs ", cpuOut), h("input", { class: "range", type: "range", min: 1, max: mode.preview ? Math.max(2, vm.cpus) : Math.max(2, Math.min(16, S.overview?.cpus || 8)), step: 1, value: st.cpus, disabled: locked, oninput: (e) => { st.cpus = +e.target.value; cpuOut.textContent = st.cpus; } })),
     ...(mode.preview ? [h("p", { class: "hint" }, "In the Public Preview you can change the name, memory and processors. The hardware and network stay as they are.")] : [
     h("div", { class: "field" }, h("label", {}, "Hardware type"), seg),

@@ -17,6 +17,8 @@ from .runtime import find_ovmf
 from .catalog import NetError
 
 MAX_ISO = 20 << 30
+VISITOR_MAX_ISO, VISITOR_MAX_S = 8 << 30, 3600        # a Public Preview visitor's download: no larger, and no longer, than this
+ACTIVE = ("queued", "waiting", "preparing", "downloading", "verifying", "sealing")
 
 
 def _lead(entry) -> str:
@@ -199,18 +201,19 @@ class Downloads:
     # ---- public --------------------------------------------------------------------------------------------------------
     def start(self, entry: dict, name: str, size_gb: float, mem_mb: int, cpus: int, profile: str, url: str | None = None,
               sha256: str = "", keep_iso: bool = False, win11_bypass: bool = False,
-              owner: str | None = None, recovery: bool = False, internet: bool = True) -> dict:
+              owner: str | None = None, recovery: bool = False, internet: bool = True, by: str = "") -> dict:
+        """by: the Public Preview visitor it is for (previewer.start_download checks what they may ask for): it gets a slot of the visitors' own, and its machine is made with core.create_for_visitor."""
         if entry.get("guided"):
             url = self._check_guided(entry, url)
         else:
             url = entry["url"]
         catalog.check_url(url)
         with self.mu:
-            if sum(1 for j in self.jobs.values() if j["state"] not in ("done", "error", "cancelled")) >= 20:
+            if sum(1 for j in self.jobs.values() if j["state"] in ACTIVE and bool(j["by"]) == bool(by)) >= 20:
                 raise NetError("Too many downloads are waiting. Cancel some or wait for them to finish.")
             jid = uuid.uuid4().hex[:10]
             job = {"id": jid, "title": f'{_lead(entry)}{entry["version"]} – {entry["edition"]}', "name": name, "state": "queued", "queue_pos": 0,
-                   "got": 0, "total": entry.get("size") or 0, "speed": 0, "error": "", "vm_id": None, "started": time.time(), "keep_iso": keep_iso}
+                   "got": 0, "total": entry.get("size") or 0, "speed": 0, "error": "", "vm_id": None, "started": time.time(), "keep_iso": keep_iso and not by, "by": by, "ended": 0}
             self.jobs[jid] = job
             self.cancel[jid] = threading.Event()
         args = dict(url=url, sha256=(sha256 or entry.get("sha256") or "").lower(), sha_url=entry.get("sha_url", ""),
@@ -221,6 +224,30 @@ class Downloads:
         if entry.get("family") == "windows":
             self.core.drivers.start()                      # the drivers disc comes down while the installer does, so it is here when the machine is made
         return dict(job)
+
+    def active_by(self) -> list[str]:
+        """The visitors with a download that has not ended, one entry for each download."""
+        with self.mu:
+            return [j["by"] for j in self.jobs.values() if j["by"] and j["state"] in ACTIVE]
+
+    def tidy_visitors(self, gone, keep_s: float):
+        """Stops the downloads of visitors who are gone (gone(person id) says so), forgets ended ones after a while, and deletes any installer file that no running download is using
+        (one left behind by a power cut)."""
+        now = time.time()
+        with self.mu:
+            mine = [j for j in self.jobs.values() if j["by"]]
+            for j in mine:
+                if j["state"] in ACTIVE:
+                    if gone(j["by"]):
+                        self.cancel[j["id"]].set()
+                elif gone(j["by"]) or now - j["ended"] > keep_s:
+                    self.jobs.pop(j["id"])
+                    self.cancel.pop(j["id"], None)
+            busy = {j["id"] for j in self.jobs.values() if j["state"] in ACTIVE}
+            d = self.core.cfg.images_dir
+            for p in d.glob(".dl-v-*") if d.is_dir() else []:
+                if p.name[len(".dl-v-"):].split(".")[0] not in busy:
+                    p.unlink(missing_ok=True)
 
     def list(self):
         with self.mu:
@@ -251,18 +278,21 @@ class Downloads:
     # ---- scheduling ----------------------------------------------------------------------------------------------------
     def _wait_slot(self, jid, ev):
         """First come, first served; at most cfg.max_downloads transfer at once, the rest show as queued."""
-        limit = max(1, int(getattr(self.core.cfg, "max_downloads", 2)))
+        by = bool(self.jobs[jid]["by"])                         # visitors and the administrator wait in lines of their own
+        limit = max(1, int(getattr(self.core.cfg, "max_visitor_downloads" if by else "max_downloads", 2)))
+        def line(ids):
+            return [i for i in ids if i in self.jobs and bool(self.jobs[i]["by"]) == by]
         with self.cv:
             self.queue.append(jid)
             try:
                 while True:
                     if ev.is_set():
                         raise Cancelled()
-                    if len(self.slots) < limit and self.queue[0] == jid:
+                    if len(line(self.slots)) < limit and line(self.queue)[0] == jid:
                         self.slots.add(jid)
                         self.jobs[jid].update(state="preparing", queue_pos=0)
                         return
-                    self.jobs[jid]["queue_pos"] = self.queue.index(jid) + 1
+                    self.jobs[jid]["queue_pos"] = line(self.queue).index(jid) + 1
                     self.cv.wait(0.5)
             finally:
                 if jid in self.queue:
@@ -315,8 +345,12 @@ class Downloads:
     def _run(self, jid, a):
         cfg, ev = self.core.cfg, self.cancel[jid]
         job = self.jobs[jid]
-        part = cfg.images_dir / f".dl-{jid}.part"
-        final = None
+        by = job["by"]
+        part = cfg.images_dir / f".dl-{'v-' if by else ''}{jid}.part"
+        name = _safe_name(f'{a["family"]}-{job["title"]}') + ".iso"
+        iso = part.with_name(f"{part.stem}.{name}")                  # its own file for each download: two people may be downloading the same system at once. Hidden, so it is not in the library; the
+                                                                     # system's name stays in it, because is_windows_disc also goes by what a disc is called
+        most = VISITOR_MAX_ISO if by else MAX_ISO
         try:
             self._wait_slot(jid, ev)
             cfg.images_dir.mkdir(parents=True, exist_ok=True)
@@ -332,8 +366,8 @@ class Downloads:
                     sha = ""
             with catalog.open_url(a["url"], timeout=30) as r:
                 total = int(r.headers.get("Content-Length") or 0) or job["total"]
-                if total > MAX_ISO:
-                    raise NetError("That file is larger than 20 GB, which is more than an installer should be.")
+                if total > most:
+                    raise NetError(f"That file is larger than {most >> 30} GB, which is more than " + ("the Public Preview allows. Pick a smaller one." if by else "an installer should be."))
                 self._set(jid, total=total)
                 self._reserve(jid, total, ev)
                 self._set(jid, state="downloading")
@@ -352,8 +386,10 @@ class Downloads:
                             while (wait := due - time.time()) > 0 and not ev.is_set():
                                 time.sleep(min(wait, 0.2))
                         got += len(chunk)
-                        if got > MAX_ISO:
-                            raise NetError("The download is larger than 20 GB; stopping.")
+                        if got > most:
+                            raise NetError(f"The download is larger than {most >> 30} GB; stopping.")
+                        if by and time.time() - t0 > VISITOR_MAX_S:
+                            raise NetError("The download took more than an hour, so it was stopped. Try a smaller system.")
                         f.write(chunk)
                         h.update(chunk)
                         now = time.time()
@@ -370,31 +406,37 @@ class Downloads:
             if sha:
                 if h.hexdigest() != sha:
                     raise NetError("The downloaded file does not match the publisher's checksum, so it was thrown away. Try again, or try later (a mirror may be mid-update).")
-            name = _safe_name(f'{a["family"]}-{job["title"]}') + ".iso"
-            final = cfg.images_dir / name
-            os.replace(part, final)
             if job["keep_iso"]:
+                os.replace(part, cfg.images_dir / name)
                 self._set(jid, state="done", checked=bool(sha), sha256=h.hexdigest())
                 return
+            os.replace(part, iso)
             self._set(jid, state="sealing", checked=bool(sha), sha256=h.hexdigest())
             if ev.is_set():
                 raise Cancelled()
-            vm = self.core.create_vm(job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(final), a["profile"], bypass=a["bypass"],
-                                     owner=a.get("owner"), recovery=a.get("recovery", False), internet=a.get("internet", True))
+            if by:
+                vm = self.core.create_for_visitor(by, job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(iso), a["profile"], downloaded=True)
+            else:
+                vm = self.core.create_vm(job["name"], a["size_gb"], a["mem_mb"], a["cpus"], str(iso), a["profile"], bypass=a["bypass"],
+                                         owner=a.get("owner"), recovery=a.get("recovery", False), internet=a.get("internet", True))
             self.core.mark_install_disc(vm["id"], job["title"])
-            final.unlink(missing_ok=True)                  # the sealed, encrypted copy inside the vault is now the only one
-            final = None
+            iso.unlink(missing_ok=True)                    # the sealed, encrypted copy inside the vault is now the only one
             self._set(jid, state="done", vm_id=vm["id"], recovery_code=vm.get("recovery_code", ""))     # shown to the person once, then gone with the job
         except Cancelled:
             self._set(jid, state="cancelled", error="Cancelled.")
         except Exception as e:
-            kept = final is not None and final.exists()
             msg = str(e) or type(e).__name__
-            if kept:
+            if by and msg.startswith("Not enough free space"):
+                msg = "The server does not have enough free space for this right now. Try a smaller system, or try again later."
+            if iso.exists() and not by:
+                final = cfg.images_dir / name
+                os.replace(iso, final)
                 msg += f" The downloaded installer was kept in the Image library as “{final.name}” so you can retry without downloading it again."
             self._set(jid, state="error", error=msg)
         finally:
             part.unlink(missing_ok=True)
+            iso.unlink(missing_ok=True)
+            self._set(jid, ended=time.time())
             self._free_slot(jid)
             with self.cv:
                 self.reserved.pop(jid, None)

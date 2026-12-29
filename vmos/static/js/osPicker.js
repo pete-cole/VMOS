@@ -1,5 +1,5 @@
 // "Download an operating system": live catalog -> family -> version -> edition.
-import { api, bus } from "./api.js";
+import { api, bus, mode } from "./api.js";
 import { h, icon, fmtBytes, clear } from "./dom.js";
 import { recoveryBox } from "./views/common.js";
 
@@ -18,7 +18,8 @@ export function osPicker(st, { redraw, refresh, alive }) {
     if (alive() && st.step === 0) redraw();                    // the list of systems is only on the first step: a repaint of a later step would rebuild the form under the person's hands
   }
 
-  const cat = o.cat, fams = cat ? cat.families : [];
+  const cat = o.cat, fams = cat ? cat.families : [], pvw = mode.preview;            // pvw: a Public Preview visitor. The server says why an entry is not for them (e.no) and which need a network (e.net)
+  const shut = (id) => pvw && (cat.entries[id] || []).length > 0 && cat.entries[id].every((e) => e.no);
   const el = h("div", { class: "stack", style: { marginTop: "16px", gap: "14px" } });
 
   if (!cat) {
@@ -35,11 +36,11 @@ export function osPicker(st, { redraw, refresh, alive }) {
 
   el.append(h("div", { class: "osgrid" }, fams.map((f) => {
     const sel = o.fam === f.id, ready = f.status === "ok", bad = f.status === "error";
-    return h("button", { class: `osfam ${sel ? "sel" : ""} ${bad ? "bad" : ""}`, "aria-pressed": sel ? "true" : "false", disabled: (f.status === "loading" || f.status === "idle") && !f.count,
-      title: bad ? f.error : f.note || f.blurb, onclick: () => { if (bad) return load(true); if (o.fam !== f.id) Object.assign(o, { fam: f.id, ver: null, entry: null, url: "" }); redraw(); } },
+    return h("button", { class: `osfam ${sel ? "sel" : ""} ${bad ? "bad" : ""}`, "aria-pressed": sel ? "true" : "false", disabled: ((f.status === "loading" || f.status === "idle") && !f.count) || shut(f.id),
+      title: bad ? f.error : shut(f.id) ? cat.entries[f.id][0].no : f.note || f.blurb, onclick: () => { if (bad) return load(true); if (o.fam !== f.id) Object.assign(o, { fam: f.id, ver: null, entry: null, url: "" }); redraw(); } },
       h("b", {}, f.label), h("span", { class: "d" }, f.blurb),
-      h("span", { class: "st" }, f.status === "loading" || f.status === "idle" ? [h("span", { class: "spin" }), " scanning"] : ready ? [`${f.count} choice${f.count === 1 ? "" : "s"}`, f.refreshing ? [" · ", h("span", { class: "spin" }), " refreshing"] : f.note ? [" · ", icon("alert", 12), " old list"] : ""] : [icon("alert", 13), " unavailable – tap to retry"]));
-  }), h("button", { class: `osfam ${o.fam === "custom" ? "sel" : ""}`, "aria-pressed": o.fam === "custom" ? "true" : "false", onclick: () => { Object.assign(o, { fam: "custom", ver: null, entry: null }); redraw(); } },
+      h("span", { class: "st" }, shut(f.id) ? "not in the Public Preview" : f.status === "loading" || f.status === "idle" ? [h("span", { class: "spin" }), " scanning"] : ready ? [`${f.count} choice${f.count === 1 ? "" : "s"}`, f.refreshing ? [" · ", h("span", { class: "spin" }), " refreshing"] : f.note ? [" · ", icon("alert", 12), " old list"] : ""] : [icon("alert", 13), " unavailable – tap to retry"]));
+  }), pvw ? null : h("button", { class: `osfam ${o.fam === "custom" ? "sel" : ""}`, "aria-pressed": o.fam === "custom" ? "true" : "false", onclick: () => { Object.assign(o, { fam: "custom", ver: null, entry: null }); redraw(); } },
     h("b", {}, "Something else"), h("span", { class: "d" }, "Paste the address of any installer you trust."), h("span", { class: "st" }, "your own link"))));
 
   const failed = fams.find((f) => f.id === o.fam && f.status === "error");
@@ -67,9 +68,9 @@ export function osPicker(st, { redraw, refresh, alive }) {
         onclick: () => { Object.assign(o, { ver: v, entry: null }); redraw(); } }, v))));
     if (o.ver) {
       el.append(h("div", { class: "lbl" }, "3. Which edition?"),
-        h("div", { class: "choice", role: "radiogroup" }, list.filter((e) => e.version === o.ver).map((e) => h("button", { class: "opt", role: "radio", "aria-checked": o.entry?.id === e.id ? "true" : "false",
+        h("div", { class: "choice", role: "radiogroup" }, list.filter((e) => e.version === o.ver).map((e) => h("button", { class: "opt", role: "radio", "aria-checked": o.entry?.id === e.id ? "true" : "false", disabled: !!e.no,
           onclick: () => { o.entry = e; redraw(); } }, h("span", { class: "ico" }, icon(e.guided ? "monitor" : "disc", 22)),
-          h("span", {}, h("b", {}, e.edition), h("span", { class: "d" }, [e.size ? fmtBytes(e.size) + " · " : "", e.sha256 || e.sha_url ? "download is checked against the publisher's checksum" : e.guided ? "downloaded from Microsoft" : "no checksum published"].join("")))))));
+          h("span", {}, h("b", {}, e.edition), h("span", { class: "d" }, [e.size ? fmtBytes(e.size) + " · " : "", e.sha256 || e.sha_url ? "download is checked against the publisher's checksum" : e.guided ? "downloaded from Microsoft" : "no checksum published", e.no ? ` · ${e.no}` : e.net ? " · its installer needs a network, which a Preview machine does not have: it starts, but cannot finish installing. Pick a live or full one to see it work" : ""].join("")))))));
     }
   }
 
@@ -84,7 +85,7 @@ export function osPicker(st, { redraw, refresh, alive }) {
       e.notes ? h("p", { class: "hint", style: { marginTop: "8px" } }, icon("info", 14), " ", e.notes) : null));
   } else if (o.entry && o.entry.notes) el.append(h("p", { class: "hint" }, icon("info", 14), " ", o.entry.notes));
 
-  const ok = () => !!o.entry && (!o.entry.guided || /^https:\/\/\S+$/.test(o.url));
+  const ok = () => !!o.entry && !o.entry.no && (!o.entry.guided || /^https:\/\/\S+$/.test(o.url));
   function sync() { refresh(ok()); }
   return { el, ok: ok() };
 }
@@ -103,10 +104,10 @@ export function downloadsPanel({ onDone }) {
       const pct = j.total ? Math.min(100, Math.round((j.got / j.total) * 100)) : 0, run = ["queued", "waiting", "preparing", "downloading", "verifying", "sealing"].includes(j.state);
       const label = { queued: `Waiting for a free download slot${j.queue_pos ? ` (number ${j.queue_pos} in line)` : ""}…`, waiting: "Waiting for disk space that another download is using…", preparing: "Getting ready…", downloading: j.total ? `Downloading ${fmtBytes(j.got)} of ${fmtBytes(j.total)}${j.speed ? ` · ${fmtBytes(j.speed)}/s` : ""}` : `Downloading ${fmtBytes(j.got)}`,
         verifying: "Checking the file against the publisher's checksum…", sealing: "Sealing it into your encrypted vault…",
-        done: (j.vm_id ? "Ready. The installer file has been deleted; the sealed copy lives only inside the vault." : "Saved to your image library.") + ` Downloaded ${fmtBytes(j.got)}${j.sha256 ? ` · SHA-256 ${j.sha256.slice(0, 12)}…` : ""}.` + (j.warning ? " Note: " + j.warning : ""), error: j.error, cancelled: "Cancelled." }[j.state];
+        done: (j.vm_id ? mode.preview ? "Ready. The downloaded installer file has been deleted. The copy inside your machine is deleted with it when its time is over." : "Ready. The installer file has been deleted; the sealed copy lives only inside the vault." : "Saved to your image library.") + ` Downloaded ${fmtBytes(j.got)}${j.sha256 ? ` · SHA-256 ${j.sha256.slice(0, 12)}…` : ""}.` + (j.warning ? " Note: " + j.warning : ""), error: j.error, cancelled: "Cancelled." }[j.state];
       el.append(h("div", { class: `card dl ${j.state}` }, h("div", { class: "row", style: { gap: "12px", flexWrap: "nowrap" } },
         h("span", { class: "ico" }, run ? h("span", { class: "spin" }) : icon(j.state === "done" ? "check" : "alert", 20)),
-        h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, j.name), h("span", { class: "hint" }, "  " + j.title), h("div", { class: j.state === "error" ? "err" : "hint" }, label),
+        h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, j.name), h("span", { class: "hint" }, "  " + j.title + (j.visitor ? ` · for the visitor ${j.visitor}` : "")), h("div", { class: j.state === "error" ? "err" : "hint" }, label),
           run ? h("div", { class: `meter ${["sealing", "verifying"].includes(j.state) ? "ok" : ""}`, role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100 }, h("i", { style: { width: `${["queued", "waiting"].includes(j.state) ? 0 : j.state === "downloading" ? pct : 100}%` } })) : null,
           j.recovery_code ? recoveryBox(j.recovery_code) : null),
         run ? h("button", { class: "btn sm", onclick: async () => { await api(`/api/downloads/${j.id}/cancel`, {}); tick(); } }, "Cancel")
