@@ -25,7 +25,7 @@ def test_every_file_that_holds_the_logo_is_what_the_script_draws():
     assert r.returncode == 0, r.stdout + r.stderr                       # logo.js, the CSS, both browser-tab icons and the START-HERE page
 
 
-def test_the_black_triangles_of_the_roof_glow_in_turn_then_a_quick_shimmer_runs_along_the_eave_and_the_light_runs_on_the_wires():
+def test_the_black_triangles_of_the_roof_light_one_at_a_time_then_a_quick_shimmer_runs_along_the_eave_and_the_light_runs_on_the_wires():
     full = logo.tile("t", "full")
     strips = re.findall(r'<polygon class="st" style="animation-delay:([\d.]+)s" points="([\d.]+),', full)
     delays = [float(d) for d, _ in strips]
@@ -35,9 +35,9 @@ def test_the_black_triangles_of_the_roof_glow_in_turn_then_a_quick_shimmer_runs_
     cycle = float(re.search(r"\.mark \.st\{fill:#121212;animation:ywave ([\d.]+)s", css).group(1))
     kf = re.search(r"@keyframes ywave\{(.*?)\}\}", css).group(1)
     on, off = [float(v) for v in re.findall(r"(\d+(?:\.\d+)?)%\{fill:#F07A1A", kf)], float(re.search(r"(\d+(?:\.\d+)?)%\{fill:#121212\}100%", kf).group(1))
-    assert on == [6.0] and off == 12.0 and kf.count("ease-in-out") == 2     # glows up and dies down gently, no jump
+    assert on == [0.0] and off == 2.75 and "ywave 4s step-end infinite" in css      # on, then off, with no fade
     steps = {round(b - a, 2) for a, b in zip(delays, delays[1:])}
-    assert steps == {0.11} and 2 < off / 100 * cycle / 0.11 < 5         # an even pace, and each fades in while the one before it fades out
+    assert steps == {0.11} and abs(off / 100 * cycle - 0.11) < 1e-9     # an even pace, and one goes black at the instant the next one lights: never two at once
     for pts in re.findall(r'<polygon class="st"[^>]* points="([^"]*)"', full):
         (tx, ty), (rx, ry), (lx, ly) = [tuple(map(float, p.split(","))) for p in pts.split()]      # a triangle: one point at the top, the base at the bottom
         assert ry == ly > ty and lx < rx

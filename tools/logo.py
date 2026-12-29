@@ -9,7 +9,7 @@ The tile has three levels of detail, because a logo 28 pixels wide cannot carry 
   full   the roof with 21 tile lines, a chip die with bond pads and wires (used at 48 pixels and up, and for the phone-app icons)
   small  fewer roof lines and a plainer chip (used at 40 pixels and below, and for the browser tab icon)
   tight  all 21 roof lines with heavier gaps, the plain chip, and the house blown up so it fills 90% of the tile (the sidebar's corner logo, which must show the movement)
-Moving versions (the program's own pages): each black triangle between the roof lines in turn glows orange and goes back to black, each fading in as the one before it fades out, from left to right, then a quick shimmer runs along the blocks under the eave, and small beams of orange light run along the chip's
+Moving versions (the program's own pages): each black triangle between the roof lines in turn is orange for a moment and black again, one at a time with no fade, from left to right, then a quick shimmer runs along the blocks under the eave, and small beams of orange light run along the chip's
 wires. A still version (browser tab, phone icons) shows the same picture with the light resting on the wires.
 The animations are plain CSS (vmos/static/css/app.css, `.mark ...`). They keep moving even when a phone or PC is set to remove animations (the logo is the one thing the
 owner asked to always move); `mark(size, lit, false)` gives a still one.
@@ -203,10 +203,10 @@ def tile(uid: str, detail: str = "full", animate: bool = True, ring: str = "", s
             f'<g{f2} fill="{INK}">{posts}{body_chip}</g><g>{beams}</g></g>{text}{edge}</svg>')
 
 
-RULES = (f".mark .st{{fill:{INK};animation:ywave {CYCLE:g}s linear infinite}}"
-         # each triangle fades in while the one before it fades out, so the light glides instead of jumping: it takes 12% of the round, a little over four steps of `gap`
-         f"@keyframes ywave{{0%{{fill:{INK};animation-timing-function:ease-in-out}}6%{{fill:{O};animation-timing-function:ease-in-out}}12%{{fill:{INK}}}100%{{fill:{INK}}}}}"
-         f"@keyframes ywave2{{0%{{fill:{INK};animation-timing-function:ease-in-out}}10%{{fill:{O};animation-timing-function:ease-in-out}}20%{{fill:{INK}}}100%{{fill:{INK}}}}}.mark.small .st{{animation-name:ywave2}}"     # the small logo has fewer and wider steps
+RULES = (f".mark .st{{fill:{INK};animation:ywave {CYCLE:g}s step-end infinite}}"
+         # one triangle at a time and no fade: each is orange for exactly one step of `gap` (0.11 s of the 4 s round), and goes black at the instant the next one lights
+         f"@keyframes ywave{{0%{{fill:{O}}}2.75%{{fill:{INK}}}100%{{fill:{INK}}}}}"
+         f"@keyframes ywave2{{0%{{fill:{O}}}5.5%{{fill:{INK}}}100%{{fill:{INK}}}}}.mark.small .st{{animation-name:ywave2}}"     # the small logo has fewer triangles, 0.22 s each
          f".mark .bl{{fill:{INK};animation:yshim {CYCLE:g}s linear infinite}}@keyframes yshim{{0%{{fill:{INK}}}1.2%{{fill:{O}}}2.5%{{fill:{O}}}4%{{fill:{INK}}}100%{{fill:{INK}}}}}"
          f".mark .beam,.mark .halo{{fill:none;stroke:{O};stroke-linecap:round;animation-name:yflow;animation-timing-function:linear;animation-iteration-count:infinite}}"
          ".mark .beam{stroke-width:1.9}.mark .halo{stroke-width:3.6;opacity:.55}.mark .d14{stroke-dasharray:20 80}.mark .d18{stroke-dasharray:24 76}"
