@@ -44,7 +44,7 @@ def _f(v):
 
 # ---- the pieces -------------------------------------------------------------------------------------------------------------
 
-STEP = 0.11 / 1.2    # seconds each triangle of the roof is lit (the small logo has half as many, twice as long)
+STEP = 0.11 / 1.2 / 1.3    # seconds each triangle of the roof is lit (the small logo has half as many, twice as long)
 CYCLE = 4.0          # seconds for one round: the roof lines in turn, a pause, then the shimmer along the eave
 EAVE = 87            # the roof's bottom edge, a thin band of small blocks, lies below this line (in the roof's own box); the roof lines above it flow on their own
 
@@ -83,7 +83,7 @@ def roof(uid: str, detail: str, animate: bool) -> str:
             strips += (f'<polygon fill="{INK}" points="{_f(ta)},28 {_f(tb)},28 {_f(eb)},{EAVE} {_f(ea)},{EAVE}"/>'
                        f'<polygon class="st" style="animation-delay:{round(k * gap, 4):g}s" points="{_wedge(ta, tb, a, b, float(w))}"/>')
             if fine:
-                strips += f'<polygon class="bl" style="animation-delay:{_f(2.2 + k * .03)}s" points="{_f(ea)},{EAVE} {_f(eb)},{EAVE} {b},93 {a},93"/>'
+                strips += f'<polygon class="bl" style="animation-delay:{_f(1.8 + k * .03)}s" points="{_f(ea)},{EAVE} {_f(eb)},{EAVE} {b},93 {a},93"/>'
     return (f'<clipPath id="{uid}r"><path d="{ROOF}"/></clipPath>'
             f'<path d="{ROOF}" fill="{INK}"/><rect x="78" y="19" width="84" height="9" rx="4" fill="{INK}"/><circle cx="80" cy="22" r="7" fill="{INK}"/><circle cx="160" cy="22" r="7" fill="{INK}"/>'
             f'<g clip-path="url(#{uid}r)">{strips}<g stroke="{O}" stroke-width="{w}" opacity=".85">{lines}'
