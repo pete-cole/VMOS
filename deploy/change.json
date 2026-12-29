@@ -1,17 +1,25 @@
 {
- "id": "c-20261229-120202",
- "title": "Public Preview: no phone app for visitors",
- "summary": "Public Preview visitors can no longer use the phone app. The APP button is gone for them and the server refuses every phone request they make. Your own phones are unchanged.",
+ "id": "c-20261229-121024",
+ "title": "Public Preview: full reset, and no phone app for visitors",
+ "summary": "The machine visitors share now goes back to a clean copy completely, every 24 hours and whenever a visitor's time is over. Visitors can no longer use the phone app, and no longer see your machine and template names. Your own phones are unchanged.",
  "changes": [
-  "Visitors no longer see the APP button, and the Phone app page sends them back Home",
-  "The server refuses visitors' requests to make a QR code or pair, change or remove a phone",
-  "Any phone or QR code a visitor made earlier stops working and is removed automatically"
+  "A reset now covers the disk, the machine's settings, restore points, waiting file edits, the screen picture and its start-up memory",
+  "The reset also runs as soon as a visitor's 24 hours are over; anyone using the machine at that moment is stopped",
+  "If a reset fails, visitors are kept out of the machine until it works, and the Developers page says why",
+  "Visitors can change only the shared machine's name, memory and processors, within limits; not its network or hardware",
+  "Visitors no longer see your template names, machine names or folders",
+  "Visitors have no phone app: no APP button, no page, and phones or QR codes they made earlier are removed"
  ],
  "pages": [
   {
    "title": "Home",
    "route": "home",
    "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
