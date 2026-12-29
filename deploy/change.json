@@ -1,25 +1,25 @@
 {
- "id": "c-20261229-121024",
- "title": "Public Preview: full reset, and no phone app for visitors",
- "summary": "The machine visitors share now goes back to a clean copy completely, every 24 hours and whenever a visitor's time is over. Visitors can no longer use the phone app, and no longer see your machine and template names. Your own phones are unchanged.",
+ "id": "c-20261229-123644",
+ "title": "Public Preview: visitors can make their own machine for 20 minutes",
+ "summary": "A visitor can make one small machine of their own. Only that visitor can see or use it, and it is switched off and deleted 20 minutes after it is made. The page says so before they start, and a countdown shows the time left.",
  "changes": [
-  "A reset now covers the disk, the machine's settings, restore points, waiting file edits, the screen picture and its start-up memory",
-  "The reset also runs as soon as a visitor's 24 hours are over; anyone using the machine at that moment is stopped",
-  "If a reset fails, visitors are kept out of the machine until it works, and the Developers page says why",
-  "Visitors can change only the shared machine's name, memory and processors, within limits; not its network or hardware",
-  "Visitors no longer see your template names, machine names or folders",
-  "Visitors have no phone app: no APP button, no page, and phones or QR codes they made earlier are removed"
+  "Visitors can make one machine at a time: up to 16 GB disk, 2 GB memory and 2 processors, with no network, from an installer in your image library or empty",
+  "It is powered off and deleted 20 minutes after it is made, or as soon as the visitor's access ends",
+  "Visitors cannot see or use each other's machines; only the machine you assign to Preview is shared",
+  "The New machine window, Machines page, portal and join page explain the 20 minutes, with a countdown in the top bar",
+  "You see visitors' machines on your Machines page, with who made them and the time left",
+  "A visitor starting a machine can no longer put somebody else's to sleep, and messages no longer name other people's machines"
  ],
  "pages": [
-  {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
-  },
   {
    "title": "Machines",
    "route": "machines",
    "shot": "deploy/previews/machines.png"
+  },
+  {
+   "title": "Join page",
+   "route": "preview",
+   "shot": "deploy/previews/preview.png"
   }
  ]
 }
