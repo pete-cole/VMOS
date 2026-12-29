@@ -1,5 +1,5 @@
 {
- "id": "c-20261229-133405",
+ "id": "c-20261229-133509",
  "title": "Logo: the roof's triangles light up one at a time",
  "summary": "The left-to-right light on the logo's roof now lights each black triangle in its own shape, one at a time, instead of drawing a thick bar over them.",
  "changes": [
