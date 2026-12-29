@@ -135,3 +135,20 @@ def test_the_front_door_says_the_machine_is_shared_and_resets_and_says_nothing_u
     pg.click("text=New here? Get a link by e-mail")
     body = pg.inner_text("body")
     assert "shares one demo machine" in body and "24 hours" in body
+
+
+def test_the_portal_shows_a_countdown_and_hides_sign_in_while_the_public_preview_is_off(browser, site):
+    """Before the Public Preview opens, the portal front door is a friendly 'opens January 5th' countdown
+    with no sign-in box; once the Preview is turned on, the sign-in returns."""
+    site.core.previewer.disable()
+    pg = page(browser, site, "/portal")
+    pg.wait_for_selector("h1:has-text('Public Preview Opens')")
+    body = pg.inner_text("body")
+    assert "January 5th" in body
+    assert pg.locator("button:has-text('Sign in')").count() == 0                 # the Login option is removed while the Preview is off
+    assert pg.locator("input[aria-label='Password']").count() == 0
+    assert pg.errors == []
+    site.core.previewer.enable()                                                 # turned back on: the sign-in returns
+    pg.goto(site.url + "/portal")
+    pg.wait_for_selector("h1:has-text('Sign in')")
+    assert pg.errors == []

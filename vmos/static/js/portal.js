@@ -52,8 +52,12 @@ function sealed() {
     h("p", { class: "hint", style: { marginTop: "18px" } }, "If you run this system, unlock it with the volume password at ", h("a", { href: "/" }, location.origin + "/"), "."));
   timer = setInterval(async () => { try { if ((await api("/api/portal/info")).open) boot(); } catch { /* keep waiting */ } }, 5000);
 }
-function login() {
+async function login() {
   view = "login"; stopAll(); autoStarted = false;
+  let pg = {};
+  try { pg = await api("/api/preview/page"); } catch { /* preview state unknown: fall through to the normal sign-in */ }
+  if (view !== "login") return;                                   // boot moved us elsewhere while we waited
+  if (pg && pg.open === false) return previewSoon();              // Public Preview isn't open yet: show the countdown, not a sign-in box
   const err = h("div", { class: "err", role: "alert" }), btn = h("button", { class: "btn primary block", type: "submit" }, icon("arrow", 18), "Sign in");
   const name = h("input", { class: "input", autocomplete: "username", "aria-label": "User name", autofocus: true, style: { height: "48px" } });
   const pw = h("input", { class: "input", type: "password", autocomplete: "current-password", "aria-label": "Password", style: { height: "48px" } });
@@ -69,8 +73,19 @@ function login() {
     !secure ? h("div", { class: "chip warn", style: { marginTop: "18px", whiteSpace: "normal", textAlign: "left", borderRadius: "14px", padding: "10px 12px" } }, icon("alert", 15), "This connection isn't encrypted. Don't type your password until your administrator gives you an https:// address.") : null);
   setTimeout(() => name.focus(), 30);
   getAppCard().then((c) => { if (c && view === "login" && !$(".getapp", root)) $(".lockcard", root).append(c); });          // the apps for Windows and Ubuntu, if this server has made them
-  // Just looking around, no account yet? Only shown once e-mail sign-up is actually open -- fetched after the fact so a closed or unreachable Preview never shows a dead button.
-  api("/api/preview/page").then((p) => { if (p.signup && view === "login") clear(pvJoin).append(h("a", { class: "btn ghost block", href: "/preview#join", style: { marginTop: "10px" } }, icon("key", 16), "Create a Public Preview Account")); }).catch(() => {});
+  // Just looking around, no account yet? Only shown once e-mail sign-up is actually open (reuses the preview state fetched above, so a closed or unreachable Preview never shows a dead button).
+  if (pg.signup && view === "login") clear(pvJoin).append(h("a", { class: "btn ghost block", href: "/preview#join", style: { marginTop: "10px" } }, icon("key", 16), "Create a Public Preview Account"));
+}
+
+/* Before the Public Preview opens, the portal is a friendly countdown instead of a sign-in box (the Login option is removed while the Public Preview is disabled). */
+function previewSoon() {
+  view = "login"; stopAll();
+  card(
+    h("div", { style: { display: "inline-block", background: "#F2A33C1f", color: "#F2A33C", border: "1px solid #F2A33C55", borderRadius: "999px", padding: "5px 15px", fontWeight: "700", fontSize: "12px", letterSpacing: ".06em" } }, "✨ COMING SOON"),
+    h("h1", { style: { margin: "16px 0 2px", lineHeight: "1.15" } }, "Public Preview Opens"),
+    h("div", { style: { fontSize: "32px", fontWeight: "800", color: "#F2A33C", letterSpacing: "-.5px", margin: "2px 0 4px" } }, "January 5th 🎉"),
+    h("p", { class: "muted", style: { margin: "16px 0 6px", lineHeight: "1.6" } }, "We're putting the finishing touches on ", h("b", {}, "Yado One"), " — your whole IT department, end-to-end encrypted, on a single server you control."),
+    h("p", { class: "hint", style: { marginTop: "16px" } }, "Come back on the 5th to create your account and take it for a spin. See you then! 😀"));
 }
 /* A new person's first sign-in: choose their own password. Nothing else is open until they do. */
 function first(st) {
