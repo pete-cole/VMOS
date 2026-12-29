@@ -1,12 +1,17 @@
 {
- "id": "c-20261228-133719",
- "title": "No sideways page scroll on phones",
- "summary": "On a narrow phone the Home page could be dragged sideways; it's now held to the screen width. (Also includes the logo-drag fix.)",
+ "id": "c-20261229-091732",
+ "title": "SmartSecurity: server-role hidden-sender test",
+ "summary": "Confirms a rootkit-style hidden sender is caught on a receive-mostly Server 2025 file server, not only on a workstation. No behaviour change for anyone using Yado One - this adds a safety-net test after a proof-of-concept finding.",
  "changes": [
-  "The Home page no longer slides left/right on a narrow phone screen",
-  "The big welcome logo is no longer draggable"
+  "Added a regression test that fires an identical hidden sender at a workstation and a file server and requires both to be flagged (immediately and under the 48-hour learning window)",
+  "Investigated the proof-of-concept 'watch' result: not reproducible as a server-role gap, so no detection threshold was loosened (which would risk false alarms)"
  ],
  "pages": [
+  {
+   "title": "SmartSecurity",
+   "route": "smartsec",
+   "shot": "deploy/previews/smartsec.png"
+  },
   {
    "title": "Home",
    "route": "home",
