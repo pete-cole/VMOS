@@ -1,18 +1,13 @@
 {
- "id": "c-20261229-105617",
- "title": "Portal: Public Preview Opens January 5th countdown",
- "summary": "Before the Public Preview opens, the sign-in page shows a friendly 'Public Preview Opens January 5th' countdown instead of a login box. The Sign in option is hidden while the Public Preview is switched off and returns automatically when you turn the Preview on.",
+ "id": "c-20261229-120202",
+ "title": "Public Preview: no phone app for visitors",
+ "summary": "Public Preview visitors can no longer use the phone app. The APP button is gone for them and the server refuses every phone request they make. Your own phones are unchanged.",
  "changes": [
-  "The portal front door now shows an excited 'Public Preview Opens January 5th' countdown (logo, Coming soon pill, warm copy) while the Public Preview is disabled",
-  "The Sign in / Login option is removed from the portal while the Public Preview is off, and comes back on its own once you enable the Preview on the Developers page",
-  "Only the portal is affected - the administrator console at /admin is untouched"
+  "Visitors no longer see the APP button, and the Phone app page sends them back Home",
+  "The server refuses visitors' requests to make a QR code or pair, change or remove a phone",
+  "Any phone or QR code a visitor made earlier stops working and is removed automatically"
  ],
  "pages": [
-  {
-   "title": "Sign-in page",
-   "route": "portal",
-   "shot": "deploy/previews/portal.png"
-  },
   {
    "title": "Home",
    "route": "home",
