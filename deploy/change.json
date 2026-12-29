@@ -1,10 +1,10 @@
 {
- "id": "c-20261229-133029",
- "title": "Logo: the light glides across the roof's triangles",
- "summary": "The left-to-right light on the logo's roof now fills each black triangle instead of drawing a thick bar over it, and moves smoothly from one to the next.",
+ "id": "c-20261229-133242",
+ "title": "Logo: the roof's triangles light up one at a time",
+ "summary": "The left-to-right light on the logo's roof now lights each black triangle in its own shape, one at a time, instead of drawing a thick bar over them.",
  "changes": [
-  "Each black triangle of the roof glows orange in turn, in its own shape",
-  "Each one fades in as the one before it fades out, at an even pace",
+  "Each black triangle of the roof turns orange in turn, in its own shape, one at a time with no fade",
+  "All 21 take part at the same even, quick pace",
   "Everything else in the logo's animation is unchanged"
  ],
  "pages": [
