@@ -4,6 +4,21 @@ import { api } from "./api.js";
 
 const MAX = 2000;
 
+/** What a visitor is told wherever a machine can be made. */
+export const madeNote = (minutes, made = false) => h("div", { class: "dv-note pv-made", style: { margin: "0 0 14px" } }, icon("clock", 18), h("div", {},
+  h("b", {}, `${made ? "Your own machine is" : "A machine you make here is"} switched off and deleted ${minutes} minutes after it is made. `),
+  "Everything in it goes with it and cannot be brought back, so do not keep anything in it you need. Only you can see and use it: other visitors cannot, and you cannot see theirs. It has no network, and you can have one at a time."));
+/** "12:34" until `end` (server time); `clock` is how far the server's clock is ahead of this one. */
+export function timeLeft(end, clock = 0) { const s = Math.max(0, Math.round(end - clock - Date.now() / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+/** A chip that counts down by itself, and stops when it is taken off the page. */
+export function countdown(end, clock, label = "Deleted in") {
+  const t = h("span", {}), el = h("span", { class: "chip warn pv-left", title: "This machine is switched off and deleted when the time is over" }, icon("clock", 14), t);
+  const paint = () => { t.textContent = `${label} ${timeLeft(end, clock)}`; };
+  paint(); let seen = false;
+  const id = setInterval(() => { if (el.isConnected) seen = true; else if (seen) return clearInterval(id); paint(); }, 1000);
+  return el;
+}
+
 /** "Welcome to Yado One Public Preview", with Yado One in the logo's own lettering (the same display face and weight as the name beside the logo in the menu). */
 export const welcomeLine = () => h("span", { class: "pv-welcome" }, "Welcome to ", h("span", { class: "yw" }, "Yado One"), " Public Preview");
 

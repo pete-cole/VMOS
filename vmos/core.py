@@ -12,7 +12,7 @@ from . import backuparchive as _archive, backups as _backups, catalog as _catalo
     kiosk as _kiosk, prefetch, unattend as _unattend, vmbackup as _vmbackup
 from .stor import cmds as _storcmds
 from .accounts import Accounts, make_password
-from .previewer import MAX_CPUS as PREVIEW_CPUS, MAX_MEM as PREVIEW_MEM, NOT_ALLOWED, PREVIEW_CTX, Previewer
+from .previewer import MADE_PER_HOUR as PREVIEW_MADE_PER_HOUR, MAX_CPUS as PREVIEW_CPUS, MAX_MEM as PREVIEW_MEM, NOT_ALLOWED, PREVIEW_CTX, Previewer
 from .adminwin import Windows
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, IntegrityError, RotationBlocked
@@ -199,6 +199,7 @@ class VMOS:
             self.index.set_state(vm["id"], "dormant")
         self._stop.clear()
         threading.Thread(target=self._scheduler, daemon=True).start()
+        threading.Thread(target=self._visitor_machines, daemon=True).start()
         if not c.staging:
             self.directory.start()                         # (does nothing if the watch is already running, which it is after a lock)
             self.database.start()
@@ -866,6 +867,8 @@ class VMOS:
         with self.mu:
             vm = self.index.vm(vid)
             who = self.accounts.get(owner, visible=not (PREVIEW_CTX.get() and self.previewer.is_preview(owner)))       # the operator never sees the Public Preview person; it may give a machine to itself
+            if self.previewer.until(vid):
+                raise VMOSError("A Public Preview visitor made this machine, and it is deleted by itself shortly.")
             if self.accounts.keyed(vid):
                 raise VMOSError("This machine already belongs to a person. Only they can open it, and a machine cannot be moved from one person to another from here.")
             if self.domacc and self.domacc.is_bound(vid):
@@ -1137,6 +1140,39 @@ class VMOS:
             finally:
                 self._forget_key(vid)
 
+    def create_for_visitor(self, uid, name, size_gb, mem_mb, cpus, iso_path=None, profile="virtio"):
+        """A machine a Public Preview visitor makes for themselves: small, with no network at all, and deleted previewer.MADE_MINUTES after it is ready (previewer.expire_made). The installer disc is
+        copied in without holding the core's lock, so a visitor making a machine does not make everybody else wait."""
+        pv = self.previewer
+        if not pv.enabled() or uid not in pv.members():
+            raise PolicyError(NOT_ALLOWED)
+        size_gb, mem_mb, cpus = pv.limit_new(size_gb, mem_mb, cpus, iso_path)
+        if iso_path and (why := fetcher.not_installer(iso_path)):
+            raise VMOSError(why)
+        with self.mu:                                          # from the count to the entry in the list in one go: two requests at once still make one machine
+            pv.room_for_one_more(uid)
+            self._guard_disk("A new machine", int(size_gb * (1 << 30)) + (os.path.getsize(iso_path) if iso_path else 0))
+            if not pv.lim.allow(f"make:{uid}", PREVIEW_MADE_PER_HOUR, 3600):
+                raise PolicyError("You have made several machines in the last hour. Please try again later.")
+            vm = self.create_vm(name.strip() or "My machine", size_gb, mem_mb, cpus, None, profile, firmware=fetcher.firmware_for(iso_path) if iso_path else None, internet=False)
+            vid = vm["id"]
+            pv.mark_made(vid, uid)
+            if iso_path:
+                self._cloning.add(vid)                         # nobody can start or delete it while its disc is copied in
+        if iso_path:
+            try:
+                self._copy_raw(self._new_store(vid, os.path.getsize(iso_path), "cdrom"), iso_path)
+                with self.mu:
+                    self.index.x("UPDATE vms SET has_cdrom=1 WHERE id=?", vid)
+                    pv.mark_made(vid, uid)                     # its time starts now that it can be used
+            except Exception:
+                self._purge_vm(vid)
+                raise
+            finally:
+                self._cloning.discard(vid)
+        self.audit.log("preview.made", vm=vid, actor=uid)
+        return {**self.index.vm(vid), "preview_until": pv.until(vid)}
+
     def _create_vm_body(self, vid, name, size, size_gb, mem_mb, cpus, iso_path, profile, bypass, fw, windows=False, internet=True):
         with self.mu:
             self._new_store(vid, size)
@@ -1265,6 +1301,8 @@ class VMOS:
             vm = self.index.vm(vid)
             if self.accounts.keyed(vid):
                 raise VMOSError("This machine already belongs to a person. Only they can open it, so it cannot also be given to Preview.")
+            if self.previewer.until(vid):
+                raise VMOSError("A Public Preview visitor made this machine, and it is deleted by itself shortly.")
             if self.domacc and self.domacc.is_bound(vid):
                 raise VMOSError("This machine is a computer of the domain. Only domain users are given it.")
             if self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):
@@ -1410,6 +1448,8 @@ class VMOS:
             if self.multi_on():
                 self._make_room(vm)                        # several machines may be awake: is there room for this one? (it is not started, and nothing else is touched, when there is none)
             else:
+                if actor is None and PREVIEW_CTX.get() and set(self.running_ids()) - self.previewer.own_ids(PREVIEW_CTX.get()):
+                    raise VMOSError("Somebody else is using the server right now, and it runs one machine at a time. Please try again in a few minutes.")      # a visitor never freezes another's machine
                 for other in self.running_ids():           # one at a time: the machine that is awake goes to sleep for this one
                     self.suspend_active(other, _hold_ok=True)
             xp = f"{vid}-" if self._pool else ""           # with a pool every machine has its own disks on the disk server
@@ -1786,7 +1826,7 @@ class VMOS:
         only changes what the machine starts with, never anything inside it. internet: False cuts the machine off from every network."""
         with self.mu:
             self.index.vm(vid)
-            if PREVIEW_CTX.get() and self.previewer.is_given(vid):
+            if PREVIEW_CTX.get():
                 self._visitor_limits(vid, mem_mb, cpus, {"profile": profile, "drivers": drivers, "display": display, "disk": disk, "internet": internet})
             if self.is_running(vid):
                 raise VMOSError("Shut down or suspend the machine before changing its settings")
@@ -1830,7 +1870,7 @@ class VMOS:
             return self.index.vm(vid)
 
     def _visitor_limits(self, vid, mem_mb, cpus, hardware):
-        """A Public Preview visitor may rename the shared machine and give it a little more or less memory and processors. The rest could stop it from starting for everybody, or open its network."""
+        """A Public Preview visitor may rename the shared machine (or their own) and give it a little more or less memory and processors. The rest could stop it from starting for everybody, or open its network."""
         now, base = self.vm_settings(vid), self.previewer.settings(vid)
         if any(v is not None and v != now[k] for k, v in hardware.items()):
             raise PolicyError("In the Public Preview you can change this machine's name, memory and processors. Its hardware and network stay as they are.")
@@ -2997,6 +3037,16 @@ class VMOS:
                 self.audit.log("backup.skipped", why=str(e)[:300])
                 return False
             return True
+
+    def _visitor_machines(self):
+        """Deletes the machines Public Preview visitors made when their time is over. Not in _scheduler: a long job there (a big disk being reset) must not make a machine outlive its time."""
+        while not self._stop.wait(5):
+            if not self.index:
+                return
+            try:
+                self.previewer.expire_made()
+            except Exception:
+                pass
 
     def _scheduler(self):
         last_save = time.time()

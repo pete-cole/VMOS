@@ -51,13 +51,6 @@ def test_it_can_start_and_look_into_its_given_machine_but_never_delete_it(pv):
     assert core.index.vm(mid)                                                           # still there
 
 
-def test_it_cannot_make_a_machine_of_its_own_at_all(pv):
-    c, v, core, mid = pv
-    r = v.post("/api/vms", json={"name": "Mine", "size_gb": 0.02, "mem_mb": 512, "cpus": 1})
-    assert r.status_code == 403 and r.json()["detail"] == NOT_ALLOWED
-    assert core.previewer.made() == []                                                  # every visitor shares the one machine it was given
-
-
 def test_the_given_machine_cannot_be_assigned_to_anybody_and_is_on_its_portal_already(pv):
     c, v, core, mid = pv
     alice = core.create_user("alice", "Alice-Pass-2026!x", "user", ADM)["id"]
@@ -65,14 +58,14 @@ def test_the_given_machine_cannot_be_assigned_to_anybody_and_is_on_its_portal_al
     r = v.post(f"/api/vms/{mid}/assign", json={"user": alice, "admin_password": ""})
     assert r.status_code == 403 and r.json()["detail"] == NOT_ALLOWED                    # refused before it is even tried: it may never give a machine to somebody else
     r = v.post(f"/api/vms/{mid}/assign", json={"user": uid, "admin_password": ""})
-    assert r.status_code == 400 and r.json()["error"] == NOT_ALLOWED                     # and a machine the administrator gave it can never be sealed to itself either
+    assert r.status_code == 403 and r.json()["detail"] == NOT_ALLOWED                    # nor to itself
     assert mid in [m["id"] for m in v.get("/api/portal/me").json()["machines"]]          # it is on the landing page already, with no assignment needed
     assert not core.accounts.keyed(mid)                                                  # still the administrator's: never sealed to the visitor
 
 
 def test_only_the_short_list_of_actions_goes_through_without_the_admin_password(world):
     core, _ = world
-    tok = PREVIEW_CTX.set(True)
+    tok = PREVIEW_CTX.set("visitor")
     try:
         assert core.admin("", "vm.delete") is None
         for action in ("user.create", "role.change", "window.admin", "multi.set", "template.remove", "audit.read", "gateway.window", "transfer", "vm.recover"):
@@ -107,7 +100,7 @@ def test_the_phone_app_is_closed_to_it_altogether(pv):
     for path in ("invite", "invite/i_1/cancel", "device/p_mine/remove", "device/p_mine/bind", "device/p_admin/remove", "enable", "security", "public", "tailscale/login"):
         r = v.post("/api/app/" + path, json={"on": True, "label": "x", "admin_password": ""})
         assert r.status_code == 403 and r.json()["detail"] == NOT_ALLOWED, path
-    tok = PREVIEW_CTX.set(True)                                                             # and the service refuses by itself, if a route were ever missed
+    tok = PREVIEW_CTX.set("visitor")                                                             # and the service refuses by itself, if a route were ever missed
     try:
         for call in (lambda: ph.new_invite("x", ""), lambda: ph._own_only(ph.st["devices"]["p_mine"])):
             with pytest.raises(Exception, match="Not Allowed"):

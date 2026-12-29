@@ -238,9 +238,6 @@ def test_such_a_visitor_has_the_previews_limited_console_and_cannot_make_machine
                          ("GET", "/api/fw/stats"), ("GET", "/api/fw/filter"), ("POST", "/api/dev/preview/off"), ("POST", "/api/dev/portal")):
         r = v.request(method, path, json={})
         assert r.status_code == 403 and r.json()["detail"] == NOT_ALLOWED, (method, path)
-    r = v.post("/api/vms", json={"name": "Mine", "size_gb": 0.02, "mem_mb": 512, "cpus": 1})
-    assert r.status_code == 403 and r.json()["detail"] == NOT_ALLOWED
-    assert not core.previewer.made()
 
 
 def test_the_preview_never_sees_the_clouds_address_or_the_banned_machines():

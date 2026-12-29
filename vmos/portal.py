@@ -305,7 +305,7 @@ class Portal:
                 ids.add(v["id"])
         pv = self.core.previewer
         if pv.is_preview(s.uid):
-            ids |= set(pv.given())                                       # the machines the administrator gave to Preview (not sealed: the administrator can open them too)
+            ids = pv.own_ids(s.uid)                                      # the machine this visitor made, and the machines the administrator gave to Preview (not sealed: the administrator can open them too)
         sm = getattr(self.core, "smart", None)
         if sm:
             ids -= sm.hidden()                                           # a machine SmartSecurity quarantined and replaced with a clean one is not shown to its person any more
@@ -382,7 +382,7 @@ class Portal:
         c = self.core
         if c.previewer.is_preview(s.uid) and c.previewer.held(vid):
             raise VMOSError("This machine is being put back to a clean copy. Please try again in a few minutes.")
-        own = not s.domain and not (c.previewer.is_preview(s.uid) and c.previewer.is_given(vid))
+        own = not s.domain and not (c.previewer.is_preview(s.uid) and not c.accounts.keyed(vid))
         if own:
             c.unlock_vm(vid, s.uid, bytes(s.priv))            # a domain computer, or a machine given to Preview, has no key of a person's: the people who run VMOS can open it too
         try:
@@ -464,7 +464,7 @@ class Portal:
                 raise VMLocked("That machine isn't assigned to you.")
             if s.domain:
                 raise VMOSError("A computer of the domain is backed up by the people who run Yado One, not from here.")
-            if self.core.previewer.is_preview(s.uid) and self.core.previewer.is_given(vid):
+            if self.core.previewer.is_preview(s.uid):
                 raise VMOSError("This machine is backed up by the people who run Yado One, not from here.")
             self.touch(s)
             c = self.core
@@ -507,7 +507,7 @@ class Portal:
             for v in c.index.vms():
                 if v["id"] in mine:
                     st = "awake" if v["id"] == awake else ("asleep" if v["state"] in ("suspended",) else "off")
-                    machines.append({"id": v["id"], "name": v["name"], "state": st, "mem_mb": v["mem"], "cpus": v["cpus"]})
+                    machines.append({"id": v["id"], "name": v["name"], "state": st, "mem_mb": v["mem"], "cpus": v["cpus"], **({"until": c.previewer.until(v["id"])} if c.previewer.is_preview(s.uid) and c.previewer.until(v["id"]) else {})})
             waiting = None
             if s.wants and s.token in self.queue:
                 waiting = {"vm": s.wants, "position": self.queue.index(s.token) + 1, "ahead": self.queue.index(s.token)}
@@ -525,7 +525,7 @@ class Portal:
                 dom = {"netbios": n["netbios"], "realm": n["realm"], "sign_in": f"{n['netbios']}\\{s.name}" if n["netbios"] else s.name}
             return {"user": {"id": s.uid, "name": s.name, "role": s.role, "kind": s.kind, "role_label": label}, "domain": dom, "locked": s.locked, "machines": machines, "awake": awake,
                     "waiting": waiting, "note": s.note, "pool": {"slots": 1, "busy": busy, "several": c.multi_on()},
-                    "preview": {"on": c.previewer.enabled(), "you": c.previewer.is_preview(s.uid)},
+                    "preview": {"on": c.previewer.enabled(), "you": c.previewer.is_preview(s.uid)}, "now": c.previewer.now(),
                     "provision": {k: pv[k] for k in ("status", "pct", "error")} if pv and not machines else None,
                     "idle_s": self.idle_for(s), "idle_left": max(0, int(self.idle_for(s) - (self.now() - s.active)))}
 

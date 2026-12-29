@@ -5,7 +5,8 @@ The Preview person is a shared sign-in for visitors. It is let into the administ
 * **Deny by default.** Only the requests listed here get through. Everything else (creating people or roles, the firewall, the activity log, the Developers page, locking Yado One, other
   people's machines, changing a setting) answers "This Action is Not Allowed".
 * **Look, but not change.** Settings pages are read-only. What names other people or other machines is cut out of what it is shown (see `redact`).
-* **Its own machines.** A machine it made, or was given, can be started, watched, searched, restored and deleted. Any other machine id is refused.
+* **Its own machines.** The shared machine the administrator gave the Preview, and the one this visitor made (deleted after previewer.MADE_MINUTES). Any other machine id is refused, another
+  visitor's included.
 * **No phone app.** It cannot open the Phone app page, make a QR code or pair a phone, and a phone one of its visitors paired before this was closed is refused and removed (phoneapp/service.py).
 * **No admin password.** It does not know it. The few actions it may take that ask for the password (core.PREVIEW_ACTIONS) go through without one, and any other action that asks for it is refused
   by core.admin() as well, so a route missed here still cannot do harm.
@@ -31,24 +32,27 @@ V = r"^/api/vms/(?P<v>[^/]+)"
 # (method, pattern): the machine id in the path has to be one of its own
 OWN = (
     ("PATCH", V + r"$"),
-    ("POST", V + r"/(open|delete|reindex|assign|snapshots|snapshots/override|rollback/clear)$"),
+    ("POST", V + r"/(open|delete|reindex|snapshots|snapshots/override|rollback/clear)$"),
     ("POST", V + r"/snapshots/[^/]+/(restore|rollback)$"),
-    ("GET", V + r"/(thumb|fs|fs/list|fs/download|snapshots|rollback|assign)$"),
+    ("GET", V + r"/(thumb|fs|fs/list|fs/download|snapshots|rollback)$"),
     ("PUT", V + r"/fs/upload/[^/]+$"), ("DELETE", V + r"/fs/upload/[^/]+$"), ("POST", V + r"/fs/upload/[^/]+/finish$"),
 )
+# the same, but only for a machine this visitor made: on the shared one it would throw the installer disc away for everybody
+MADE = (("POST", V + r"/install-done$"),)
 # (method, path): the machine is named in the query (`?vm=`), and has to be its own. Without one these would act on whichever machine is in front, which may be somebody else's.
 OWN_QUERY = (("GET", "/api/console"), ("GET", "/api/preview"), ("POST", "/api/workspace/suspend"), ("POST", "/api/workspace/shutdown"), ("POST", "/api/workspace/poweroff"))
 
 # the answers that are cut down on their way out (see redact)
-REDACTED = frozenset({"/api/vms", "/api/overview", "/api/pending", "/api/search", "/api/journey", "/api/vuln", "/api/vuln/summary", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/multi", "/api/templates", "/api/roles", "/api/images", "/api/storage"})
+REDACTED = frozenset({"/api/vms", "/api/overview", "/api/pending", "/api/search", "/api/journey", "/api/vuln", "/api/vuln/summary", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory", "/api/multi", "/api/templates", "/api/roles", "/api/images", "/api/storage", "/api/performance", "/api/favorites", "/api/downloads"})
 # the two POSTs it may make whose answers can name addresses: only the addresses are replaced (see scrub_addresses)
 REDACTED_POST = frozenset({"/api/fw/wizard/plan", "/api/fw/test"})
 
 _OWN = [(m, re.compile(p)) for m, p in OWN]
+_MADE = [(m, re.compile(p)) for m, p in MADE]
 
 
 def decide(method: str, path: str, query, pv) -> bool:
-    """May the Preview sign-in make this request? `pv` is the Previewer (for which machines are its own)."""
+    """May the Preview sign-in make this request? `pv` is that visitor (previewer.Visitor: which machines are theirs)."""
     method = method.upper()
     p = path.rstrip("/") or "/"
     if p.startswith("/api/portal/"):
@@ -60,6 +64,9 @@ def decide(method: str, path: str, query, pv) -> bool:
     for m, rx in _OWN:
         if m == method and (g := rx.match(p)):
             return pv.owns(g.group("v"))
+    for m, rx in _MADE:
+        if m == method and (g := rx.match(p)):
+            return pv.made(g.group("v"))
     for m, q in OWN_QUERY:
         if m == method and p == q:
             return pv.owns(query.get("vm") or "")
@@ -102,7 +109,13 @@ def redact(path: str, data, pv):
     elif p == "/api/directory":
         data = _directory(data)
     elif p == "/api/multi":
-        data = {**data, "machines": [m for m in data.get("machines", []) if (m.get("id") or m.get("vid")) in own]}
+        data = {**data, "machines": [m for m in data.get("machines", []) if (m.get("id") or m.get("vid")) in own], "blocked": "There is no room for another machine right now." if data.get("blocked") else ""}
+    elif p == "/api/performance":                                            # whose machine is running is nobody's business here
+        data = {**data, "uses": [{**u, "label": "A machine"} if u.get("kind") == "machine" else u for u in data.get("uses", [])]}
+    elif p == "/api/favorites":
+        data = {"favorites": [f for f in data.get("favorites", []) if f.get("vm_id") in own]}
+    elif p == "/api/downloads":
+        data = {"jobs": []}
     elif p == "/api/storage":                                                # how full the disk is and with what kind of thing; not which machines, discs and folders there are
         data = {**data, "path": "", "uses": [u for u in data.get("uses", []) if u.get("key") != "backups"], "machines": [m for m in data.get("machines", []) if m.get("id") in own],
                 "cleanup": {"items": [], "safe_bytes": 0}}

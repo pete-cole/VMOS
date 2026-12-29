@@ -388,32 +388,18 @@ def test_a_visitor_can_use_the_machine_it_was_given_but_never_delete_it_hand_it_
     pv.enable("user")
     vid = core.create_vm("Demo box", 0.01, 256, 1)["id"]
     core.give_to_preview(vid, ADM)
-    tok = PREVIEW_CTX.set(True)                                                  # as in a request that comes from the Preview sign-in's console
+    tok = PREVIEW_CTX.set("visitor")                                                  # as in a request that comes from the Preview sign-in's console
     try:
         for call in (lambda: core.delete_vm(vid, ""), lambda: core.assign_vm(vid, pv.uid(), False, ""), lambda: core.snapshot_override_rotate(vid, "")):
             with pytest.raises(Exception, match=NOT_ALLOWED):
                 call()
         assert core.snapshot(vid)["id"]                                          # taking and restoring restore points is allowed
         made = core.create_vm("Its own", 0.01, 256, 1)["id"]
-        pv.mark_made(made)
+        pv.mark_made(made, "visitor")
         core.delete_vm(made, "")                                                 # a machine it made itself is its to delete
     finally:
         PREVIEW_CTX.reset(tok)
     assert core.index.vm(vid)["name"] == "Demo box"
-
-
-def test_the_machines_it_was_given_do_not_use_up_the_three_it_may_make(world):
-    core, portal = world
-    from vmos.previewer import MAX_MADE
-    pv = core.previewer
-    pv.enable("user")
-    for i in range(MAX_MADE + 1):
-        core.give_to_preview(core.create_vm(f"Given {i}", 0.01, 256, 1)["id"], ADM)
-    pv.room_for_one_more()                                                       # given machines are not counted
-    for i in range(MAX_MADE):
-        pv.mark_made(core.create_vm(f"Made {i}", 0.01, 256, 1)["id"])
-    with pytest.raises(PreviewError, match="allows"):
-        pv.room_for_one_more()
 
 
 def test_revert_with_nothing_made_says_so(world):

@@ -7,7 +7,7 @@ import { attachDrop } from "./drop.js";
 import { attachSoftKeys, wantsSoftKeys } from "./softkeys.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guide.js";
 import { getAppCard } from "./getapp.js";
-import { welcomeLine, commentsButton } from "./previewnote.js";
+import { welcomeLine, commentsButton, countdown } from "./previewnote.js";
 import { attachBurstQuality } from "./burstquality.js";
 
 const root = $("#root");
@@ -155,8 +155,9 @@ function app(st) {
     const main = h("div", { class: "pmain" });
     const shut = h("button", { class: "btn sm", style: { display: "none" }, title: "Switch your machine off", onclick: () => shutDown() }, icon("power", 15), "Shut down");
     const pwBtn = h("button", { class: "btn sm", onclick: changePassword, style: { display: st.domain || (st.preview && st.preview.you) ? "none" : "" } }, icon("key", 15), "Password");
-    ui = { idle, main, nm, key: "", shut };
-    clear(root).append(h("div", { class: "pshell" }, h("header", { class: "ptop" }, h("div", { class: "brand", style: { padding: 0 }, title: BRAND_NOTE }, mark(28, 4), wordmark()), h("span", { class: "spacer" }), idle,
+    const left = h("span", {});
+    ui = { idle, main, nm, key: "", shut, left };
+    clear(root).append(h("div", { class: "pshell" }, h("header", { class: "ptop" }, h("div", { class: "brand", style: { padding: 0 }, title: BRAND_NOTE }, mark(28, 4), wordmark()), h("span", { class: "spacer" }), left, idle,
       h("span", { class: "chip" }, icon("user", 14), nm),
       pwBtn, h("button", { class: "btn sm", onclick: lockNow }, icon("lock", 15), "Lock"), shut, h("button", { class: "btn sm", onclick: signOut }, "Sign out"), guideLinks()), main));
     timer = setInterval(poll, 2500);
@@ -164,6 +165,8 @@ function app(st) {
   }
   setHowto(st.user.kind === "auditor" ? "sec-log" : st.domain ? "directory" : "portal", st.user.kind === "auditor" ? "the activity log" : st.domain ? "signing in with a domain account" : "your machine");
   ui.nm.textContent = st.user.name; idleLeft = st.idle_left; paintIdle(); ui.shut.style.display = st.awake ? "" : "none";
+  const mine = st.machines.find((m) => m.until), end = mine ? mine.until : 0;                 // a visitor's own machine: the time it has left stays in the bar, also over its screen
+  if (ui.end !== end) { ui.end = end; clear(ui.left); if (end) ui.left.append(countdown(end, st.now - Date.now() / 1000, "Your machine is deleted in")); }
   if (st.user.kind === "auditor") return audit();
   if (st.awake) return console_(st);
   if (shown) teardown();
@@ -212,12 +215,12 @@ function toAdmin(st) {
 function list(st) {
   if (st.domain) return domainList(st);
   const isAdmin = st.user.kind === "admin", pv = st.provision, building = pv && (pv.status === "queued" || pv.status === "copying");
-  const body = [h("div", { class: "page-head" }, h("div", {}, ...heading(st, `Hello, ${st.user.name}`), h("p", {}, st.machines.length ? (isAdmin ? "Your own machines are private to you. Pick one to start for this session, or open the admin console." : "Your machine is private to you. Wake it and its screen appears here.")
+  const body = [h("div", { class: "page-head" }, h("div", {}, ...heading(st, `Hello, ${st.user.name}`), h("p", {}, st.machines.length ? (isAdmin ? "Your own machines are private to you. Pick one to start for this session, or open the admin console." : st.preview && st.preview.you ? "Pick a machine to start, and its screen appears here." : "Your machine is private to you. Wake it and its screen appears here.")
     : building ? "Your machine is being prepared." : isAdmin ? "You have no machine of your own. The admin console is open to you." : "Nothing is assigned to you yet. Ask the person who runs this system to set up a machine for you.")))];
   if (isAdmin) body.push(h("div", { class: "card", style: { marginBottom: "16px", borderColor: "color-mix(in srgb,var(--admin) 45%,var(--line))" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("key", 22), h("div", { style: { flex: 1 } }, h("b", {}, "Administrator"), h("p", { class: "muted" }, "People, roles, templates, machines and the audit log. Sensitive actions ask for your admin password.")),
     h("a", { class: "btn primary", href: "/admin" }, icon("arrow", 16), "Open the admin console"))));
   if (st.preview && st.preview.on && st.preview.you) body.push(h("div", { class: "card", style: { marginBottom: "16px", borderColor: "color-mix(in srgb,var(--admin) 45%,var(--line))" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("key", 22), h("div", { style: { flex: 1 } },
-    h("b", {}, "The admin page, with some parts locked"), h("p", { class: "muted" }, "Look at how Yado One is run, and try it on machines of your own: make another one on the Machines screen and give it to yourself, then open it from this page. Settings can be looked at but not changed, and nothing that could harm the site is allowed.")),
+    h("b", {}, "The admin page, with some parts locked"), h("p", { class: "muted" }, "Look at how Yado One is run, and try it on machines of your own: make one on the Machines screen and start it there or from this page. It is yours alone, and it is switched off and deleted 20 minutes after it is made. Settings can be looked at but not changed, and nothing that could harm the site is allowed.")),
     h("a", { class: "btn primary", href: "/admin" }, icon("arrow", 16), "Open the admin page"))));
   if (building) body.push(h("div", { class: "card", style: { marginBottom: "16px" } }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, h("div", { class: "spin" }), h("div", { style: { flex: 1 } }, h("b", {}, pv.status === "queued" ? "Waiting for its turn…" : `Preparing your machine… ${pv.pct}%`),
     h("p", { class: "muted" }, "It is being copied from your role's template and sealed with a key only you hold. You can leave this page open: it appears here when it is ready.")), ), h("div", { class: "meter", style: { marginTop: "10px" } }, h("i", { style: { width: `${pv.pct || 3}%` } }))));
@@ -236,7 +239,8 @@ function list(st) {
     const chip = m.state === "asleep" ? h("span", { class: "chip ice" }, h("span", { class: "dot ice" }), "Frozen, ready to resume") : h("span", { class: "chip" }, h("span", { class: "dot" }), "Off");
     const waitingHere = st.waiting && st.waiting.vm === m.id;
     grid.append(h("div", { class: "card" }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("monitor", 22), h("h3", { style: { flex: 1 } }, m.name), chip),
-      h("p", { class: "hint", style: { margin: "8px 0 14px" } }, `${m.cpus} CPU${m.cpus > 1 ? "s" : ""} · ${fmtMem(m.mem_mb)} memory`),
+      h("p", { class: "hint", style: { margin: "8px 0 14px" } }, `${m.cpus} CPU${m.cpus > 1 ? "s" : ""} · ${fmtMem(m.mem_mb)} memory${st.preview && st.preview.you ? (m.until ? " · only you can see it" : " · shared by every visitor") : ""}`),
+      m.until ? h("div", { style: { margin: "0 0 12px" } }, countdown(m.until, st.now - Date.now() / 1000)) : null,
       h("button", { class: "btn primary block", disabled: !!waitingHere, onclick: () => wake(m) }, icon("play", 16), waitingHere ? "In line…" : m.state === "asleep" ? "Resume" : "Start")));
   }
   body.push(grid);

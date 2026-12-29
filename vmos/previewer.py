@@ -10,7 +10,8 @@ visitor who joins by e-mail is made with the same role.
 Its machine. Preview is given no machine by its role. You give it one yourself, from the Machines page (**Assign to Preview**): an ordinary machine of yours, shared with every visitor who has
 joined by e-mail, and *not* sealed under a key of its own. You can still open, back up and restore it; a visitor signs in at the portal and opens it there, and in their limited console they can
 use it but never delete it, hand it to themselves or rotate its restore points. It also goes back to how it stood when it was given (disk, settings, restore points), on its own: once a day, and whenever a visitor's own time is over. **Take back** (Machines page)
-ends both. Machines made by a visitor are theirs (though nothing lets a visitor make one any more, now that the only way in is an e-mail address of their own).
+ends both. A visitor may also make a machine of their own (core.create_for_visitor): small, with no network, one at a time, seen and used by that visitor alone, and switched off and deleted
+MADE_MINUTES after it was made.
 
 Turning it off signs everyone out and stops anyone joining or signing in; the account and the machines are kept, and turning it on again brings them back. **Revert all Previewer changes** signs
 everyone out and deletes the machines only a visitor could open (the ones made by a visitor, if any are still kept from before this was locked down). Nothing of yours is touched: a machine you
@@ -34,12 +35,15 @@ import uuid
 
 from .accounts import make_password
 from .crypto import PolicyError
+from .limits import Limiter
 from .visitor import csv_bytes
 
 
-PREVIEW_CTX: contextvars.ContextVar[bool] = contextvars.ContextVar("yado_preview", default=False)     # set for the length of one request that comes from the Preview sign-in's console
+PREVIEW_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("yado_preview", default="")     # for the length of one request from a visitor's console: that visitor's person id; otherwise empty
 MAX_GB, MAX_MEM, MAX_CPUS = 16.0, 2048, 2                           # the size of a machine it makes
-MAX_MADE = 3                                                       # machines the Preview person may have at once (made in the console, or given to itself)
+MADE_MINUTES = 20                                                  # a machine a visitor makes is switched off and deleted this long after it was made
+MAX_MADE, MAX_MADE_ALL = 1, 6                                      # how many such machines one visitor, and all visitors together, may have at once
+MADE_PER_HOUR = 6                                                  # and how many one visitor may make in an hour
 NOT_ALLOWED = "This Action is Not Allowed"                        # what the Preview sign-in is told when it tries anything that belongs to an administrator
 RESET_HOURS = 24                                                  # a machine given to Preview goes back to how it was when it was given, at least this often (and when a visitor's time is over: signup.expire_stale)
 
@@ -64,11 +68,29 @@ def clean(text: str, limit: int, lines: bool = True) -> str:
     return t.strip()[:limit]
 
 
+class Visitor:
+    """The machines one visitor may see and use: what previewgate.py asks about."""
+
+    def __init__(self, pv, uid: str):
+        self.pv, self.uid = pv, uid
+
+    def own_ids(self) -> set[str]:
+        return self.pv.own_ids(self.uid)
+
+    def owns(self, vid: str) -> bool:
+        return self.pv.owns(vid, self.uid)
+
+    def made(self, vid: str) -> bool:
+        return vid in self.pv.made_by(self.uid)
+
+
 class Previewer:
     def __init__(self, core, clock=time.time):
         self.c, self.now = core, clock
         self.mu = threading.RLock()
         self._sent: dict[str, list[float]] = {}
+        self.lim = Limiter(lambda: self.now())
+        self._stuck: set[str] = set()                                    # machines whose deletion failed and was written down once
 
     # ---- the account ---------------------------------------------------------------------------------------------------------------
     def _kv(self, k, d=""):
@@ -159,27 +181,61 @@ class Previewer:
         out = [{"id": r["vm_id"], "name": names[r["vm_id"]]["name"], "state": names[r["vm_id"]]["state"], "alone": ac.holders(r["vm_id"]) == [uid]}
                for r in self.c.index.q("SELECT vm_id FROM keywraps WHERE subject=?", "u:" + uid) if r["vm_id"] in names]
         have = {m["id"] for m in out}
-        out += [{"id": i, "name": names[i]["name"], "state": names[i]["state"], "alone": True} for i in self.made() if i not in have]       # made in the console, not given to itself yet
+        out += [{"id": i, "name": names[i]["name"], "state": names[i]["state"], "alone": True, "until": self.until(i), "by": self.maker(i)} for i in self.made() if i not in have]       # made by a visitor
         have |= {m["id"] for m in out}
         out += [{"id": i, "name": names[i]["name"], "state": names[i]["state"], "alone": False, "given": True, "held": self.held(i)} for i in self.given() if i not in have and i in names]      # yours, shared with it
         return out
 
-    # ---- what the Preview person owns: machines it can open from the portal (made for it), and machines it made in the console and has not given to itself yet ----------------
-    def made(self) -> list[str]:
+    # ---- machines a visitor made: that visitor's alone, and gone MADE_MINUTES after they were made -----------------------------------------------------
+    def _made(self) -> dict:
+        """{machine id: {"by": the visitor's person id, "until": when it goes}}. (The older form, a plain list with nobody's name on it, reads as machines whose time is over.)"""
         try:
-            ids = json.loads(self._kv("made", "[]") or "[]")
+            d = json.loads(self._kv("made", "{}") or "{}")
         except ValueError:
-            ids = []
+            d = {}
+        if isinstance(d, list):
+            d = {i: {"by": "", "until": 0} for i in d}
         have = {v["id"] for v in self.c.index.vms()}
-        return [i for i in ids if i in have]
+        return {i: m for i, m in d.items() if i in have}
 
-    def mark_made(self, vid: str):
+    def made(self) -> list[str]:
+        return list(self._made())
+
+    def made_by(self, uid: str) -> set[str]:
+        """The machines this visitor may still use. From the second its time is over a machine is out of reach, even if deleting it takes a moment."""
+        now = self.now()
+        return {i for i, m in self._made().items() if uid and m.get("by") == uid and m.get("until", 0) > now}
+
+    def until(self, vid: str) -> float:
+        return float(self._made().get(vid, {}).get("until", 0))
+
+    def maker(self, vid: str) -> str:
+        """The e-mail address of the visitor who made it, for the administrator."""
+        return (self.members().get(self._made().get(vid, {}).get("by", "")) or {}).get("email", "")
+
+    def mark_made(self, vid: str, uid: str):
         with self.mu:
-            ids = self.made()
-            if vid not in ids:
-                ids.append(vid)
-            self._set("made", json.dumps(ids))
+            self._set("made", json.dumps({**self._made(), vid: {"by": uid, "until": self.now() + MADE_MINUTES * 60}}))
             self.c.index.save()
+
+    def expire_made(self):
+        """Switch off and delete every machine a visitor made whose time is over, or whose visitor is gone. Runs every few seconds on a thread of its own (core._visitor_machines)."""
+        if not self.c.index or not self.c.vault.unlocked:
+            return
+        now, people = self.now(), self.members()
+        for vid, m in self._made().items():
+            if m.get("until", 0) > now and m.get("by") in people:
+                continue
+            if vid in self.c._cloning or (self.c._rolling.get(vid) or {}).get("status") == "running":
+                continue                                                     # its disc is still being copied in, or its disk rolled back: a moment later
+            try:
+                self.c._purge_vm(vid)
+                self._stuck.discard(vid)
+                self.c.audit.log("preview.made_deleted", vm=vid, why="time" if m.get("until", 0) <= now else "visitor gone")
+            except Exception as e:
+                if vid not in self._stuck:
+                    self._stuck.add(vid)
+                    self.c.audit.log("preview.made_delete_failed", vm=vid, why=str(e)[:160])
 
     def given(self) -> list[str]:
         """The machines the administrator has given to Preview (Machines page, Assign to Preview): the administrator's own, shared with it, not sealed."""
@@ -327,31 +383,33 @@ class Previewer:
                 except Exception:
                     pass
 
-    def own_ids(self) -> set[str]:
-        """Every machine that is the Preview person's: the ones it holds a key to, the ones it made, and the ones it was given."""
-        uid = self.uid()
-        keyed = {r["vm_id"] for r in self.c.index.q("SELECT vm_id FROM keywraps WHERE subject=?", "u:" + uid)} if uid else set()
-        return keyed | set(self.made()) | set(self.given())
+    def own_ids(self, uid: str = "") -> set[str]:
+        """The machines this visitor may use: the ones the administrator gave to the Preview (every visitor shares those), and the ones this visitor made. Never another visitor's."""
+        return set(self.given()) | self.made_by(uid)
 
-    def owns(self, vid: str) -> bool:
-        """May a visitor use this machine now? Not while it is held (being reset, or not reset properly)."""
-        return vid in self.own_ids() and not self.held(vid)
+    def owns(self, vid: str, uid: str = "") -> bool:
+        """May this visitor use this machine now? Not while it is held (being reset, or not reset properly)."""
+        return vid in self.own_ids(uid) and not self.held(vid)
 
-    def room_for_one_more(self):
-        if len(self.own_ids() - set(self.given())) >= MAX_MADE:                  # the machines you gave it do not use up what it may make
-            raise PreviewError(f"The Public Preview allows {MAX_MADE} machines at a time. Delete one first.")
+    def view(self, uid: str):
+        return Visitor(self, uid)
 
-    def limit_new(self, size_gb, mem_mb, cpus, owner, recovery, iso):
-        """A machine the Preview person makes: kept small, for itself only, and only a few at a time. Returns (size_gb, mem_mb, cpus, owner)."""
-        uid = self.uid()
-        if owner and owner != uid or recovery:
-            raise PreviewError(NOT_ALLOWED)
+    def room_for_one_more(self, uid: str):
+        made = self._made()
+        if sum(1 for m in made.values() if m.get("by") == uid) >= MAX_MADE:
+            raise PreviewError("In the Public Preview you can have one machine of your own at a time. Delete it first, or wait until its time is over.")
+        if len(made) >= MAX_MADE_ALL:
+            raise PreviewError(f"Other visitors are using all the room there is for new machines. Each one is deleted after {MADE_MINUTES} minutes, so please try again shortly.")
+
+    def limit_new(self, size_gb, mem_mb, cpus, iso):
+        """The size of a machine a visitor makes. Returns (size_gb, mem_mb, cpus)."""
         if iso:
             from . import fetcher
+            if not str(iso).lower().endswith(".iso"):
+                raise PreviewError("In the Public Preview a new machine starts from an installer disc in the library, or empty.")
             if fetcher.is_windows_disc(iso):
                 raise PreviewError("A Windows machine needs 64 GB and 4 GB of memory, which is more than the Public Preview allows. Try a Linux one.")
-        self.room_for_one_more()
-        return min(float(size_gb), MAX_GB), min(int(mem_mb), MAX_MEM), min(int(cpus), MAX_CPUS), (owner or None)
+        return min(float(size_gb), MAX_GB), min(int(mem_mb), MAX_MEM), min(int(cpus), MAX_CPUS)
 
     def _sessions(self, uid: str) -> list:
         p = self.c.portal
@@ -432,7 +490,7 @@ class Previewer:
             self.c._purge_vm(m["id"])
             gone += 1
         self.c.provisions.pop(uid, None)
-        self._set("made", "[]")
+        self._set("made", "{}")
         return gone
 
     def _drop_phones(self):

@@ -677,3 +677,5 @@ button.db-engine{cursor:pointer}button.db-engine:hover{border-color:var(--faint)
 
 /* VM Care: a red medical cross in the menu (rail and phone bar), red where the other icons are grey. */
 #nav-vmcare svg, #tab-vmcare svg { color: #e5484d; }
+/* A visitor's top bar holds more (the time left, My machines): on a phone it takes a second line instead of pushing Sign out off the edge. */
+.pv-left{white-space:nowrap}@media (max-width:760px){.top.pvtop{flex-wrap:wrap;row-gap:8px}.top.pvtop .spacer{display:none}.top.pvtop .guidebar{margin-left:auto}}

@@ -12,6 +12,13 @@ from test_dir_people_ui import until                                     # noqa:
 from vmos.signup import member_name
 
 
+def shot(pg, name):
+    """A picture, only when one is asked for (VMOS_SHOTS=folder)."""
+    import os
+    if os.environ.get("VMOS_SHOTS"):
+        pg.screenshot(path=f"{os.environ['VMOS_SHOTS']}/{name}.png")
+
+
 @pytest.fixture
 def site(tmp_path):
     s = Site(tmp_path / "s", previewer=True)
@@ -239,16 +246,62 @@ def test_a_comment_written_on_the_previews_own_admin_page_is_kept_with_the_time_
     assert pg.errors == []
 
 
-def test_a_visitor_cannot_make_its_own_machine_but_sees_the_one_it_was_given(browser, site):
+def test_a_visitor_makes_a_machine_is_told_it_lasts_twenty_minutes_and_sees_it_go(browser, site):
+    core = site.core
     pg = portal_as_preview(browser, site)
     pg.wait_for_selector(".pv-welcome")
-    body = pg.inner_text("body")
-    assert "Test server" in body                                                                    # the machine the site fixture already gave to Preview
-    r = pg.context.request.post(site.url + "/api/vms", data='{"name":"Visitor machine","size_gb":0.02,"mem_mb":512,"cpus":1}', headers={"X-VMOS": "1", "Content-Type": "application/json"})
-    assert r.status == 403                                                                           # every visitor shares the one machine it was given, and makes none of its own
+    assert "Test server" in pg.inner_text("body")                                                   # the machine the site fixture already gave to Preview
+    pg.evaluate("localStorage.setItem('vmos.tour', 'done')")                                        # (the first-visit tour would open over the window)
     pg.goto(site.url + "/admin#/machines")
     pg.wait_for_selector("h1:has-text('Machines')")
-    assert pg.locator(".mcard:has-text('Visitor machine')").count() == 0
+    said = "switched off and deleted 20 minutes after it is made"
+    assert said in pg.inner_text("#page") and "Only you can see and use it" in pg.inner_text("#page")
+    assert pg.locator("button:has-text('Image library')").count() == 0
+    pg.click("#new-machine-btn")
+    pg.wait_for_selector("dialog .pv-made")
+    t = pg.inner_text("dialog")
+    assert said in t and "Download an operating system" not in t and "Bring an existing machine" not in t
+    pg.wait_for_timeout(400)
+    shot(pg, "new1")
+    pg.click("dialog button:has-text('Start empty')")
+    pg.click("dialog button:has-text('Continue')")
+    pg.wait_for_selector("text=What kind of system will it run?")
+    assert said in pg.inner_text("dialog")
+    pg.click("dialog button:has-text('Continue')")
+    pg.wait_for_selector("dialog #mname")
+    t = pg.inner_text("dialog")
+    assert said in t and "internet access" not in t and "Who is it for" not in t
+    pg.fill("dialog #mname", "Visitor machine")
+    shot(pg, "new2")
+    pg.click("dialog button:has-text('Create machine')")
+    pg.wait_for_selector("text=Your machine is ready")
+    pg.wait_for_selector("dialog:has-text('Your machine is ready') >> text=Switched off and deleted in")
+    pg.click("dialog button:has-text('Later')")
+    pg.wait_for_selector(".mcard:has-text('Visitor machine') .pv-left")
+    left = pg.inner_text("#pv-left")
+    assert "Machine deleted in 19:" in left or "20:00" in left
+    for w in (1200, 390):
+        pg.set_viewport_size({"width": w, "height": 900})
+        pg.wait_for_timeout(200)
+        b = pg.locator("#signout-btn").bounding_box()
+        assert b and b["x"] >= 0 and b["x"] + b["width"] <= w, (w, b)                                 # the time left never pushes Sign out off the edge
+        shot(pg, f"bar{w}")
+    pg.set_viewport_size({"width": 1200, "height": 900})
+    pg.wait_for_timeout(500)
+    shot(pg, "machines")
+    vid = core.previewer.made()[0]
+    pg.goto(site.url + "/portal")
+    pg.wait_for_selector("text=only you can see it")
+    assert "shared by every visitor" in pg.inner_text("body") and pg.locator(".ptop .pv-left").count() == 1
+    shot(pg, "portal")
+    pg.goto(site.url + "/admin#/home")
+    pg.wait_for_selector("#pv-left .pv-left")                                                       # the time left is on every page
+    core.previewer.mark_made(vid, core.previewer._made()[vid]["by"])
+    real = core.previewer.now
+    core.previewer.now = lambda: real() + 1201
+    pg.wait_for_selector("text=is over, so it was switched off and deleted", timeout=15000)
+    until(lambda: not core.previewer.made())
+    assert pg.locator("#pv-left .pv-left").count() == 0
     assert pg.errors == []
 
 

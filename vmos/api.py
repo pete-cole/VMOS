@@ -17,12 +17,12 @@ from .blockstore import IntegrityError
 from .config import Config
 from .catalog import NetError
 from .accounts import LoginError, Throttled
-from .core import VMOS, VMOSError
+from .core import VMOS, VMOSError, NoRoom
 from .crypto import PolicyError
 from .phoneapp.service import OPEN_PATHS, VPN_OPEN_PATHS, is_phone_net, is_vpn
 from .portal import Portal, PortalAuth, PortalLocked, PortalMustChange
 from .limits import Limiter
-from .previewer import NOT_ALLOWED, PREVIEW_CTX
+from .previewer import MADE_MINUTES, NOT_ALLOWED, PREVIEW_CTX
 from .signup import Signup, SignupError
 from .staffinvite import StaffInvite, StaffInviteError
 from .rfbpump import RfbPump
@@ -437,10 +437,10 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 pass
         return True
 
-    def pv_console(tok) -> bool:
-        """Is this console sign-in the Public Preview's? (It is linked to a portal sign-in of the Preview person.)"""
+    def pv_console(tok) -> str:
+        """Whose Public Preview console is this? The visitor's person id, or '' when it is not a visitor's. (It is linked to a portal sign-in of the Preview.)"""
         s = portal.sessions.get(linked.get(tok or "") or "")
-        return bool(s) and core.previewer.is_preview(s.uid)
+        return s.uid if s and core.previewer.is_preview(s.uid) else ""
 
     def note_preview_denied(request: Request):
         p, now = request.url.path, time.time()
@@ -481,8 +481,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if why:
             return JSONResponse({"error": why, "code": "no-pass"}, 403)
         tok = request.cookies.get(CK)
-        pvc = bool(tok) and alive(tok) and pv_console(tok)                     # this console belongs to the Public Preview sign-in: only what previewgate.py lets through
-        if pvc and request.url.path.startswith("/api/") and not previewgate.decide(request.method, request.url.path, request.query_params, core.previewer):
+        pvc = pv_console(tok) if tok and alive(tok) else ""                     # this console belongs to the Public Preview sign-in: only what previewgate.py lets through
+        if pvc and request.url.path.startswith("/api/") and not previewgate.decide(request.method, request.url.path, request.query_params, core.previewer.view(pvc)):
             note_preview_denied(request)
             return JSONResponse({"error": NOT_ALLOWED, "detail": NOT_ALLOWED, "code": "not-allowed"}, 403)
         if not pvc and preview_barred(request, tok):
@@ -495,7 +495,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             r = await call_next(request)
             if pvc and r.status_code == 200 and request.url.path.rstrip("/") in (previewgate.REDACTED if request.method == "GET" else previewgate.REDACTED_POST if request.method == "POST" else ()):
                 body = b"".join([c async for c in r.body_iterator])            # what it is shown has the other people's and the other machines' parts cut out
-                r = Response(previewgate.redact_body(request.url.path, body, core.previewer), 200, media_type="application/json")
+                r = Response(previewgate.redact_body(request.url.path, body, core.previewer.view(pvc)), 200, media_type="application/json")
         finally:
             WINDOW_KEY.reset(ctx)
             PREVIEW_CTX.reset(pctx)
@@ -786,6 +786,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             v["private"] = core.accounts.keyed(v["id"])
             v["given_to_preview"] = core.previewer.is_given(v["id"])                          # shared with the Public Preview person (Assign to Preview)
             v["preview_held"] = core.previewer.held(v["id"]) if v["given_to_preview"] else ""      # why visitors are kept out of it, if they are
+            if core.previewer.until(v["id"]):                                                    # made by a visitor: when it is deleted, and (for the administrator) by whom
+                v["preview_until"], v["preview_by"] = core.previewer.until(v["id"]), "" if PREVIEW_CTX.get() else core.previewer.maker(v["id"])
             v["drivers"] = bool(core.index.kv_get(f"drivers:{v['id']}"))                    # the Windows drivers disc is attached to it
             v["display"] = "virtio" if core.index.kv_get(f"display:{v['id']}") == "virtio" else "std"
             v["disk"] = "virtio" if core.index.kv_get(f"disk:{v['id']}") == "virtio" else "std"
@@ -810,14 +812,14 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             if rj and rj["status"] == "running":
                 v["rolling"] = {"pct": rj["pct"], "eta": rj["eta"]}
             out.append(v)
-        return {"vms": out, "active": core.runtime.active, "awake": core.running_ids(), "several": core.multi_on(), "last": core.index.kv_get("last_workspace"),
+        return {"vms": out, "active": core.runtime.active, "awake": core.running_ids(), "several": core.multi_on(), "last": core.index.kv_get("last_workspace"), "now": core.previewer.now(), "preview_minutes": MADE_MINUTES,
                 "preview_person": {"exists": bool(core.previewer.uid()), "on": core.previewer.enabled()}}
 
     @app.post("/api/vms", dependencies=S)
     def create(b: CreateIn, request: Request):
         iso = str(core.image_path(b.iso_image)) if b.iso_image else None
-        if PREVIEW_CTX.get():                                          # the Public Preview: every visitor joined with their own e-mail address and only uses the machine they were given
-            raise HTTPException(403, NOT_ALLOWED)
+        if PREVIEW_CTX.get():                                          # a visitor: a small machine of their own, for a short while (whatever else was asked for is not looked at)
+            return core.create_for_visitor(PREVIEW_CTX.get(), b.name, b.size_gb, b.mem_mb, b.cpus, iso, b.profile)
         return core.create_vm(b.name, b.size_gb, b.mem_mb, b.cpus, iso, b.profile, owner=b.owner, recovery=b.recovery, internet=b.internet)
 
     @app.post("/api/vms/import", dependencies=S)
@@ -826,7 +828,12 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/vms/{vid}/open", dependencies=S)
     def open_(vid: str):
-        return core.open_vm(vid)
+        try:
+            return core.open_vm(vid)
+        except NoRoom:
+            if not PREVIEW_CTX.get():
+                raise
+            raise VMOSError("The server is running as many machines as it can right now. Please try again in a few minutes.") from None      # the full reason names other people's machines
 
     @app.post("/api/workspace/suspend", dependencies=S)
     def suspend(vm: str = ""):
@@ -955,7 +962,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         origin = ws.headers.get("origin")
         if origin and urlparse(origin).netloc != ws.headers.get("host"):          # cross-site pages may not drive the console
             return await ws.close(code=4403)
-        if pv_console(ws.cookies.get(CK)) and not core.previewer.owns(ws.query_params.get("vm") or ""):       # the Public Preview sees its own machine's screen and no one else's
+        if (who := pv_console(ws.cookies.get(CK))) and not core.previewer.owns(ws.query_params.get("vm") or "", who):       # the Public Preview sees its own machine's screen and no one else's
             return await ws.close(code=4403)
         info = core.console_info(vid=ws.query_params.get("vm") or None)
         if not info:
@@ -1394,11 +1401,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         return {"ended": portal.end_by_sid(sid)}
 
     @app.post("/api/vms/{vid}/assign", dependencies=S)
-    def assign(vid: str, b: AssignIn, request: Request):
-        if PREVIEW_CTX.get():                                            # the Public Preview can give a machine to itself (whoever is signed in now), and to no one else
-            ls = portal.sessions.get(linked.get(request.cookies.get(CK) or "") or "")
-            if b.recovery or ls is None or b.user != ls.uid:
-                raise HTTPException(403, NOT_ALLOWED)
+    def assign(vid: str, b: AssignIn):
         return core.assign_vm(vid, b.user, b.recovery, b.admin_password)
 
     @app.post("/api/vms/{vid}/preview", dependencies=S)

@@ -7,6 +7,7 @@ import { thumb, menuButton, stateInfo, emptyState, recoveryBox } from "./common.
 import { api, mode } from "../api.js";
 import { askAdmin, confirmDialog } from "../dom.js";
 import { capacityPanel } from "./capacity.js";
+import { madeNote, countdown } from "../previewnote.js";
 import { createMachineDialog, libraryDialog, openMachine, suspendActive, shutdownActive, deleteMachine, machineSettingsDialog, improvedDisplayDialog, addDriversDiskDialog, installDoneDialog, OS_NAME } from "../actions.js";
 
 export function mount() {
@@ -18,7 +19,7 @@ export function mount() {
   const introText = () => `Each machine is a complete computer, sealed in an encrypted file. ${S.several ? "Several can be awake at once, as long as the server has room for them." : "Only one is awake at a time."}`;
   const intro = h("p", {}, introText());
   const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Machines"), intro),
-    h("button", { class: "btn", onclick: libraryDialog }, icon("disc", 18), "Image library"), h("button", { class: "btn primary", id: "new-machine-btn", onclick: createMachineDialog }, icon("plus", 18), "New machine")), cap.el, dl.el, grid, empty);
+    mode.preview ? null : h("button", { class: "btn", onclick: libraryDialog }, icon("disc", 18), "Image library"), h("button", { class: "btn primary", id: "new-machine-btn", onclick: createMachineDialog }, icon("plus", 18), "New machine")), mode.preview ? madeNote(S.madeMinutes) : null, cap.el, dl.el, grid, empty);
 
   function build(vm) {
     const t = thumb(vm), state = h("span", { class: "chip state" }), title = h("h3"), specs = h("div", { class: "specs" }), actions = h("div", { class: "row", style: { gap: "8px" } });
@@ -34,8 +35,8 @@ export function mount() {
       cur = v; const si = stateInfo(v, S.active);
       menu.pop.querySelectorAll("[role=menuitem]").forEach((b) => {
         if (b.textContent === "File transfer") b.style.display = v.private ? "none" : "";
-        if (b.textContent === "Assign to a person…") b.style.display = v.private || v.template ? "none" : "";          // already someone's, or shared on purpose
-        if (b.textContent === "Assign to Preview…") b.style.display = v.private || v.template || v.domain || v.given_to_preview || mode.preview || !S.previewPerson.exists ? "none" : "";
+        if (b.textContent === "Assign to a person…") b.style.display = v.private || v.template || mode.preview || v.preview_until ? "none" : "";          // already someone's, or shared on purpose
+        if (b.textContent === "Assign to Preview…") b.style.display = v.private || v.template || v.domain || v.given_to_preview || v.preview_until || mode.preview || !S.previewPerson.exists ? "none" : "";
         if (b.textContent === "Take back from Preview") b.style.display = v.given_to_preview && !mode.preview ? "" : "none";
         if (b.textContent === "Recover with a code…") b.style.display = v.private ? "" : "none";
       });   // a person's private machine is not browsed by the operator
@@ -45,6 +46,8 @@ export function mount() {
       title.textContent = v.name; t.img.alt = `Screen of ${v.name}`;
       clear(specs).append(h("span", {}, `${v.cpus} CPU${v.cpus > 1 ? "s" : ""}`), h("span", {}, `${(v.mem / 1024).toFixed(1)} GB memory`), h("span", {}, fmtBytes(v.size)), h("span", {}, OS_NAME[v.profile || "virtio"].split(" &")[0]), v.template ? h("span", { class: "chip ice", title: "New people get a copy of this machine" }, icon("box", 13), `Template: ${v.template_label}`) : null, v.made_from ? h("span", { class: "chip ice", title: "This machine was made from a template on the Templates page" }, icon("box", 13), `Made from ${v.made_from}`) : null);
       if (v.given_to_preview) specs.append(h("span", { class: "chip ice", title: "Visitors who sign in as Preview can use this machine. It is still yours: you can open, back up and restore it. Take it back from the machine menu." }, "Given to Preview"));
+      if (v.preview_until) specs.append(countdown(v.preview_until, S.clock));
+      if (v.preview_until && !mode.preview) specs.append(h("span", { class: "chip ice", title: "A Public Preview visitor made this machine for themselves. No other visitor can see it." }, `Made by ${v.preview_by || "a visitor"}`));
       if (v.preview_held) specs.append(h("span", { class: "chip warn", title: v.preview_held }, mode.preview ? "Being cleaned" : "Closed to visitors"));
       if (v.offline) specs.append(h("span", { class: "chip warn", title: "This machine has no network at all. Change it in the machine's settings." }, "No network"));
       if (v.db_maint) {                                          // a database that belongs to this machine is being looked after (Databases page): quick leaves the app running, full closes the database to it
@@ -53,14 +56,14 @@ export function mount() {
           m.state === "stuck" ? "Database still closed" : full ? "Database in maintenance" : "Database check"));
       }
       clear(disc);
-      if (v.has_cdrom) disc.append(icon("disc", 15), h("span", { style: { flex: 1 } }, "Install disc attached"), mode.preview ? null : h("button", { class: "btn sm", title: "Press this when the new system has finished installing", onclick: () => installDoneDialog(cur) }, "Installation finished…"));
+      if (v.has_cdrom) disc.append(icon("disc", 15), h("span", { style: { flex: 1 } }, "Install disc attached"), mode.preview && !v.preview_until ? null : h("button", { class: "btn sm", title: "Press this when the new system has finished installing", onclick: () => installDoneDialog(cur) }, "Installation finished…"));
       disc.style.display = v.has_cdrom ? "" : "none";
       clear(drv);                                                 // Windows: the Drivers Disk is an extra CD drive that installs itself; once it has run the display can be switched to one that resizes
       if (v.drivers) {
         drv.append(icon("disc", 15), h("span", { style: { flex: 1 } }, v.display === "virtio" ? "Drivers Disk attached · improved display on" : v.has_cdrom ? "Drivers Disk attached: Yado One adds the drivers while Windows sets up" : "Drivers Disk attached"));
         if (v.display !== "virtio" && !v.has_cdrom) drv.append(h("button", { class: "btn sm", title: "Lets Windows change the screen size. Needs the drivers from the Drivers Disk.", onclick: () => improvedDisplayDialog(cur) }, "Improved display…"));
         drv.style.display = "";
-      } else if (v.profile === "compat" && !v.has_cdrom) {
+      } else if (v.profile === "compat" && !v.has_cdrom && !mode.preview) {
         drv.append(icon("disc", 15), h("span", { style: { flex: 1 } }, "No Drivers Disk attached"),
           h("button", { class: "btn sm", title: "One disc with every Windows driver (display, storage, network) and a one-click installer. The machine needs to be off for a moment to attach it.", onclick: () => addDriversDiskDialog(cur) }, "Add Drivers Disk"));
         drv.style.display = "";

@@ -9,6 +9,7 @@ import { wake } from "./actions.js";
 import { windowButton } from "./adminwin.js";
 import { maybeAlert } from "./valert.js";
 import { maybeSmartAlert } from "./smartalert.js";
+import { countdown } from "./previewnote.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
 const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["directory", "Directory Services", "key"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Firewall", "share"], ["databases", "Databases", "db"], ["storage", "Storage", "drive"], ["vmbackup", "Backup and Disaster Recovery", "disc"], ["security", "Security and Vulnerabilities", "shield", "Security"], ["smartsec", "SmartSecurity", "eye", "Smart"], ["vmcare", "VM Care", "cross", "Care"], ["performance", "Performance", "chip"], ["jobs", "Jobs", "clock"], ["system", "System", "pulse"], ["help", "Help", "help"]];
@@ -64,10 +65,11 @@ function shell() {
   const who = S.info && S.info.person;
   const pvm = mode.preview;
   const pvChip = pvm ? [h("span", { class: "chip pv-topchip", title: "You are in the Public Preview. Look around and try things on your own machines. Settings can be looked at, and anything that could harm the site is locked." }, icon("spark", 14), "Public Preview")] : [];
+  const pvLeft = pvm ? [h("span", { id: "pv-left" })] : [];                              // the time left of the machine this visitor made, on every page
   const person = who ? [h("a", { class: "btn sm", href: "/portal", title: "Start one of your own machines" }, icon("monitor", 15), "My machines")] : [];
   clear(root).append(h("div", { class: "shell" },
     h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, brandMark(64), wordmark()), ...shown.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: "top" }, resident, h("span", { class: "spacer" }), ...pvChip, ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, ...(pvm ? [] : [windowButton(), lock]), guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("div", { class: "main" }, h("header", { class: `top ${pvm ? "pvtop" : ""}` }, resident, h("span", { class: "spacer" }), ...pvLeft, ...pvChip, ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, ...(pvm ? [] : [windowButton(), lock]), guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...shown.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   // The bottom menu bar on a phone is fixed over the page: tell the page how tall it really is, so the last thing on a page always scrolls clear of it.
   tabTips();
@@ -94,8 +96,20 @@ function paintChrome() {
   r.classList.toggle("on", !!vm); clear(r).append(h("span", { class: `dot ${vm ? "lit" : ""}` }), h("span", { class: "nm" }, vm ? (S.awake.length > 1 ? `${vm.name} is in front · ${S.awake.length} awake` : `${vm.name} is awake`) : "Nothing awake"));
   const d = $("#nav-dot"); if (d) d.style.display = vm ? "" : "none";
   paintBadge();
+  paintLeft();
   maybeAlert();
   maybeSmartAlert();
+}
+let own = null;                                                                              // the machine this visitor made, while it is there
+function paintLeft() {
+  const box = $("#pv-left"); if (!box) return;
+  const v = S.vms.find((x) => x.preview_until) || null;
+  if ((v && v.id) !== (own && own.id) || (v && v.preview_until !== own.preview_until) || (v && !box.firstChild)) {
+    if (own && !v && Date.now() / 1000 + S.clock >= own.preview_until - 1) toast(`The time of “${own.name}” is over, so it was switched off and deleted. You can make another one.`, "info", 12000);
+    clear(box); if (v) box.append(countdown(v.preview_until, S.clock, "Machine deleted in"));
+    const tag = $(".pv-topchip"); if (tag) tag.style.display = v ? "none" : "";                 // they share one place: with both, Sign out would be pushed off a narrow window
+    own = v;
+  }
 }
 /** A number on the Security and Vulnerabilities menu item: weaknesses being exploited (red), otherwise what can be patched or needs a restart (amber). Nothing when all is well. */
 function paintBadge() {
