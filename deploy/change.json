@@ -1,9 +1,11 @@
 {
- "id": "c-20261230-105059",
- "title": "Screen-stream H.264 R&D logged",
- "summary": "Adds a dev research sticky to the Smart SCRUM board: the plan to cut full-screen-motion bandwidth and lag by adding video-codec (H.264) encoding to the screen stream, plus a testing plan to start shortly. No change to the live product yet.",
+ "id": "c-20261230-221759",
+ "title": "Screen stream: optional H.264 encoding (groundwork)",
+ "summary": "Groundwork for smoother full-screen motion: Yado One can now use the Open H.264 VNC encoding when the server's QEMU supports it, switched off by default and with an automatic fallback to today's screen path. No change for anyone until a capable QEMU is deployed.",
  "changes": [
-  "Smart SCRUM board: new dev sticky 'Screen stream R&D: video-codec (H.264) encoding for full-screen motion' (status: to do)"
+  "Screen stream can use H.264 when the QEMU build supports it (off by default; falls back automatically to the standard path)",
+  "New 'video:h264' admin setting and VMOS_VNC_H264 env flag; capability is auto-detected from the qemu binary",
+  "SCRUM board: screen-stream R&D sticky moved to In process with a progress note"
  ],
  "pages": [
   {
