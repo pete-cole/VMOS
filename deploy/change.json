@@ -1,20 +1,16 @@
 {
- "id": "c-20261229-224256",
- "title": "SCRUM board: new-feature ad campaign logged",
- "summary": "Internal record only: the Smart SCRUM Board now lists the 24 Metricool ads created for the VM Care and VPN-app-unlock features. No user-facing page changes.",
+ "id": "c-20261230-101830",
+ "title": "Undo the Blood page",
+ "summary": "Takes away the page at /blood and everything added with it. Yado One is as it was on the evening of 29 December, with the 24 ads still on the SCRUM board.",
  "changes": [
-  "Added 24 marketing stickies (19 VM Care + 5 VPN-app unlock) for the Jan 7-30 Public Preview campaign"
+  "The page at /blood and its program are gone",
+  "The two Blood notes are gone from the SCRUM board"
  ],
  "pages": [
   {
    "title": "Home",
    "route": "home",
    "shot": "deploy/previews/home.png"
-  },
-  {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
   }
  ]
 }
