@@ -70,6 +70,11 @@ class MailTestIn(BaseModel):
     to: str = Field(max_length=200)
 
 
+class VncH264In(BaseModel):
+    enabled: bool
+    encoders: str | None = Field(default=None, max_length=200)   # colon-separated gstreamer encoders; None keeps the saved one
+
+
 class MemberIn(BaseModel):
     id: str = Field(min_length=1, max_length=40)
 
@@ -286,6 +291,16 @@ def register(app, core, S, CK, ws=None):
                 raise DevError("Tick the box to say you understand the whole visitor log will be deleted.")
             return {"deleted": pv.delete_all_visits()}
         return {"deleted": pv.delete_visit(b.id)}
+
+    # ---- screen encoding: the Open H.264 VNC encoding (needs a QEMU built with it; see tools/build-qemu-h264.sh) -------------------------------------------------
+    @app.get("/api/dev/video", dependencies=G)
+    def dev_video():
+        return core.vnc_h264_status()
+
+    @app.post("/api/dev/video/h264", dependencies=G)
+    def dev_video_h264(b: VncH264In):
+        live("Turning H.264 screen encoding " + ("on" if b.enabled else "off"))
+        return core.set_vnc_h264(b.enabled, b.encoders)
 
     # ---- joining by e-mail, the mail account that sends the links, and the portal sign-in switch (vmos/signup.py) ---------------------------------------------------
     su = core.signup

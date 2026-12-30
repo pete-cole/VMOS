@@ -174,6 +174,33 @@ set -a; . "$ENVF"; set +a
 install -m 0644 /opt/vmos/deploy/vmos.service /opt/vmos/deploy/vmos-fw.service /opt/vmos/deploy/vmos-fw.path /opt/vmos/deploy/vmos-directory.service /opt/vmos/deploy/vmos-database.service /opt/vmos/deploy/vmos-dns.service /opt/vmos/deploy/vmos-dns-filter@.service /etc/systemd/system/ 2>/dev/null || true
 install -m 0644 /opt/vmos/deploy/vmos-fw.tmpfiles /etc/tmpfiles.d/vmos-fw.conf 2>/dev/null && systemd-tmpfiles --create /etc/tmpfiles.d/vmos-fw.conf 2>/dev/null || true
 
+# Screen encoding (H.264): build a QEMU with the Open H.264 VNC encoding into /opt/qemu-h264 and point VMOS at it.
+# This is best-effort and idempotent: the install NEVER fails because of it, and the feature stays OFF until an admin
+# turns it on (Developers page -> Screen encoding). A server without this build is completely unaffected (the system
+# QEMU is kept and the capability gate adds nothing). Skip the build with VMOS_SKIP_H264=1.
+H264_QEMU=/opt/qemu-h264/bin/qemu-system-x86_64
+if [ "${VMOS_SKIP_H264:-0}" = 1 ]; then
+  warn "Skipping the H.264 screen-encoding QEMU build (VMOS_SKIP_H264=1)."
+elif "$H264_QEMU" -vnc help 2>/dev/null | grep -qi h264; then
+  ok "H.264-capable QEMU already present"
+else
+  step "Building the H.264 screen-encoding QEMU (one-time, ~10-30 min; the install continues even if this fails)"
+  if bash "$SRC/tools/build-qemu-h264.sh" >/var/log/vmos-qemu-h264-build.log 2>&1; then
+    ok "H.264-capable QEMU built at /opt/qemu-h264"
+  else
+    warn "The H.264 QEMU build did not finish (log: /var/log/vmos-qemu-h264-build.log). VMOS runs normally on the system QEMU; retry later with:  sudo bash tools/build-qemu-h264.sh"
+  fi
+fi
+# Point VMOS at the H.264 QEMU (software x264enc) only if the binary truly advertises H.264; otherwise keep the system
+# QEMU. This sets WHICH qemu to use; the on/off switch is the Developers page and stays off by default.
+if "$H264_QEMU" -vnc help 2>/dev/null | grep -qi h264; then
+  mkdir -p /etc/systemd/system/vmos.service.d
+  printf '[Service]\nEnvironment=VMOS_QEMU=%s\nEnvironment=VMOS_VNC_H264_ENCODERS=x264enc\n' "$H264_QEMU" > /etc/systemd/system/vmos.service.d/qemu-h264.conf
+  ok "VMOS will use the H.264-capable QEMU (screen encoding is off until you turn it on: Developers page)"
+else
+  rm -f /etc/systemd/system/vmos.service.d/qemu-h264.conf 2>/dev/null || true
+fi
+
 step "5/7  Starting VMOS"
 if [ -d /run/systemd/system ]; then
   if systemctl list-unit-files vmos-net.service >/dev/null 2>&1 && systemctl list-unit-files | grep -q '^vmos-net.service'; then      # replaced by the firewall service (older versions)

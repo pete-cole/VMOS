@@ -451,6 +451,37 @@ export function mount() {
   // ---- joining the Public Preview by e-mail, the mail account that sends the links, and the portal sign-in page switch ----------------------------------------------
   let su = null, suLoading = false;
   const suHost = h("div", {});
+
+  // ---- Screen encoding: the Open H.264 VNC encoding (only does anything on a server whose QEMU was built with it) -------------------------------------------------
+  let vid = null, vidLoading = false;
+  const vidHost = h("div", {});
+  async function vidLoad() {
+    vidLoading = true;
+    try { vid = await api("/api/dev/video"); } catch (e) { vidLoading = false; if (e.code !== "dev-locked") err(e); return; }
+    vidLoading = false;
+    if (dead) return;
+    vidPaint();
+  }
+  async function vidToggle(on) {
+    try {
+      vid = await api("/api/dev/video/h264", { enabled: on });
+      vidPaint();
+      toast(on ? "H.264 screen encoding is on. New machines use it; machines already running keep their current screen until restarted." : "H.264 screen encoding is off.", "ok");
+    } catch (e) { err(e); }
+  }
+  function vidPaint() {
+    if (!vid) return;
+    const on = vid.enabled, supported = vid.supported;
+    clear(vidHost).append(h("div", { class: "card", id: "vid-card" },
+      h("h3", {}, "Screen encoding (H.264)"),
+      h("p", { class: "muted" }, "When this server's QEMU supports it, the screen can be sent as H.264 video. Dragging a window, scrolling and video become far lighter and smoother; a still screen stays as cheap as before. Only the moving parts change."),
+      supported
+        ? h("div", { class: "row", style: { gap: "12px", alignItems: "center", flexWrap: "wrap" } },
+            h("button", { class: on ? "btn" : "btn ghost", onclick: () => vidToggle(!on) }, icon(on ? "power" : "play", 17), on ? "Turn off" : "Turn on"),
+            on ? h("span", { class: "chip ok" }, h("span", { class: "dot lit" }), "On") : h("span", { class: "chip" }, "Off"),
+            h("span", { class: "hint" }, "Uses software encoding; it costs some CPU per awake machine."))
+        : h("div", { class: "dv-note" }, icon("info", 16), h("div", {}, h("b", {}, "This server's QEMU cannot do H.264 yet. "), "Build it on the server with ", h("code", {}, "sudo bash tools/build-qemu-h264.sh"), " and restart Yado One; then this switch turns it on."))));
+  }
   const fld = (label, el, hint) => h("div", { class: "field", style: { textAlign: "left", maxWidth: "420px" } }, h("label", {}, label), el, hint ? h("small", { class: "hint" }, hint) : null);
   const suInput = (label, type, value, ac) => h("input", { class: "input", type, value: value || "", autocomplete: ac || "off", "aria-label": label });
   async function suLoad() {
@@ -769,9 +800,10 @@ export function mount() {
         (st.running || []).length ? h("div", { style: { marginTop: "10px" } }, h("button", { class: "btn", disabled: stopping, onclick: stopRunning }, icon("power", 17), stopping ? "Shutting down…" : `Shut down ${st.running.length === 1 ? "this machine" : `these ${st.running.length} machines`}`)) : null)) : null,
       h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
         st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
-      progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), rolesSection(), termCard(), historyCard(), keyCard());
+      progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), vidHost, rolesSection(), termCard(), historyCard(), keyCard());
     if (!pv && !pvLoading) pvLoad();
     if (!su && !suLoading) suLoad();
+    if (!vid && !vidLoading) vidLoad();
     if (term && term.state !== "closed") requestAnimationFrame(() => { try { term.fit.fit(); } catch { /* hidden */ } });
   }
 

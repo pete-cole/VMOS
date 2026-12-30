@@ -1739,11 +1739,11 @@ class VMOS:
         return {"enabled": self.vnc_h264_on(), "supported": self.vnc_h264_supported(),
                 "encoders": (self.index.kv_get("video:h264_encoders", "") or "") if self.index else ""}
 
-    def set_vnc_h264(self, enabled, admin_pw, encoders=None):
-        """Turn the Open H.264 screen encoding on or off. Takes effect for machines started afterwards; a server whose QEMU
-        does not have the encoding is unaffected either way (the option is only ever added when the qemu binary advertises it)."""
+    def set_vnc_h264(self, enabled, encoders=None):
+        """Turn the Open H.264 screen encoding on or off (the Developers page, which has already authenticated the admin).
+        Takes effect for machines started afterwards; a server whose QEMU does not have the encoding is unaffected either
+        way (the option is only ever added when the qemu binary advertises it)."""
         with self.mu:
-            self.admin(admin_pw, "video.h264.set", enabled=bool(enabled))
             self.index.kv_set("video:h264", "1" if enabled else "0")
             if encoders is not None:
                 self.index.kv_set("video:h264_encoders", str(encoders).strip())
