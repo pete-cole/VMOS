@@ -1,11 +1,10 @@
 {
- "id": "c-20261230-221759",
- "title": "Screen stream: optional H.264 encoding (groundwork)",
- "summary": "Groundwork for smoother full-screen motion: Yado One can now use the Open H.264 VNC encoding when the server's QEMU supports it, switched off by default and with an automatic fallback to today's screen path. No change for anyone until a capable QEMU is deployed.",
+ "id": "c-20261230-232138",
+ "title": "Screen stream H.264: working build recipe + R&D done",
+ "summary": "Captures the reproducible build of an H.264-capable QEMU (tools/build-qemu-h264.sh) after proving the H.264 screen stream works end to end, and marks the screen-stream R&D done with the recipe and the remaining rollout decisions. No change to the running product.",
  "changes": [
-  "Screen stream can use H.264 when the QEMU build supports it (off by default; falls back automatically to the standard path)",
-  "New 'video:h264' admin setting and VMOS_VNC_H264 env flag; capability is auto-detected from the qemu binary",
-  "SCRUM board: screen-stream R&D sticky moved to In process with a progress note"
+  "Add tools/build-qemu-h264.sh: one-command reproducible H.264-capable QEMU build (installs to /opt/qemu-h264, leaves system QEMU alone)",
+  "SCRUM board: screen-stream R&D marked done, with the working recipe, the four Ubuntu 22.04 gotchas, and the all-deployments rollout decisions"
  ],
  "pages": [
   {
@@ -14,9 +13,9 @@
    "shot": "deploy/previews/home.png"
   },
   {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
