@@ -1,10 +1,11 @@
 {
- "id": "c-20261230-233324",
- "title": "H.264 screen encoding: all deployments + Developers toggle",
- "summary": "Every Yado install now builds the H.264-capable QEMU and points VMOS at it (best-effort; installs never fail because of it), with a per-server on/off switch on the Developers page. Off by default - a box without the build is unaffected.",
+ "id": "c-20261231-010506",
+ "title": "Full-screen H.264 fix (Windows)",
+ "summary": "Going full screen on a Windows machine no longer crashes it. The fix is built into the H.264 screen-encoding QEMU on every deployment; screen encoding stays off until you switch it on.",
  "changes": [
-  "install.sh builds /opt/qemu-h264 and points VMOS_QEMU at it on every deployment (skippable, idempotent, non-fatal)",
-  "New Developers-page 'Screen encoding (H.264)' card to switch it on/off per server (off by default)"
+  "Fixed the crash when a Windows machine goes full screen with H.264 screen encoding on",
+  "Built the fix into the QEMU build so every server gets it; H.264 still off by default",
+  "Logged the fix (and the reverted drag-lag experiment) on the SCRUM board"
  ],
  "pages": [
   {
@@ -13,9 +14,9 @@
    "shot": "deploy/previews/developers.png"
   },
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
+   "title": "SCRUM board",
+   "route": "scrum",
+   "shot": "deploy/previews/scrum.png"
   }
  ]
 }
