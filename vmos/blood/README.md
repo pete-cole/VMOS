@@ -14,5 +14,5 @@ The pages at `/blood`: a small part of Yado One written in [Blood](https://blood
 After a change here, with Blood 0.0.27:
 
     blood test
-    BLOOD_CPU=generic blood build yadoblood.main --release -o bin/yadoblood-linux-x86_64
+    ./build.sh                                      # not a plain `blood build`: that program does not start on Ubuntu 22.04
     python3 -m pytest tests/test_bloodsite.py      # from the top folder

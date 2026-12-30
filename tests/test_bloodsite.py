@@ -1,6 +1,7 @@
 """The /blood pages (vmos/bloodsite.py): the built Blood program gives the same answers as the Python, is kept at arm's length, and its absence never matters to the rest."""
 import json
 import platform
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -81,3 +82,23 @@ def test_without_the_program_only_this_page_says_so(cfg, monkeypatch, tmp_path):
     cl = TestClient(create_app(cfg, VMOS(cfg)))
     assert cl.get("/blood").status_code == 503 and cl.get("/blood/race").status_code == 503
     assert cl.get("/admin").status_code == 200
+
+
+@needs
+def test_the_program_can_be_loaded_by_ubuntu_22_04():
+    raw = B.binary().read_bytes()
+    assert b"GLIBC_ABI_DT_RELR" not in raw                                            # glibc 2.35 refuses it; vmos/blood/build.sh keeps it out
+    assert max(tuple(map(int, v.split(b"."))) for v in re.findall(rb"GLIBC_(\d+\.\d+)", raw)) <= (2, 35)
+
+
+def test_why_it_would_not_start_is_logged_and_not_shown(monkeypatch, tmp_path, capfd):
+    (tmp_path / "bin").mkdir()
+    f = tmp_path / "bin" / B.binary().name
+    f.write_text("#!/bin/sh\necho the-inside-reason >&2\nexit 3\n")
+    f.chmod(0o755)
+    monkeypatch.setattr(B, "HERE", tmp_path)
+    b = B.Blood()
+    with pytest.raises(B.BloodDown) as e:
+        b.ask("/")
+    b.stop()
+    assert "the-inside-reason" in capfd.readouterr().err and "inside" not in str(e.value)

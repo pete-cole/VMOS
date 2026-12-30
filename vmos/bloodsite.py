@@ -16,6 +16,7 @@ import random
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -99,9 +100,12 @@ class Blood:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
+        errors = os.path.join(self.dir, "errors.txt")
         try:
-            self.proc = subprocess.Popen(self._command(self.port, path), env={}, cwd=self.dir, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with open(errors, "wb") as err:
+                self.proc = subprocess.Popen(self._command(self.port, path), env={}, cwd=self.dir, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
         except OSError as e:
+            print(f"/blood: could not start the Blood program: {e}", file=sys.stderr, flush=True)
             raise BloodDown("the Blood program would not start") from e
         end = time.monotonic() + 5
         while time.monotonic() < end and self.proc.poll() is None:
@@ -110,7 +114,10 @@ class Blood:
                 return
             except OSError:
                 time.sleep(0.02)
+        code = self.proc.poll()
         self._kill()
+        said = Path(errors).read_text(errors="replace").strip()[-400:]                # for the service's own log (journalctl -u vmos), never for the visitor
+        print(f"/blood: the Blood program would not start (exit code {code}): {said}", file=sys.stderr, flush=True)
         raise BloodDown("the Blood program would not start")
 
     def _kill(self):
