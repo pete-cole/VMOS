@@ -1,16 +1,20 @@
 {
- "id": "c-20261230-101830",
- "title": "Undo the Blood page",
- "summary": "Takes away the page at /blood and everything added with it. Yado One is as it was on the evening of 29 December, with the 24 ads still on the SCRUM board.",
+ "id": "c-20261230-105059",
+ "title": "Screen-stream H.264 R&D logged",
+ "summary": "Adds a dev research sticky to the Smart SCRUM board: the plan to cut full-screen-motion bandwidth and lag by adding video-codec (H.264) encoding to the screen stream, plus a testing plan to start shortly. No change to the live product yet.",
  "changes": [
-  "The page at /blood and its program are gone",
-  "The two Blood notes are gone from the SCRUM board"
+  "Smart SCRUM board: new dev sticky 'Screen stream R&D: video-codec (H.264) encoding for full-screen motion' (status: to do)"
  ],
  "pages": [
   {
    "title": "Home",
    "route": "home",
    "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
