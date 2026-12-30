@@ -82,6 +82,55 @@ def kvm_usable() -> bool:
     return os.access("/dev/kvm", os.R_OK | os.W_OK)
 
 
+# --- Screen stream: optional Open H.264 VNC encoding -------------------------------------------
+# The screen is QEMU's built-in VNC server, consumed by noVNC. Classic VNC is change-driven (a
+# static screen sends nothing), but when a large region changes - dragging a window, scrolling, a
+# video - it resends that whole region as fresh JPEG/Tight images every frame. A QEMU built with the
+# "Open H.264 Encoding" (GStreamer) encodes the moving region as inter-frame video instead, while
+# still sending nothing when the screen is static. That encoder is a BUILD-TIME feature of QEMU
+# (out-of-tree at the time of writing), so a stock QEMU does not have it. We therefore never pass the
+# h264 option blind: we ask the actual qemu binary which -vnc options it understands and add only what
+# it advertises, so a server without a capable QEMU (or a capable one with no usable encoder) is
+# untouched and keeps the standard lossy path. The client must also offer the encoding (an H.264-aware
+# noVNC build); when it does not, a capable QEMU simply falls back to the usual encodings.
+_VNC_H264_OPTS: dict[str, frozenset] = {}            # cache: qemu_bin -> supported -vnc option names
+
+
+def _parse_vnc_help(text: str) -> set:
+    """The h264 -vnc option names a `qemu -vnc help` listing offers (empty on a stock build)."""
+    names = {m.group(1) for m in re.finditer(r"(?m)^\s*([a-z0-9][a-z0-9-]*)=", text or "")}
+    return {n for n in ("h264", "h264-encoders") if n in names}
+
+
+def vnc_h264_opts(qemu_bin: str) -> frozenset:
+    """Which H.264 -vnc options this qemu build understands (empty set on a stock build). Cached per binary."""
+    if qemu_bin not in _VNC_H264_OPTS:
+        try:
+            out = subprocess.run([qemu_bin, "-vnc", "help"], capture_output=True, text=True, timeout=10)
+            text = (out.stdout or "") + (out.stderr or "")
+        except Exception:
+            text = ""
+        _VNC_H264_OPTS[qemu_bin] = frozenset(_parse_vnc_help(text))
+    return _VNC_H264_OPTS[qemu_bin]
+
+
+def vnc_extra(cfg) -> str:
+    """The extra ',h264=on[,h264-encoders=...]' for the -vnc line, or '' when it is off or the qemu build cannot do it.
+       Off by default: switched on by the admin setting (cfg.vnc_h264, from 'video:h264') or VMOS_VNC_H264=1, and ALWAYS
+       gated by what the qemu binary actually advertises - so it can never stop a machine starting on a server without it."""
+    want = bool(getattr(cfg, "vnc_h264", False)) or os.environ.get("VMOS_VNC_H264") == "1"
+    if not want:
+        return ""
+    supported = vnc_h264_opts(getattr(cfg, "qemu_bin", "qemu-system-x86_64"))
+    if "h264" not in supported:
+        return ""                                    # a capable QEMU is not installed: stay on the standard path
+    extra = ",h264=on"
+    enc = (getattr(cfg, "vnc_h264_encoders", "") or os.environ.get("VMOS_VNC_H264_ENCODERS", "")).strip()
+    if enc and "h264-encoders" in supported:
+        extra += f",h264-encoders={enc}"
+    return extra
+
+
 def kvm_problem(path="/dev/kvm") -> dict | None:
     """Why this program cannot use hardware virtualization, in plain words, and the command that fixes it: {"detail", "fix", "cmd"}; None when it can (or the device does not exist).
     The usual cause on a server where the device exists is that the device belongs to a group number that is not the 'kvm' group the VMOS services are in (it is made early in the start-up,
@@ -151,7 +200,7 @@ def build_cmd(cfg, vm, nbd_sock, qmp_path, vnc_display, ram_vm_dir, incoming=Fal
     plan = cpu_plan(vm, kvm_usable())
     c = [cfg.qemu_bin, "-name", vm["id"], "-pidfile", f"{cfg.run_dir}/{vm['id']}.pid", *plan["accel"], "-machine", "q35,pflash0=fwcode,pflash1=fwvars" if vm.get("uefi") else "q35", "-cpu", plan["cpu"],
          "-m", str(vm["mem"]), "-smp", plan["smp"], "-device", "VGA" if compat and vm.get("display") != "virtio" else "virtio-vga", "-display", "none",
-         "-vnc", f"127.0.0.1:{vnc_display},password=on,lossy=on", "-qmp", f"unix:{qmp_path},server=on,wait=off",
+         "-vnc", f"127.0.0.1:{vnc_display},password=on,lossy=on" + vnc_extra(cfg), "-qmp", f"unix:{qmp_path},server=on,wait=off",
          "-rtc", ("base=localtime,driftfix=slew" if plan["kvm"] else "base=localtime") if compat else "base=utc",
          "-blockdev", f"driver=nbd,node-name=d0,server.type=unix,server.path={nbd_sock},export={xp}disk0",
          "-device", "virtio-blk-pci,drive=d0,bootindex=1" if disk_virtio else "ide-hd,drive=d0,bus=ide.0,bootindex=1",

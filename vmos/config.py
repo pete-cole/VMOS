@@ -31,6 +31,8 @@ class Config:
     qemu_bin: str = os.environ.get("VMOS_QEMU", "qemu-system-x86_64")
     qemu_img: str = os.environ.get("VMOS_QEMU_IMG", "qemu-img")
     qemu_sandbox: bool = os.environ.get("VMOS_QEMU_SANDBOX", "0") == "1"
+    vnc_h264: bool = os.environ.get("VMOS_VNC_H264", "0") == "1"           # screen stream: use the Open H.264 VNC encoding when the qemu build supports it (off by default; also driven by the 'video:h264' setting). Harmless on a stock qemu: it is only added when the binary advertises it.
+    vnc_h264_encoders: str = os.environ.get("VMOS_VNC_H264_ENCODERS", "")  # optional colon-separated list of allowed gstreamer H.264 encoders (blank = let qemu pick; e.g. "vah264enc" for VA-API, "x264enc" for software)
     net_mode: str = os.environ.get("VMOS_NET", "tap")        # tap | none
     tap_if: str = os.environ.get("VMOS_TAP", "vmtap0")
     vm_subnet: str = os.environ.get("VMOS_SUBNET", "10.77.0.0/24")

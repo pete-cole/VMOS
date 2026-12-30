@@ -25,7 +25,7 @@ from .nbd import Export, NbdServer
 from .perf import MCORES_PER_CORE, Perf
 from .storage import Storage
 from .selftest import NAME as SELFTEST_NAME
-from .runtime import Pool, find_ovmf
+from .runtime import Pool, find_ovmf, vnc_h264_opts
 from . import capacity as _cap
 from .vault import AuthError, Vault
 
@@ -135,6 +135,7 @@ class VMOS:
         kill_stale_qemu(c.run_dir)
         lap("start")
         self.index = Index(c.vault_dir / "index.enc", v.subkey("index"))
+        self._apply_vnc_h264()                         # honour a stored screen-encoding setting from the moment the vault is open
         lap("index")
         self.audit = Audit(c.vault_dir / "audit.log", v.subkey("audit"))
         lap("audit")
@@ -1717,6 +1718,38 @@ class VMOS:
     def multi_on(self):
         """May more than one machine be awake? Yes while the server can do it (it has a pool) and the lab switch on the System page has not been turned off."""
         return bool(self._pool) and bool(self.index) and self.index.kv_get("multi:enabled", "1") != "0"
+
+    def vnc_h264_supported(self):
+        """Whether THIS server's QEMU build actually offers the Open H.264 VNC encoding. On a stock QEMU this is False,
+        so the switch below is a safe no-op: machines keep the standard lossy screen path and nothing can fail to start."""
+        return "h264" in vnc_h264_opts(self.cfg.qemu_bin)
+
+    def vnc_h264_on(self):
+        """Is the Open H.264 screen encoding switched on? (Off by default; only does anything where vnc_h264_supported() is True.)"""
+        return bool(self.index) and self.index.kv_get("video:h264", "0") == "1"
+
+    def _apply_vnc_h264(self):
+        """Copy the stored 'video:h264' setting onto cfg, which is all build_cmd sees when it launches a machine."""
+        if self.index:
+            self.cfg.vnc_h264 = self.index.kv_get("video:h264", "0") == "1"
+            self.cfg.vnc_h264_encoders = self.index.kv_get("video:h264_encoders", "") or ""
+
+    def vnc_h264_status(self):
+        """For the System/Developers page: whether the encoding is switched on, and whether this server's QEMU can actually do it."""
+        return {"enabled": self.vnc_h264_on(), "supported": self.vnc_h264_supported(),
+                "encoders": (self.index.kv_get("video:h264_encoders", "") or "") if self.index else ""}
+
+    def set_vnc_h264(self, enabled, admin_pw, encoders=None):
+        """Turn the Open H.264 screen encoding on or off. Takes effect for machines started afterwards; a server whose QEMU
+        does not have the encoding is unaffected either way (the option is only ever added when the qemu binary advertises it)."""
+        with self.mu:
+            self.admin(admin_pw, "video.h264.set", enabled=bool(enabled))
+            self.index.kv_set("video:h264", "1" if enabled else "0")
+            if encoders is not None:
+                self.index.kv_set("video:h264_encoders", str(encoders).strip())
+            self.index.save()
+            self._apply_vnc_h264()
+            return self.vnc_h264_status()
 
     def _awake_rows(self):
         rows = []
