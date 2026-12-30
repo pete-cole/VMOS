@@ -1,11 +1,10 @@
 {
- "id": "c-20261230-100432",
- "title": "Yado One in Blood, at /blood",
- "summary": "A new page at /blood is served by a program written in the language Blood, and races it against today's Python on real Yado One work. Everything else stays as it was.",
+ "id": "c-20261230-101259",
+ "title": "Fix: the Blood page starts",
+ "summary": "The page at /blood said the Blood program would not start. The program is now built in a form that Ubuntu 22.04 can run.",
  "changes": [
-  "A page at /blood, open to everybody, with a race between Blood and Python on this server",
-  "The Blood program gets made-up data only: no sign-ins, no vault, no machines",
-  "The SCRUM board also lists the 24 new-feature ads from the earlier preview"
+  "The page at /blood opens and runs the race",
+  "If the program ever fails to start, the reason is written to the server's log"
  ],
  "pages": [
   {
