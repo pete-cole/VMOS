@@ -1,16 +1,20 @@
 {
- "id": "c-20261230-101259",
- "title": "Fix: the Blood page starts",
- "summary": "The page at /blood said the Blood program would not start. The program is now built in a form that Ubuntu 22.04 can run.",
+ "id": "c-20261229-224256",
+ "title": "SCRUM board: new-feature ad campaign logged",
+ "summary": "Internal record only: the Smart SCRUM Board now lists the 24 Metricool ads created for the VM Care and VPN-app-unlock features. No user-facing page changes.",
  "changes": [
-  "The page at /blood opens and runs the race",
-  "If the program ever fails to start, the reason is written to the server's log"
+  "Added 24 marketing stickies (19 VM Care + 5 VPN-app unlock) for the Jan 7-30 Public Preview campaign"
  ],
  "pages": [
   {
-   "title": "Yado One in Blood",
-   "route": "blood",
-   "shot": "deploy/previews/blood.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
