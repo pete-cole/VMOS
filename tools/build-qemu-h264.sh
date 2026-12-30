@@ -44,6 +44,15 @@ sed -i "s/>=1.22.0/>=1.20.0/g" meson.build
 # flags a keyframe, so dropping the two asserts lets resizing work instead of crashing.
 sed -i '/g_assert(width == vs->client_width);/d; /g_assert(height == vs->client_height);/d' ui/vnc-enc-h264.c
 
+# A second fixed-resolution assumption lives in vnc_h264_encoder_init(): it asserts vs->h264 == NULL,
+# i.e. that it is only ever called once. But a guest that changes display mode (e.g. Windows switching
+# resolution when it goes full screen) makes the VNC client re-negotiate encodings, which calls init
+# again while the encoder is still allocated -> the assert ABORTS QEMU and power-kills the guest. The
+# resize is already handled elsewhere (create_encoder_context rebuilds the pipeline for the new size
+# every frame), so init need only be idempotent: if already initialised, keep the encoder and return
+# success instead of asserting (re-allocating would also leak the first encoder).
+sed -i 's/.*h264 == NULL.*/    if (vs->h264 != NULL) {\n        return true;\n    }/' ui/vnc-enc-h264.c
+
 echo "==> [3/5] configure (x86_64 only, GStreamer + crypto + KVM on)"
 # --enable-gcrypt is required: VNC password auth uses DES, which needs a crypto backend (libgcrypt).
 ./configure --prefix="$PREFIX" --target-list=x86_64-softmmu --enable-gstreamer --enable-gcrypt --enable-kvm --enable-slirp
