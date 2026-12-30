@@ -1,21 +1,21 @@
 {
- "id": "c-20261230-232138",
- "title": "Screen stream H.264: working build recipe + R&D done",
- "summary": "Captures the reproducible build of an H.264-capable QEMU (tools/build-qemu-h264.sh) after proving the H.264 screen stream works end to end, and marks the screen-stream R&D done with the recipe and the remaining rollout decisions. No change to the running product.",
+ "id": "c-20261230-233324",
+ "title": "H.264 screen encoding: all deployments + Developers toggle",
+ "summary": "Every Yado install now builds the H.264-capable QEMU and points VMOS at it (best-effort; installs never fail because of it), with a per-server on/off switch on the Developers page. Off by default - a box without the build is unaffected.",
  "changes": [
-  "Add tools/build-qemu-h264.sh: one-command reproducible H.264-capable QEMU build (installs to /opt/qemu-h264, leaves system QEMU alone)",
-  "SCRUM board: screen-stream R&D marked done, with the working recipe, the four Ubuntu 22.04 gotchas, and the all-deployments rollout decisions"
+  "install.sh builds /opt/qemu-h264 and points VMOS_QEMU at it on every deployment (skippable, idempotent, non-fatal)",
+  "New Developers-page 'Screen encoding (H.264)' card to switch it on/off per server (off by default)"
  ],
  "pages": [
-  {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
-  },
   {
    "title": "Developers",
    "route": "developers",
    "shot": "deploy/previews/developers.png"
+  },
+  {
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
   }
  ]
 }
