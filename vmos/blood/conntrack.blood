@@ -1,0 +1,110 @@
+namespace yadoblood
+
+/// One line of `conntrack -L`: who opened a connection, to where, and what went each way.
+/// The same work, field for field, as `parse_conntrack` in vmos/fw/store.py.
+@derive(std.Json, Eq, Show)
+pub struct Conn {
+    pub proto: str,
+    pub ttl: u64,
+    pub state: str,
+    pub src: str,
+    pub dst: str,
+    pub sport: str,
+    pub dport: str,
+    pub bytes_out: Option<u64>,
+    pub bytes_in: Option<u64>,
+    pub reply_src: str,
+    pub reply_dst: str,
+    pub replied: bool,
+}
+
+/// A line names every value twice: first as the connection was opened, then the path its answers take.
+@derive(Eq, Show)
+struct Twice { first: Option<str>, second: Option<str> }
+
+fn Twice.none() -> Twice { Twice { first: .None, second: .None } }
+
+fn Twice.put(mut t: Twice, move v: str) {
+    if t.first.is_none() { t.first = .Some(move v) } else if t.second.is_none() { t.second = .Some(move v) }
+}
+
+fn number(o: Option<str>) -> Option<u64> {
+    let .Some(s) = o else { return .None }
+    try { .Some(std.num.parse_u64(s)?) } catch { _ => .None }
+}
+
+fn shouted(s: str) -> bool {
+    let upper = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'a' && b <= 'z' { return false }
+        if b >= 'A' && b <= 'Z' { upper = true }
+    }
+    upper
+}
+
+pub fn parse_line(line: str) -> Option<Conn> {
+    let f = std.text.split_whitespace(line)
+    if f.len() < 4 { return .None }
+    let src = Twice.none()
+    let dst = Twice.none()
+    let sport = Twice.none()
+    let dport = Twice.none()
+    let bytes = Twice.none()
+    let state = ""
+    let replied = true
+    for i in 3..f.len() {
+        let x = f[i]
+        if x.starts_with("[") {
+            if x == "[UNREPLIED]" { replied = false }
+        } else {
+            let at = x.find("=") ?? x.len()
+            if at == x.len() {
+                if i < 6 && state.is_empty() && shouted(x) { state = x.clone() }
+            } else {
+                let v = x[at + 1..x.len()]
+                match x[0..at] {
+                    "src" => src.put(v.clone())
+                    "dst" => dst.put(v.clone())
+                    "sport" => sport.put(v.clone())
+                    "dport" => dport.put(v.clone())
+                    "bytes" => bytes.put(v.clone())
+                    _ => {}
+                }
+            }
+        }
+    }
+    let from = src.first ?? ""
+    let to = dst.first ?? ""
+    if from.is_empty() || to.is_empty() { return .None }
+    .Some(Conn {
+        proto: f[0].clone(), ttl: number(.Some(f[2].clone())) ?? 0, state: state,
+        src: from, dst: to, sport: sport.first ?? "", dport: dport.first ?? "",
+        bytes_out: number(bytes.first), bytes_in: number(bytes.second),
+        reply_src: src.second ?? "", reply_dst: dst.second ?? "", replied: replied,
+    })
+}
+
+pub fn parse_conntrack(text: str) -> Vec<Conn> {
+    let out: Vec<Conn> = []
+    for line in text.lines() {
+        if parse_line(line) is .Some(c) { out.push(c) }
+    }
+    out
+}
+
+test "a line is read as it was opened, not as it was answered" {
+    let line = "tcp      6 431999 ESTABLISHED src=10.77.0.5 dst=1.1.1.1 sport=5000 dport=443 packets=9 bytes=900 src=1.1.1.1 dst=192.168.1.50 sport=443 dport=5000 packets=8 bytes=7000 [ASSURED] mark=0 use=1"
+    let all = parse_conntrack(line)
+    assert all.len() == 1
+    assert all[0].src == "10.77.0.5" && all[0].dst == "1.1.1.1" && all[0].dport == "443"
+    assert all[0].state == "ESTABLISHED" && all[0].ttl == 431999 && all[0].replied
+    assert all[0].bytes_out == .Some(900) && all[0].bytes_in == .Some(7000)
+    assert all[0].reply_src == "1.1.1.1" && all[0].reply_dst == "192.168.1.50"
+}
+
+test "no answer yet, no byte counts, and lines that are not connections" {
+    let all = parse_conntrack("udp 17 29 src=10.0.0.2 dst=8.8.8.8 sport=1 dport=53 [UNREPLIED] src=8.8.8.8 dst=10.0.0.2 sport=53 dport=1\n\nshort line\nudp 17 5 src= dst=1.1.1.1 sport=1")
+    assert all.len() == 1
+    assert !all[0].replied && all[0].state == "" && all[0].bytes_out == .None
+}

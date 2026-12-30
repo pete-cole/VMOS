@@ -29,6 +29,7 @@ from .rfbpump import RfbPump
 from . import previewgate, visitor
 from . import approveapi, selftest, syscheck, trust
 from . import desktop as desktopmod
+from .bloodsite import PAGES as BLOOD_PAGES, Blood, BloodDown
 from .adminwin import CHOICES as WINDOW_CHOICES
 from .vault import AuthError, LockedOut, WINDOW_KEY
 from .stagemode import build_info
@@ -583,6 +584,26 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         if not valid_token(tok) or pv_console(tok):
             return RedirectResponse("/admin", status_code=302, headers={"Cache-Control": "no-store"})
         return FileResponse(Path(__file__).parent / "scrumboard.html", headers={"Cache-Control": "no-store"})
+
+    # A small part of Yado One written in Blood, to compare with the Python (vmos/bloodsite.py). Public like the guide: made-up data only, and nothing a visitor sends is passed on.
+    blood = Blood()
+
+    @app.get("/blood")
+    @app.get("/blood/")
+    @app.get("/blood/app.js")
+    def blood_page(request: Request):
+        path, kind = BLOOD_PAGES["app.js" if request.url.path.endswith("app.js") else ""]
+        try:
+            return Response(blood.ask(path), media_type=kind)
+        except BloodDown as e:
+            return Response(f"This page is not available right now: {e}. The rest of Yado One is not affected.", 503, media_type="text/plain")
+
+    @app.get("/blood/race")
+    def blood_race():
+        try:
+            return blood.race()
+        except BloodDown as e:
+            return JSONResponse({"error": str(e)}, 503)
 
     # The certificate, for a PC that should stop warning about it (vmos/trust.py). Public like the guide: it is the certificate every visitor is shown anyway, never the key.
     @app.get("/trust", response_class=HTMLResponse)

@@ -1,0 +1,57 @@
+namespace yadoblood
+
+/// What one run of the race found, so the Python side can check that both did the same work.
+@derive(std.Json)
+struct Race { ms: Vec<f64>, connections: u64, bytes_out: u64, bytes_in: u64, unanswered: u64 }
+
+const ROUNDS: u64 = 5
+
+fn race(path: str) -> Race needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    let r = Race { ms: [], connections: 0, bytes_out: 0, bytes_in: 0, unanswered: 0 }
+    for round in 0..ROUNDS {
+        let t0 = std.sys.Clock.now()
+        let all = parse_conntrack(text)
+        let took = std.sys.Clock.now() - t0
+        r.ms.push(took.to_f64() / 1000000.0)
+        if round == 0 {
+            r.connections = all.len()
+            for c in all {
+                r.bytes_out += c.bytes_out ?? 0
+                r.bytes_in += c.bytes_in ?? 0
+                if !c.replied { r.unanswered += 1 }
+            }
+        }
+    }
+    r
+}
+
+layer Site(sample: str): http.App needs { std.sys.Fs, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/app.js", 1)?
+        b.add(.Get, "/race", 2)?
+        b.add(.Get, "/parsed", 3)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        match req.route_id {
+            0 => http.Response.text(200, PAGE.clone()).with_content_type("text/html; charset=utf-8")
+            1 => http.Response.text(200, SCRIPT.clone()).with_content_type("text/javascript; charset=utf-8")
+            2 => try { http.Response.json(200, race(sample)?) } catch { _ => http.Response.status(500) }
+            _ => try { http.Response.json(200, parse_conntrack(std.sys.Fs.read_text(sample)?)) } catch { _ => http.Response.status(500) }
+        }
+    }
+}
+
+/// yadoblood PORT SAMPLE: serves the /blood pages on 127.0.0.1 only. vmos/bloodsite.py starts it and stands in front of it.
+pub fn main() -> u8 needs { std.sys.Env } {
+    let args = std.os.args()
+    if args.len() < 2 { return 2 }
+    let port = std.num.parse_u64(args[0]) ?? 0
+    if port == 0 || port > 65535 { return 2 }
+    provide { std.sys.Host, Site(args[1].clone()) } {
+        try { http.serve(port.to_u16())?; 0 } catch { _ => 1 }
+    }
+}
