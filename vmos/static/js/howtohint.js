@@ -25,8 +25,9 @@ export function mountHowtoHint() {
     if (!b || b.offsetParent === null) { wrap.style.display = "none"; return; }
     const r = b.getBoundingClientRect();
     wrap.style.display = "";
-    wrap.style.left = `${Math.max(10, r.left - 150)}px`;                    // lower-left of the button...
-    wrap.style.top = `${r.bottom + 6}px`;                                   // ...just below it, arrow pointing back up-right
+    const tipW = tip.offsetWidth || 150;                                    // centre the pill directly under the button (its 30px indent keeps it above the arrow)
+    wrap.style.left = `${Math.max(10, r.left + (r.width - tipW) / 2 - 30)}px`;
+    wrap.style.top = `${r.bottom + 6}px`;                                   // just below the button, arrow curving up to it
   }
   const on = (ev, fn) => { addEventListener(ev, fn); return () => removeEventListener(ev, fn); };
   const offResize = on("resize", place), offHash = on("hashchange", () => setTimeout(place, 60));
