@@ -812,7 +812,7 @@ export function mount() {
         (st.running || []).length ? h("div", { style: { marginTop: "10px" } }, h("button", { class: "btn", disabled: stopping, onclick: stopRunning }, icon("power", 17), stopping ? "Shutting down…" : `Shut down ${st.running.length === 1 ? "this machine" : `these ${st.running.length} machines`}`)) : null)) : null,
       h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
         st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
-      progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), vidHost, rolesSection(), termCard(), historyCard(), keyCard());
+      termCard(), progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), vidHost, rolesSection(), historyCard(), keyCard());
     if (!pv && !pvLoading) pvLoad();
     if (!su && !suLoading) suLoad();
     if (!vid && !vidLoading) vidLoad();
