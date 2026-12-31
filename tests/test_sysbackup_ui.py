@@ -1,5 +1,5 @@
 """YadoOne System Backup and DR, and Archive System Backups -- the two cards moved onto the Backup and Disaster Recovery page from the old
-"Passwords & backups" tab on Security and Vulnerabilities -- in a real browser, with the server's answers made up: a set that was never finished
+"Passwords & backups" tab on Vulnerabilities | Patching -- in a real browser, with the server's answers made up: a set that was never finished
 is marked, the restore commands list the sets oldest first up to the last finished one, archiving shows a progress bar and can be cancelled, and
 Manage archives lists and deletes a remote archive."""
 import functools
