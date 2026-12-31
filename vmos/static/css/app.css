@@ -515,6 +515,9 @@ button.db-engine{cursor:pointer}button.db-engine:hover{border-color:var(--faint)
 .pv-welcome{font:500 20px var(--display);color:var(--muted)}.pv-welcome .yw{color:var(--text);font-size:1.12em}
 .pv-under{margin:10px 0 4px}.pv-comments{gap:8px}
 .btn.pv-comments-top{background:#F07A1A;color:#fff;font-weight:800;border:2px solid var(--ice);box-shadow:0 0 0 1px color-mix(in srgb,var(--ice) 35%,transparent);white-space:nowrap;gap:7px}
+.btn.pv-join-orange{color:#F07A1A;border-color:#F07A1A;font-weight:800}
+.btn.pv-join-orange svg{color:#F07A1A}
+.btn.pv-join-orange:hover{border-color:#F07A1A;background:color-mix(in srgb,#F07A1A 12%,transparent)}
 .btn.pv-comments-top:hover{background:#ff8d2f;color:#fff}.btn.pv-comments-top svg{color:#fff}
 .pv-kinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
 .pv-kind{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;background:var(--surface2)}.pv-kind:has(input:checked){border-color:var(--ice,var(--text))}

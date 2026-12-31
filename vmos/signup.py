@@ -31,6 +31,7 @@ from urllib.parse import urlparse
 from .crypto import PolicyError, check_policy
 from .limits import Limiter
 from .mailer import ADDR_RE, MailError, Mailer
+from .previewer import MADE_MINUTES
 
 TTL = 15 * 60                                       # a link works for fifteen minutes
 MAX_PENDING, MAX_MEMBERS = 3000, 2000
@@ -134,7 +135,7 @@ class Signup:
         """What the public /preview page may know."""
         ok = bool(self.c.vault.unlocked and self.c.index)
         return {"open": ok and self.c.previewer.enabled(), "signup": ok and self.available(), "portal": ok and self.portal_open(),
-                "ttl_hours": self.ttl_hours() if ok else 0, "shared": ok and bool(self.c.previewer.given())}
+                "ttl_hours": self.ttl_hours() if ok else 0, "shared": ok and bool(self.c.previewer.given()), "minutes": MADE_MINUTES}
 
     def status(self) -> dict:
         pv = self.c.previewer

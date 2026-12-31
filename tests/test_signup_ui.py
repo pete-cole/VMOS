@@ -41,7 +41,7 @@ def page(browser, site, path="/preview"):
 def test_ask_for_a_link_open_it_choose_a_password_and_land_signed_in(browser, site):
     pg = page(browser, site)
     pg.wait_for_selector("input[aria-label='E-mail address']")
-    pg.click("text=New here? Get a link by e-mail")
+    pg.click("text=Create a Public Preview Account")
     pg.fill("input[aria-label='E-mail address']", "Sam@Example.com")
     pg.click("button:has-text('E-mail me a link')")
     pg.wait_for_selector("text=Check your e-mail")
@@ -78,15 +78,21 @@ def test_a_wrong_password_on_the_front_door_is_a_plain_message(browser, site):
     pg.wait_for_selector("text=Wrong user name or password")
 
 
-def test_the_sign_in_page_offers_a_way_to_join_the_public_preview(browser, site):
+def test_the_preview_page_offers_a_way_to_join_the_public_preview(browser, site):
+    pg = page(browser, site)                                                                # the /preview front door, not the portal
+    pg.wait_for_selector("input[aria-label='E-mail address']")
+    pg.wait_for_selector("a:has-text('Create a Public Preview Account')")                   # the orange call-to-action (the portal no longer carries it)
+    pg.click("a:has-text('Create a Public Preview Account')")
+    pg.wait_for_selector("h1:has-text('Join the Public Preview')")                          # straight to the e-mail form
+    assert pg.locator("input[aria-label='E-mail address']").count() == 1
+    assert pg.errors == []
+
+
+def test_the_portal_sign_in_page_has_no_preview_join_button(browser, site):
     pg = page(browser, site, "/portal")
     pg.wait_for_selector("h1:has-text('Sign in')")
-    pg.wait_for_selector("a:has-text('Create a Public Preview Account')")
-    assert pg.get_attribute("a:has-text('Create a Public Preview Account')", "href") == "/preview#join"
-    pg.click("a:has-text('Create a Public Preview Account')")
-    pg.wait_for_url("**/preview#join")
-    pg.wait_for_selector("h1:has-text('Join the Public Preview')")                          # straight to the e-mail form, not the sign-in page first
-    assert pg.locator("input[aria-label='E-mail address']").count() == 1
+    pg.wait_for_timeout(500)
+    assert pg.locator("a:has-text('Create a Public Preview Account')").count() == 0         # creating a preview account lives on /preview now, not on the portal
     assert pg.errors == []
 
 
@@ -132,7 +138,7 @@ def test_the_front_door_says_the_machine_is_shared_and_resets_and_says_nothing_u
     body = pg.inner_text("body")
     assert "shares one demo machine" in body and "set back to a clean copy" in body and "24 hours" in body
     assert "do not see" not in body and "do not see others" not in body           # never claims an isolation the shared machine does not have
-    pg.click("text=New here? Get a link by e-mail")
+    pg.click("text=Create a Public Preview Account")
     body = pg.inner_text("body")
     assert "shares one demo machine" in body and "24 hours" in body
 

@@ -67,15 +67,13 @@ async function login() {
     try { const st = await api("/api/portal/login", { name: name.value, password: pw.value }); pw.value = ""; if (toAdmin(st)) return; render(st); }
     catch (er) { err.textContent = er.message; form.classList.remove("shake"); void form.offsetWidth; form.classList.add("shake"); btn.disabled = false; pw.select(); }
   } }, h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "User name"), name), h("div", { class: "field", style: { textAlign: "left" } }, h("label", {}, "Password"), pw), btn, err);
-  const pvJoin = h("div", { class: "pv-join" });
-  card(h("h1", {}, "Sign in"), h("p", { class: "muted", style: { margin: "6px 0 22px" } }, "You will land on your own machine."), form, pvJoin,
+  card(h("h1", {}, "Sign in"), h("p", { class: "muted", style: { margin: "6px 0 22px" } }, "You will land on your own machine."), form,
     h("p", { class: "hint", style: { marginTop: "14px" } }, "Do you sign in with a domain account? Type it just as you do at your computer, for example ", h("b", {}, "CORP\\yourname"), ", and your domain password."),
     location.protocol === "https:" ? h("p", { class: "hint", style: { marginTop: "16px" } }, "Does your browser warn about the certificate? ", h("a", { href: "/trust" }, "Trust this server on your PC"), ".") : null,
     !secure ? h("div", { class: "chip warn", style: { marginTop: "18px", whiteSpace: "normal", textAlign: "left", borderRadius: "14px", padding: "10px 12px" } }, icon("alert", 15), "This connection isn't encrypted. Don't type your password until your administrator gives you an https:// address.") : null);
   setTimeout(() => name.focus(), 30);
   getAppCard().then((c) => { if (c && view === "login" && !$(".getapp", root)) $(".lockcard", root).append(c); });          // "Install as an app" on the sign-in page (PWA; the downloadable Windows/Ubuntu apps were retired)
   // Just looking around, no account yet? Only shown once e-mail sign-up is actually open (reuses the preview state fetched above, so a closed or unreachable Preview never shows a dead button).
-  if (pg.signup && view === "login") clear(pvJoin).append(h("a", { class: "btn ghost block", href: "/preview#join", style: { marginTop: "10px" } }, icon("key", 16), "Create a Public Preview Account"));
 }
 
 /* Before the Public Preview opens, the portal is a friendly countdown instead of a sign-in box (the Login option is removed while the Public Preview is disabled). */
