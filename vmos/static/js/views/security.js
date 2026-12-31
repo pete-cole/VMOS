@@ -125,7 +125,7 @@ export function mount() {
   }
 
   const TABVIEW = { vulns: (a) => vulns.mount(a), machines: (a) => machines.mount(a), history: (a) => history.mount(a), sources: (a) => sources.mount(a), account: () => account.mount("account"), log: () => account.mount("log") };
-  const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Vulnerabilities | Patching"),
+  const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Vulnerability Patching"),
     h("p", {}, "Yado One keeps a list of what is installed on every machine and checks it each day against public vulnerability databases. When something is wrong it tells you which machines are affected, patches them with one click, and then proves the patch worked."))),
   tourNudge("security"), banner, jobBox, strip, body);
   app.badge = () => paintBanner();
