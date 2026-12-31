@@ -62,7 +62,8 @@ export function mountAdvanced(host, { goDirectory } = {}) {
       h("h2", {}, c.title), h("p", {}, c.detail), learn);
     clear(root).append(headCard, c.id === "dns" ? dnsService() : c.id === "auditing" ? auditService() : c.id === "trusts" ? trustsService()
       : c.id === "tiering" ? privilegedService() : c.id === "password_policies" ? pwdPolicyService() : c.id === "backup" ? backupService()
-      : c.id === "recovery" ? recoveryService() : c.id === "schema" ? schemaService() : h("div"));
+      : c.id === "recovery" ? recoveryService() : c.id === "schema" ? schemaService()
+      : c.id === "service_accounts" ? serviceAccountsService() : h("div"));
   }
 
   // ---- DNS ------------------------------------------------------------------------------------------------------------------------
@@ -452,6 +453,58 @@ export function mountAdvanced(host, { goDirectory } = {}) {
     }
     loadSchema();
     return h("div", { class: "stack", style: { gap: "18px" } }, viewCard, addCard);
+  }
+
+  // ---- Service Accounts (Linux/Unix gMSA) -----------------------------------------------------------------------------------------
+  function serviceAccountsService() {
+    const out = h("div", { class: "stack", style: { gap: "18px" } });
+    const listCard = h("div", { class: "card" }, h("h3", {}, "Service accounts"));
+    const listOut = h("div");
+    listCard.append(listOut);
+    const makeWrap = h("div");
+    out.append(listCard, makeWrap);
+    let sName = "", sHost = "", sPr = "";
+    const planOut = h("div");
+    async function load() {
+      clear(listOut).append(note("info", "Reading service accounts…"));
+      try {
+        const r = await api("/api/directory/advanced/service-accounts");
+        if (!r.supported) {
+          clear(makeWrap);
+          clear(listOut).append(note("warn", h("b", {}, `Your directory server runs Samba ${r.samba || "(unknown)"}. `),
+            "Group managed service accounts need Samba 4.21 or newer. Rebuild the system disc once your Ubuntu base includes it (Directory tab → Build a newer system disc)."));
+          return;
+        }
+        clear(listOut).append(
+          note("warn", h("b", {}, "Linux and Unix services only. "), "A gMSA made on a domain Yado One set up from scratch cannot be used by Windows computers (a known Samba limitation). For a Windows service, use an ordinary account for now."),
+          r.accounts.length
+            ? h("table", { class: "dir-table" }, h("thead", {}, h("tr", {}, ["Name", "Host", "Created"].map((x) => h("th", {}, x)))),
+              h("tbody", {}, r.accounts.map((s) => h("tr", {}, h("td", {}, h("b", {}, s.name)), h("td", {}, s.host || "—"), h("td", {}, fmtDel(s.created))))))
+            : note("ok", "No service accounts yet — make one below."));
+        makeCard();
+      } catch (e) { clear(listOut).append(note("bad", e.message)); }
+    }
+    function makeCard() {
+      clear(makeWrap).append(h("div", { class: "card" }, h("h3", {}, "Create a service account"),
+        h("p", { class: "muted" }, "This builds the exact commands; you run them on the directory server. The directory keeps and rotates the password — nobody sets it. List the computers or users allowed to fetch it (a computer ends with a $)."),
+        field("Name", h("input", { class: "input", placeholder: "webapp01", oninput: (e) => { sName = e.target.value; } })),
+        field("DNS host name", h("input", { class: "input", placeholder: "webapp01.corp.local", oninput: (e) => { sHost = e.target.value; } })),
+        field("Who may fetch the password", h("input", { class: "input", placeholder: "LINUXBOX$, another-host$", oninput: (e) => { sPr = e.target.value; } })),
+        h("button", { class: "btn", type: "button", onclick: plan }, "Build the commands"), planOut));
+    }
+    async function plan() {
+      try {
+        const r = await api("/api/directory/advanced/service-accounts/create-plan", { name: sName, dns_host: sHost, principals: sPr });
+        clear(planOut).append(
+          note("ok", "Run these on the directory server, in order:"),
+          ...r.commands.map((c) => codeBlock(c)),
+          h("h4", { style: { margin: "14px 0 4px" } }, "How a Linux service gets its password"),
+          h("p", { class: "hint" }, "On a listed Linux box, these fetch a Kerberos ticket and show the current password:"),
+          ...r.retrieve.map((c) => codeBlock(c)));
+      } catch (e) { clear(planOut).append(note("bad", e.message)); }
+    }
+    load();
+    return out;
   }
 
   start();

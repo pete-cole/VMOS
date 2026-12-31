@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 
-VERSION = 7                                  # 7: Object Recovery (recovery.list/restore) and Schema view (schema.list); 6: a start-up GPO can carry a PowerShell script (gpo.write accepts Machine\Scripts\Startup files + psscripts.ini); 5: the Terminal tab runs samba-tool and a few read-only tools (shell.run); 4: browsing DNS zones and records, and testing a DNS name (dns.*); 3: group policy objects (gpo.*) and the security id of each group
+VERSION = 8                                  # 8: Service Accounts view (svcacct.list, gMSA); 7: Object Recovery (recovery.list/restore) and Schema view (schema.list); 6: a start-up GPO can carry a PowerShell script (gpo.write accepts Machine\Scripts\Startup files + psscripts.ini); 5: the Terminal tab runs samba-tool and a few read-only tools (shell.run); 4: browsing DNS zones and records, and testing a DNS name (dns.*); 3: group policy objects (gpo.*) and the security id of each group
 ROOT = os.environ.get("VMOS_DIR_ROOT", "")
 NOSYSTEMD = os.environ.get("VMOS_DIR_NOSYSTEMD") == "1"
 MAX_LINE = 1 << 20
@@ -1196,6 +1196,29 @@ def cmd_schema_list(a, ev):
     return {"classes": classes, "attributes": attrs}
 
 
+# ---- Advanced Services: Service Accounts (gMSA) -- READ ONLY here. Creating one is a command the administrator runs (host-side
+# command-builder), and only for Linux/Unix services: a gMSA created on a Samba-provisioned-from-scratch domain cannot be used by
+# Windows clients (error 1069), which is why the page offers only the Linux path. Needs Samba 4.21+, checked host-side. -------------
+def cmd_svcacct_list(a, ev):
+    need_running()
+    import ldb
+    db = samdb()
+    base = db.get_default_basedn()
+    try:
+        c = ldb.Dn(db, "CN=Managed Service Accounts")
+        c.add_base(base)
+        res = db.search(base=c, scope=ldb.SCOPE_ONELEVEL, expression="(objectClass=msDS-GroupManagedServiceAccount)",
+                        attrs=["sAMAccountName", "dNSHostName", "whenCreated", "servicePrincipalName"])
+    except ldb.LdbError:
+        return {"accounts": []}                                          # no Managed Service Accounts container / none yet
+    out = []
+    for m in res:
+        out.append({"name": _s(m, "sAMAccountName").rstrip("$"), "host": _s(m, "dNSHostName"), "created": _s(m, "whenCreated")[:14],
+                    "spns": [str(x) for x in (m.get("servicePrincipalName") or [])]})
+    out.sort(key=lambda o: o["name"].lower())
+    return {"accounts": out}
+
+
 # ---- group policy objects -------------------------------------------------------------------------------------------------------
 # A policy is an object in the directory (its name, version, links and who it applies to) plus a folder in SYSVOL (the files Windows reads). The host sends the finished files;
 # this program only writes the fixed file names it knows, into the policy's own folder, and keeps the object, the version numbers and the file permissions in step.
@@ -1732,7 +1755,8 @@ COMMANDS = {"status": cmd_status, "provision": cmd_provision, "selftest": cmd_se
             "gpo.list": cmd_gpo_list, "gpo.read": cmd_gpo_read, "gpo.write": cmd_gpo_write, "gpo.link": cmd_gpo_link, "gpo.delete": cmd_gpo_delete,
             "dns.zones": cmd_dns_zones, "dns.records": cmd_dns_records, "dns.test": cmd_dns_test, "trust.list": cmd_trust_list,
             "privileged.audit": cmd_privileged_audit, "shell.run": cmd_shell_run,
-            "recovery.list": cmd_recovery_list, "recovery.restore": cmd_recovery_restore, "schema.list": cmd_schema_list}
+            "recovery.list": cmd_recovery_list, "recovery.restore": cmd_recovery_restore, "schema.list": cmd_schema_list,
+            "svcacct.list": cmd_svcacct_list}
 
 
 # ---- the conversation with the host ----------------------------------------------------------------------------------------------

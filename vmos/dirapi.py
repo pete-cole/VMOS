@@ -243,6 +243,12 @@ class SchemaAddPlanIn(BaseModel):
     single: bool = True
 
 
+class SvcAcctCreatePlanIn(BaseModel):
+    name: str = Field("", max_length=32)
+    dns_host: str = Field("", max_length=253)
+    principals: str = Field("", max_length=2000)
+
+
 def register(app, core, S):
     def svc():
         if not core.directory:
@@ -560,3 +566,11 @@ def register(app, core, S):
     @app.post("/api/directory/advanced/schema/add-plan", dependencies=S)
     def adv_schema_add_plan(b: SchemaAddPlanIn):
         return svc().schema_add_attribute_plan(b.name, b.oid, b.syntax, b.single)
+
+    @app.get("/api/directory/advanced/service-accounts", dependencies=S)
+    def adv_service_accounts():
+        return svc().service_accounts_list()
+
+    @app.post("/api/directory/advanced/service-accounts/create-plan", dependencies=S)
+    def adv_service_account_create_plan(b: SvcAcctCreatePlanIn):
+        return svc().service_account_create_plan(b.name, b.dns_host, b.principals)

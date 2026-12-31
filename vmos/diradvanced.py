@@ -84,14 +84,14 @@ CATALOG: list[dict] = [
                "So this page does not make the change for you — it checks your answer and builds the exact command, with the warnings in front of you, and leaves "
                "running it, deliberately and once you are sure, to you.",
      "learn": {"label": "The Active Directory schema", "url": "https://learn.microsoft.com/en-us/windows/win32/ad/the-active-directory-schema"}},
-    {"id": "service_accounts", "title": "Service Accounts", "status": SOON,
-     "summary": "Give an application or a scheduled task its own account with a password Windows changes automatically, instead of a shared password nobody rotates.",
-     "detail": "A service account lets a program sign in to the domain on its own. The modern kind (a “group managed service account”, or gMSA) never needs a "
-               "person to set or remember its password — Windows changes it automatically. Samba only started supporting this recently.",
-     "learn": {"label": "Group Managed Service Accounts", "url": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts-overview"},
-     "why": "Samba added this recently, and administrators have reported it not working for Windows computers on exactly the kind of domain Yado One creates — "
-            "one Samba itself set up from scratch, rather than one Samba joined to an existing Windows domain. Coming in a future update once that is sorted out, "
-            "so this page does not hand you a service account that quietly does not work."},
+    {"id": "service_accounts", "title": "Service Accounts (Linux/Unix)", "status": LIVE,
+     "summary": "Give a Linux or Unix service its own account with a password the directory rotates automatically, instead of a shared password nobody rotates.",
+     "detail": "A service account lets a program sign in to the domain on its own, with a password the directory changes by itself — no shared password for anyone to "
+               "leak or forget. The modern kind is a “group managed service account” (gMSA). On a domain Yado One sets up from scratch, Windows computers cannot yet "
+               "retrieve a gMSA's password — a known Samba limitation (error 1069) — so this page is for Linux and Unix services only: it builds the exact command to "
+               "create the account, says precisely which computers or users may fetch its password, and shows a Linux service how to get it with samba-tool. It needs "
+               "Samba 4.21 or newer on the directory server; if yours is older, the page says so.",
+     "learn": {"label": "Group Managed Service Accounts", "url": "https://wiki.samba.org/index.php/Samba_4.21_Features_added/changed#Group_Managed_Service_Accounts"}},
     {"id": "sites", "title": "Sites, Subnets & Replication Topology", "status": MULTI_DC,
      "summary": "Tell the directory which computers are on which office network, so they always talk to the nearest domain controller.",
      "detail": "Sites matter once a domain has domain controllers in more than one place — a computer in a branch office should sign in against the nearby server, "
@@ -531,3 +531,55 @@ def schema_add_attribute_plan(name: str, oid: str, syntax: str, single: bool, ba
     ldif = "\n".join(ldif_lines)
     command = "ldbadd -H /var/lib/samba/private/sam.ldb --option='dsdb:schema update allowed'=true <<'EOF'\n" + ldif + "EOF"
     return {"name": name, "oid": oid, "syntax": s["label"], "single": bool(single), "ldif": ldif, "command": command}
+
+
+# ---- Service Accounts (Linux/Unix gMSA): command-generator only, like Trusts/PSO/Schema. Needs Samba 4.21+ (checked host-side).
+# Only the Linux/Unix path is offered: a gMSA created on a Samba-provisioned-from-scratch domain cannot be used by Windows clients
+# (error 1069), confirmed as recently as Samba 4.23. The commands follow the documented samba-tool syntax. -------------------------
+MIN_SAMBA_SVCACCT = (4, 21)
+RE_SVC_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,18}$")
+RE_PRINCIPAL = re.compile(r"^[A-Za-z0-9._$-]{1,64}$")
+
+
+def samba_at_least(version: str, major: int, minor: int) -> bool:
+    """True when a Samba version string like '4.22.1-Ubuntu' is at least major.minor. An unparseable/empty string is treated as good
+    enough -- we never block on a version we cannot read; the caller decides what 'unknown' means."""
+    m = re.match(r"\s*(\d+)\.(\d+)", str(version or ""))
+    return (int(m.group(1)), int(m.group(2))) >= (major, minor) if m else True
+
+
+def clean_svc_name(name: str) -> str:
+    name = str(name or "").strip().rstrip("$")
+    if not RE_SVC_NAME.match(name):
+        raise DirError("The service account's name must start with a letter and be 1 to 19 letters, digits, hyphens or underscores, like “webapp01”.")
+    return name
+
+
+def svcacct_create_plan(name: str, dns_host: str, principals, base_dn: str) -> dict:
+    """Checks a "create a service account" wizard's answers and returns the exact samba-tool commands. Nothing is written here -- a pure
+    check, no agent call. The retrieval group's members are who may fetch the auto-rotating password. See diradvanced.py's catalog entry."""
+    name = clean_svc_name(name)
+    dns_host = clean_fqdn(dns_host, "The DNS host name")
+    pr = [p.strip() for p in re.split(r"[,\s]+", str(principals or "")) if p.strip()]
+    if not pr:
+        raise DirError("List at least one computer or user allowed to fetch the password, like LINUXBOX$.")
+    if len(pr) > 50:
+        raise DirError("That is more than 50 computers or users for one service account.")
+    for p in pr:
+        if not RE_PRINCIPAL.match(p):
+            raise DirError(f"“{p[:40]}” is not a valid computer or user name. A computer ends with a $, like LINUXBOX$.")
+    base_dn = str(base_dn or "").strip()
+    if not base_dn:
+        raise DirError("The directory's base name is not known yet. Open this page once the directory is running.")
+    group = f"{name}-readers"
+    commands = [
+        f'samba-tool group add "{group}" --group-scope=Global',
+        f'samba-tool group addmembers "{group}" {",".join(pr)}',
+        f"samba-tool service-account create --name={name} --dns-host-name={dns_host}",
+        f'samba-tool service-account group-msa-membership add --name={name} --principal="CN={group},CN=Users,{base_dn}"',
+    ]
+    retrieve = [
+        f"samba-tool user get-kerberos-ticket {name}$ --output-krb5-ccache=/tmp/{name}.ccache",
+        f"samba-tool user getpassword {name}$ --attributes=msDS-ManagedPassword",
+    ]
+    return {"name": name, "dns_host": dns_host, "principals": pr, "group": group, "commands": commands, "retrieve": retrieve}

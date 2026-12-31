@@ -26,7 +26,7 @@ def test_the_catalog_is_consistent():
 
 
 def test_the_live_services_today():
-    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing", "trusts", "tiering", "password_policies", "backup", "recovery", "schema"}
+    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing", "trusts", "tiering", "password_policies", "backup", "recovery", "schema", "service_accounts"}
 
 
 def test_public_catalog_marks_what_can_be_opened():
@@ -34,8 +34,8 @@ def test_public_catalog_marks_what_can_be_opened():
     by = {c["id"]: c for c in pub}
     assert by["dns"]["selectable"] and by["auditing"]["selectable"] and by["trusts"]["selectable"] and by["tiering"]["selectable"]
     assert by["password_policies"]["selectable"] and by["backup"]["selectable"]
-    assert by["recovery"]["selectable"] and by["schema"]["selectable"]
-    assert by["service_accounts"]["selectable"] is False and by["service_accounts"]["reason"]
+    assert by["recovery"]["selectable"] and by["schema"]["selectable"] and by["service_accounts"]["selectable"]
+    assert by["delegation"]["selectable"] is False and by["delegation"]["reason"]
     assert by["sites"]["selectable"] is False and "domain controller" in by["sites"]["reason"]
     assert json_safe(pub)
     # nothing yet turns a multi_dc item selectable, but the plumbing for the day Yado One supports it is there and tested:
@@ -252,7 +252,7 @@ def test_the_preview_shows_the_catalog_and_makes_up_dns_and_audit_data(preview):
     core, d = _ready_preview(preview)
     ov = d.advanced_catalog()
     assert ov["demo"] is True and ov["needs_update"] is False and {c["id"] for c in ov["catalog"] if c["selectable"]} == \
-        {"dns", "auditing", "trusts", "tiering", "password_policies", "backup", "recovery", "schema"}
+        {"dns", "auditing", "trusts", "tiering", "password_policies", "backup", "recovery", "schema", "service_accounts"}
     z = d.dns_zones("administrator", "")
     assert z["demo"] is True and "corp.local" in z["zones"]
     r = d.dns_records("corp.local", "administrator", "")
@@ -417,3 +417,43 @@ def test_recovery_and_schema_in_the_preview(preview):
     plan = d.schema_add_attribute_plan("acmeBadgeId", "1.3.6.1.4.1.99999.1.1", "string", True)
     assert "CN=acmeBadgeId,CN=Schema,CN=Configuration,DC=lab,DC=local" in plan["ldif"]
     assert "attributeSyntax: 2.5.5.12" in plan["ldif"] and "isSingleValued: TRUE" in plan["ldif"]
+
+
+# ---- Service Accounts (Linux/Unix gMSA) ---------------------------------------------------------------------------------------------
+def test_samba_at_least_parses_versions():
+    assert A.samba_at_least("4.22.1-Ubuntu", 4, 21) is True
+    assert A.samba_at_least("4.21.0", 4, 21) is True
+    assert A.samba_at_least("4.19.5-Ubuntu", 4, 21) is False
+    assert A.samba_at_least("5.0.0", 4, 21) is True
+    assert A.samba_at_least("", 4, 21) is True                                      # unknown version: never blocked host-side
+    assert A.samba_at_least("weird", 4, 21) is True
+
+
+def test_svcacct_create_plan_builds_the_samba_tool_commands_and_checks_answers():
+    p = A.svcacct_create_plan("webapp01", "webapp01.corp.local", "LINUXBOX$, other-host$", "DC=corp,DC=local")
+    assert p["name"] == "webapp01" and p["group"] == "webapp01-readers" and p["principals"] == ["LINUXBOX$", "other-host$"]
+    assert any("service-account create --name=webapp01 --dns-host-name=webapp01.corp.local" in c for c in p["commands"])
+    assert any('group-msa-membership add --name=webapp01 --principal="CN=webapp01-readers,CN=Users,DC=corp,DC=local"' in c for c in p["commands"])
+    assert any("get-kerberos-ticket webapp01$" in c for c in p["retrieve"])
+    for name, host, pr in [("bad name!", "h.corp.local", "X$"), ("ok", "h.corp.local", ""), ("ok", "h.corp.local", "no!good")]:
+        with pytest.raises(DirError):
+            A.svcacct_create_plan(name, host, pr, "DC=corp,DC=local")
+    with pytest.raises(DirError):
+        A.svcacct_create_plan("ok", "h.corp.local", "X$", "")                       # no base dn known
+
+
+def test_service_accounts_in_the_preview(preview):
+    core, d = _ready_preview(preview)
+    sa = d.service_accounts_list()
+    assert sa["demo"] is True and sa["supported"] is True and any(a["name"] == "webapp01" for a in sa["accounts"])
+    plan = d.service_account_create_plan("svc01", "svc01.lab.local", "LAB-LINUX$")
+    assert any("service-account create --name=svc01" in c for c in plan["commands"])
+    assert "CN=svc01-readers,CN=Users,DC=lab,DC=local" in " ".join(plan["commands"])
+
+
+def test_service_accounts_gate_blocks_samba_older_than_4_21(preview, monkeypatch):
+    core, d = _ready_preview(preview)
+    monkeypatch.setattr(d, "_demo", lambda: False)                                  # force the real-directory path
+    monkeypatch.setattr(d, "_samba_version", lambda: "4.19.5-Ubuntu")               # ...but an old Samba
+    r = d.service_accounts_list()
+    assert r["supported"] is False and r["accounts"] == [] and "4.19" in r["samba"]  # blocked before any agent call

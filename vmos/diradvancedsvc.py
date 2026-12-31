@@ -203,3 +203,28 @@ class AdvancedMixin:
         agent call: a schema change cannot be undone, so the administrator runs it on the directory server. See diradvanced.py."""
         base_dn = A.base_dn_of((self.conf() or {}).get("domain", ""))
         return A.schema_add_attribute_plan(name, oid, syntax, bool(single), base_dn)
+
+    # ---- Service Accounts (Linux/Unix gMSA) ----------------------------------------------------------------------------------------
+    DEMO_SVCACCTS = [
+        {"name": "webapp01", "host": "webapp01.corp.local", "created": "20261220100000", "spns": ["HTTP/webapp01.corp.local"]},
+        {"name": "backupsvc", "host": "backup.corp.local", "created": "20261215090000", "spns": []},
+    ]
+
+    def _samba_version(self) -> str:
+        return ((self.guest.get("status") or {}).get("samba") or {}).get("version", "")
+
+    def service_accounts_list(self) -> dict:
+        """The Linux/Unix service accounts (gMSAs) the directory keeps, plus whether this Samba is new enough (4.21+) to make them. The
+        card offers only the Linux path -- a gMSA on a Samba-from-scratch domain cannot be used by Windows clients. Read-only; no password."""
+        if self._demo():
+            return {"accounts": list(self.DEMO_SVCACCTS), "samba": "4.22.0", "supported": True, "demo": True}
+        ver = self._samba_version()
+        if not A.samba_at_least(ver, *A.MIN_SAMBA_SVCACCT):
+            return {"accounts": [], "samba": ver, "supported": False, "demo": False}
+        r = self._adv("svcacct.list")
+        return {"accounts": r.get("accounts", []), "samba": ver, "supported": True, "demo": False}
+
+    def service_account_create_plan(self, name, dns_host, principals) -> dict:
+        """Checks a "create a service account" wizard's answers and returns the exact samba-tool commands. A pure check, no agent call."""
+        base_dn = A.base_dn_of((self.conf() or {}).get("domain", ""))
+        return A.svcacct_create_plan(name, dns_host, principals, base_dn)

@@ -279,6 +279,7 @@ AGENT_SHELL = 5                             # the first version of the directory
 AGENT_ADVANCED = 4                          # the first version of the directory server's helper that can browse DNS zones and test DNS (dns.*), for Advanced Services
 AGENT_SCRIPTS = 6                           # the first version that accepts a start-up PowerShell script in a GPO (gpo.write with Machine\Scripts files), for the health-check deploy GPO
 AGENT_ADVANCED2 = 7                          # the first version with Object Recovery (recovery.list/restore) and the Schema view (schema.list), for the second wave of Advanced Services
+AGENT_SVCACCT = 8                            # the first version that can list group managed service accounts (svcacct.list), for the Service Accounts card
 
 
 def alert(aid, level, title, detail="", fix="", cve=""):
