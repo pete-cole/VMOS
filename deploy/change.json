@@ -1,22 +1,16 @@
 {
- "id": "c-20261231-204407",
- "title": "Preview: review every page (incl. all Directory tabs, GPO) except Databases/Dev/App",
- "summary": "Public Preview visitors can now look through every page read-only except Databases, Developers and the phone App — including all Directory Services tabs (Directory, Users and groups, Policy/GPO, Advanced Services, Terminal), plus SmartSecurity, VM Care, Jobs, Backups and Storage.",
+ "id": "c-20261231-205226",
+ "title": "Preview: Databases reviewable (walk the setup, nothing real is built)",
+ "summary": "The Databases page is now in the Public Preview menu. A visitor can walk every step of the database setup on made-up data, with no admin password and nothing real created; the final create is blocked. Every page is now reviewable except Developers and the phone App.",
  "changes": [
-  "All Directory Services tabs (incl. Policy/GPO, Terminal, Advanced) are visible to visitors",
-  "SmartSecurity, VM Care, Jobs, Backups and Storage are now reviewable in the preview",
-  "Read-only: actions that change things stay blocked; Databases stays behind its admin gate"
+  "Databases is in the preview menu and walks its setup wizard on made-up data",
+  "No admin password needed to look; the actual create/build is blocked"
  ],
  "pages": [
   {
-   "title": "Directory Services",
-   "route": "directory",
-   "shot": "deploy/previews/directory.png"
-  },
-  {
-   "title": "SmartSecurity",
-   "route": "smartsec",
-   "shot": "deploy/previews/smartsec.png"
+   "title": "Databases",
+   "route": "databases",
+   "shot": "deploy/previews/databases.png"
   }
  ]
 }
