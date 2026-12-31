@@ -1,10 +1,11 @@
 {
- "id": "c-20261231-191328",
- "title": "Preview: 15-minute machines and sign-out when you leave",
- "summary": "A machine you make in the Public Preview now switches off and is deleted 15 minutes after it is ready (was 20), with the live countdown at the top of every page. And when you close the tab or browse away, you are signed out at once so your machine is freed.",
+ "id": "c-20261231-192503",
+ "title": "Preview: try a Windows machine from a template, and a Things-to-try Home card",
+ "summary": "The Public Preview Home now has a 'Things to try' card pointing visitors at the features they can use. Chief among them: on the Templates page a visitor can create their own Windows machine from the existing Windows template — a quick copy, no install — which auto-deletes with their time.",
  "changes": [
-  "Visitor machines auto-delete after 15 minutes (was 20)",
-  "Closing the tab or leaving the site signs you out and frees your machine"
+  "Home has a 'Things to try' card recommending the allowed features",
+  "Create your own Windows machine from a template on the Templates page (quick copy)",
+  "Your copy auto-deletes after your time is up, like any Preview machine"
  ],
  "pages": [
   {
@@ -13,9 +14,9 @@
    "shot": "deploy/previews/home.png"
   },
   {
-   "title": "Machines",
-   "route": "machines",
-   "shot": "deploy/previews/machines.png"
+   "title": "Templates",
+   "route": "templates",
+   "shot": "deploy/previews/templates.png"
   }
  ]
 }
