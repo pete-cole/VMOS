@@ -1,23 +1,23 @@
 {
- "id": "c-20261231-141139",
- "title": "Preview queue, terminal at top, H.264 fix, SYSVOL deploy GPO",
- "summary": "Four changes waiting together: (1) Public Preview visitor cap + waiting queue + idle cleanup (Developers page); (2) the terminal moved to the top of the Developers page; (3) the installer no longer wipes the H.264 pointer on publish (takes effect on Publish Live only); (4) Directory - 'Deploy with Group Policy' can now write the health-check deploy GPO straight into SYSVOL for computers on Yado One's own Active Directory, no manual GPMC.",
+ "id": "c-20261231-144135",
+ "title": "Advanced Services (Recovery, Schema), queue, terminal, H.264 fix, SYSVOL GPO, rename",
+ "summary": "Today's batch: Directory Advanced Services - Object Recovery and Schema Management are now live (ACLs/Delegation and Service Accounts stay coming-soon, blocked by Samba itself). Plus the Public Preview visitor queue, the Developers terminal moved to the top, the installer no longer wiping the H.264 pointer on publish, the one-click SYSVOL deploy GPO, and the 'Security and Vulnerabilities' menu renamed to 'Vulnerabilities | Patching'.",
  "changes": [
-  "Public Preview: visitor cap (default 5, tunable) with a waiting queue and idle cleanup",
-  "Developers page: terminal moved to the top",
-  "Installer: Publish Live can no longer drop a working H.264 QEMU",
-  "Directory: write the 'Yado One health check' deploy GPO (start-up script + psscripts.ini + Scripts CSE) into SYSVOL automatically; one-click 'Write it into my directory'"
+  "Directory Advanced Services: Object Recovery (view the recycle bin + restore) and Schema Management (view classes/attributes + build the exact add-command) are now live",
+  "Menu: 'Security and Vulnerabilities' renamed to 'Vulnerabilities | Patching' (less confusion with SmartSecurity)",
+  "Public Preview: visitor cap + waiting queue + idle cleanup; Developers terminal moved to the top",
+  "Installer no longer drops a working H.264 QEMU on publish; one-click SYSVOL deploy GPO for the health agent"
  ],
  "pages": [
   {
-   "title": "Developers (terminal at top)",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
-  },
-  {
-   "title": "Directory Services",
+   "title": "Directory Services (Advanced)",
    "route": "directory",
    "shot": "deploy/previews/directory.png"
+  },
+  {
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
