@@ -1,11 +1,11 @@
 {
- "id": "c-20261231-010506",
- "title": "Full-screen H.264 fix (Windows)",
- "summary": "Going full screen on a Windows machine no longer crashes it. The fix is built into the H.264 screen-encoding QEMU on every deployment; screen encoding stays off until you switch it on.",
+ "id": "c-20261231-131657",
+ "title": "Public Preview: visitor cap + waiting queue",
+ "summary": "The Public Preview now admits only so many visitors at once (default 5, set on the Developers page). The rest wait in a queue on the sign-in page and are let in automatically as people leave. Idle visitors are signed out and cleaned up, to keep the host from being overwhelmed.",
  "changes": [
-  "Fixed the crash when a Windows machine goes full screen with H.264 screen encoding on",
-  "Built the fix into the QEMU build so every server gets it; H.264 still off by default",
-  "Logged the fix (and the reverted drag-lag experiment) on the SCRUM board"
+  "A cap on how many visitors use the Public Preview at once, with a first-come waiting queue shown on the sign-in page",
+  "A 'Visitors at once' setting on the Developers page, default 5 and tunable down",
+  "After 15 minutes with no activity a visitor is signed out and their machine and downloaded system are cleaned up"
  ],
  "pages": [
   {
@@ -14,9 +14,9 @@
    "shot": "deploy/previews/developers.png"
   },
   {
-   "title": "SCRUM board",
-   "route": "scrum",
-   "shot": "deploy/previews/scrum.png"
+   "title": "Public Preview sign-in",
+   "route": "preview",
+   "shot": "deploy/previews/preview.png"
   }
  ]
 }
