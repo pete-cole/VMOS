@@ -1470,8 +1470,10 @@ class Directory(PolicyMixin, AdvancedMixin, ShellMixin):
 
     # users, groups and computers: the page asks, the guest does it, the administrator's password and the audit log guard every change
     def _demo(self) -> bool:
-        """A directory that was made in a preview is only a picture: its lists are made-up, so the pages that show people and computers have something to show."""
-        return bool(self.conf()["demo"])
+        """A directory that was made in a preview is only a picture: its lists are made-up, so the pages that show people and computers have something to show.
+        A Public Preview visitor always sees this made-up directory, never the real one -- so they can look through every tab on a live server without seeing real names."""
+        from .previewer import PREVIEW_CTX
+        return bool(self.conf()["demo"]) or bool(PREVIEW_CTX.get())
 
     DEMO_USERS = [{"name": "Administrator", "display": "", "disabled": False, "created": "20261101090000", "locked": False, "description": "Built-in account for administering the domain"},
                   {"name": "alice", "display": "Alice Smith", "disabled": False, "created": "20261102101500", "locked": False, "description": ""},

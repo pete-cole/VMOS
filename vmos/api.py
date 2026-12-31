@@ -1734,7 +1734,14 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/portal/logout")
     def portal_logout(request: Request, response: Response):
         tok = request.cookies.get(CKU)
+        s = portal.sessions.get(tok or "")                           # before the session is gone: a Public Preview visitor who leaves has their machine and downloads scrubbed at once
+        uid = s.uid if s else ""
         portal.logout(tok)
+        if uid and core.previewer.is_preview(uid):
+            try:
+                core.previewer.scrub(uid)
+            except Exception:
+                pass
         gone = [k for k, v in linked.items() if v == tok]            # the console they opened with this sign-in closes too
         for k in gone:
             linked.pop(k, None)

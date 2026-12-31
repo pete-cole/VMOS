@@ -53,6 +53,7 @@ _OWN = [(m, re.compile(p)) for m, p in OWN]
 _MADE = [(m, re.compile(p)) for m, p in MADE]
 _DOWNLOAD = [(m, re.compile(p)) for m, p in DOWNLOAD]
 _TPL = [("POST", re.compile(r"^/api/templates/[^/]+/machine$"))]        # a visitor makes a machine from an offered Windows template
+_DIR = [("GET", re.compile(r"^/api/directory(/.*)?$"))]                  # a visitor may read every Directory Services tab (the data is the made-up one, see directory._demo)
 
 
 def decide(method: str, path: str, query, pv) -> bool:
@@ -75,6 +76,9 @@ def decide(method: str, path: str, query, pv) -> bool:
         if m == method and (g := rx.match(p)):
             return pv.downloading(g.group("j"))
     for m, rx in _TPL:                                                     # making a machine from a template: the handler enforces "an offered (Windows) template only"
+        if m == method and rx.match(p):
+            return True
+    for m, rx in _DIR:                                                     # VIEW every Directory Services tab (users, groups, computers, policy, terminal catalog, advanced). A visitor always sees the made-up directory (directory._demo is forced on under PREVIEW_CTX), never the real one; only reads (GET) are allowed, not the actions that change it
         if m == method and rx.match(p):
             return True
     for m, q in OWN_QUERY:

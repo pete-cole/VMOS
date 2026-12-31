@@ -42,7 +42,7 @@ from .visitor import csv_bytes
 
 PREVIEW_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("yado_preview", default="")     # for the length of one request from a visitor's console: that visitor's person id; otherwise empty
 MAX_GB, MAX_MEM, MAX_CPUS = 16.0, 2048, 2                           # the size of a machine it makes
-MADE_MINUTES = 15                                                  # a machine a visitor makes is switched off and deleted this long after it was made
+MADE_MINUTES = 30                                                  # a machine a visitor makes is switched off and deleted this long after it was made (and at once when their session ends)
 MAX_MADE, MAX_MADE_ALL = 1, 8                                      # how many such machines one visitor, and all visitors together, may have at once
 OWN_MEM = 4096                                                     # memory of a machine a visitor makes: enough for a live desktop
 MADE_PER_HOUR = 6                                                  # and how many one visitor may make in an hour
@@ -244,6 +244,28 @@ class Previewer:
                 if vid not in self._stuck:
                     self._stuck.add(vid)
                     self.c.audit.log("preview.made_delete_failed", vm=vid, why=str(e)[:160])
+
+    def scrub(self, uid: str):
+        """A visitor's session has ended (they left the site or closed the browser): delete every machine they made and every download they started, even if their time was not up, so nothing of
+        theirs is left on the server. Machines the administrator gave to Preview (shared) are never touched; their own comments are kept as feedback."""
+        if not uid or not self.c.index or not self.c.vault.unlocked:
+            return
+        mine = [vid for vid, m in self._made().items() if m.get("by") == uid]
+        for vid in mine:
+            try:
+                self.c._purge_vm(vid)
+                self._stuck.discard(vid)
+                self.c.audit.log("preview.made_deleted", vm=vid, why="visitor left")
+            except Exception:
+                pass
+        if mine:
+            with self.mu:
+                self._set("made", json.dumps({k: v for k, v in self._made().items() if k not in mine}))
+                self.c.index.save()
+        try:
+            self.c.downloads.tidy_visitors(lambda by: by == uid, 0)      # stop and forget their downloads, and delete any installer file left behind
+        except Exception:
+            pass
 
     def given(self) -> list[str]:
         """The machines the administrator has given to Preview (Machines page, Assign to Preview): the administrator's own, shared with it, not sealed."""
