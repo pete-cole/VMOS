@@ -1,11 +1,11 @@
 {
- "id": "c-20261231-201955",
- "title": "Preview: 30-minute machines, scrub-on-leave, and viewable Directory Services",
- "summary": "Visitor machines now last 30 minutes. When a visitor leaves or closes the browser, their machine and downloads are deleted at once. And visitors can now open Directory Services and all its tabs (seeing a made-up directory, never your real one).",
+ "id": "c-20261231-204407",
+ "title": "Preview: review every page (incl. all Directory tabs, GPO) except Databases/Dev/App",
+ "summary": "Public Preview visitors can now look through every page read-only except Databases, Developers and the phone App — including all Directory Services tabs (Directory, Users and groups, Policy/GPO, Advanced Services, Terminal), plus SmartSecurity, VM Care, Jobs, Backups and Storage.",
  "changes": [
-  "Visitor machines last 30 minutes (was 15)",
-  "Leaving or closing the browser deletes the visitor's machine and downloads right away",
-  "Visitors can view Directory Services and all its tabs (demo data, never the real directory)"
+  "All Directory Services tabs (incl. Policy/GPO, Terminal, Advanced) are visible to visitors",
+  "SmartSecurity, VM Care, Jobs, Backups and Storage are now reviewable in the preview",
+  "Read-only: actions that change things stay blocked; Databases stays behind its admin gate"
  ],
  "pages": [
   {
@@ -14,9 +14,9 @@
    "shot": "deploy/previews/directory.png"
   },
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
+   "title": "SmartSecurity",
+   "route": "smartsec",
+   "shot": "deploy/previews/smartsec.png"
   }
  ]
 }
