@@ -1,11 +1,9 @@
 {
- "id": "c-20261231-174040",
- "title": "Server card kernel/one-click fix + today's batch",
- "summary": "The server vulnerability card now separates kernel updates (which need a deliberate reboot) from the one-click non-kernel security updates, so the card's count and the Apply button agree. Bundled with the rest of today's work.",
+ "id": "c-20261231-180955",
+ "title": "Server card: green when nothing to apply",
+ "summary": "The 'This server' card now shows a green border (like clean machines) when a standard update can do nothing more, instead of red. Exploited-with-no-standard-fix stays flagged as its own amber chip with the Ubuntu Pro note.",
  "changes": [
-  "Server card: kernel fixes shown separately from the one-click security-update button (fixes the 'N to apply' vs 'none' mismatch)",
-  "Honest server card + one-click security updates; Advanced Services complete; menu 'Vulnerability Patching'",
-  "Preview queue; Developers terminal at top; H.264 installer fix; SYSVOL deploy GPO"
+  "Server card border is green when there's nothing to apply, amber when there is, no longer red for exploited-no-fix"
  ],
  "pages": [
   {
