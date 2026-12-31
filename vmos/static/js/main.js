@@ -5,6 +5,8 @@ import { go, here } from "./nav.js";
 import { mountUnlock } from "./unlock.js";
 import { mountSetup } from "./setup.js";
 import { startTour, tourChooser } from "./tour.js";
+import { previewIntro } from "./previewintro.js";
+import { mountHowtoHint } from "./howtohint.js";
 import { wake } from "./actions.js";
 import { windowButton } from "./adminwin.js";
 import { maybeAlert } from "./valert.js";
@@ -51,7 +53,8 @@ async function boot() {
   removeFloatingGuide();
   try { await Promise.all([refreshCore(), refreshExtra(), refreshImages()]); } catch (e) { return fatal(e.message); }
   shell(); startPolling(); route();
-  if (!localStorage.getItem("vmos.tour")) setTimeout(offerTour, 700);
+  if (mode.preview) { mountHowtoHint(); setTimeout(() => previewIntro(), 500); }   // a first-time visitor gets the welcome splash and a pointer to per-page help; both remember once seen
+  else if (!localStorage.getItem("vmos.tour")) setTimeout(offerTour, 700);
 }
 function fatal(msg) {
   floatingGuide("index", "Yado One");
@@ -77,7 +80,7 @@ function shell() {
   const person = who ? [h("a", { class: "btn sm", href: "/portal", title: "Start one of your own machines" }, icon("monitor", 15), "My machines")] : [];
   clear(root).append(h("div", { class: "shell" },
     h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, brandMark(64), wordmark()), ...shown.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: `top ${pvm ? "pvtop" : ""}` }, resident, h("span", { class: "spacer" }), ...pvLeft, ...pvChip, commentsTopButton(), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, ...(pvm ? [] : [windowButton(), lock]), guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("div", { class: "main" }, h("header", { class: `top ${pvm ? "pvtop" : ""}` }, resident, h("span", { class: "spacer" }), ...pvLeft, ...pvChip, commentsTopButton(), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: () => tourChooser(pvm) }, icon("spark", 19)), theme, ...(pvm ? [] : [windowButton(), lock]), guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...shown.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   // The bottom menu bar on a phone is fixed over the page: tell the page how tall it really is, so the last thing on a page always scrolls clear of it.
   tabTips();

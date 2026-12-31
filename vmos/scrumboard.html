@@ -8270,6 +8270,26 @@
         "vmos/static/js/views/console.js"
       ],
       "tested": "node --check clean. owns/console behaviour verified by a throwaway repro (visitor's own machine -> 200). UI (Playwright) not runnable in sandbox."
+    },
+    {
+      "id": "preview-onboarding",
+      "title": "Public Preview onboarding: welcome splash, guided area-by-area tour, and a bouncing arrow at \"How to use this page\"",
+      "type": "new",
+      "lane": "dev",
+      "status": "done",
+      "date": "2026-12-31",
+      "branch": "staging",
+      "commit": "",
+      "desc": "A first-time Public Preview visitor now gets a tabbed welcome splash (what Yado One is, how it differs from other platforms, what's inside, and a take-a-look page), then can launch a guided walkthrough that spotlights each console area in turn with an arrow and plain-language description of what it does. Both are skippable at any time and remembered per browser. A bouncing Yado-orange arrow in the lower-left of the top bar points up-right at the \"How to use this page\" button until the visitor opens the guide once.",
+      "details": "- previewintro.js: the splash, a wide modal with top tabs (What it is / How it's different / What's inside / Take a look). Closing by any means (Take the tour, Explore, the X or Esc) remembers it (localStorage vmos.preview.intro).\n- tour.js: a new 'preview' tour (13 steps) that navigates to each visible area and spotlights its menu item with a description; reuses the existing spotlight engine (Next/Back/Skip/Esc, dots, arrow). tourList/tourChooser now take a preview flag so this tour shows only to visitors and the welcome/network/security tours only to real admins.\n- howtohint.js: the bouncing arrow; follows the .howto button as the bar reflows, hides if the button isn't visible, and dismisses (localStorage vmos.preview.howto) the moment the visitor clicks the button.\n- main.js: in preview, boot() mounts the arrow and shows the splash (first visit); the top-bar sparkle button opens the preview tour chooser.\n- app.css: .pvi-* splash styles and .howto-hint arrow + bounce (honours prefers-reduced-motion). Yado orange #F07A1A throughout.\n- Covers only the areas visible in the preview menu; SmartSecurity/Storage/Backup/VM Care/Jobs (kept out of the preview) are described in the splash instead.",
+      "files": [
+        "vmos/static/js/previewintro.js",
+        "vmos/static/js/howtohint.js",
+        "vmos/static/js/tour.js",
+        "vmos/static/js/main.js",
+        "vmos/static/css/app.css"
+      ],
+      "tested": "node --check clean on all JS. Icons and modal/mark APIs verified against dom.js. UI (Playwright) not runnable in the sandbox; to be eyeballed in the Hot Staging Zone."
     }
   ]
 }

@@ -18,6 +18,24 @@ const TOURS = {
       { route: "home", title: "You're ready", body: "Start with “Create a machine”. There are two more tours for the firewall and for security and vulnerabilities. Replay any of them from the ✨ button.", final: true },
     ],
   },
+  preview: {
+    key: "vmos.preview.tour", label: "Tour the console", minutes: 3, after: "home", about: "A walk through each area of the console and what it does.",
+    steps: [
+      { route: "home", target: [".rail", ".tabbar"], title: "This is your map", body: "Every part of Yado One lives in this menu, and we'll visit each one. Press Skip or Escape at any time to stop and explore on your own." },
+      { route: "machines", target: ["#nav-machines"], title: "Machines", body: "Make and run complete Windows and Linux computers, each sealed and encrypted. Wake only the ones you need. Create one from an installer, or stamp one out from a template." },
+      { route: "console", target: ["#nav-console"], title: "Screen", body: "The awake machine's screen appears right here in your browser — nothing to install. Click to type; Suspend to freeze; Shut down to switch it off." },
+      { route: "directory", target: ["#nav-directory"], title: "Directory Services", body: "Your own Active Directory — real, in its own always-on appliance. Create users and groups and set real Group Policy that Windows reads. This preview's directory is a safe, made-up one." },
+      { route: "templates", target: ["#nav-templates"], title: "Templates", body: "Seal a finished machine as a reusable template, then stamp out new machines from it in seconds. A ready-made Windows template is offered here for you to try." },
+      { route: "files", target: ["#nav-files"], title: "Find files", body: "Search for files across every machine at once — even sealed ones, without starting them. Open a file, change it, and Yado One writes it back into the machine for you." },
+      { route: "restore", target: ["#nav-restore"], title: "Restore points", body: "Before anything risky, take a restore point. Yado One keeps the newest few and lets you lock one so it's never discarded — then rewind in one click." },
+      { route: "share", target: ["#nav-share"], title: "Firewall", body: "A complete firewall in plain words. The “Start here” wizard asks what you're trying to do and builds the zones, rules and VPN for you — then checks it works before anything changes." },
+      { route: "databases", target: ["#nav-databases"], title: "Databases", body: "PostgreSQL, MariaDB and Redis in a managed appliance. A wizard sets one up, with maintenance, schedules and its own vulnerability watch. Walk the setup here — nothing is really built in the preview." },
+      { route: "security", target: ["#nav-security"], title: "Vulnerability Patching", body: "Yado One reads every machine straight from its disk, compares it with public vulnerability databases every day, and patches with one click — then reads the machine again to prove the fix." },
+      { route: "system", target: ["#nav-system"], title: "System", body: "Is the server healthy and ready? Its self-test even boots a tiny machine from your own encrypted vault to prove the whole path works end to end." },
+      { route: "home", target: [".howto", "[data-howto]"], title: "Help is on every page", body: "Every page has a “How to use this page” button at the top that opens the guide for exactly that screen. Look for it whenever you want more detail." },
+      { route: "home", title: "You're ready", body: "That's the tour. Explore anything you like — machines you make delete themselves after about 30 minutes. Replay this any time from the ✨ button at the top.", final: true },
+    ],
+  },
   network: {
     key: "vmos.tour.network", label: "Network and firewall", minutes: 3, after: "share", about: "Zones, access rules, roles that write rules, publishing, filtering, VPN and testing.",
     nudgeTitle: "New: a full firewall, with a guided start", nudge: "Say what you are trying to do and Yado One sets up the zones, rules and VPN for you. A 3-minute tour shows where each part is.",
@@ -61,7 +79,7 @@ const TOURS = {
 };
 let active = null;
 
-export const tourList = () => Object.entries(TOURS).filter(([, t]) => t.steps.length).map(([id, t]) => ({ id, label: t.label, minutes: t.minutes, about: t.about, done: localStorage.getItem(t.key) === "done" }));
+export const tourList = (preview = false) => Object.entries(TOURS).filter(([id, t]) => t.steps.length && (preview ? id === "preview" : id !== "preview")).map(([id, t]) => ({ id, label: t.label, minutes: t.minutes, about: t.about, done: localStorage.getItem(t.key) === "done" }));
 export const defineTour = (id, patch) => { Object.assign(TOURS[id], patch); };
 
 /** A small card for the top of a page: offered once, until it is taken or put off. Returns null when it should not show. */
@@ -73,10 +91,10 @@ export function tourNudge(name) {
   return box;
 }
 
-export function tourChooser() {
+export function tourChooser(preview = false) {
   const list = h("div", { class: "stack", style: { gap: "10px" } });
   const m = modal({ title: "Take a tour", body: [h("p", { class: "muted", style: { marginBottom: "12px" } }, "Pick one. Each takes a few minutes and walks through the real screens."), list], actions: [{ label: "Close", kind: "ghost" }] });
-  for (const t of tourList()) list.append(h("button", { class: "libitem", style: { textAlign: "left", cursor: "pointer", width: "100%" }, onclick: () => { m.close(); setTimeout(() => startTour(t.id), 220); } },
+  for (const t of tourList(preview)) list.append(h("button", { class: "libitem", style: { textAlign: "left", cursor: "pointer", width: "100%" }, onclick: () => { m.close(); setTimeout(() => startTour(t.id), 220); } },
     icon(t.done ? "check" : "spark", 20), h("div", { style: { flex: 1 } }, h("b", {}, t.label), h("div", { class: "hint" }, `${t.about} · about ${t.minutes} min`)), icon("right", 16, "faint")));
   return m;
 }
