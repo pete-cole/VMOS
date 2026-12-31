@@ -1,22 +1,23 @@
 {
- "id": "c-20261231-170610",
- "title": "Advanced Services complete + today's batch (menu: Vulnerability Patching)",
- "summary": "Same batch as before with the menu renamed to 'Vulnerability Patching': all three buildable Advanced Services cards live (Object Recovery, Schema Management, Service Accounts Linux/Unix), the Public Preview visitor queue, the Developers terminal at the top, the H.264 installer fix, and the one-click SYSVOL deploy GPO.",
+ "id": "c-20261231-173035",
+ "title": "Honest server vulnerability card + one-click security updates (+ today's batch)",
+ "summary": "The 'This server' card on Vulnerability Patching no longer reads as a false alarm: it leads with what's actually actionable, explains that the big CVE counts are mostly items with no standard fix (normal on Ubuntu), greens when there's nothing to apply, and adds a one-click 'Apply security updates' button (security packages only, never the kernel). Bundled with the rest of today's work (Advanced Services complete, preview queue, terminal, H.264 fix, SYSVOL GPO, menu rename).",
  "changes": [
-  "Menu renamed to 'Vulnerability Patching' (was 'Vulnerabilities | Patching')",
-  "Advanced Services: Object Recovery, Schema Management, Service Accounts (Linux/Unix) all live",
-  "Public Preview visitor queue; Developers terminal at the top; H.264 installer fix; one-click SYSVOL deploy GPO"
+  "Server card: honest, actionable-first framing; explains the no-standard-fix count; green when nothing to apply",
+  "One-click 'Apply security updates' for the server (security packages only, no kernel/dist-upgrade), via the root helper",
+  "Advanced Services complete (Object Recovery, Schema, Service Accounts Linux/Unix); menu is 'Vulnerability Patching'",
+  "Preview visitor queue; Developers terminal at the top; H.264 installer fix; one-click SYSVOL deploy GPO"
  ],
  "pages": [
+  {
+   "title": "Vulnerability Patching",
+   "route": "security",
+   "shot": "deploy/previews/security.png"
+  },
   {
    "title": "Directory Services",
    "route": "directory",
    "shot": "deploy/previews/directory.png"
-  },
-  {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
   }
  ]
 }
