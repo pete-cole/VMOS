@@ -52,11 +52,13 @@ function home() {
   const btn = h("button", { class: "btn primary block", type: "submit" }, icon("arrow", 18), "Sign in");
   const form = h("form", { onsubmit: (e) => { e.preventDefault(); if (!email.value || !pw.value) return; btn.disabled = true; err.textContent = ""; enter(email.value.trim(), pw.value, err, btn, form); } },
     field("E-mail address", email), field("Password", pw), btn, err);
-  const joinBtn = h("a", { class: "btn ghost block pv-join-orange", href: "#", style: { marginTop: "12px" }, onclick: (e) => { e.preventDefault(); join(); } }, icon("key", 16), "Create a Public Preview Account");
+  const joinBtn = h("a", { class: "btn ghost block pv-join-orange", href: "#", style: { margin: "4px 0 18px" }, onclick: (e) => { e.preventDefault(); join(); } }, icon("key", 16), "Create a Public Preview Account");
+  const already = h("p", { class: "hint", style: { margin: "0 0 8px" } }, "Already have an account? Sign in:");
   const forgot = h("p", { class: "hint", style: { marginTop: "14px" } }, h("a", { href: "#", onclick: (e) => { e.preventDefault(); join(true); } }, "Forgot your password?"));
-  card(h("h1", {}, "Yado One Public Preview"), h("p", { class: "muted", style: { margin: "6px 0 10px" } }, "Try Yado One in your browser. Sign in with your e-mail address."),
+  card(h("h1", {}, "Yado One Public Preview"), h("p", { class: "muted", style: { margin: "6px 0 10px" } }, "Try Yado One in your browser."),
     info.open ? h("p", { class: "hint", style: { margin: "0 0 18px" } }, sharedNote() + ttlNote()) : null,
-    info.open ? form : h("p", { class: "muted" }, "The Public Preview is closed right now. Please come back later."), info.open ? joinBtn : null, info.open ? forgot : null,
+    info.open ? joinBtn : null,
+    info.open ? already : null, info.open ? form : h("p", { class: "muted" }, "The Public Preview is closed right now. Please come back later."), info.open ? forgot : null,
     info.portal ? h("p", { class: "hint", style: { marginTop: "14px" } }, h("a", { href: "/portal" }, "Sign in to your own machine")) : null);
   setTimeout(() => email.focus(), 30);
 }
