@@ -1,13 +1,10 @@
 {
- "id": "c-20261231-190240",
- "title": "Preview comments on every page; Windows shown; passwords on Developers",
- "summary": "The Public Preview's Comments / Improvements button is on every page now and records which page it is about. Windows is shown (so you can see Yado One is not Linux-only) with a clear note that it cannot run in the Preview. The downloadable desktop apps are retired in favour of 'Install as an app', and the two system passwords moved to the Developers page.",
+ "id": "c-20261231-191328",
+ "title": "Preview: 15-minute machines and sign-out when you leave",
+ "summary": "A machine you make in the Public Preview now switches off and is deleted 15 minutes after it is ready (was 20), with the live countdown at the top of every page. And when you close the tab or browse away, you are signed out at once so your machine is freed.",
  "changes": [
-  "Comments / Improvements button at the top of every preview page, and it records which page the comment is about",
-  "Windows Server is shown and selectable on the Preview; the download step explains it cannot run here",
-  "Picking an operating system scrolls you down to the version step",
-  "Kali is no longer offered on the Preview",
-  "System passwords and Lock vault moved to the Developers page; downloadable apps retired, 'Install as an app' stays"
+  "Visitor machines auto-delete after 15 minutes (was 20)",
+  "Closing the tab or leaving the site signs you out and frees your machine"
  ],
  "pages": [
   {
