@@ -29,6 +29,9 @@ const signOutButton = () => h("button", { class: "btn sm appbtn signout", id: "s
 const pageLabel = () => { const r = ROUTES.find((x) => x[0] === here()); return r ? r[1] : (here() || "Home"); };
 // In the Public Preview, a stand-out button on every page that opens the comments window, tagged with this page.
 const commentsTopButton = () => mode.preview ? h("button", { class: "btn sm pv-comments-top", id: "pv-comments-top", type: "button", title: "Leave a comment or suggest an improvement about this page", onclick: () => commentsDialog("/api/preview/comments", pageLabel()) }, icon("spark", 16), "Comments / Improvements") : null;
+
+let leftBeacon = false;                                                                      // a Public Preview visitor who closes the tab or browses away is signed out at once, so their machine and session are freed without waiting for the stale-session sweep
+addEventListener("pagehide", () => { if (!leftBeacon && mode.preview) { leftBeacon = true; try { navigator.sendBeacon("/api/portal/logout"); } catch { /* best effort on the way out */ } } });
 const root = $("#root");
 let cur = null, curId = null;
 

@@ -1,5 +1,5 @@
 import { api, bus } from "./api.js";
-export const S = { info: null, previewPerson: { exists: false, on: false }, vms: [], shared: [], active: null, awake: [], several: false, clock: 0, madeMinutes: 20, last: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false, vuln: null, smart: null };
+export const S = { info: null, previewPerson: { exists: false, on: false }, vms: [], shared: [], active: null, awake: [], several: false, clock: 0, madeMinutes: 15, last: null, pending: [], journey: {}, overview: null, images: [], hasLoaded: false, vuln: null, smart: null };
 const emit = () => bus.dispatchEvent(new Event("state"));
 let timer = null, busy = false;
 

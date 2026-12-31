@@ -254,7 +254,7 @@ def test_a_visitor_makes_a_machine_is_told_it_lasts_twenty_minutes_and_sees_it_g
     pg.evaluate("localStorage.setItem('vmos.tour', 'done')")                                        # (the first-visit tour would open over the window)
     pg.goto(site.url + "/admin#/machines")
     pg.wait_for_selector("h1:has-text('Machines')")
-    said = "switched off and deleted 20 minutes after it is ready"
+    said = "switched off and deleted 15 minutes after it is ready"
     assert said in pg.inner_text("#page") and "Only you can see and use it" in pg.inner_text("#page")
     assert pg.locator("button:has-text('Image library')").count() == 0
     pg.click("#new-machine-btn")
@@ -369,7 +369,7 @@ def test_a_visitor_downloads_a_system_from_the_list_and_gets_a_machine(browser, 
         pg.click("dialog button:has-text('Continue')")
         pg.wait_for_selector("dialog #mname")
         t = pg.inner_text("dialog")
-        assert "Keep a copy" not in t and "4.0 GB" in t and "deleted 20 minutes after it is ready" in t
+        assert "Keep a copy" not in t and "4.0 GB" in t and "deleted 15 minutes after it is ready" in t
         pg.click("dialog button:has-text('Download and install')")
         pg.wait_for_selector(".dl:has-text('Downloading')")
         shot(pg, "downloading")
@@ -394,7 +394,7 @@ def test_with_no_shared_machine_the_pages_do_not_promise_one(browser, site):
     other.goto(site.url + "/preview")
     other.wait_for_selector("text=You can make a machine of your own")
     t = other.inner_text("body")
-    assert "shares one demo machine" not in t and "deleted 20 minutes after it is ready" in t
+    assert "shares one demo machine" not in t and "deleted 15 minutes after it is ready" in t
     assert pg.errors == []
 
 

@@ -42,7 +42,7 @@ from .visitor import csv_bytes
 
 PREVIEW_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("yado_preview", default="")     # for the length of one request from a visitor's console: that visitor's person id; otherwise empty
 MAX_GB, MAX_MEM, MAX_CPUS = 16.0, 2048, 2                           # the size of a machine it makes
-MADE_MINUTES = 20                                                  # a machine a visitor makes is switched off and deleted this long after it was made
+MADE_MINUTES = 15                                                  # a machine a visitor makes is switched off and deleted this long after it was made
 MAX_MADE, MAX_MADE_ALL = 1, 8                                      # how many such machines one visitor, and all visitors together, may have at once
 OWN_MEM = 4096                                                     # memory of a machine a visitor makes: enough for a live desktop
 MADE_PER_HOUR = 6                                                  # and how many one visitor may make in an hour
