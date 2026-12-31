@@ -18,7 +18,10 @@ export function osPicker(st, { redraw, refresh, alive }) {
     if (alive() && st.step === 0) redraw();                    // the list of systems is only on the first step: a repaint of a later step would rebuild the form under the person's hands
   }
 
-  const cat = o.cat, fams = cat ? cat.families : [], pvw = mode.preview;            // pvw: a Public Preview visitor. The server says why an entry is not for them (e.no) and which need a network (e.net)
+  const cat = o.cat, pvw = mode.preview;            // pvw: a Public Preview visitor. The server says why an entry is not for them (e.no), which need a network (e.net), and which may be looked through but not run here (e.block)
+  let fams = cat ? cat.families : [];
+  if (pvw && cat) fams = [...fams].sort((a, b) => (b.id === "windows") - (a.id === "windows"));   // Windows first in the Preview, so visitors see Yado One is not Linux-only
+  let verLbl, edLbl;                                                                              // scroll targets: after a visitor picks a base system we bring the version step into view
   const shut = (id) => pvw && (cat.entries[id] || []).length > 0 && cat.entries[id].every((e) => e.no);
   const el = h("div", { class: "stack", style: { marginTop: "16px", gap: "14px" } });
 
@@ -37,7 +40,7 @@ export function osPicker(st, { redraw, refresh, alive }) {
   el.append(h("div", { class: "osgrid" }, fams.map((f) => {
     const sel = o.fam === f.id, ready = f.status === "ok", bad = f.status === "error";
     return h("button", { class: `osfam ${sel ? "sel" : ""} ${bad ? "bad" : ""}`, "aria-pressed": sel ? "true" : "false", disabled: ((f.status === "loading" || f.status === "idle") && !f.count) || shut(f.id),
-      title: bad ? f.error : shut(f.id) ? cat.entries[f.id][0].no : f.note || f.blurb, onclick: () => { if (bad) return load(true); if (o.fam !== f.id) Object.assign(o, { fam: f.id, ver: null, entry: null, url: "" }); redraw(); } },
+      title: bad ? f.error : shut(f.id) ? cat.entries[f.id][0].no : f.note || f.blurb, onclick: () => { if (bad) return load(true); if (o.fam !== f.id) Object.assign(o, { fam: f.id, ver: null, entry: null, url: "" }); o.scroll = "ver"; redraw(); } },
       h("b", {}, f.label), h("span", { class: "d" }, f.blurb),
       h("span", { class: "st" }, shut(f.id) ? "not in the Public Preview" : f.status === "loading" || f.status === "idle" ? [h("span", { class: "spin" }), " scanning"] : ready ? [`${f.count} choice${f.count === 1 ? "" : "s"}`, f.refreshing ? [" · ", h("span", { class: "spin" }), " refreshing"] : f.note ? [" · ", icon("alert", 12), " old list"] : ""] : [icon("alert", 13), " unavailable – tap to retry"]));
   }), pvw ? null : h("button", { class: `osfam ${o.fam === "custom" ? "sel" : ""}`, "aria-pressed": o.fam === "custom" ? "true" : "false", onclick: () => { Object.assign(o, { fam: "custom", ver: null, entry: null }); redraw(); } },
@@ -63,19 +66,22 @@ export function osPicker(st, { redraw, refresh, alive }) {
   const list = (cat.entries[o.fam] || []);
   if (o.fam && list.length) {
     const versions = [...new Set(list.map((e) => e.version))];
-    el.append(h("div", { class: "lbl" }, "2. Which version?"),
+    verLbl = h("div", { class: "lbl" }, "2. Which version?");
+    el.append(verLbl,
       h("div", { class: "chips", role: "radiogroup", "aria-label": "Version" }, versions.map((v) => h("button", { class: `vchip ${o.ver === v ? "sel" : ""}`, role: "radio", "aria-checked": o.ver === v ? "true" : "false",
-        onclick: () => { Object.assign(o, { ver: v, entry: null }); redraw(); } }, v))));
+        onclick: () => { Object.assign(o, { ver: v, entry: null }); o.scroll = "ed"; redraw(); } }, v))));
     if (o.ver) {
-      el.append(h("div", { class: "lbl" }, "3. Which edition?"),
+      edLbl = h("div", { class: "lbl" }, "3. Which edition?");
+      el.append(edLbl,
         h("div", { class: "choice", role: "radiogroup" }, list.filter((e) => e.version === o.ver).map((e) => h("button", { class: "opt", role: "radio", "aria-checked": o.entry?.id === e.id ? "true" : "false", disabled: !!e.no,
           onclick: () => { o.entry = e; redraw(); } }, h("span", { class: "ico" }, icon(e.guided ? "monitor" : "disc", 22)),
-          h("span", {}, h("b", {}, e.edition), h("span", { class: "d" }, [e.size ? fmtBytes(e.size) + " · " : "", e.sha256 || e.sha_url ? "download is checked against the publisher's checksum" : e.guided ? "downloaded from Microsoft" : "no checksum published", e.no ? ` · ${e.no}` : e.net ? " · its installer needs a network, which a Preview machine does not have: it starts, but cannot finish installing. Pick a live or full one to see it work" : ""].join("")))))));
+          h("span", {}, h("b", {}, e.edition), h("span", { class: "d" }, [e.size ? fmtBytes(e.size) + " · " : "", e.sha256 || e.sha_url ? "download is checked against the publisher's checksum" : e.guided ? "downloaded from Microsoft" : "no checksum published", e.block ? ` · ${e.block}` : e.no ? ` · ${e.no}` : e.net ? " · its installer needs a network, which a Preview machine does not have: it starts, but cannot finish installing. Pick a live or full one to see it work" : ""].join("")))))));
     }
   }
+  if (o.entry && o.entry.block) el.append(h("div", { class: "oswarn", role: "note" }, icon("alert", 16), h("span", {}, o.entry.block)));   // selectable (so visitors see it), but the download step will refuse it
 
-  // ---- Microsoft's guided download
-  if (o.entry && o.entry.guided) {
+  // ---- Microsoft's guided download (admins only: a Preview visitor never pastes a Microsoft link; Windows is blocked at the download step)
+  if (o.entry && o.entry.guided && !pvw) {
     const e = o.entry;
     el.append(h("div", { class: "guide" }, h("b", {}, "Microsoft hands out its download links one visit at a time, so this part is a quick three clicks:"),
       h("ol", {}, h("li", {}, h("a", { href: e.info_url, target: "_blank", rel: "noopener noreferrer" }, "Open Microsoft's download page"), " (opens in a new tab)."),
@@ -85,8 +91,13 @@ export function osPicker(st, { redraw, refresh, alive }) {
       e.notes ? h("p", { class: "hint", style: { marginTop: "8px" } }, icon("info", 14), " ", e.notes) : null));
   } else if (o.entry && o.entry.notes) el.append(h("p", { class: "hint" }, icon("info", 14), " ", o.entry.notes));
 
-  const ok = () => !!o.entry && !o.entry.no && (!o.entry.guided || /^https:\/\/\S+$/.test(o.url));
+  const ok = () => !!o.entry && !o.entry.no && (pvw || !o.entry.guided || /^https:\/\/\S+$/.test(o.url));   // a visitor needs no Microsoft link: they go through to the download step, which shows the Windows warning
   function sync() { refresh(ok()); }
+  if (o.scroll) {                                                           // after a base system (or version) is picked, bring the next step into view so the person is not left at the top wondering what to do
+    const target = o.scroll === "ed" ? edLbl : verLbl;
+    o.scroll = null;
+    if (target) requestAnimationFrame(() => { try { target.scrollIntoView({ behavior: "smooth", block: "start" }); } catch { /* older browsers */ } });
+  }
   return { el, ok: ok() };
 }
 

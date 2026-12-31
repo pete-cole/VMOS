@@ -177,6 +177,8 @@ kbd{font:500 12px var(--mono);background:var(--surface2);border:1px solid var(--
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .vchip{padding:7px 14px;border-radius:999px;border:1.5px solid var(--line);background:var(--surface);color:inherit;cursor:pointer;font-weight:600;font-size:13.5px}
 .vchip:hover{border-color:var(--faint)}.vchip.sel{border-color:var(--ice);background:color-mix(in srgb,var(--ice) 14%,var(--surface))}
+.oswarn{display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:12px;font-size:13.5px;color:inherit;background:color-mix(in srgb,var(--warn) 12%,transparent);border:1px solid color-mix(in srgb,var(--warn) 42%,var(--line))}
+.oswarn svg{color:var(--warn);flex:none}
 .guide{border:1.5px dashed var(--line);border-radius:14px;padding:14px 16px;background:var(--surface)}
 .guide ol{margin:8px 0 12px 20px;padding:0;line-height:1.6;color:var(--muted)}.guide a{color:var(--ice);font-weight:600}
 .lbl{font-weight:600;font-size:13.5px}
@@ -343,6 +345,8 @@ textarea.input{height:auto;padding:10px 12px;line-height:1.45;resize:vertical}
 .dv-head-actions{display:flex;flex-direction:column;gap:8px;align-items:stretch}
 .dv-head-btns{display:flex;gap:10px;justify-content:flex-end}
 .dv-scrum{width:100%;justify-content:center}
+.dv-sec-h{display:flex;align-items:center;gap:9px;margin:6px 0 0;font-size:1.05rem}
+.dv-sec-h svg{color:var(--lit)}
 .dv-livebar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
 .dv-note{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--warn) 9%,transparent);font-size:14px;margin-top:12px}.dv-note>.i{flex:none;margin-top:2px;color:var(--warn)}.dv-note .codebox{margin-top:8px}
 .dv-note.bad{border-color:color-mix(in srgb,var(--bad) 45%,var(--line));background:color-mix(in srgb,var(--bad) 9%,transparent)}.dv-note.bad>.i{color:var(--bad)}
@@ -510,6 +514,8 @@ button.db-engine{cursor:pointer}button.db-engine:hover{border-color:var(--faint)
 .pv-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px}.pv-head h1{margin:0}
 .pv-welcome{font:500 20px var(--display);color:var(--muted)}.pv-welcome .yw{color:var(--text);font-size:1.12em}
 .pv-under{margin:10px 0 4px}.pv-comments{gap:8px}
+.btn.pv-comments-top{background:#F07A1A;color:#fff;font-weight:800;border:2px solid var(--ice);box-shadow:0 0 0 1px color-mix(in srgb,var(--ice) 35%,transparent);white-space:nowrap;gap:7px}
+.btn.pv-comments-top:hover{background:#ff8d2f;color:#fff}.btn.pv-comments-top svg{color:#fff}
 .pv-kinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
 .pv-kind{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;background:var(--surface2)}.pv-kind:has(input:checked){border-color:var(--ice,var(--text))}
 .pv-kind span{display:grid;gap:2px}.pv-kind small{color:var(--muted)}

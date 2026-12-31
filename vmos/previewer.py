@@ -428,11 +428,21 @@ class Previewer:
 
     @staticmethod
     def why_not(entry: dict) -> str:
-        """Why a visitor cannot download this system, or '' when they can."""
-        if entry.get("family") in ("windows", "custom") or entry.get("guided"):
-            return "Windows needs more memory and disk than the Public Preview allows." if entry.get("family") == "windows" else "Your own links are not part of the Public Preview."
+        """Why a visitor cannot pick this system at all (it is greyed out), or '' when they can. Windows is NOT barred here -- a visitor may look through it and reach the download step, where preview_block explains it (so visitors can see Yado One is not Linux-only). Kali is a security toolkit and stays off the Public Preview."""
+        fam = entry.get("family")
+        if fam == "kali":
+            return "Kali is a security-testing toolkit and is not offered in the Public Preview."
+        if fam == "custom" or (entry.get("guided") and fam != "windows"):
+            return "Your own links are not part of the Public Preview."
         if entry.get("size", 0) > VISITOR_MAX_ISO:
             return f"Larger than the {VISITOR_MAX_ISO >> 30} GB the Public Preview allows."
+        return ""
+
+    @staticmethod
+    def preview_block(entry: dict) -> str:
+        """A system a visitor may select and look through, but cannot actually run in the Public Preview: the download step shows this as a warning instead of starting the download. Windows is shown (not greyed) so visitors see Yado One is not Linux-only, but the shared Preview cannot give it the memory and disk it needs."""
+        if entry.get("family") == "windows":
+            return "Windows is not available in the Public Preview due to server resource constraints. It installs and runs normally on your own Yado One server."
         return ""
 
     @staticmethod
@@ -443,7 +453,7 @@ class Previewer:
 
     def catalog_for(self, snap: dict) -> dict:
         """The list of systems as a visitor sees it: what they cannot have says why, and what will not install without a network says so."""
-        return {**snap, "entries": {k: [{**e, "no": self.why_not(e), "net": self.needs_net(e)} for e in v] for k, v in snap.get("entries", {}).items()}}
+        return {**snap, "entries": {k: [{**e, "no": self.why_not(e), "net": self.needs_net(e), "block": self.preview_block(e)} for e in v] for k, v in snap.get("entries", {}).items()}}
 
     def start_download(self, uid: str, entry: dict, name: str, size_gb, mem_mb, cpus, profile) -> dict:
         """A visitor makes a machine by downloading a system from the list. The clock of MADE_MINUTES starts when the machine is ready, not while it downloads."""
@@ -452,6 +462,8 @@ class Previewer:
             raise PreviewError(NOT_ALLOWED)
         if why := self.why_not(entry):
             raise PreviewError(why)
+        if block := self.preview_block(entry):                              # Windows: selectable and browsable, but the Public Preview cannot actually run it
+            raise PreviewError(block)
         size_gb, mem_mb, cpus = self.limit_new(size_gb, mem_mb, cpus, None)
         with c.mu:                                                          # the count and the start in one go: two requests at once still make one machine
             self.room_for_one_more(uid)
@@ -583,9 +595,9 @@ class Previewer:
         return self.c.index.q("SELECT COUNT(*) n FROM preview_notes")[0]["n"]
 
     def notes(self, limit: int = 300) -> list[dict]:
-        return self.c.index.q("SELECT id, created, kind, name, who, body, ip, place FROM preview_notes ORDER BY created DESC, rowid DESC LIMIT ?", limit)
+        return self.c.index.q("SELECT id, created, kind, name, who, body, ip, place, page FROM preview_notes ORDER BY created DESC, rowid DESC LIMIT ?", limit)
 
-    def add_note(self, who: str, kind: str, body: str, name: str = "", key: str = "", ip: str = "", place: str = "") -> dict:
+    def add_note(self, who: str, kind: str, body: str, name: str = "", key: str = "", ip: str = "", place: str = "", page: str = "") -> dict:
         """One comment from a signed-in visitor. who: the sender's sign-in name. key: what the rate limit is counted on (one sign-in session), the name when it is not given.
         ip, place: where the request came from (visitor.who), kept with the comment."""
         self._need_open()
@@ -606,8 +618,8 @@ class Previewer:
             if self.count() >= MAX_NOTES:
                 raise PreviewError("The comments box is full right now. Please try again later.")
             nid = uuid.uuid4().hex[:12]
-            self.c.index.x("INSERT INTO preview_notes(id,created,kind,name,who,body,ip,place) VALUES(?,?,?,?,?,?,?,?)", nid, now, kind, name, clean(who, 40, lines=False), body,
-                           clean(ip, 64, lines=False), clean(place, 120, lines=False))
+            self.c.index.x("INSERT INTO preview_notes(id,created,kind,name,who,body,ip,place,page) VALUES(?,?,?,?,?,?,?,?,?)", nid, now, kind, name, clean(who, 40, lines=False), body,
+                           clean(ip, 64, lines=False), clean(place, 120, lines=False), clean(page, 80, lines=False))
             self.c.index.save()
             sent.append(now)
         self.c.audit.log("preview.comment", kind=kind, length=len(body))
@@ -634,9 +646,9 @@ class Previewer:
     def notes_csv(self) -> tuple[bytes, str]:
         """Every comment as a spreadsheet file (newest first) and the name to give it."""
         self._need_open()
-        rows = self.c.index.q("SELECT created, kind, name, who, ip, place, body FROM preview_notes ORDER BY created DESC, rowid DESC")
-        data = csv_bytes(["Date and time (UTC)", "Type", "Name given", "Signed in as", "IP address", "Location", "Comment"],
-                         [[self._utc(r["created"]), r["kind"], r["name"], r["who"], r["ip"], r["place"], r["body"]] for r in rows])
+        rows = self.c.index.q("SELECT created, kind, name, who, ip, place, page, body FROM preview_notes ORDER BY created DESC, rowid DESC")
+        data = csv_bytes(["Date and time (UTC)", "Type", "Name given", "Signed in as", "IP address", "Location", "Page", "Comment"],
+                         [[self._utc(r["created"]), r["kind"], r["name"], r["who"], r["ip"], r["place"], r["page"], r["body"]] for r in rows])
         return data, f"Yado-One-Preview-comments-{self._utc(self.now())[:10]}.csv"
 
     # ---- the visitor log: one line for each time somebody signed in as Preview -----------------------------------------------------------

@@ -305,6 +305,7 @@ class NoteIn(BaseModel):
     kind: str = Field("comment", max_length=12)
     text: str = Field(min_length=1, max_length=4000)
     name: str = Field("", max_length=300)
+    page: str = Field("", max_length=80)
 
 
 class RoleIn(Pw):
@@ -1673,14 +1674,14 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/portal/comments")
     def portal_comment(b: NoteIn, request: Request, s=Depends(psession)):
         """A comment or an improvement idea from whoever is signed in at the portal (the Public Preview person's visitors). Only while the Public Preview is on."""
-        return core.previewer.add_note(s.name, b.kind, b.text, b.name, key=s.sid, **dict(zip(("ip", "place"), visitor.who(request))))
+        return core.previewer.add_note(s.name, b.kind, b.text, b.name, key=s.sid, page=b.page, **dict(zip(("ip", "place"), visitor.who(request))))
 
     @app.post("/api/preview/comments", dependencies=S)
     def console_comment(b: NoteIn, request: Request):
         """The same window on the administrator console's Home page."""
         ip, place = visitor.who(request)
         pv = PREVIEW_CTX.get()                           # a visitor using the Preview's own console (limited), not the administrator
-        return core.previewer.add_note("Preview" if pv else "Administrator", b.kind, b.text, b.name, key=f"console-{ip}" if pv else "console", ip=ip, place=place)
+        return core.previewer.add_note("Preview" if pv else "Administrator", b.kind, b.text, b.name, key=f"console-{ip}" if pv else "console", ip=ip, place=place, page=b.page)
 
     @app.get("/api/portal/audit")
     def portal_audit(s=Depends(psession)):

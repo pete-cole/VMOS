@@ -347,8 +347,14 @@ def test_a_visitor_downloads_a_system_from_the_list_and_gets_a_machine(browser, 
         pg.click("dialog button:has-text('Download an operating system')")
         pg.wait_for_selector(".osfam:has-text('Debian')")
         t = pg.inner_text("dialog")
-        assert "Something else" not in t and "not in the Public Preview" in pg.inner_text(".osfam:has(b:text-is('Windows'))") and pg.locator(".osfam:has(b:text-is('Windows'))").is_disabled()
-        pg.wait_for_timeout(400)
+        win = pg.locator(".osfam:has(b:text-is('Windows'))")
+        assert "Something else" not in t and "not in the Public Preview" not in win.inner_text() and not win.is_disabled()   # Windows is shown and selectable so visitors see Yado One is not Linux-only
+        win.click()                                                                                                        # go through the Windows flow: version -> edition -> a warning that it cannot run in the Preview
+        pg.locator(".vchip").first.click()
+        pg.wait_for_selector("button.opt")
+        pg.locator("button.opt").first.click()
+        assert "due to server resource constraints" in pg.inner_text(".oswarn")
+        pg.wait_for_timeout(300)
         shot(pg, "pick1")
         pg.click(".osfam:has-text('Debian')")
         pg.click(".vchip:has-text('13')")

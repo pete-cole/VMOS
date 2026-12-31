@@ -5,7 +5,7 @@ import { thumb, emptyState } from "./common.js";
 import { createMachineDialog, openMachine, suspendActive, shutdownActive } from "../actions.js";
 import { startTour, tourChooser } from "../tour.js";
 import { api } from "../api.js";
-import { welcomeLine, commentsButton } from "../previewnote.js";
+import { welcomeLine } from "../previewnote.js";
 
 const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? "Working late" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening"; };
 
@@ -48,7 +48,7 @@ export function mount() {
       tile("rewind", "Last backup", ov.last_backup ? ago(ov.last_backup) : "Never", h("div", { class: "hint" }, ov.last_backup && Date.now() / 1000 - ov.last_backup < 8 * 86400 ? "Automatic backups run weekly." : "Back up from the Security page."), !ov.last_backup),
       tile("bolt", "Speed", ov.kvm ? "Fast mode" : "Slow mode", h("div", { class: "hint" }, ov.kvm ? "Hardware virtualization is on." : "No KVM: see System for how to turn on fast mode."), !ov.kvm),
       ov.pending_edits ? tile("file", "Edits waiting", `${ov.pending_edits} file${ov.pending_edits > 1 ? "s" : ""}`, h("button", { class: "btn sm", onclick: () => go("files") }, "See status"), true) : null) : null;
-    el.replaceChildren(h("div", {}, pv ? h("div", { class: "pv-head" }, h("h1", {}, greeting()), welcomeLine()) : h("h1", {}, greeting()), pv ? h("div", { class: "pv-under" }, commentsButton("/api/preview/comments")) : null, h("p", { class: "muted", style: { marginTop: "6px" } }, vm ? `${vm.name} is awake. Everything else is sealed and encrypted.` : S.vms.length ? "All your machines are sealed and encrypted." : "Everything you run here stays encrypted until you open it.")),
+    el.replaceChildren(h("div", {}, pv ? h("div", { class: "pv-head" }, h("h1", {}, greeting()), welcomeLine()) : h("h1", {}, greeting()),  h("p", { class: "muted", style: { marginTop: "6px" } }, vm ? `${vm.name} is awake. Everything else is sealed and encrypted.` : S.vms.length ? "All your machines are sealed and encrypted." : "Everything you run here stays encrypted until you open it.")),
       h("div", { class: "grid home-grid" }, bay, path), tiles);
   }
   const tile = (ico, title, big, extra, warn) => h("div", { class: "card", style: { padding: "18px" } }, h("div", { class: "row", style: { gap: "8px", marginBottom: "8px", color: warn ? "var(--warn)" : "var(--muted)" } }, icon(ico, 17), h("span", { style: { fontWeight: 600, fontSize: "13.5px" } }, title)), h("div", { class: "big", style: { font: "650 24px var(--display)", marginBottom: "8px" } }, big), extra);

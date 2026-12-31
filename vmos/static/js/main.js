@@ -9,7 +9,7 @@ import { wake } from "./actions.js";
 import { windowButton } from "./adminwin.js";
 import { maybeAlert } from "./valert.js";
 import { maybeSmartAlert } from "./smartalert.js";
-import { countdown } from "./previewnote.js";
+import { countdown, commentsDialog } from "./previewnote.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
 const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["directory", "Directory Services", "key"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Firewall", "share"], ["databases", "Databases", "db"], ["storage", "Storage", "drive"], ["vmbackup", "Backup and Disaster Recovery", "disc"], ["security", "Vulnerability Patching", "shield", "Patching"], ["smartsec", "SmartSecurity", "eye", "Smart"], ["vmcare", "VM Care", "cross", "Care"], ["performance", "Performance", "chip"], ["jobs", "Jobs", "clock"], ["system", "System", "pulse"], ["help", "Help", "help"]];
@@ -25,6 +25,10 @@ async function signOut() {
   location.href = "/portal";
 }
 const signOutButton = () => h("button", { class: "btn sm appbtn signout", id: "signout-btn", type: "button", title: "Sign out. You go back to the sign-in page. Yado One stays unlocked and machines keep running; the padlock is for locking Yado One.", "aria-label": "Sign out", onclick: signOut }, icon("logout", 16), h("span", { class: "gl" }, "Sign out"));
+// The page the visitor is on right now, by its menu name, so a comment left from here says which page it is about.
+const pageLabel = () => { const r = ROUTES.find((x) => x[0] === here()); return r ? r[1] : (here() || "Home"); };
+// In the Public Preview, a stand-out button on every page that opens the comments window, tagged with this page.
+const commentsTopButton = () => mode.preview ? h("button", { class: "btn sm pv-comments-top", id: "pv-comments-top", type: "button", title: "Leave a comment or suggest an improvement about this page", onclick: () => commentsDialog("/api/preview/comments", pageLabel()) }, icon("spark", 16), "Comments / Improvements") : null;
 const root = $("#root");
 let cur = null, curId = null;
 
@@ -69,7 +73,7 @@ function shell() {
   const person = who ? [h("a", { class: "btn sm", href: "/portal", title: "Start one of your own machines" }, icon("monitor", 15), "My machines")] : [];
   clear(root).append(h("div", { class: "shell" },
     h("aside", { class: "rail", "aria-label": "Main" }, h("div", { class: "brand", title: BRAND_NOTE }, brandMark(64), wordmark()), ...shown.map(([id, l, i, sh]) => nav(id, l, i, "", sh)), h("div", { class: "sp" }), h("div", { class: "hint", style: { padding: "8px 12px" } }, S.overview ? `v${S.overview.version}` : "")),
-    h("div", { class: "main" }, h("header", { class: `top ${pvm ? "pvtop" : ""}` }, resident, h("span", { class: "spacer" }), ...pvLeft, ...pvChip, ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, ...(pvm ? [] : [windowButton(), lock]), guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
+    h("div", { class: "main" }, h("header", { class: `top ${pvm ? "pvtop" : ""}` }, resident, h("span", { class: "spacer" }), ...pvLeft, ...pvChip, commentsTopButton(), ...person, h("button", { class: "icon-btn", "aria-label": "Take a tour", title: "Take a tour", onclick: tourChooser }, icon("spark", 19)), theme, ...(pvm ? [] : [windowButton(), lock]), guideLinks("", devButton(), appButton(), signOutButton())), h("main", { class: "page", id: "page", tabindex: "-1" })),
     h("nav", { class: "tabbar", "aria-label": "Main" }, ...shown.map(([id, l, i, sh]) => nav(id, l, i, "tabs", sh)))));
   // The bottom menu bar on a phone is fixed over the page: tell the page how tall it really is, so the last thing on a page always scrolls clear of it.
   tabTips();

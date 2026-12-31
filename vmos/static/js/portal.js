@@ -6,9 +6,9 @@ import { fullScreen } from "./fullscreen.js";
 import { attachDrop } from "./drop.js";
 import { attachSoftKeys, wantsSoftKeys } from "./softkeys.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide } from "./guide.js";
-import { getAppCard } from "./getapp.js";
 import { welcomeLine, commentsButton, countdown } from "./previewnote.js";
 import { attachBurstQuality } from "./burstquality.js";
+import { getAppCard } from "./getapp.js";
 
 const root = $("#root");
 let view = "", timer = null, tick = null, secure = true;
@@ -73,7 +73,7 @@ async function login() {
     location.protocol === "https:" ? h("p", { class: "hint", style: { marginTop: "16px" } }, "Does your browser warn about the certificate? ", h("a", { href: "/trust" }, "Trust this server on your PC"), ".") : null,
     !secure ? h("div", { class: "chip warn", style: { marginTop: "18px", whiteSpace: "normal", textAlign: "left", borderRadius: "14px", padding: "10px 12px" } }, icon("alert", 15), "This connection isn't encrypted. Don't type your password until your administrator gives you an https:// address.") : null);
   setTimeout(() => name.focus(), 30);
-  getAppCard().then((c) => { if (c && view === "login" && !$(".getapp", root)) $(".lockcard", root).append(c); });          // the apps for Windows and Ubuntu, if this server has made them
+  getAppCard().then((c) => { if (c && view === "login" && !$(".getapp", root)) $(".lockcard", root).append(c); });          // "Install as an app" on the sign-in page (PWA; the downloadable Windows/Ubuntu apps were retired)
   // Just looking around, no account yet? Only shown once e-mail sign-up is actually open (reuses the preview state fetched above, so a closed or unreachable Preview never shows a dead button).
   if (pg.signup && view === "login") clear(pvJoin).append(h("a", { class: "btn ghost block", href: "/preview#join", style: { marginTop: "10px" } }, icon("key", 16), "Create a Public Preview Account"));
 }
@@ -211,7 +211,7 @@ function domainList(st) {
 /** The heading of the machine list. For the Public Preview person (while the Preview is on) it also says welcome and offers the comments window. */
 function heading(st, title) {
   if (!(st.preview && st.preview.on && st.preview.you)) return [h("h1", {}, title)];
-  return [h("div", { class: "pv-head" }, h("h1", {}, title), welcomeLine()), h("div", { class: "pv-under" }, commentsButton("/api/portal/comments"))];
+  return [h("div", { class: "pv-head" }, h("h1", {}, title), welcomeLine()), h("div", { class: "pv-under" }, commentsButton("/api/portal/comments", "Sign-in page"))];
 }
 /** Signing in as an administrator opens the admin page (its own sign-in came with this one). The portal is still one click away, from "My machines" in the console's top bar. */
 function toAdmin(st) {

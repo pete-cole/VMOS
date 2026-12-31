@@ -3,6 +3,7 @@ import { h, icon, clear, toast, copyText, modal, editing, confirmDialog } from "
 import { api } from "../api.js";
 import { devWithPhone } from "../phoneapprove.js";
 import { mount as mountRoles } from "./roles.js";
+import * as account from "./account.js";
 
 const fmtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "unknown time");
 const fmtStamp = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" }) : "unknown time");      // date and time with seconds, for the visitor log
@@ -62,6 +63,11 @@ export function mount() {
   let addr = null;                                                            // the Hot Staging address box: its text and the last check
   let rolesView = null;                                                       // Roles, mounted once and kept: the standalone Roles screen now lives here
   function rolesSection() { if (!rolesView) rolesView = mountRoles(); return rolesView.el; }
+  let acctView = null;                                                        // System passwords (volume + admin) and Lock vault -- moved here from the Vulnerability Patching page
+  function pwSection() {                                                      // wrapped in a titled card so it reads as its own section on the Developers page
+    if (!acctView) acctView = account.mount("account");
+    return h("div", { class: "stack", style: { gap: "12px" } }, h("h2", { class: "dv-sec-h" }, icon("key", 19), "System passwords"), acctView.el);
+  }
   let stopping = false;                                                       // the awake machines are being shut down from the note at the top
   let term = null, termForm = null, termResult = null;                       // the open terminal (kept across redraws), the login boxes' text, and the last connection check
   const termHost = h("div", { class: "dv-term", role: "region", "aria-label": "Terminal on this server" });
@@ -433,10 +439,12 @@ export function mount() {
         h("input", { class: "input", id: "pv-max", type: "number", min: "1", max: "100", value: String(pv.max_users || 5), disabled: ro, style: { width: "88px" }, "aria-label": "Maximum Public Preview users at once" }),
         h("button", { class: "btn", type: "button", disabled: ro, onclick: pvSaveMax }, icon("check", 17), "Save"))];
     const notes = h("div", { class: "pv-notes" }, pv.comments.length ? pv.comments.map((n) => h("div", { class: "pv-note" },
-      h("div", { class: "meta" }, h("span", { class: `chip ${n.kind === "idea" ? "ice" : ""}` }, KINDS[n.kind] || n.kind), n.name ? h("b", {}, n.name) : null, h("span", {}, `${n.who} · ${fmtStamp(n.created)}`),
+      h("div", { class: "meta" }, h("span", { class: `chip ${n.kind === "idea" ? "ice" : ""}` }, KINDS[n.kind] || n.kind),
+        n.page ? h("span", { class: "chip lit", title: "The page this is about" }, `About: ${n.page}`) : null,
+        n.name ? h("b", {}, n.name) : null, h("span", {}, `${n.who} · ${fmtStamp(n.created)}`),
         n.ip ? h("span", { class: "pv-from" }, `${n.ip} · ${n.place || "Unknown"}`) : null),
       h("button", { class: "btn sm ghost", type: "button", disabled: ro, "aria-label": "Delete this comment", onclick: () => pvDelete(n) }, icon("trash", 15), "Delete"), h("p", {}, n.body)))
-      : h("p", { class: "muted", style: { margin: "8px 0 0" } }, "No comments yet. When a visitor uses Leave Comments / Recommend Improvements on the Home page, it appears here."));
+      : h("p", { class: "muted", style: { margin: "8px 0 0" } }, "No comments yet. When a visitor uses the Comments / Improvements button on a page, it appears here with the page it is about."));
     const vs = pv.visits || { unique: 0, signins: 0, last: 0, items: [] };
     const visitors = pv.exists ? [
       h("div", { class: "dv-head", style: { marginTop: "18px" } }, h("h3", { style: { margin: 0, flex: 1 } }, "Visitors"),
@@ -812,7 +820,7 @@ export function mount() {
         (st.running || []).length ? h("div", { style: { marginTop: "10px" } }, h("button", { class: "btn", disabled: stopping, onclick: stopRunning }, icon("power", 17), stopping ? "Shutting down…" : `Shut down ${st.running.length === 1 ? "this machine" : `these ${st.running.length} machines`}`)) : null)) : null,
       h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
         st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
-      termCard(), progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), vidHost, rolesSection(), historyCard(), keyCard());
+      termCard(), progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), vidHost, rolesSection(), historyCard(), keyCard(), pwSection());
     if (!pv && !pvLoading) pvLoad();
     if (!su && !suLoading) suLoad();
     if (!vid && !vidLoading) vidLoad();

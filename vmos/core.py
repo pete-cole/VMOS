@@ -147,8 +147,14 @@ class VMOS:
         from .phoneapp.service import PhoneApp
         self.phone = None if c.staging else PhoneApp(self)    # before the firewall, so that its very first plan already includes the paired phones (the Hot Staging Zone never talks to Tailscale)
         lap("phone")
-        from .desktop import Desktop
-        self.desktop = None if c.staging else Desktop(self)   # makes the Windows and Ubuntu apps for this server (vmos/desktop.py); the Hot Staging Zone only shows how the page will look
+        # The Windows and Ubuntu desktop apps are retired for now (parked under R&D, likely to return as a web app). The builder is not
+        # started -- nothing is built or downloaded -- and the space any earlier build left is reclaimed. The code (vmos/desktop.py) stays.
+        self.desktop = None
+        try:
+            import shutil
+            shutil.rmtree(c.desktop_dir, ignore_errors=True)
+        except Exception:  # noqa: BLE001
+            pass
         from .hub import Hub
         self.hub = None if c.staging else Hub(self)           # the cloud hub (the Hot Staging Zone never connects to it)
         lap("hub")

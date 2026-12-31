@@ -1,5 +1,6 @@
-"""The sign-in page's "Yado One for your computer" card, in a real browser: the Windows download, the Ubuntu command, nothing at all when the server has no apps, and nothing inside the app itself.
-(What the server really makes and gives out is in test_desktop.py; here the Hot Staging Zone's pretend answer stands in, which has the same shape.)"""
+"""The sign-in page's "Yado One for your computer" card, in a real browser: installing the page as an app, nothing at all without a certificate, and nothing inside the app itself.
+The downloadable Windows and Ubuntu (Electron) apps were retired to save space, so the card now offers only the browser's own "install as an app"; vmos/desktop.py is kept for a future web app.
+(The /desktop/info endpoint is still served; here the Hot Staging Zone's pretend answer stands in, which has the same shape.)"""
 import sys
 from pathlib import Path
 
@@ -38,21 +39,20 @@ def page(browser, site, ua=None, init=None):
     return pg
 
 
-def test_the_card_offers_windows_and_ubuntu_with_a_short_explanation(browser, staged):
+def test_the_card_offers_installing_as_an_app_with_a_short_explanation(browser, staged):
     pg = page(browser, staged)
     pg.wait_for_selector(".getapp", timeout=10000)
     text = pg.inner_text(".getapp")
-    assert "Yado One for your computer" in text and "this server's certificate" in text and "phone approval" in text
-    win = pg.locator(".getapp a:has-text('Download for Windows')")
-    assert win.get_attribute("href") == "/desktop/download/win" and win.get_attribute("download") == "Yado-One-Setup.exe"
-    assert "no administrator" in pg.inner_text(".getapp")
-    ubuntu = pg.locator(".getapp-panel:has(.getapp-cmd)")                                     # the other panel holds the steps for installing as an app
-    assert ubuntu.is_hidden()
-    pg.click(".getapp button:has-text('Install on Ubuntu')")                                  # one command, with a way to copy it and the package itself as a second way
-    assert ubuntu.is_visible()
-    cmd = pg.inner_text(".getapp-cmd")
-    assert cmd.startswith("curl -fsSk --pinnedpubkey 'sha256//") and cmd.rstrip().endswith("| sudo sh")
-    assert pg.locator(".getapp-panel a[href='/desktop/download/deb']").count() == 1 and "sudo apt remove yado" in ubuntu.inner_text()
+    assert "Yado One for your computer" in text and "phone approval" in text
+    assert pg.locator(".getapp a[href='/desktop/download/win']").count() == 0                 # the downloadable Windows/Ubuntu apps were retired
+    assert pg.locator(".getapp a[href='/desktop/download/deb']").count() == 0
+    assert "Download for Windows" not in text and "Install on Ubuntu" not in text
+    btn = pg.locator("#getapp-pwa")
+    assert btn.count() == 1 and "Install as an app" in btn.inner_text()
+    assert pg.locator(".getapp-steps").is_hidden()
+    pg.click("#getapp-pwa")                                                                   # the steps for installing it as an app in Edge or Chrome
+    steps = pg.inner_text(".getapp-steps")
+    assert "Microsoft Edge" in steps and "Install this site as an app" in steps and "Google Chrome" in steps and "Install page as app" in steps
     assert pg.errors == []
 
 
@@ -72,18 +72,13 @@ def test_nothing_is_shown_when_the_server_has_no_apps_or_inside_the_app_itself(b
     assert pg2.locator(".getapp").count() == 0
 
 
-def test_install_as_an_app_is_offered_first_and_the_windows_note_tells_the_truth_about_smart_app_control(browser, staged):
-    """Windows 11's Smart App Control blocks an installer no company has signed and has no "run anyway"; the browser's own install has no installer to block."""
+def test_install_as_an_app_is_the_only_option_and_needs_no_download(browser, staged):
+    """The downloadable apps were retired. The browser's own install has no installer, so Windows' Smart App Control has nothing to block and there is no warning note to show."""
     pg = page(browser, staged)
     pg.wait_for_selector(".getapp", timeout=10000)
     rows = pg.locator(".getapp-btn").all_inner_texts()
-    assert rows[0].startswith("Install as an app (Edge or Chrome)") and "Smart App Control" in rows[0] and rows[1].startswith("Download for Windows")
-    assert pg.locator(".getapp-steps").is_hidden()
-    pg.click("#getapp-pwa")
-    steps = pg.inner_text(".getapp-steps")
-    assert "Microsoft Edge" in steps and "Install this site as an app" in steps and "Google Chrome" in steps and "Install page as app" in steps
-    note = pg.inner_text(".getapp-sac")
-    assert "Smart App Control" in note and "no company has signed it" in note and "Run anyway" in note and "expected" not in note
+    assert len(rows) == 1 and rows[0].startswith("Install as an app (Edge or Chrome)") and "nothing to download" in rows[0] and "Smart App Control" in rows[0]
+    assert pg.locator(".getapp-sac").count() == 0                                             # no installer, so no Smart App Control warning note
     assert pg.errors == []
 
 

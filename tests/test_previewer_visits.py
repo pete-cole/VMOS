@@ -151,8 +151,8 @@ def test_the_log_and_the_comments_save_as_spreadsheet_files_and_a_visitor_cannot
     r = c.post("/api/dev/preview/comments/download")
     assert r.headers["content-disposition"] == 'attachment; filename="Yado-One-Preview-comments-1970-02-04.csv"'
     table = rows(r)
-    assert table[0] == ["Date and time (UTC)", "Type", "Name given", "Signed in as", "IP address", "Location", "Comment"]
-    assert table[1][1:3] == ["comment", "'+SUM(A1)"] and table[1][3] == member_name(sam) and table[1][4:6] == [GOOD, "'=HYPERLINK(\"http://x\"), Kyiv, Ukraine"] and table[1][6] == "'=cmd|' /C calc'!A1"
+    assert table[0] == ["Date and time (UTC)", "Type", "Name given", "Signed in as", "IP address", "Location", "Page", "Comment"]
+    assert table[1][1:3] == ["comment", "'+SUM(A1)"] and table[1][3] == member_name(sam) and table[1][4:6] == [GOOD, "'=HYPERLINK(\"http://x\"), Kyiv, Ukraine"] and table[1][6] == "" and table[1][7] == "'=cmd|' /C calc'!A1"
 
 
 def test_the_log_can_be_deleted_one_line_or_all_with_the_tick_and_comes_back_with_new_sign_ins(web, world):

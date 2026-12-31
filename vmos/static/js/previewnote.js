@@ -23,9 +23,9 @@ export function countdown(end, clock, label = "Deleted in") {
 export const welcomeLine = () => h("span", { class: "pv-welcome" }, "Welcome to ", h("span", { class: "yw" }, "Yado One"), " Public Preview");
 
 /** The button that opens the comments window in the page (a dialog in the site's own style, not a new browser window). `path`: where the comment goes (the portal's or the console's). */
-export const commentsButton = (path) => h("button", { class: "btn pv-comments", type: "button", onclick: () => commentsDialog(path) }, icon("spark", 17), "Leave Comments / Recommend Improvements");
+export const commentsButton = (path, page = "") => h("button", { class: "btn pv-comments", type: "button", onclick: () => commentsDialog(path, page) }, icon("spark", 17), "Leave Comments / Recommend Improvements");
 
-export function commentsDialog(path) {
+export function commentsDialog(path, page = "") {
   let kind = "comment";
   const err = h("div", { class: "err", role: "alert" });
   const text = h("textarea", { class: "input", rows: 7, maxlength: String(MAX), "aria-label": "Your comment", placeholder: "What did you like, what was confusing, what should Yado One do that it does not?", style: { width: "100%", resize: "vertical", minHeight: "150px" }, oninput: () => { left.textContent = `${MAX - text.value.length} characters left`; sync(); } });
@@ -36,7 +36,8 @@ export function commentsDialog(path) {
     return h("label", { class: "pv-kind" }, r, h("span", {}, h("b", {}, label), h("small", {}, hint)));
   };
   const m = modal({ title: "Leave Comments / Recommend Improvements", wide: true, body: [
-    h("p", { class: "muted", style: { margin: "0 0 12px" } }, "Tell us what you think of Yado One. The person who runs it reads every one."),
+    h("p", { class: "muted", style: { margin: "0 0 12px" } }, "Tell us what you think of Yado One. The person who runs it reads every one.",
+      page ? h("span", {}, " This is about the ", h("b", {}, page), " page.") : null),
     h("div", { class: "pv-kinds", role: "radiogroup", "aria-label": "What kind of note is this?" }, pick("comment", "A comment", "What you noticed or felt"), pick("idea", "An improvement", "Something Yado One should do or do better")),
     text, left, h("div", { style: { marginTop: "8px" } }, name),
     h("p", { class: "hint", style: { margin: "8px 0 0" } }, "When you send this, the time, your IP address and the place it is in (as far as it can be told) are saved with it."), err],
@@ -45,7 +46,7 @@ export function commentsDialog(path) {
   async function send() {
     if (!text.value.trim()) return false;
     err.textContent = "";
-    try { await api(path, { kind, text: text.value, name: name.value }); m.close("sent"); toast("Thank you. Your note was sent.", "ok"); } catch (e) { err.textContent = e.message; }
+    try { await api(path, { kind, text: text.value, name: name.value, page }); m.close("sent"); toast("Thank you. Your note was sent.", "ok"); } catch (e) { err.textContent = e.message; }
     return false;
   }
   setTimeout(() => text.focus(), 0);
