@@ -1,10 +1,11 @@
 {
- "id": "c-20261231-133532",
- "title": "Preview visitor queue + terminal at top of Developers",
- "summary": "Two changes waiting together: the Public Preview now admits only so many visitors at once (default 5, Developers page) with a waiting queue and an idle cleanup; and the terminal is moved to the top of the Developers page so it's immediately to hand.",
+ "id": "c-20261231-134327",
+ "title": "Visitor queue + terminal at top + H.264 installer fix",
+ "summary": "Three changes waiting together: (1) the Public Preview admits only so many visitors at once (default 5, Developers page) with a waiting queue and idle cleanup; (2) the terminal is moved to the top of the Developers page; (3) the installer no longer wipes the H.264 pointer on publish (this one only takes effect on Publish Live, not in the Hot Staging Zone).",
  "changes": [
-  "Public Preview: a visitor cap (default 5, tunable) with a first-come waiting queue on the sign-in page; idle visitors are signed out and their machine cleaned up",
-  "Developers page: the 'Terminal on this server' card is now at the very top, just under the header"
+  "Public Preview: a visitor cap (default 5, tunable) with a first-come waiting queue on the sign-in page; idle visitors are signed out and cleaned up",
+  "Developers page: the terminal is now at the very top, under the header",
+  "Installer: Publish Live can no longer drop a working H.264 QEMU - it only removes the pointer when the H.264 build is genuinely missing"
  ],
  "pages": [
   {
