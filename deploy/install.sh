@@ -191,14 +191,23 @@ else
     warn "The H.264 QEMU build did not finish (log: /var/log/vmos-qemu-h264-build.log). VMOS runs normally on the system QEMU; retry later with:  sudo bash tools/build-qemu-h264.sh"
   fi
 fi
-# Point VMOS at the H.264 QEMU (software x264enc) only if the binary truly advertises H.264; otherwise keep the system
-# QEMU. This sets WHICH qemu to use; the on/off switch is the Developers page and stays off by default.
+# Point VMOS at the H.264 QEMU (software x264enc). This sets WHICH qemu to use; the on/off switch is the
+# Developers page and stays off by default.
+# IMPORTANT: never delete a working pointer. This block runs on every publish (devops.py runs install.sh),
+# and the capability probe below can fail transiently in an automated update context (library paths,
+# timing) even when /opt/qemu-h264 is perfectly good. The old code's "else: rm" then silently dropped the
+# live site back to the system QEMU on each publish. So we remove the drop-in ONLY when the H.264 binary is
+# genuinely absent; if it is present but the probe did not confirm it this run, we keep whatever pointer is
+# already in place rather than clobbering a known-good setup.
+H264_DROPIN=/etc/systemd/system/vmos.service.d/qemu-h264.conf
 if "$H264_QEMU" -vnc help 2>/dev/null | grep -qi h264; then
   mkdir -p /etc/systemd/system/vmos.service.d
-  printf '[Service]\nEnvironment=VMOS_QEMU=%s\nEnvironment=VMOS_VNC_H264_ENCODERS=x264enc\n' "$H264_QEMU" > /etc/systemd/system/vmos.service.d/qemu-h264.conf
+  printf '[Service]\nEnvironment=VMOS_QEMU=%s\nEnvironment=VMOS_VNC_H264_ENCODERS=x264enc\n' "$H264_QEMU" > "$H264_DROPIN"
   ok "VMOS will use the H.264-capable QEMU (screen encoding is off until you turn it on: Developers page)"
+elif [ -x "$H264_QEMU" ] && [ -e "$H264_DROPIN" ]; then
+  warn "H.264 QEMU binary is present but the capability probe did not answer this run; keeping the existing pointer (not re-verified) instead of dropping to the system QEMU."
 else
-  rm -f /etc/systemd/system/vmos.service.d/qemu-h264.conf 2>/dev/null || true
+  rm -f "$H264_DROPIN" 2>/dev/null || true
 fi
 
 step "5/7  Starting VMOS"
