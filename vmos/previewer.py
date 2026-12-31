@@ -456,9 +456,10 @@ class Previewer:
         return {**snap, "entries": {k: [{**e, "no": self.why_not(e), "net": self.needs_net(e), "block": self.preview_block(e)} for e in v] for k, v in snap.get("entries", {}).items()}}
 
     def is_windows_template(self, tid: str) -> bool:
-        """A Windows template is auto-offered to Preview visitors: it is a current template and carries the Windows drivers-disc flag."""
+        """A Windows template is auto-offered to Preview visitors: a current template whose machine uses the Windows "compat" profile (or carries the Windows drivers-disc flag)."""
         c = self.c
-        return bool(c.index.q("SELECT 1 FROM templates WHERE vm_id=?", tid)) and bool(c.index.kv_get(f"drivers:{tid}"))
+        row = c.index.q("SELECT v.profile FROM templates t JOIN vms v ON v.id=t.vm_id WHERE t.vm_id=?", tid)
+        return bool(row) and (row[0]["profile"] == "compat" or bool(c.index.kv_get(f"drivers:{tid}")))
 
     def make_from_template(self, uid: str, tid: str, name: str) -> dict:
         """A visitor makes their own machine from an auto-offered Windows template (a quick copy, no install). It becomes their one machine and auto-deletes in MADE_MINUTES."""

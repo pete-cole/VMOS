@@ -403,7 +403,7 @@ class VMOS:
             info = self._tplcopy(r["vm_id"])
             r["copy"] = info is not None                       # a copy made on the Templates page (kept out of Machines); an older template is an ordinary machine that was flagged
             r["from_name"] = (info or {}).get("from_name", "")
-            r["windows"] = bool(self.index.kv_get(f"drivers:{r['vm_id']}"))   # a Windows template (carries the drivers-disc flag): auto-offered to Public Preview visitors
+            r["windows"] = r["profile"] == "compat" or bool(self.index.kv_get(f"drivers:{r['vm_id']}"))   # a Windows template (the compat profile every Windows machine gets, or the drivers-disc flag): auto-offered to Public Preview visitors
         return rows
 
     def _tplcopy(self, vid):
