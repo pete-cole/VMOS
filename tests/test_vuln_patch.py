@@ -196,3 +196,18 @@ def test_host_security_packages_are_apt_fixes_without_the_kernel(lab):
         {"cve": "CVE-2024-0903", "how": "none", "pkgs": ["somelib"]},                          # no standard fix: left out
     ]})
     assert lab.svc.host_security_packages() == ["libc6", "openssl"]
+
+
+def test_the_host_row_splits_one_click_fixes_from_kernel_fixes(lab):
+    import time
+    from vmos.vuln.service import HOST
+    rep = {"at": int(time.time()), "os": {"family": "linux", "name": "Ubuntu", "kernel": ""}, "items": [], "pending": [],
+           "dropped": 0, "reboot_required": False, "reboot_reasons": [], "hotfixes": [], "pending_known": [], "kernel": {}}
+    lab.svc._save_m(HOST, {"name": "This server (Yado One)", "report": rep, "findings": [
+        {"cve": "CVE-2024-0901", "how": "apt", "pkgs": ["openssl"]},                  # non-kernel -> one-click
+        {"cve": "CVE-2024-0902", "how": "apt", "pkgs": ["linux-image-generic"]},      # kernel only -> needs a reboot
+        {"cve": "CVE-2024-0903", "how": "apt", "pkgs": ["libc6", "linux-modules"]},   # has a non-kernel package -> one-click
+        {"cve": "CVE-2024-0904", "how": "none", "pkgs": ["somelib"]},                 # no standard fix
+    ]})
+    host = next(r for r in lab.svc._build_machines(lab.svc.targets()) if r["host"])
+    assert host["fixable_std"] == 2 and host["fixable_kernel"] == 1 and host["fixable_now"] == 3 and host["open"] == 4

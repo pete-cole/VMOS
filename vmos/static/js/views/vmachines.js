@@ -104,17 +104,20 @@ export function mount(app) {
   // thousands of CVEs with no standard fix (universe, low-priority, or ESM-only), which is normal and not a sign of trouble.
   const hostCard = (m) => {
     const ready = m.scanned > 0;
-    const std = m.fixable_now || 0, none = Math.max(0, (m.open || 0) - std);
+    const std = m.fixable_std || 0, kernelFix = m.fixable_kernel || 0;         // std: non-kernel apt fixes (the one-click button); kernelFix: fixable only by a kernel update (needs a reboot)
+    const none = Math.max(0, (m.open || 0) - (m.fixable_now || 0));
     const explFix = m.exploited_fixable || 0, explNoFix = Math.max(0, (m.exploited || 0) - explFix);
     const attention = explNoFix > 0;
     const sevText = ["critical", "high", "medium", "low"].filter((s) => m.sev[s]).map((s) => `${m.sev[s]} ${s}`).join(", ");
+    const leadChip = std ? h("span", { class: "chip lit" }, icon("bolt", 13), `${std} security ${std === 1 ? "update" : "updates"} to apply`)
+      : kernelFix ? h("span", { class: "chip warn" }, icon("refresh", 13), "Kernel update available")
+        : h("span", { class: "chip ok" }, icon("check", 13), "No updates to apply");
     return h("div", { class: `card mcard ${attention ? "hot" : ""}`, "data-vid": m.vid },
       h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon("cpu", 22, "faint"),
         h("div", { style: { flex: 1, minWidth: 0 } }, h("h3", {}, m.name), h("div", { class: "hint" }, "The computer Yado One runs on"))),
       h("div", { class: "chips", style: { margin: "12px 0" } }, coverChip(m), m.reboot ? h("span", { class: "chip warn" }, icon("refresh", 13), "Restart needed") : null),
       !ready ? (m.why ? h("p", { class: "hint" }, m.why) : null) : h("div", {},
-        h("div", { class: "row", style: { gap: "10px", marginBottom: "6px" } },
-          std ? h("span", { class: "chip lit" }, icon("bolt", 13), `${std} security ${std === 1 ? "update" : "updates"} to apply`) : h("span", { class: "chip ok" }, icon("check", 13), "No updates to apply"),
+        h("div", { class: "row", style: { gap: "10px", marginBottom: "6px" } }, leadChip,
           explFix ? h("span", { class: "chip bad" }, icon("alert", 13), `${explFix} exploited \u00b7 fixable now`) : null,
           explNoFix ? h("span", { class: "chip warn" }, icon("alert", 13), `${explNoFix} exploited \u00b7 no standard fix`) : null,
           h("span", { class: "hint" }, `${m.items} programs checked`)),
@@ -122,8 +125,10 @@ export function mount(app) {
           `Yado One counts every CVE ever filed against the versions installed here. ${m.open} are open; ${none} of those have no standard fix on Ubuntu `,
           h("b", {}, "\u2014 which is normal even on a fully-updated system"),
           " (community \u201cuniverse\u201d packages, CVEs Ubuntu rates low for this release, or fixes only in Ubuntu Pro / ESM). It is not a sign anything is wrong. ",
-          std ? `What you can act on is the ${std} with a standard apt fix \u2014 apply them below.` : "There is nothing to apply with a standard update right now.",
+          std ? `What you can apply with one click is the ${std} with a non-kernel security update \u2014 use the button below.`
+            : kernelFix ? "The fixes available here are all in the kernel \u2014 see below." : "There is nothing to apply with a standard update right now.",
           sevText ? ` Known CVEs in all: ${sevText}.` : ""),
+        kernelFix ? h("p", { class: "hint", style: { margin: "0 0 10px" } }, h("b", {}, `A kernel update clears ${kernelFix} ${kernelFix === 1 ? "weakness" : "weaknesses"}. `), "It replaces the kernel rather than upgrading a package, so the one-click button leaves it alone: apply it from \u201cShow commands\u201d and restart when you can. Until then the server keeps running the old kernel and these stay on the list.") : null,
         explNoFix ? h("p", { class: "hint", style: { margin: "0 0 10px" } }, h("b", {}, "On the exploited ones without a standard fix: "), "these need Ubuntu Pro (free for up to 5 machines) for an ESM fix, or no fix is published yet \u2014 a normal update cannot clear them.") : null),
       h("div", { class: "row", style: { gap: "8px" } },
         h("button", { class: "btn sm", onclick: () => scanNow(app, m) }, icon("search", 14), m.scanned ? "Check now" : "Read it now"),
