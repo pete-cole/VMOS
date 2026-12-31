@@ -63,7 +63,7 @@ export function mount() {
   const keep = () => { try { sessionStorage.setItem(STORE, JSON.stringify(form)); } catch { /* private window */ } };
   const err = (e) => toast(e.message, "error");
   let tab = "windows", open = {}, dash = null, refreshPeople = () => {};
-  let section = (() => { try { const v = sessionStorage.getItem("vmos.dir.section"); sessionStorage.removeItem("vmos.dir.section"); return v === "people" ? "people" : (v === "policy" || v === "advanced" || v === "terminal") && !mode.preview ? v : "dir"; } catch { return "dir"; } })(), pp = null, ppKey = "", localApi = null, pol = null, polKey = "", adv = null, advKey = "", term = null, termKey = "";                 // "dir": the directory itself; "people": Users and groups (domain users, their computers, local accounts)
+  let section = (() => { try { const v = sessionStorage.getItem("vmos.dir.section"); sessionStorage.removeItem("vmos.dir.section"); return v === "people" ? "people" : (v === "policy" || v === "advanced" || v === "terminal") ? v : "dir"; } catch { return "dir"; } })(), pp = null, ppKey = "", localApi = null, pol = null, polKey = "", adv = null, advKey = "", term = null, termKey = "";                 // "dir": the directory itself; "people": Users and groups (domain users, their computers, local accounts)
 
   const load = async () => {
     if (busy || dead) return;
@@ -124,7 +124,7 @@ export function mount() {
     tourBox.append(tourHost);
     if (!tourApi && !tourHost.dataset.vtMounted) import("../dirtour.js").then((m) => { if (!dead && tourHost && tourHost.isConnected && !tourApi) tourApi = m.mountTour(tourHost, { autoplay: tourWanted !== null || fresh }); }).catch(() => { tourHost.append(h("p", { class: "muted" }, "The tour could not be loaded. The How-To Guide has the same steps in writing.")); });
   }
-  const tabsBar = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Directory sections" }, [["dir", "Directory"], ["people", "Users and groups"], ...(mode.preview ? [] : [["policy", "Policy"], ["advanced", "Advanced Services"], ["terminal", "Terminal"]])].map(([k, t]) =>
+  const tabsBar = () => h("div", { class: "dir-tabs", role: "tablist", "aria-label": "Directory sections" }, [["dir", "Directory"], ["people", "Users and groups"], ["policy", "Policy"], ["advanced", "Advanced Services"], ["terminal", "Terminal"]].map(([k, t]) =>
     h("button", { class: `dir-tab ${section === k ? "on" : ""}`, type: "button", role: "tab", "aria-selected": String(section === k), onclick: () => { section = k; draw(); scrollTo(0, 0); } }, t)));
   function head() {
     return h("div", {}, headTop(), tabsBar());

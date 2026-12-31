@@ -24,6 +24,8 @@ OPEN_GET = (
     "/api/system/info", "/api/status", "/api/window", "/api/overview", "/api/journey", "/api/pending", "/api/images", "/api/catalog", "/api/downloads", "/api/drivers", "/api/multi",
     "/api/performance", "/api/storage", "/api/selftest", "/api/system/check", "/api/roles", "/api/templates", "/api/vms", "/api/search", "/api/favorites", "/api/vuln",
     "/api/vuln/summary", "/api/vuln/job", "/api/fw", "/api/fw/vpn", "/api/fw/wizard", "/api/directory",
+    # reviewable pages (read-only): SmartSecurity, VM Care, Jobs, Backups, Storage -- a visitor may look through every page but Databases (its own admin gate), Developers and the phone App
+    "/api/smart", "/api/smart/alert", "/api/vmcare", "/api/jobs", "/api/vmbackup", "/api/backups", "/api/stor",
 )
 # the few things that are done with no machine in them
 OPEN_POST = ("/api/logout", "/api/portal/active", "/api/portal/logout", "/api/preview/comments", "/api/vms", "/api/downloads", "/api/fw/wizard/plan", "/api/fw/test")
@@ -54,6 +56,8 @@ _MADE = [(m, re.compile(p)) for m, p in MADE]
 _DOWNLOAD = [(m, re.compile(p)) for m, p in DOWNLOAD]
 _TPL = [("POST", re.compile(r"^/api/templates/[^/]+/machine$"))]        # a visitor makes a machine from an offered Windows template
 _DIR = [("GET", re.compile(r"^/api/directory(/.*)?$"))]                  # a visitor may read every Directory Services tab (the data is the made-up one, see directory._demo)
+_READ = [("GET", re.compile(r"^/api/stor/.*$")),                        # Storage sub-reads (drives, pools, volumes, shares, cloud) -- all informational
+         ("GET", re.compile(r"^/api/smart/machine/[^/]+/picture$"))]    # the machine thumbnails on SmartSecurity (never the /api/smart/flag/.../swap GET, which changes a flag)
 
 
 def decide(method: str, path: str, query, pv) -> bool:
@@ -78,7 +82,10 @@ def decide(method: str, path: str, query, pv) -> bool:
     for m, rx in _TPL:                                                     # making a machine from a template: the handler enforces "an offered (Windows) template only"
         if m == method and rx.match(p):
             return True
-    for m, rx in _DIR:                                                     # VIEW every Directory Services tab (users, groups, computers, policy, terminal catalog, advanced). A visitor always sees the made-up directory (directory._demo is forced on under PREVIEW_CTX), never the real one; only reads (GET) are allowed, not the actions that change it
+    for m, rx in _DIR:                                                     # VIEW every Directory Services tab (users, groups, computers, policy, terminal catalog, advanced); only reads (GET), not the actions that change it
+        if m == method and rx.match(p):
+            return True
+    for m, rx in _READ:                                                    # read-only sub-paths of the other reviewable pages (storage, SmartSecurity thumbnails)
         if m == method and rx.match(p):
             return True
     for m, q in OWN_QUERY:
