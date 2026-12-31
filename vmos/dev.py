@@ -399,6 +399,14 @@ class Dev:
         os.replace(tmp, d / "req.json")
         return payload["id"]
 
+    def host_security_update(self, packages):
+        """Apply the named security-fix packages to the server itself, through the root helper (triggered from Vulnerability Patching).
+        Only security packages, never the kernel (filtered in the helper too), never a dist-upgrade. Progress shows via deploy_status()."""
+        pkgs = [str(p) for p in (packages or [])][:150]
+        if not pkgs:
+            raise DevError("There are no standard security updates to apply to this server right now.")
+        return self._request("host-security-update", packages=pkgs)
+
     # ---- the configuration file (configbak.py) -------------------------------------------------------------------------------------
     CONFIG_WAIT_S = 25
     CONFIG_TTL_S = 300

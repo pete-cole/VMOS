@@ -74,6 +74,16 @@ class PatchMixin:
             return "disk", ""
         return "", self.c.maint.problem()
 
+    def host_security_packages(self) -> list[str]:
+        """The non-kernel packages on this server that have a standard apt security fix waiting. These are what the one-click "Apply
+        security updates" button installs (apt-get install --only-upgrade). The kernel is left out on purpose -- a kernel move needs a
+        reboot, which the administrator does deliberately."""
+        from .service import HOST
+        d = self._mdoc(HOST)
+        rules = self._ignores()
+        return sorted({p for f in d.get("findings", []) if f["how"] == "apt" and not self._ignored(rules, f["cve"], HOST)
+                       for p in f["pkgs"] if not re.match(r"^linux-", p)})
+
     def host_commands(self) -> dict:
         """This server is not patched by VMOS (it would be changing the system underneath the control program). The commands are given instead."""
         from .service import HOST

@@ -52,6 +52,25 @@ async function hostCommands() {
   actions: [{ label: "Close", kind: "ghost" }, c.commands.length ? { label: "Copy the commands", kind: "primary", close: false, onclick: () => copyText(text) } : null].filter(Boolean) });
 }
 
+async function hostUpdate(app, m) {
+  const pw = input({ type: "password", placeholder: "Admin password", autocomplete: "current-password" });
+  const out = h("div");
+  let busy = false;
+  modal({ title: "Apply security updates to this server", wide: true, body: [
+    h("p", { class: "muted", style: { marginBottom: "10px" } }, "This applies only the standard security updates to the computer Yado One runs on \u2014 the packages that have a published apt fix. It does not move the kernel and does not do a full upgrade, so the chance of disrupting the running system is kept low."),
+    h("div", { class: "note warn", style: { margin: "10px 0" } }, icon("alert", 18), h("div", {}, h("b", {}, "It runs on the live server. "), "A service that depends on an updated library may restart. A new kernel, if any, still needs a reboot you do deliberately.")),
+    h("p", { class: "hint", style: { marginBottom: "10px" } }, "Progress shows like a normal update, on the Developers page. When it finishes, choose \u201cCheck now\u201d here to see what cleared."),
+    h("div", { class: "field" }, h("div", { class: "lbl" }, "Admin password"), pw), out],
+    actions: [{ label: "Cancel", kind: "ghost" }, { label: "Apply security updates", kind: "primary", close: false, onclick: async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const r = await api("/api/vuln/host/security-update", { admin_password: pw.value });
+        clear(out).append(h("div", { class: "note ok", style: { marginTop: "10px" } }, icon("check", 18), h("div", {}, h("b", {}, "Started. "), `Applying security updates for ${r.packages} package${r.packages === 1 ? "" : "s"}. Watch the Developers page; then choose \u201cCheck now\u201d here.`)));
+      } catch (e) { busy = false; clear(out).append(h("div", { class: "note bad", style: { marginTop: "10px" } }, icon("alert", 18), e.message)); }
+    } }] });
+}
+
 export function mount(app) {
   const d = app.d;
   const fixable = (vid) => d.cves.some((g) => g.machines.some((m) => m.vid === vid && m.auto && m.state === "open"));
@@ -81,10 +100,41 @@ export function mount(app) {
         m.outside ? h("button", { class: "btn sm primary", onclick: () => { openTab("seclusion"); location.hash = "#/share"; } }, icon("shield", 14), "Seclusion and Begin Remediation") : null,
         ready ? h("button", { class: "btn sm ghost", onclick: () => software(m) }, icon("list", 14), "Software") : null));
   };
+  // The host card is framed around what is ACTIONABLE, not the raw CVE count: on a standard Ubuntu the scanner always counts
+  // thousands of CVEs with no standard fix (universe, low-priority, or ESM-only), which is normal and not a sign of trouble.
+  const hostCard = (m) => {
+    const ready = m.scanned > 0;
+    const std = m.fixable_now || 0, none = Math.max(0, (m.open || 0) - std);
+    const explFix = m.exploited_fixable || 0, explNoFix = Math.max(0, (m.exploited || 0) - explFix);
+    const attention = explNoFix > 0;
+    const sevText = ["critical", "high", "medium", "low"].filter((s) => m.sev[s]).map((s) => `${m.sev[s]} ${s}`).join(", ");
+    return h("div", { class: `card mcard ${attention ? "hot" : ""}`, "data-vid": m.vid },
+      h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon("cpu", 22, "faint"),
+        h("div", { style: { flex: 1, minWidth: 0 } }, h("h3", {}, m.name), h("div", { class: "hint" }, "The computer Yado One runs on"))),
+      h("div", { class: "chips", style: { margin: "12px 0" } }, coverChip(m), m.reboot ? h("span", { class: "chip warn" }, icon("refresh", 13), "Restart needed") : null),
+      !ready ? (m.why ? h("p", { class: "hint" }, m.why) : null) : h("div", {},
+        h("div", { class: "row", style: { gap: "10px", marginBottom: "6px" } },
+          std ? h("span", { class: "chip lit" }, icon("bolt", 13), `${std} security ${std === 1 ? "update" : "updates"} to apply`) : h("span", { class: "chip ok" }, icon("check", 13), "No updates to apply"),
+          explFix ? h("span", { class: "chip bad" }, icon("alert", 13), `${explFix} exploited \u00b7 fixable now`) : null,
+          explNoFix ? h("span", { class: "chip warn" }, icon("alert", 13), `${explNoFix} exploited \u00b7 no standard fix`) : null,
+          h("span", { class: "hint" }, `${m.items} programs checked`)),
+        h("p", { class: "hint", style: { margin: "0 0 10px" } },
+          `Yado One counts every CVE ever filed against the versions installed here. ${m.open} are open; ${none} of those have no standard fix on Ubuntu `,
+          h("b", {}, "\u2014 which is normal even on a fully-updated system"),
+          " (community \u201cuniverse\u201d packages, CVEs Ubuntu rates low for this release, or fixes only in Ubuntu Pro / ESM). It is not a sign anything is wrong. ",
+          std ? `What you can act on is the ${std} with a standard apt fix \u2014 apply them below.` : "There is nothing to apply with a standard update right now.",
+          sevText ? ` Known CVEs in all: ${sevText}.` : ""),
+        explNoFix ? h("p", { class: "hint", style: { margin: "0 0 10px" } }, h("b", {}, "On the exploited ones without a standard fix: "), "these need Ubuntu Pro (free for up to 5 machines) for an ESM fix, or no fix is published yet \u2014 a normal update cannot clear them.") : null),
+      h("div", { class: "row", style: { gap: "8px" } },
+        h("button", { class: "btn sm", onclick: () => scanNow(app, m) }, icon("search", 14), m.scanned ? "Check now" : "Read it now"),
+        ready && std ? h("button", { class: "btn sm primary admin", onclick: () => hostUpdate(app, m) }, icon("bolt", 14), "Apply security updates") : null,
+        ready && m.open ? h("button", { class: "btn sm ghost", onclick: hostCommands }, icon("terminal", 14), "Show commands") : null,
+        ready ? h("button", { class: "btn sm ghost", onclick: () => software(m) }, icon("list", 14), "Software") : null));
+  };
   const real = d.machines.filter((m) => !m.host), host = d.machines.find((m) => m.host);
   return { el: h("div", { class: "stack" },
     h("p", { class: "hint" }, "Yado One keeps a list of what is installed on each machine, read straight from its disk (nothing is installed inside the machine). The list is compared with new public vulnerabilities every day, even for machines that are switched off. Refresh the list from time to time by checking the machine."),
     real.length ? h("div", { class: "grid mgrid" }, real.map(card)) : h("div", { class: "card empty" }, icon("cube", 30, "faint"), h("b", {}, "No machines yet"), h("p", { class: "hint" }, "Create a machine first. Yado One reads what it contains straight from its disk.")),
-    host ? h("div", { class: "grid mgrid" }, card(host)) : null) };
+    host ? h("div", { class: "grid mgrid" }, hostCard(host)) : null) };
 }
 export { when, safeUrl };

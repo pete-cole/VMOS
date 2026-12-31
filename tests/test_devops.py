@@ -665,3 +665,15 @@ def test_a_version_can_be_deleted_from_the_list_but_not_the_live_one_or_where_th
     w.request(action="forget-version")                                                                    # no version named
     assert w.dv.cmd_run() == 1 and "no longer in the list" in w.status()["message"]
 
+
+
+def test_a_host_security_update_request_keeps_only_valid_non_kernel_package_names(w):
+    dv = w.dv
+    w.request(action="host-security-update", packages=["openssl", "libc6", "bad name", "linux-image-generic", "curl", "BadCaps", "", "openssl"])
+    r = dv.read_request()
+    assert r["action"] == "host-security-update"
+    assert r["packages"] == ["curl", "libc6", "openssl"]                 # sorted, deduped; the space, the kernel, the capitals and the empty are all dropped
+    w.request(action="host-security-update", packages="notalist")
+    assert dv.read_request()["bad"] == "bad packages"
+    w.request(action="host-security-update")                            # no packages field at all
+    assert dv.read_request()["bad"] == "bad packages"

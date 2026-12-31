@@ -6,6 +6,7 @@ from fastapi import Response
 from pydantic import BaseModel, Field
 
 from .crypto import PolicyError
+from .dev import DevError
 
 
 class CheckIn(BaseModel):
@@ -70,6 +71,10 @@ class NotifyTestIn(BaseModel):
     admin_password: str = ""
 
 
+class HostUpdateIn(BaseModel):
+    admin_password: str = ""
+
+
 class ReadIn(BaseModel):
     ids: list[str] | None = Field(None, max_length=200)
 
@@ -99,6 +104,21 @@ def register(app, core, S):
     @app.get("/api/vuln/host", dependencies=S)
     def vuln_host():
         return svc().host_commands()
+
+    @app.post("/api/vuln/host/security-update", dependencies=S)
+    def vuln_host_security_update(b: HostUpdateIn):
+        pkgs = svc().host_security_packages()
+        if not pkgs:
+            raise PolicyError("There are no standard security updates to apply to this server right now.")
+        core.admin(b.admin_password, "vuln.host-security-update", packages=len(pkgs))
+        dev = getattr(app.state, "dev", None)
+        if dev is None:
+            raise PolicyError("The server updater is not available right now.")
+        try:
+            jid = dev.host_security_update(pkgs)
+        except DevError as e:
+            raise PolicyError(str(e))
+        return {"started": True, "packages": len(pkgs), "job": jid}
 
     @app.post("/api/vuln/check", dependencies=S)
     def vuln_check(b: CheckIn):

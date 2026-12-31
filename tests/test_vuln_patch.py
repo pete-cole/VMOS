@@ -186,3 +186,13 @@ def test_cancelling_a_patch_run_between_machines_leaves_the_rest_untouched(lab):
     j = lab.wait(40)
     assert j["state"] == "cancelled" and lab.core.bay_hold is None
     assert pkg(lab.rt.machines[b], "openssl") == "3.0.2-0ubuntu1.12" and lab.state(b) == "dormant"
+
+
+def test_host_security_packages_are_apt_fixes_without_the_kernel(lab):
+    from vmos.vuln.service import HOST
+    lab.svc._save_m(HOST, {"findings": [
+        {"cve": "CVE-2024-0901", "how": "apt", "pkgs": ["openssl", "libc6"]},
+        {"cve": "CVE-2024-0902", "how": "apt", "pkgs": ["linux-image-generic", "openssl"]},   # kernel: left out (needs a reboot, done deliberately)
+        {"cve": "CVE-2024-0903", "how": "none", "pkgs": ["somelib"]},                          # no standard fix: left out
+    ]})
+    assert lab.svc.host_security_packages() == ["libc6", "openssl"]

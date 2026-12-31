@@ -413,7 +413,7 @@ def read_request() -> dict | None:
         d = json.loads(raw)
     except ValueError:
         return {"bad": "not JSON"}
-    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging", "config-read", "config-write", "dir-build", "db-build", "forget-version"):
+    if not isinstance(d, dict) or not re.match(r"^[0-9a-f]{12}\Z", str(d.get("id", ""))) or d.get("action") not in ("deploy", "clone", "restart-staging", "reject", "update-staging", "config-read", "config-write", "dir-build", "db-build", "forget-version", "host-security-update"):
         return {"bad": "not understood"}
     expect = str(d.get("expect") or "")
     if expect and not SHA_RE.match(expect):
@@ -430,6 +430,12 @@ def read_request() -> dict | None:
     out = {"id": d["id"], "action": d["action"], "expect": expect, "kind": kind, "restored_from": rf, "version": ver}
     if d["action"] == "db-build" and d.get("fresh") is True:                           # "build from scratch": the saved base system is not trusted (Reset on the Databases page)
         out["fresh"] = True
+    if d["action"] == "host-security-update":                                          # the package names are checked here against a strict pattern and run as argv, never through a shell
+        pkgs = d.get("packages")
+        if not isinstance(pkgs, list):
+            return {"bad": "bad packages"}
+        good = [p for p in pkgs if isinstance(p, str) and re.match(r"^[a-z0-9][a-z0-9+.-]{0,120}\Z", p) and not p.startswith("linux-")]
+        out["packages"] = sorted(set(good))[:150]
     return out
 
 
@@ -799,6 +805,27 @@ def cmd_dir_build_run(kind="dir") -> int:
     return 0 if ok else 1
 
 
+def do_host_update(req, st: Status, log: Log, conf):
+    """Apply ONLY the named security-fix packages to the server, with apt. --only-upgrade never installs a new package or removes one,
+    the names are already filtered of kernel packages (a kernel move needs a reboot, done deliberately), and there is no dist-upgrade.
+    The names were pattern-checked in read_request and are passed as argv, never through a shell."""
+    pkgs = req.get("packages") or []
+    if not pkgs:
+        raise Failure("No valid security packages were given to update.")
+    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_MODE": "a"}
+    st.step(0, "Refreshing the package lists")
+    r = subprocess.run(["apt-get", "update"], capture_output=True, text=True, timeout=600, env=env)
+    log((r.stdout + r.stderr).strip())
+    if r.returncode != 0:
+        raise Failure("Refreshing the package lists failed; nothing was changed. " + (r.stderr or r.stdout).strip()[:200])
+    st.step(1, "Installing the security updates")
+    r = subprocess.run(["apt-get", "install", "--only-upgrade", "-y", *pkgs], capture_output=True, text=True, timeout=1800, env=env)
+    log((r.stdout + r.stderr).strip())
+    if r.returncode != 0:
+        raise Failure("Some updates did not install — see the log. " + (r.stderr or r.stdout).strip()[:200])
+    st.finish(True, f"Applied security updates for {len(pkgs)} package{'s' if len(pkgs) != 1 else ''}. A service may have restarted; a new kernel, if any, still needs a reboot done deliberately.")
+
+
 def do_config_write(req, st: Status, log: Log, conf):
     """Restore Config from Backup: the web program has put the saved vault files in place and left the saved certificate for this helper. Install it (the old one is kept aside, root only)
     and restart VMOS, so that it starts with the restored settings."""
@@ -869,7 +896,8 @@ STEPS = {"deploy": ["Getting the latest version from GitHub", "Checking it is th
          "config-write": ["Installing the saved certificate", "Restarting VMOS", "Checking the site is back"],
          "dir-build": ["Starting the build of the directory server's system"],
          "db-build": ["Starting the build of the database server's system"],
-         "forget-version": ["Removing that version from the list"]}
+         "forget-version": ["Removing that version from the list"],
+         "host-security-update": ["Refreshing the package lists", "Installing the security updates"]}
 
 
 def cmd_run() -> int:
@@ -895,7 +923,7 @@ def cmd_run() -> int:
         try:
             conf = read_conf()
             msg = {"deploy": do_deploy, "clone": do_clone, "restart-staging": do_restart_staging, "reject": do_reject, "update-staging": do_update_staging,
-                   "config-read": do_config_read, "config-write": do_config_write, "dir-build": do_dir_build, "forget-version": do_forget_version,
+                   "config-read": do_config_read, "config-write": do_config_write, "dir-build": do_dir_build, "forget-version": do_forget_version, "host-security-update": do_host_update,
                    "db-build": lambda *a: do_dir_build(*a, kind="db")}[req["action"]](req, st, log, conf)
             st.finish(True, msg)
         except Failure as e:
