@@ -73,7 +73,7 @@ async function login() {
     !secure ? h("div", { class: "chip warn", style: { marginTop: "18px", whiteSpace: "normal", textAlign: "left", borderRadius: "14px", padding: "10px 12px" } }, icon("alert", 15), "This connection isn't encrypted. Don't type your password until your administrator gives you an https:// address.") : null);
   setTimeout(() => name.focus(), 30);
   getAppCard().then((c) => { if (c && view === "login" && !$(".getapp", root)) $(".lockcard", root).append(c); });          // "Install as an app" on the sign-in page (PWA; the downloadable Windows/Ubuntu apps were retired)
-  // Just looking around, no account yet? Only shown once e-mail sign-up is actually open (reuses the preview state fetched above, so a closed or unreachable Preview never shows a dead button).
+  // Creating a Public Preview account lives on the /preview page now, not here: the portal is for signing in.
 }
 
 /* Before the Public Preview opens, the portal is a friendly countdown instead of a sign-in box (the Login option is removed while the Public Preview is disabled). */
