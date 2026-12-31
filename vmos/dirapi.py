@@ -230,6 +230,19 @@ class BackupRestorePlanIn(BaseModel):
     target_dir: str = Field("", max_length=255)
 
 
+class RecoveryRestoreIn(BaseModel):
+    admin_password: str = PW
+    dn: str = Field("", max_length=2000)
+    target: str = Field("", max_length=2000)
+
+
+class SchemaAddPlanIn(BaseModel):
+    name: str = Field("", max_length=64)
+    oid: str = Field("", max_length=255)
+    syntax: str = Field("", max_length=16)
+    single: bool = True
+
+
 def register(app, core, S):
     def svc():
         if not core.directory:
@@ -531,3 +544,19 @@ def register(app, core, S):
     @app.post("/api/directory/advanced/backup/restore-plan", dependencies=S)
     def adv_backup_restore_plan(b: BackupRestorePlanIn):
         return svc().backup_restore_plan(b.backup_file, b.new_server_name, b.target_dir)
+
+    @app.get("/api/directory/advanced/recovery", dependencies=S)
+    def adv_recovery():
+        return svc().recovery_list()
+
+    @app.post("/api/directory/advanced/recovery/restore", dependencies=S)
+    def adv_recovery_restore(b: RecoveryRestoreIn):
+        return svc().recovery_restore(b.admin_password, b.dn, b.target)
+
+    @app.get("/api/directory/advanced/schema", dependencies=S)
+    def adv_schema():
+        return svc().schema_overview()
+
+    @app.post("/api/directory/advanced/schema/add-plan", dependencies=S)
+    def adv_schema_add_plan(b: SchemaAddPlanIn):
+        return svc().schema_add_attribute_plan(b.name, b.oid, b.syntax, b.single)

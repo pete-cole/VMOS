@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 
-VERSION = 6                                  # 6: a start-up GPO can carry a PowerShell script (gpo.write accepts Machine\Scripts\Startup files + psscripts.ini); 5: the Terminal tab runs samba-tool and a few read-only tools (shell.run); 4: browsing DNS zones and records, and testing a DNS name (dns.*); 3: group policy objects (gpo.*) and the security id of each group
+VERSION = 7                                  # 7: Object Recovery (recovery.list/restore) and Schema view (schema.list); 6: a start-up GPO can carry a PowerShell script (gpo.write accepts Machine\Scripts\Startup files + psscripts.ini); 5: the Terminal tab runs samba-tool and a few read-only tools (shell.run); 4: browsing DNS zones and records, and testing a DNS name (dns.*); 3: group policy objects (gpo.*) and the security id of each group
 ROOT = os.environ.get("VMOS_DIR_ROOT", "")
 NOSYSTEMD = os.environ.get("VMOS_DIR_NOSYSTEMD") == "1"
 MAX_LINE = 1 << 20
@@ -1114,6 +1114,88 @@ def cmd_privileged_audit(a, ev):
     return {"groups": groups, "users": users}
 
 
+# ---- Advanced Services: Object Recovery (restore a deleted user/group/computer while it is still in the recycle bin) ---------------
+# Read: the objects in the domain's Deleted Objects container (the AD recycle bin), with the show_deleted control. Restore: bring one
+# back with the reanimate_tombstones control -- the documented way, and the only one that works inside the appliance (there is no
+# samba-tool one-liner, and no shell in the VM). A restored user or computer comes back DISABLED, as Active Directory always does it;
+# the administrator re-enables it afterwards. Read-only listing needs no password; the restore is gated by the admin password host-side.
+def _del_name(m):
+    raw = _s(m, "sAMAccountName") or _s(m, "cn") or _s(m, "name")
+    return re.split(r"\\0ADEL:|\nDEL:|\x0aDEL:", raw)[0]
+
+
+def cmd_recovery_list(a, ev):
+    need_running()
+    import ldb
+    db = samdb()
+    base = db.get_default_basedn()
+    try:
+        delc = ldb.Dn(db, "CN=Deleted Objects")
+        delc.add_base(base)
+        res = db.search(base=delc, scope=ldb.SCOPE_ONELEVEL, expression="(isDeleted=TRUE)",
+                        attrs=["name", "cn", "objectClass", "whenChanged", "lastKnownParent", "sAMAccountName"], controls=["show_deleted:1"])
+    except ldb.LdbError:
+        return {"objects": []}                                            # no recycle bin / nothing deleted yet
+    out = []
+    for m in res:
+        cls = [str(x).lower() for x in (m.get("objectClass") or [])]
+        kind = "computer" if "computer" in cls else "group" if "group" in cls else "user" if "user" in cls else "ou" if "organizationalunit" in cls else "other"
+        out.append({"name": _del_name(m), "kind": kind, "deleted": _s(m, "whenChanged")[:14], "from": _s(m, "lastKnownParent"), "dn": str(m.dn)})
+    out.sort(key=lambda o: o["deleted"], reverse=True)
+    return {"objects": out[:300]}
+
+
+def cmd_recovery_restore(a, ev):
+    need_running()
+    import ldb
+    db = samdb()
+    try:
+        src = ldb.Dn(db, str(a.get("dn") or ""))
+    except (ldb.LdbError, ValueError):
+        raise Bad("That is not an object that can be restored.") from None
+    rs = db.search(base=src, scope=ldb.SCOPE_BASE, attrs=["isDeleted", "lastKnownParent", "cn", "sAMAccountName", "name"], controls=["show_deleted:1"])
+    if not rs or _s(rs[0], "isDeleted").upper() != "TRUE":
+        raise Bad("That object is not in the recycle bin — it may already be restored, or its recovery window has passed.")
+    parent = str(a.get("target") or "").strip() or _s(rs[0], "lastKnownParent")
+    if not parent:
+        raise Bad("Where it used to live is not recorded, so say which container to restore it into.")
+    cn = _del_name(rs[0])
+    newdn = f"CN={cn},{parent}"
+    m = ldb.Message()
+    m.dn = src
+    m["a"] = ldb.MessageElement([], ldb.FLAG_MOD_DELETE, "isDeleted")
+    m["b"] = ldb.MessageElement(newdn, ldb.FLAG_MOD_REPLACE, "distinguishedName")
+    try:
+        db.modify(m, controls=["reanimate_tombstones:1"])
+    except ldb.LdbError as e:
+        raise Failed("The object could not be restored: " + clean_err(str(e), 180)) from None
+    return {"restored": True, "name": cn, "dn": newdn}
+
+
+# ---- Advanced Services: Schema Management (see the directory's building blocks; adding one is an irreversible expert step) ----------
+def cmd_schema_list(a, ev):
+    need_running()
+    import ldb
+    db = samdb()
+    sdn = db.get_schema_basedn()
+    res = db.search(base=sdn, scope=ldb.SCOPE_ONELEVEL, expression="(|(objectClass=classSchema)(objectClass=attributeSchema))",
+                    attrs=["lDAPDisplayName", "objectClass", "systemOnly", "isSingleValued", "attributeSyntax"])
+    classes, attrs = [], []
+    for m in res:
+        cls = [str(x) for x in (m.get("objectClass") or [])]
+        name = _s(m, "lDAPDisplayName")
+        if not name:
+            continue
+        system = _s(m, "systemOnly").upper() == "TRUE"
+        if "attributeSchema" in cls:
+            attrs.append({"name": name, "single": _s(m, "isSingleValued").upper() == "TRUE", "syntax": _s(m, "attributeSyntax"), "system": system})
+        elif "classSchema" in cls:
+            classes.append({"name": name, "system": system})
+    classes.sort(key=lambda x: x["name"].lower())
+    attrs.sort(key=lambda x: x["name"].lower())
+    return {"classes": classes, "attributes": attrs}
+
+
 # ---- group policy objects -------------------------------------------------------------------------------------------------------
 # A policy is an object in the directory (its name, version, links and who it applies to) plus a folder in SYSVOL (the files Windows reads). The host sends the finished files;
 # this program only writes the fixed file names it knows, into the policy's own folder, and keeps the object, the version numbers and the file permissions in step.
@@ -1649,7 +1731,8 @@ COMMANDS = {"status": cmd_status, "provision": cmd_provision, "selftest": cmd_se
             "computers.list": cmd_computers_list, "computers.delete": cmd_computers_delete, "krbtgt.renew": cmd_krbtgt_renew, "shutdown": cmd_shutdown,
             "gpo.list": cmd_gpo_list, "gpo.read": cmd_gpo_read, "gpo.write": cmd_gpo_write, "gpo.link": cmd_gpo_link, "gpo.delete": cmd_gpo_delete,
             "dns.zones": cmd_dns_zones, "dns.records": cmd_dns_records, "dns.test": cmd_dns_test, "trust.list": cmd_trust_list,
-            "privileged.audit": cmd_privileged_audit, "shell.run": cmd_shell_run}
+            "privileged.audit": cmd_privileged_audit, "shell.run": cmd_shell_run,
+            "recovery.list": cmd_recovery_list, "recovery.restore": cmd_recovery_restore, "schema.list": cmd_schema_list}
 
 
 # ---- the conversation with the host ----------------------------------------------------------------------------------------------

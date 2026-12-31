@@ -151,3 +151,55 @@ class AdvancedMixin:
     def backup_restore_plan(self, backup_file, new_server_name, target_dir) -> dict:
         """Checks a "restore from a backup" wizard's answers and returns the command to run. A pure check, with no agent call."""
         return A.backup_restore_plan(backup_file, new_server_name, target_dir)
+
+    # ---- Object Recovery -------------------------------------------------------------------------------------------------------------
+    DEMO_DELETED = [
+        {"name": "j.okafor", "kind": "user", "deleted": "20261229083000", "from": "OU=Staff,DC=corp,DC=local",
+         "dn": "CN=j.okafor\\0ADEL:11111111-1111-1111-1111-111111111111,CN=Deleted Objects,DC=corp,DC=local"},
+        {"name": "Interns", "kind": "group", "deleted": "20261228140000", "from": "OU=Groups,DC=corp,DC=local",
+         "dn": "CN=Interns\\0ADEL:22222222-2222-2222-2222-222222222222,CN=Deleted Objects,DC=corp,DC=local"},
+        {"name": "RECEPTION-PC", "kind": "computer", "deleted": "20261220090000", "from": "OU=Computers,DC=corp,DC=local",
+         "dn": "CN=RECEPTION-PC\\0ADEL:33333333-3333-3333-3333-333333333333,CN=Deleted Objects,DC=corp,DC=local"},
+    ]
+
+    def recovery_list(self) -> dict:
+        """The users, groups and computers in the recycle bin that can still be restored. Read-only; needs no domain Administrator password."""
+        if self._demo():
+            return {"objects": list(self.DEMO_DELETED), "demo": True}
+        r = self._adv("recovery.list")
+        return {"objects": r.get("objects", []), "demo": False}
+
+    def recovery_restore(self, admin_pw: str, dn: str, target: str = "") -> dict:
+        """Restore one deleted object, in place. The directory server does the reanimation (there is no samba-tool for it, and the appliance
+        has no shell); this checks the admin password first, because it brings an object back to life. A restored user/computer comes back
+        disabled -- the administrator re-enables it."""
+        dn = A.clean_object_dn(dn)
+        target = A.clean_container_dn(target)
+        self.c.admin(admin_pw, "directory.recovery-restore")
+        if self._demo():
+            name = next((o["name"] for o in self.DEMO_DELETED if o["dn"] == dn), "the object")
+            return {"restored": True, "name": name, "demo": True}
+        r = self._adv("recovery.restore", {"dn": dn, "target": target}, timeout=60)
+        self.audit("recovery-restore", name=r.get("name", ""))
+        return {**r, "demo": False}
+
+    # ---- Schema Management -----------------------------------------------------------------------------------------------------------
+    DEMO_SCHEMA = {
+        "classes": [{"name": n, "system": True} for n in ("computer", "contact", "group", "organizationalUnit", "printQueue", "user")],
+        "attributes": [{"name": n, "single": sv, "syntax": sy, "system": True} for n, sv, sy in (
+            ("department", True, "2.5.5.12"), ("employeeID", True, "2.5.5.12"), ("mail", True, "2.5.5.5"),
+            ("memberOf", False, "2.5.5.1"), ("sAMAccountName", True, "2.5.5.12"), ("telephoneNumber", False, "2.5.5.12"))],
+    }
+
+    def schema_overview(self) -> dict:
+        """Every class and attribute in the directory's schema -- the building blocks. Read-only; needs no domain Administrator password."""
+        if self._demo():
+            return {"classes": list(self.DEMO_SCHEMA["classes"]), "attributes": list(self.DEMO_SCHEMA["attributes"]), "demo": True}
+        r = self._adv("schema.list", timeout=120)
+        return {"classes": r.get("classes", []), "attributes": r.get("attributes", []), "demo": False}
+
+    def schema_add_attribute_plan(self, name, oid, syntax, single) -> dict:
+        """Checks an "add a custom attribute" wizard's answers and returns the exact LDIF and command. Applies nothing -- a pure check, no
+        agent call: a schema change cannot be undone, so the administrator runs it on the directory server. See diradvanced.py."""
+        base_dn = A.base_dn_of((self.conf() or {}).get("domain", ""))
+        return A.schema_add_attribute_plan(name, oid, syntax, bool(single), base_dn)

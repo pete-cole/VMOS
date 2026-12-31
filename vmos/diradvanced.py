@@ -30,13 +30,13 @@ CATALOG: list[dict] = [
                "computer. This page gives both a friendly page with plain-words explanations, so a string of failed sign-ins for one account from an address you "
                "do not recognise, or a change nobody remembers making, stands out rather than scrolling past in a technical log file.",
      "learn": {"label": "What Windows auditing records, and why", "url": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor"}},
-    {"id": "recovery", "title": "Object Recovery", "status": SOON,
+    {"id": "recovery", "title": "Object Recovery", "status": LIVE,
      "summary": "Bring back a user, group or computer that was deleted by mistake, while it is still recoverable.",
-     "detail": "Windows Server calls this the “Active Directory Recycle Bin”. Samba's own version of that specific feature does not yet work reliably, so this needs "
-               "its own careful wizard built around what does work: restoring a deleted object directly, within its recovery window, rather than flipping a switch "
-               "that does not do what it says.",
-     "learn": {"label": "How deleted objects can be restored", "url": "https://wiki.samba.org/index.php/Recycle_Bin"},
-     "why": "This needs its own careful wizard to do correctly. It is coming in a future update, not left out for good."},
+     "detail": "Windows Server calls this the “Active Directory Recycle Bin”. This page reads the directory's own Deleted Objects container — the users, groups and "
+               "computers still inside their recovery window — and restores one in place, back to where it used to live. It does this by direct reanimation, the "
+               "approach that works reliably in Samba, rather than the recycle-bin switch that does not behave as its name suggests. A restored user or computer "
+               "comes back disabled, exactly as Active Directory always does it, so you re-enable it when you are ready.",
+     "learn": {"label": "How deleted objects can be restored", "url": "https://wiki.samba.org/index.php/Recycle_Bin"}},
     {"id": "backup", "title": "AD Backup & Disaster Recovery", "status": LIVE,
      "summary": "Get the exact command to make a full, restorable backup of your domain's directory database, and know what to do with it if the worst happens.",
      "detail": "This is a copy of the directory's own database — every user, group, computer and policy — not a Restore Point of a machine's disk, nor Yado One's "
@@ -77,12 +77,13 @@ CATALOG: list[dict] = [
                "user or group — requiring a longer password for administrators, for instance, without forcing it on everyone. Creating or changing one of these "
                "touches how every account it covers signs in, so this page checks your answers and builds the exact commands, which you run yourself.",
      "learn": {"label": "Password Settings Objects (fine-grained password policies)", "url": "https://wiki.samba.org/index.php/PSOs"}},
-    {"id": "schema", "title": "Schema Management", "status": SOON,
+    {"id": "schema", "title": "Schema Management", "status": LIVE,
      "summary": "See the building blocks Active Directory is made from, and add a custom one if an application needs it.",
-     "detail": "The schema is the list of every kind of information Active Directory can hold. Almost nobody needs to change it, and a mistake here affects the "
-               "whole domain for good: a schema change cannot be undone. This will get an especially cautious, slow-down-and-read-this wizard. Coming in a future update.",
-     "learn": {"label": "The Active Directory schema", "url": "https://learn.microsoft.com/en-us/windows/win32/ad/the-active-directory-schema"},
-     "why": "Coming in a future update, and it will stay a deliberately slow, cautious wizard even then."},
+     "detail": "The schema is the list of every kind of information Active Directory can hold. This page shows the building blocks — every class and attribute, "
+               "searchable — so you can see what is there. Adding one is a different matter: a schema change cannot be undone and affects the whole domain for good. "
+               "So this page does not make the change for you — it checks your answer and builds the exact command, with the warnings in front of you, and leaves "
+               "running it, deliberately and once you are sure, to you.",
+     "learn": {"label": "The Active Directory schema", "url": "https://learn.microsoft.com/en-us/windows/win32/ad/the-active-directory-schema"}},
     {"id": "service_accounts", "title": "Service Accounts", "status": SOON,
      "summary": "Give an application or a scheduled task its own account with a password Windows changes automatically, instead of a shared password nobody rotates.",
      "detail": "A service account lets a program sign in to the domain on its own. The modern kind (a “group managed service account”, or gMSA) never needs a "
@@ -452,3 +453,81 @@ def backup_restore_plan(backup_file: str, new_server_name: str, target_dir: str)
     new_server_name = clean_server_name(new_server_name)
     command = f"samba-tool domain backup restore --backup-file={backup_file} --newservername={new_server_name} --targetdir={target_dir}"
     return {"backup_file": backup_file, "new_server_name": new_server_name, "target_dir": target_dir, "command": command}
+
+
+# ---- Object Recovery: validators only. Restoring a deleted object (tombstone reanimation) has no samba-tool command and needs
+# direct access to the directory database, which the appliance has no shell for, so the directory server does it -- see
+# diradvancedsvc.recovery_restore and the agent's cmd_recovery_restore. This just checks what the page sends. -----------------------
+RE_DN = re.compile(r"^[A-Za-z][\w-]*=[^,]+(?:,[A-Za-z][\w-]*=[^,]+)+$")
+
+
+def clean_object_dn(dn: str) -> str:
+    dn = str(dn or "").strip()
+    if not dn or len(dn) > 2000 or not RE_DN.match(dn):
+        raise DirError("That is not an object that can be restored.")
+    return dn
+
+
+def clean_container_dn(dn: str) -> str:
+    """Where to restore an object into. Empty means "back where it used to live" (its lastKnownParent)."""
+    dn = str(dn or "").strip()
+    if not dn:
+        return ""
+    if len(dn) > 2000 or not RE_DN.match(dn):
+        raise DirError("The place to restore it into must be a container, like OU=Staff,DC=corp,DC=local.")
+    return dn
+
+
+def base_dn_of(domain: str) -> str:
+    """corp.local -> DC=corp,DC=local. Used to build schema and container names host-side."""
+    parts = [p for p in str(domain or "").strip().strip(".").split(".") if p]
+    return ",".join(f"DC={p}" for p in parts)
+
+
+# ---- Schema Management: command-generator only. A schema change is permanent, so this builds the exact LDIF and command and leaves
+# applying it, on the directory server and deliberately, to the administrator -- Yado One never makes the change itself. ------------
+RE_SCHEMA_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,62}$")
+RE_OID = re.compile(r"^\d+(?:\.\d+)+$")
+SCHEMA_SYNTAXES = {
+    "string": {"label": "Text", "syntax": "2.5.5.12", "om": 64},
+    "integer": {"label": "Whole number", "syntax": "2.5.5.9", "om": 2},
+    "largeint": {"label": "Large number", "syntax": "2.5.5.16", "om": 65},
+    "boolean": {"label": "Yes / No", "syntax": "2.5.5.8", "om": 1},
+    "time": {"label": "Date and time", "syntax": "2.5.5.11", "om": 24},
+}
+
+
+def clean_schema_name(name: str) -> str:
+    name = str(name or "").strip()
+    if not RE_SCHEMA_NAME.match(name):
+        raise DirError("The name must start with a letter and use only letters, digits and hyphens (1 to 63 characters), like “acmeBadgeId”.")
+    return name
+
+
+def clean_oid(oid: str) -> str:
+    oid = str(oid or "").strip()
+    if not RE_OID.match(oid) or len(oid) > 255:
+        raise DirError("The OID must be a dotted number from your own registered arc, like 1.3.6.1.4.1.XXXXX.1.1. Every attribute needs a unique one.")
+    return oid
+
+
+def schema_add_attribute_plan(name: str, oid: str, syntax: str, single: bool, base_dn: str) -> dict:
+    """Builds the exact LDIF and ldbadd command to add one custom attribute to the schema. Applies nothing: a schema change cannot be
+    undone, so it is a reference the administrator runs on the directory server, deliberately. See diradvanced.py's catalog entry."""
+    name = clean_schema_name(name)
+    oid = clean_oid(oid)
+    s = SCHEMA_SYNTAXES.get(str(syntax or "").strip())
+    if not s:
+        raise DirError("Pick the kind of value: text, a whole number, a large number, yes/no, or a date and time.")
+    base_dn = str(base_dn or "").strip()
+    if not base_dn:
+        raise DirError("The directory's base name is not known yet. Open this page once the directory is running.")
+    schema_dn = f"CN=Schema,CN=Configuration,{base_dn}"
+    ldif_lines = [
+        f"dn: CN={name},{schema_dn}", "changetype: add", "objectClass: attributeSchema", f"cn: {name}",
+        f"attributeID: {oid}", f"lDAPDisplayName: {name}", f"attributeSyntax: {s['syntax']}", f"oMSyntax: {s['om']}",
+        f"isSingleValued: {'TRUE' if single else 'FALSE'}", "searchFlags: 0", "",
+    ]
+    ldif = "\n".join(ldif_lines)
+    command = "ldbadd -H /var/lib/samba/private/sam.ldb --option='dsdb:schema update allowed'=true <<'EOF'\n" + ldif + "EOF"
+    return {"name": name, "oid": oid, "syntax": s["label"], "single": bool(single), "ldif": ldif, "command": command}

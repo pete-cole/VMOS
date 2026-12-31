@@ -25,8 +25,8 @@ def test_the_catalog_is_consistent():
             assert c.get("why")
 
 
-def test_only_dns_auditing_trusts_and_tiering_are_live_today():
-    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing", "trusts", "tiering", "password_policies", "backup"}
+def test_the_live_services_today():
+    assert {c["id"] for c in A.CATALOG if c["status"] == A.LIVE} == {"dns", "auditing", "trusts", "tiering", "password_policies", "backup", "recovery", "schema"}
 
 
 def test_public_catalog_marks_what_can_be_opened():
@@ -34,7 +34,8 @@ def test_public_catalog_marks_what_can_be_opened():
     by = {c["id"]: c for c in pub}
     assert by["dns"]["selectable"] and by["auditing"]["selectable"] and by["trusts"]["selectable"] and by["tiering"]["selectable"]
     assert by["password_policies"]["selectable"] and by["backup"]["selectable"]
-    assert by["recovery"]["selectable"] is False and by["recovery"]["reason"]
+    assert by["recovery"]["selectable"] and by["schema"]["selectable"]
+    assert by["service_accounts"]["selectable"] is False and by["service_accounts"]["reason"]
     assert by["sites"]["selectable"] is False and "domain controller" in by["sites"]["reason"]
     assert json_safe(pub)
     # nothing yet turns a multi_dc item selectable, but the plumbing for the day Yado One supports it is there and tested:
@@ -251,7 +252,7 @@ def test_the_preview_shows_the_catalog_and_makes_up_dns_and_audit_data(preview):
     core, d = _ready_preview(preview)
     ov = d.advanced_catalog()
     assert ov["demo"] is True and ov["needs_update"] is False and {c["id"] for c in ov["catalog"] if c["selectable"]} == \
-        {"dns", "auditing", "trusts", "tiering", "password_policies", "backup"}
+        {"dns", "auditing", "trusts", "tiering", "password_policies", "backup", "recovery", "schema"}
     z = d.dns_zones("administrator", "")
     assert z["demo"] is True and "corp.local" in z["zones"]
     r = d.dns_records("corp.local", "administrator", "")
@@ -370,3 +371,49 @@ def test_a_directory_server_with_an_older_system_disc_is_told_what_to_do(rig):
     # Password policies and backup make no agent call at all, so an older system disc is no obstacle to them.
     assert "pso create" in rig.d.pso_create_plan("Plain", "1", "j.chen")["create_command"]
     assert "backup online" in rig.d.backup_online_plan("/var/backups/x")["command"]
+
+
+# ---- Object Recovery and Schema (second wave) ---------------------------------------------------------------------------------------
+def test_base_dn_of_and_object_dn_checks():
+    assert A.base_dn_of("corp.local") == "DC=corp,DC=local"
+    assert A.base_dn_of("a.b.c") == "DC=a,DC=b,DC=c"
+    assert A.clean_object_dn("CN=x,CN=Deleted Objects,DC=corp,DC=local")
+    assert A.clean_container_dn("") == ""                                         # empty = restore where it used to live
+    assert A.clean_container_dn("OU=Staff,DC=corp,DC=local")
+    for bad in ["", "notadn", "CN=only", "=bad,DC=x"]:
+        with pytest.raises(DirError):
+            A.clean_object_dn(bad)
+
+
+def test_schema_add_attribute_plan_builds_the_ldif_and_command():
+    p = A.schema_add_attribute_plan("acmeBadgeId", "1.3.6.1.4.1.99999.1.1", "integer", False, "DC=corp,DC=local")
+    assert p["name"] == "acmeBadgeId" and p["syntax"] == "Whole number" and p["single"] is False
+    assert "dn: CN=acmeBadgeId,CN=Schema,CN=Configuration,DC=corp,DC=local" in p["ldif"]
+    assert "attributeSyntax: 2.5.5.9" in p["ldif"] and "oMSyntax: 2" in p["ldif"] and "isSingleValued: FALSE" in p["ldif"]
+    assert "attributeID: 1.3.6.1.4.1.99999.1.1" in p["ldif"]
+    assert p["command"].startswith("ldbadd ") and p["ldif"] in p["command"]        # the command runs exactly the LDIF shown
+
+
+def test_schema_add_attribute_plan_rejects_bad_answers():
+    for name, oid, syntax in [("bad name", "1.2.3", "string"), ("1starts", "1.2.3", "string"), ("ok", "notoid", "string"), ("ok", "1.2.3", "weird")]:
+        with pytest.raises(DirError):
+            A.schema_add_attribute_plan(name, oid, syntax, True, "DC=corp,DC=local")
+    with pytest.raises(DirError):
+        A.schema_add_attribute_plan("ok", "1.2.3", "string", True, "")             # the base name must be known
+
+
+def test_recovery_and_schema_in_the_preview(preview):
+    core, d = _ready_preview(preview)
+    rec = d.recovery_list()
+    assert rec["demo"] is True and any(o["kind"] == "user" for o in rec["objects"])
+    obj = rec["objects"][0]
+    with pytest.raises(Exception):
+        d.recovery_restore("wrong-admin-password", obj["dn"])                       # a restore is a change: it needs the admin password
+    done = d.recovery_restore(ADM, obj["dn"])
+    assert done["restored"] is True and done["name"] == obj["name"]
+    sch = d.schema_overview()
+    assert sch["demo"] is True and any(a["name"] == "mail" for a in sch["attributes"]) and sch["classes"]
+    # the add is a pure command-builder (no agent call), fed the live domain's base name by the manager
+    plan = d.schema_add_attribute_plan("acmeBadgeId", "1.3.6.1.4.1.99999.1.1", "string", True)
+    assert "CN=acmeBadgeId,CN=Schema,CN=Configuration,DC=lab,DC=local" in plan["ldif"]
+    assert "attributeSyntax: 2.5.5.12" in plan["ldif"] and "isSingleValued: TRUE" in plan["ldif"]

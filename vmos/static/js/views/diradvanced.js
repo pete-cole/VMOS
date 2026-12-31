@@ -2,7 +2,7 @@
 // explainer, a guided wizard for what Yado One can do for you, and a "Manually configure" section with the exact command for anyone who would rather run it
 // themselves. Only what Samba's own directory can actually do is shown as ready to use; anything that needs more than one domain controller, or simply is not
 // built yet, says so plainly instead of pretending to work.
-import { h, icon, clear, toast, copyText } from "../dom.js";
+import { h, icon, clear, toast, copyText, askAdmin } from "../dom.js";
 import { api } from "../api.js";
 
 const note = (kind, ...kids) => h("div", { class: `dir-note ${kind}`, role: kind === "bad" ? "alert" : "note" }, icon(kind === "bad" || kind === "warn" ? "alert" : kind === "ok" ? "check" : "info", 18), h("div", {}, ...kids));
@@ -61,7 +61,8 @@ export function mountAdvanced(host, { goDirectory } = {}) {
     const headCard = h("div", { class: "card" }, h("button", { class: "btn ghost sm", type: "button", onclick: () => { open = ""; draw(); scrollTo(0, 0); } }, "← Back to Advanced Services"),
       h("h2", {}, c.title), h("p", {}, c.detail), learn);
     clear(root).append(headCard, c.id === "dns" ? dnsService() : c.id === "auditing" ? auditService() : c.id === "trusts" ? trustsService()
-      : c.id === "tiering" ? privilegedService() : c.id === "password_policies" ? pwdPolicyService() : c.id === "backup" ? backupService() : h("div"));
+      : c.id === "tiering" ? privilegedService() : c.id === "password_policies" ? pwdPolicyService() : c.id === "backup" ? backupService()
+      : c.id === "recovery" ? recoveryService() : c.id === "schema" ? schemaService() : h("div"));
   }
 
   // ---- DNS ------------------------------------------------------------------------------------------------------------------------
@@ -368,6 +369,89 @@ export function mountAdvanced(host, { goDirectory } = {}) {
         h("li", {}, codeBlock("samba-tool domain backup offline --targetdir=<folder>"), h("div", { class: "hint" }, "Back up with the directory service stopped first, instead of while it keeps running."))));
 
     return h("div", { class: "stack", style: { gap: "18px" } }, backup, restore, manual);
+  }
+
+  // ---- Object Recovery ------------------------------------------------------------------------------------------------------------
+  const KIND_LABEL = { user: "User", group: "Group", computer: "Computer", ou: "Folder (OU)", other: "Other" };
+  const fmtDel = (s) => { s = String(s || ""); return s.length >= 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : (s || "–"); };
+
+  function recoveryService() {
+    const card = h("div", { class: "card" }, h("h3", {}, "In the recycle bin"));
+    const body = h("div");
+    card.append(body);
+    async function load() {
+      clear(body).append(note("info", "Reading the recycle bin…"));
+      try {
+        const r = await api("/api/directory/advanced/recovery");
+        if (!r.objects.length) { clear(body).append(note("ok", "Nothing to restore — the recycle bin is empty.")); return; }
+        clear(body).append(
+          note("info", "These were deleted and are still inside their recovery window. A restored user or computer comes back disabled — re-enable it in Users and groups afterwards."),
+          h("table", { class: "dir-table" }, h("thead", {}, h("tr", {}, ["Name", "Kind", "Deleted", "Was in", ""].map((x) => h("th", {}, x)))),
+            h("tbody", {}, r.objects.map((o) => h("tr", {},
+              h("td", {}, h("b", {}, o.name)), h("td", {}, KIND_LABEL[o.kind] || o.kind), h("td", {}, fmtDel(o.deleted)),
+              h("td", {}, h("small", { class: "muted" }, o.from || "—")),
+              h("td", {}, h("button", { class: "btn sm", type: "button", onclick: () => restore(o) }, icon("rewind", 14), "Restore")))))));
+      } catch (e) { clear(body).append(note("bad", e.message)); }
+    }
+    async function restore(o) {
+      const pw = await askAdmin(`Restore “${o.name}” to the directory. It comes back disabled; you re-enable it afterwards.`);
+      if (pw == null) return;
+      try {
+        const r = await api("/api/directory/advanced/recovery/restore", { admin_password: pw, dn: o.dn, target: "" });
+        toast(`Restored ${r.name}. It is disabled — re-enable it in Users and groups.`, "ok");
+        load();
+      } catch (e) { toast(e.message, "bad"); }
+    }
+    load();
+    return card;
+  }
+
+  // ---- Schema Management ----------------------------------------------------------------------------------------------------------
+  const SYNTAXES = [["string", "Text"], ["integer", "Whole number"], ["largeint", "Large number"], ["boolean", "Yes / No"], ["time", "Date and time"]];
+
+  function schemaService() {
+    const viewCard = h("div", { class: "card" }, h("h3", {}, "The building blocks"));
+    const listOut = h("div");
+    viewCard.append(listOut);
+    let data = null, tab = "attributes", q = "";
+    async function loadSchema() {
+      clear(listOut).append(note("info", "Reading the schema…"));
+      try { data = await api("/api/directory/advanced/schema"); paint(); } catch (e) { clear(listOut).append(note("bad", e.message)); }
+    }
+    function paint() {
+      const all = tab === "attributes" ? data.attributes : data.classes;
+      const items = all.filter((x) => !q || x.name.toLowerCase().includes(q.toLowerCase()));
+      clear(listOut).append(
+        h("div", { class: "adv-row" },
+          h("button", { class: `btn sm ${tab === "attributes" ? "primary" : "ghost"}`, type: "button", onclick: () => { tab = "attributes"; paint(); } }, `Attributes (${data.attributes.length})`),
+          h("button", { class: `btn sm ${tab === "classes" ? "primary" : "ghost"}`, type: "button", onclick: () => { tab = "classes"; paint(); } }, `Classes (${data.classes.length})`),
+          h("input", { class: "input", style: { maxWidth: "220px" }, placeholder: "Search…", value: q, oninput: (e) => { q = e.target.value; paint(); } })),
+        h("table", { class: "dir-table" },
+          h("thead", {}, h("tr", {}, (tab === "attributes" ? ["Name", "Value", "Source"] : ["Name", "Source"]).map((x) => h("th", {}, x)))),
+          h("tbody", {}, items.slice(0, 400).map((x) => h("tr", {},
+            h("td", {}, h("code", {}, x.name)),
+            tab === "attributes" ? h("td", {}, x.single === false ? "Multi-valued" : "Single") : null,
+            h("td", {}, x.system ? h("span", { class: "chip" }, "built-in") : h("span", { class: "chip ok" }, "custom")))))),
+        items.length > 400 ? h("p", { class: "hint" }, `Showing the first 400 of ${items.length}. Narrow with the search box.`) : null);
+    }
+    // add a custom attribute (command only — a schema change cannot be undone)
+    let aName = "", aOid = "", aSyntax = "string", aSingle = true;
+    const planOut = h("div");
+    const addCard = h("div", { class: "card" }, h("h3", {}, "Add a custom attribute"),
+      note("warn", h("b", {}, "A schema change cannot be undone. "), "It affects the whole domain for good. Yado One will not make this change for you — it builds the exact command below, which you run on the directory server, deliberately, once you are sure. You need your own registered OID (object identifier) for the attribute."),
+      field("Name (lDAPDisplayName)", h("input", { class: "input", placeholder: "acmeBadgeId", oninput: (e) => { aName = e.target.value; } })),
+      field("OID (your own, unique)", h("input", { class: "input", placeholder: "1.3.6.1.4.1.XXXXX.1.1", oninput: (e) => { aOid = e.target.value; } })),
+      field("Kind of value", h("select", { class: "input", onchange: (e) => { aSyntax = e.target.value; } }, SYNTAXES.map(([v, l]) => h("option", { value: v }, l)))),
+      h("label", { class: "adv-field", style: { flexDirection: "row", alignItems: "center", gap: "8px" } }, h("input", { type: "checkbox", checked: true, onchange: (e) => { aSingle = e.target.checked; } }), "Holds a single value (untick for multi-valued)"),
+      h("button", { class: "btn", type: "button", onclick: planAdd }, "Build the command"), planOut);
+    async function planAdd() {
+      try {
+        const r = await api("/api/directory/advanced/schema/add-plan", { name: aName, oid: aOid, syntax: aSyntax, single: aSingle });
+        clear(planOut).append(note("ok", "Run this on the directory server, deliberately — a schema change cannot be undone:"), codeBlock(r.command));
+      } catch (e) { clear(planOut).append(note("bad", e.message)); }
+    }
+    loadSchema();
+    return h("div", { class: "stack", style: { gap: "18px" } }, viewCard, addCard);
   }
 
   start();
