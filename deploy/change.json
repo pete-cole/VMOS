@@ -1,11 +1,9 @@
 {
- "id": "c-20261231-214805",
- "title": "Preview onboarding: welcome splash + guided tour + help pointer",
- "summary": "New visitors to the preview console now get a short tabbed intro to Yado One and what makes it different, then a guided walkthrough that highlights each area with an arrow and explains what it does. Skippable at any time. A bouncing orange arrow points at the How to use this page button on each page. (Also carries the earlier progress-bar, leak-fix, Home-note and Screen-hint changes.)",
+ "id": "c-20261231-215654",
+ "title": "Preview: help pointer sits directly under the button",
+ "summary": "The \"New here? Start here\" pointer now sits directly beneath the How to use this page button.",
  "changes": [
-  "Welcome splash on first preview visit: what Yado One is and how it differs",
-  "Guided tour that walks each area with arrows and descriptions, skippable",
-  "Bouncing orange arrow pointing at How to use this page"
+  "Centred the help pointer under the How to use this page button"
  ],
  "pages": [
   {
