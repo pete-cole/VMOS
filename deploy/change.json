@@ -1,11 +1,10 @@
 {
- "id": "c-20261231-193329",
- "title": "Create-account moved to the Public Preview page, in Yado orange",
- "summary": "The 'Create a Public Preview Account' button is off the portal sign-in page now and lives on the Public Preview page as a bold Yado-orange button, so it stands out. The Public Preview page also shows the correct 15-minute auto-delete time.",
+ "id": "c-20261231-193641",
+ "title": "Portal sign-in has no Create-account link (it is on the Public Preview page)",
+ "summary": "Confirming: the portal sign-in page carries no 'Create a Public Preview Account' link — creating a preview account is on the Public Preview page, as a Yado-orange button. The guide now says the same.",
  "changes": [
-  "'Create a Public Preview Account' removed from the portal sign-in page",
-  "It is now a Yado-orange button on the Public Preview page",
-  "The Public Preview page shows the real 15-minute auto-delete time"
+  "No 'Create a Public Preview Account' on the portal sign-in page",
+  "It is the Yado-orange button on the Public Preview page"
  ],
  "pages": [
   {
