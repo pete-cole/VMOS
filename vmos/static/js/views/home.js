@@ -48,8 +48,18 @@ export function mount() {
       tile("rewind", "Last backup", ov.last_backup ? ago(ov.last_backup) : "Never", h("div", { class: "hint" }, ov.last_backup && Date.now() / 1000 - ov.last_backup < 8 * 86400 ? "Automatic backups run weekly." : "Back up from the Security page."), !ov.last_backup),
       tile("bolt", "Speed", ov.kvm ? "Fast mode" : "Slow mode", h("div", { class: "hint" }, ov.kvm ? "Hardware virtualization is on." : "No KVM: see System for how to turn on fast mode."), !ov.kvm),
       ov.pending_edits ? tile("file", "Edits waiting", `${ov.pending_edits} file${ov.pending_edits > 1 ? "s" : ""}`, h("button", { class: "btn sm", onclick: () => go("files") }, "See status"), true) : null) : null;
-    el.replaceChildren(h("div", {}, pv ? h("div", { class: "pv-head" }, h("h1", {}, greeting()), welcomeLine()) : h("h1", {}, greeting()),  h("p", { class: "muted", style: { marginTop: "6px" } }, vm ? `${vm.name} is awake. Everything else is sealed and encrypted.` : S.vms.length ? "All your machines are sealed and encrypted." : "Everything you run here stays encrypted until you open it.")),
-      h("div", { class: "grid home-grid" }, bay, path), tiles);
+    const tryItems = [
+      { ic: "monitor", t: "Create a Windows machine from a template", d: "A ready-made Windows machine, copied for you in moments — on the Templates page.", run: () => go("templates") },
+      { ic: "disc", t: "Create your own machine", d: "Pick a system from the live list; Yado One downloads, checks and installs it.", run: createMachineDialog },
+      { ic: "shield", t: "Check a machine for weaknesses", d: "Yado One reads what is installed, straight from the disk, and says what needs updating.", run: () => go("security") },
+      { ic: "share", t: "Set up a network with the firewall wizard", d: "Answer what you want to share; Yado One builds the zones and rules for you.", run: () => go("share") },
+      { ic: "key", t: "Explore Directory Services", d: "Your own Active Directory: users, groups and Group Policy, in an appliance VM.", run: () => go("directory") },
+    ];
+    const tryCard = h("div", { class: "card" }, h("div", { class: "row" }, h("h3", { style: { flex: 1 } }, "Things to try"), h("span", { class: "chip ice" }, "Try anything")),
+      h("p", { class: "muted", style: { margin: "4px 0 10px" } }, "Everything here runs on real machines. Experiment freely — your machines are deleted after your time is up."),
+      h("div", { class: "path" }, tryItems.map((x) => h("button", { class: "pstep", onclick: x.run }, h("span", { class: "tick" }, icon(x.ic, 16)), h("span", { style: { flex: 1 } }, h("b", {}, x.t), h("span", { class: "d" }, x.d)), icon("right", 16, "faint")))));
+    el.replaceChildren(h("div", {}, pv ? h("div", { class: "pv-head" }, h("h1", {}, greeting()), welcomeLine()) : h("h1", {}, greeting()),  h("p", { class: "muted", style: { marginTop: "6px" } }, vm ? `${vm.name} is awake. Everything else is sealed and encrypted.` : S.vms.length ? "All your machines are sealed and encrypted." : pv ? "Everything here runs on real machines. Try anything you like." : "Everything you run here stays encrypted until you open it.")),
+      h("div", { class: "grid home-grid" }, bay, pv ? tryCard : path), pv ? null : tiles);
   }
   const tile = (ico, title, big, extra, warn) => h("div", { class: "card", style: { padding: "18px" } }, h("div", { class: "row", style: { gap: "8px", marginBottom: "8px", color: warn ? "var(--warn)" : "var(--muted)" } }, icon(ico, 17), h("span", { style: { fontWeight: 600, fontSize: "13.5px" } }, title)), h("div", { class: "big", style: { font: "650 24px var(--display)", marginBottom: "8px" } }, big), extra);
   draw();

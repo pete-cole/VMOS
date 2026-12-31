@@ -455,6 +455,19 @@ class Previewer:
         """The list of systems as a visitor sees it: what they cannot have says why, and what will not install without a network says so."""
         return {**snap, "entries": {k: [{**e, "no": self.why_not(e), "net": self.needs_net(e), "block": self.preview_block(e)} for e in v] for k, v in snap.get("entries", {}).items()}}
 
+    def is_windows_template(self, tid: str) -> bool:
+        """A Windows template is auto-offered to Preview visitors: it is a current template and carries the Windows drivers-disc flag."""
+        c = self.c
+        return bool(c.index.q("SELECT 1 FROM templates WHERE vm_id=?", tid)) and bool(c.index.kv_get(f"drivers:{tid}"))
+
+    def make_from_template(self, uid: str, tid: str, name: str) -> dict:
+        """A visitor makes their own machine from an auto-offered Windows template (a quick copy, no install). It becomes their one machine and auto-deletes in MADE_MINUTES."""
+        if not self.enabled() or uid not in self.members():
+            raise PreviewError(NOT_ALLOWED)
+        if not self.is_windows_template(tid):
+            raise PreviewError("That template is not available in the Public Preview.")
+        return self.c.make_machine_for_visitor(uid, tid, name)
+
     def start_download(self, uid: str, entry: dict, name: str, size_gb, mem_mb, cpus, profile) -> dict:
         """A visitor makes a machine by downloading a system from the list. The clock of MADE_MINUTES starts when the machine is ready, not while it downloads."""
         c = self.c

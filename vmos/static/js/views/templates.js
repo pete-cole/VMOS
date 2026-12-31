@@ -1,11 +1,12 @@
 import { h, icon, toast, modal, clear, askAdmin, confirmDialog, fmtBytes } from "../dom.js";
-import { api } from "../api.js";
+import { api, mode } from "../api.js";
 import { S, refreshCore } from "../store.js";
 import { go } from "../nav.js";
 import { createMachineDialog } from "../actions.js";
 import { emptyState } from "./common.js";
 
 export function mount() {
+  const preview = mode.preview;                                     // a Public Preview visitor: only offered (Windows) templates, and a quick copy of their own
   const list = h("div", { class: "grid gauto" }), running = h("div", { style: { display: "grid", gap: "10px", marginBottom: "16px" } });
   let tpls = [], jobs = [], timer = 0, gone = false;
   const seen = new Set();                                           // finished copies already announced, so each is announced once
@@ -16,9 +17,30 @@ export function mount() {
     h("li", {}, "The new machine is listed on ", h("b", {}, "Machines"), ". There, press ", h("b", {}, "Assign to a person…"), " to give it to someone (a domain computer is given to a domain user under Directory Services)."),
     h("li", {}, "Optional: on ", h("b", {}, "Roles"), ", choose a template as the machine to build, so each new person gets their own copy when they first sign in."));
   const el = h("div", {}, h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Templates"),
-      h("p", {}, "A template is a sealed copy of a finished machine: the operating system installed and the software ready. Copy a machine into a template, then make new, named machines from it. Each one gets a full copy of the disk. Changing a template later does not change machines that were already made.")),
-    h("button", { class: "btn", onclick: createMachineDialog }, icon("disc", 18), "New OS machine"), h("button", { class: "btn primary", onclick: makeDialog }, icon("plus", 18), "Copy a machine into a template")),
-    h("div", { class: "card", style: { marginBottom: "16px" } }, h("b", {}, "From a machine to a person"), how), running, list);
+      h("p", {}, preview ? "A template is a ready-made machine. Pick one and get your own copy in a moment — including a Windows machine, ready to try. Your copy is switched off and deleted after your time is up." : "A template is a sealed copy of a finished machine: the operating system installed and the software ready. Copy a machine into a template, then make new, named machines from it. Each one gets a full copy of the disk. Changing a template later does not change machines that were already made.")),
+    preview ? null : h("button", { class: "btn", onclick: createMachineDialog }, icon("disc", 18), "New OS machine"), preview ? null : h("button", { class: "btn primary", onclick: makeDialog }, icon("plus", 18), "Copy a machine into a template")),
+    preview ? null : h("div", { class: "card", style: { marginBottom: "16px" } }, h("b", {}, "From a machine to a person"), how), running, list);
+
+  async function visitorCreate(t) {                                 // a visitor's own machine from an offered Windows template: a blocking copy with a spinner, then off to Machines
+    const name = h("input", { class: "input", maxlength: 80, placeholder: "e.g. My Windows PC", value: t.label, "aria-label": "Name your machine" });
+    let m;
+    const act = (busy) => [{ label: "Cancel", kind: "ghost" }, { label: busy ? "Building your machine…" : "Create my machine", kind: "primary", icon: "plus", disabled: busy, close: false, onclick: create }];
+    async function create() {
+      if (!name.value.trim()) return toast("Give your machine a name.", "error");
+      m.setActions(act(true));
+      try {
+        await api(`/api/templates/${t.vm_id}/machine`, { name: name.value.trim() });
+        m.close("ok"); await refreshCore().catch(() => {});
+        toast(`Your Windows machine is ready. Open it from Machines — it is deleted ${S.madeMinutes} minutes after it starts.`, "ok", 9000);
+        go("machines");
+      } catch (e) { toast(e.message, "error"); m.setActions(act(false)); }
+    }
+    m = modal({ title: `Create a machine from ${t.label}`, body: [
+      h("div", { class: "field" }, h("label", {}, "Name your machine"), name),
+      h("p", { class: "muted", style: { margin: 0 } }, `You get your own full copy of the ${fmtBytes(t.size)} disk. It is switched off and deleted ${S.madeMinutes} minutes after it is ready. Making the copy takes a moment — keep this window open.`)],
+      actions: act(false) });
+    setTimeout(() => name.focus(), 50);
+  }
 
   const adminErr = (e) => toast(e.message, "error");
 
@@ -89,6 +111,17 @@ export function mount() {
     fresh.forEach((j) => seen.add(j.id));
     if (fresh.length) refreshCore().catch(() => {});                  // a new machine is listed with the machines straight away
     clear(list);
+    if (preview) {
+      if (!tpls.length) list.append(h("div", { class: "card", style: { gridColumn: "1 / -1" } }, emptyState("box", "Nothing to try right now", "Ready-made machines appear here. Check back shortly.")));
+      for (const t of tpls) list.append(h("div", { class: "card" },
+        h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon(t.offered ? "monitor" : "box", 22), h("h3", { style: { flex: 1 } }, t.offered ? t.label : "Example template"), t.busy ? h("span", { class: "chip warn" }, "Being copied") : null),
+        h("div", { class: "hint" }, `${fmtBytes(t.size)} disk · ${(t.mem / 1024).toFixed(1)} GB memory · ${t.cpus} CPU${t.cpus > 1 ? "s" : ""}`),
+        t.note ? h("p", { class: "muted", style: { margin: "8px 0 0" } }, t.note) : null,
+        t.offered ? h("button", { class: "btn primary", style: { width: "100%", marginTop: "14px", justifyContent: "center" }, disabled: t.busy, onclick: () => visitorCreate(t) }, icon("plus", 16), `Create my machine (${S.madeMinutes} min)`)
+          : h("p", { class: "hint", style: { marginTop: "12px", marginBottom: 0 } }, "Example only. Windows machines can be created here in the Public Preview.")));
+      timer = setTimeout(load, 5000);
+      return;
+    }
     if (!tpls.length) list.append(h("div", { class: "card", style: { gridColumn: "1 / -1" } }, emptyState("box", "No templates yet", "Follow the steps above, then copy your first machine into a template.", h("button", { class: "btn primary", onclick: makeDialog }, icon("plus", 18), "Copy a machine into a template"))));
     for (const t of tpls) list.append(h("div", { class: "card" }, h("div", { class: "row", style: { flexWrap: "nowrap" } }, icon("box", 22), h("h3", { style: { flex: 1 } }, t.label), t.busy ? h("span", { class: "chip warn" }, "Being copied") : null),
       h("div", { class: "hint" }, `${fmtBytes(t.size)} disk · ${(t.mem / 1024).toFixed(1)} GB memory · ${t.cpus} CPU${t.cpus > 1 ? "s" : ""}${t.copy && t.from_name ? ` · copied from ${t.from_name}` : t.copy ? "" : ` · the machine ${t.vm_name}`}`),

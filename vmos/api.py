@@ -1517,6 +1517,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/templates/{vid}/machine", dependencies=S)
     def template_machine(vid: str, b: FromTemplateIn):
+        if PREVIEW_CTX.get():                                          # a visitor makes their own machine from an offered Windows template: a quick copy, no admin password, auto-deletes
+            return core.previewer.make_from_template(PREVIEW_CTX.get(), vid, b.name)
         return core.make_machine(vid, b.name, b.mem_mb, b.cpus, b.admin_password, wait=False)
 
     @app.post("/api/templates/jobs/{jid}/dismiss", dependencies=S)

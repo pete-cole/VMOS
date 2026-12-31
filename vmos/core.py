@@ -403,6 +403,7 @@ class VMOS:
             info = self._tplcopy(r["vm_id"])
             r["copy"] = info is not None                       # a copy made on the Templates page (kept out of Machines); an older template is an ordinary machine that was flagged
             r["from_name"] = (info or {}).get("from_name", "")
+            r["windows"] = bool(self.index.kv_get(f"drivers:{r['vm_id']}"))   # a Windows template (carries the drivers-disc flag): auto-offered to Public Preview visitors
         return rows
 
     def _tplcopy(self, vid):
@@ -504,6 +505,34 @@ class VMOS:
                                           check=lambda v: self._still_a_template(tpl_vid), register=lambda nv: self._register_machine(nv, tpl_vid, tpl[0]["label"], name))
             job["run"] = run
         return self._tpl_go(job, wait, lambda out: {"vm_id": out["id"], "name": name, "template": tpl_vid})
+
+    def make_machine_for_visitor(self, uid, tpl_vid, name):
+        """A Public Preview visitor's own machine, copied from a template (e.g. the Windows template). Blocking: the copy runs before this returns, then the machine is theirs
+        for previewer.MADE_MINUTES and auto-deletes (previewer.expire_made). No admin password -- the preview checks stand in, and it is clamped to a visitor's size."""
+        pv = self.previewer
+        if not pv.enabled() or uid not in pv.members():
+            raise PolicyError(NOT_ALLOWED)
+        with self.mu:
+            tpl = self.index.q("SELECT label FROM templates WHERE vm_id=?", tpl_vid)
+            if not tpl:
+                raise VMOSError("That is not a template.")
+            if self.is_running(tpl_vid):
+                raise VMOSError("That template is busy right now. Please try again in a moment.")
+            src = self.index.vm(tpl_vid)
+            _, mem, cpus = pv.limit_new((src["size"] >> 30) or 1, src["mem"], src["cpus"], None)   # a visitor's memory and processors, whatever the template was set to
+            pv.room_for_one_more(uid)
+            self._check_room(tpl_vid)
+            pv.check_rate(uid)
+            name = self._clean_name(name, "machine", 80)
+            job = self._tpl_job("machine", tpl_vid, tpl[0]["label"], name)
+
+            def run():
+                return self._copy_machine(tpl_vid, name, mem_mb=mem, cpus=cpus, what="template", check=lambda v: self._still_a_template(tpl_vid),
+                                          register=lambda nv: (self._register_machine(nv, tpl_vid, tpl[0]["label"], name), pv.mark_made(nv, uid)))
+            job["run"] = run
+        out = self._tpl_go(job, True, lambda v: {**v, "preview_until": pv.until(v["id"])})
+        self.audit.log("preview.made", vm=out["id"], actor=uid)
+        return out
 
     def _still_a_template(self, vid):
         if not self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):

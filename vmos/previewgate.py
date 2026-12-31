@@ -52,6 +52,7 @@ REDACTED_POST = frozenset({"/api/fw/wizard/plan", "/api/fw/test"})
 _OWN = [(m, re.compile(p)) for m, p in OWN]
 _MADE = [(m, re.compile(p)) for m, p in MADE]
 _DOWNLOAD = [(m, re.compile(p)) for m, p in DOWNLOAD]
+_TPL = [("POST", re.compile(r"^/api/templates/[^/]+/machine$"))]        # a visitor makes a machine from an offered Windows template
 
 
 def decide(method: str, path: str, query, pv) -> bool:
@@ -73,6 +74,9 @@ def decide(method: str, path: str, query, pv) -> bool:
     for m, rx in _DOWNLOAD:
         if m == method and (g := rx.match(p)):
             return pv.downloading(g.group("j"))
+    for m, rx in _TPL:                                                     # making a machine from a template: the handler enforces "an offered (Windows) template only"
+        if m == method and rx.match(p):
+            return True
     for m, q in OWN_QUERY:
         if m == method and p == q:
             return pv.owns(query.get("vm") or "")
@@ -160,9 +164,15 @@ def scrub_addresses(o):
 
 
 def _templates(items):
-    """The templates as they are, under made-up names: the real ones say what you run and which machine each was copied from."""
-    return [{**t, "label": f"Example template {i}", "vm_name": f"Example template {i}", "note": "", "from_name": "a machine" if t.get("from_name") else "", "roles": []}
-            for i, t in enumerate(items or [], 1)]
+    """The templates a visitor sees. A Windows template is auto-offered: its real name and note are kept and `offered` is set, so the visitor can make their own machine from it.
+    Every other template keeps its made-up name (the real ones say what you run and which machine each was copied from)."""
+    out = []
+    for i, t in enumerate(items or [], 1):
+        if t.get("windows"):
+            out.append({**t, "from_name": "", "roles": [], "offered": True})               # keep the real label and note; hide which machine it came from and any roles
+        else:
+            out.append({**t, "label": f"Example template {i}", "vm_name": f"Example template {i}", "note": "", "from_name": "a machine" if t.get("from_name") else "", "roles": [], "offered": False})
+    return out
 
 
 def _only_own(items, own):
