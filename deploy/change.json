@@ -1,9 +1,10 @@
 {
- "id": "c-20261231-220827",
- "title": "Preview: visitors can suspend/shut down/force off their machine",
- "summary": "Fixed 'This Action is Not Allowed' when a preview visitor suspended, shut down or forced off their own machine.",
+ "id": "c-20261231-221459",
+ "title": "Preview: replay the intro; help arrow stays put",
+ "summary": "Added a Watch the intro again button on Home, and the orange How to use this page arrow now stays on every page instead of vanishing after one click.",
  "changes": [
-  "Suspend / Shut down / Force off now work for a visitor's own machine"
+  "Watch the intro again button on the preview Home page",
+  "Help arrow is persistent (no longer disappears after clicking the button)"
  ],
  "pages": [
   {
