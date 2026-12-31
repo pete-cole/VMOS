@@ -1,9 +1,9 @@
 {
- "id": "c-20261231-215654",
- "title": "Preview: help pointer sits directly under the button",
- "summary": "The \"New here? Start here\" pointer now sits directly beneath the How to use this page button.",
+ "id": "c-20261231-220827",
+ "title": "Preview: visitors can suspend/shut down/force off their machine",
+ "summary": "Fixed 'This Action is Not Allowed' when a preview visitor suspended, shut down or forced off their own machine.",
  "changes": [
-  "Centred the help pointer under the How to use this page button"
+  "Suspend / Shut down / Force off now work for a visitor's own machine"
  ],
  "pages": [
   {
