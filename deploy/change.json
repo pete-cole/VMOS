@@ -1,23 +1,17 @@
 {
- "id": "c-20261231-212803",
- "title": "Preview: progress bar, leak fix, Home note, Screen hint",
- "summary": "Making a machine from the Windows template now shows a progress bar instead of a blocking spinner. Pages that showed real machines to visitors (SmartSecurity, Storage, Backup, VM Care, Jobs) are kept out of the preview. The Home page explains this is the admin console. The Screen page points visitors to the Portal.",
+ "id": "c-20261231-214805",
+ "title": "Preview onboarding: welcome splash + guided tour + help pointer",
+ "summary": "New visitors to the preview console now get a short tabbed intro to Yado One and what makes it different, then a guided walkthrough that highlights each area with an arrow and explains what it does. Skippable at any time. A bouncing orange arrow points at the How to use this page button on each page. (Also carries the earlier progress-bar, leak-fix, Home-note and Screen-hint changes.)",
  "changes": [
-  "Template copy runs in the background with a progress bar",
-  "Kept SmartSecurity/Storage/Backup/VM Care/Jobs out of the preview (they showed real machines)",
-  "Home note: this is the admin console; end users use the Portal",
-  "Screen page points preview visitors to the Portal"
+  "Welcome splash on first preview visit: what Yado One is and how it differs",
+  "Guided tour that walks each area with arrows and descriptions, skippable",
+  "Bouncing orange arrow pointing at How to use this page"
  ],
  "pages": [
   {
    "title": "Home",
    "route": "home",
    "shot": "deploy/previews/home.png"
-  },
-  {
-   "title": "Templates",
-   "route": "templates",
-   "shot": "deploy/previews/templates.png"
   }
  ]
 }
