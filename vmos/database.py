@@ -112,7 +112,8 @@ class Database:
 
     @property
     def preview(self) -> bool:
-        return bool(self.cfg.staging)
+        from .previewer import PREVIEW_CTX
+        return bool(self.cfg.staging) or bool(PREVIEW_CTX.get())      # a Public Preview visitor walks the Databases setup on made-up data: every step works, nothing real is built
 
     def p(self, ext: str) -> str:
         return str(Path(self.cfg.db_run_dir) / f"{NAME}.{ext}")

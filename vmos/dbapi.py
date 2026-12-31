@@ -124,6 +124,9 @@ def register(app, core, S, CK):
         return JSONResponse({"error": str(e), "code": e.code}, 403)
 
     def need_gate(request: Request):
+        from .previewer import PREVIEW_CTX
+        if PREVIEW_CTX.get():
+            return                                                   # a Public Preview visitor sees the made-up Databases (database.preview), so there is no admin password to ask for
         if not gate.ok(request.cookies.get(CK)):
             raise GateError("Type the admin password to open the Databases page.")
 
@@ -132,8 +135,9 @@ def register(app, core, S, CK):
     # ---- the gate ----------------------------------------------------------------------------------------------------------------------------
     @app.get("/api/db/gate", dependencies=S)
     def db_gate(request: Request):
+        from .previewer import PREVIEW_CTX
         a = getattr(core, "approvals", None)
-        return {"open": gate.ok(request.cookies.get(CK)), "staging": bool(core.cfg.staging), "phone": bool(a and a.can("dev"))}
+        return {"open": gate.ok(request.cookies.get(CK)) or bool(PREVIEW_CTX.get()), "staging": bool(core.cfg.staging), "phone": bool(a and a.can("dev"))}
 
     @app.post("/api/db/enter", dependencies=S)
     def db_enter(b: GateIn, request: Request):

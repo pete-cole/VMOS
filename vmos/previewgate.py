@@ -58,6 +58,12 @@ _TPL = [("POST", re.compile(r"^/api/templates/[^/]+/machine$"))]        # a visi
 _DIR = [("GET", re.compile(r"^/api/directory(/.*)?$"))]                  # a visitor may read every Directory Services tab (the data is the made-up one, see directory._demo)
 _READ = [("GET", re.compile(r"^/api/stor/.*$")),                        # Storage sub-reads (drives, pools, volumes, shares, cloud) -- all informational
          ("GET", re.compile(r"^/api/smart/machine/[^/]+/picture$"))]    # the machine thumbnails on SmartSecurity (never the /api/smart/flag/.../swap GET, which changes a flag)
+# Databases: every step of the setup up until the actual create. The data is the made-up one (database.preview under PREVIEW_CTX); the create/build/modify POSTs are NOT here, so they stay denied.
+_DB = [("GET", re.compile(r"^/api/db/(gate|summary|status|catalog|certificate|certificate\.crt)$")),
+       ("GET", re.compile(r"^/api/db/machines/[^/]+/apps$")),
+       ("GET", re.compile(r"^/api/db/databases/[^/]+/instructions$")),
+       ("POST", re.compile(r"^/api/db/plan$")),
+       ("POST", re.compile(r"^/api/db/machines/[^/]+/scan$"))]
 
 
 def decide(method: str, path: str, query, pv) -> bool:
@@ -86,6 +92,9 @@ def decide(method: str, path: str, query, pv) -> bool:
         if m == method and rx.match(p):
             return True
     for m, rx in _READ:                                                    # read-only sub-paths of the other reviewable pages (storage, SmartSecurity thumbnails)
+        if m == method and rx.match(p):
+            return True
+    for m, rx in _DB:                                                      # Databases: walk the setup wizard (reads, plan, scan) on made-up data, but not the create/build/modify POSTs
         if m == method and rx.match(p):
             return True
     for m, q in OWN_QUERY:

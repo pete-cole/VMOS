@@ -41,7 +41,7 @@ async function boot() {
   try { info = await api("/api/system/info"); } catch (e) { return fatal(e.message); }
   S.info = info;
   mode.preview = !!info.preview_self; mode.self = info.preview_self || null;
-  shown = mode.preview ? ROUTES.filter((r) => r[0] !== "databases") : ROUTES;          // the Public Preview can review every page except Databases (behind its own admin-password gate) and the Developers/phone-App pages (not in the menu)
+  shown = ROUTES;          // the Public Preview can review every page (Databases walks its setup on made-up data, nothing real is built); only the Developers and phone-App pages are kept out, and they are not in this menu
   if (!info.initialised) {                                  // pages without a top bar get the guide links in the corner
     floatingGuide(PAGE_GUIDE.setup, "setting up Yado One");
     return mountSetup(root, info, { done: async (tour) => { await boot(); if (tour) setTimeout(startTour, 400); } });
