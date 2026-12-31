@@ -1,15 +1,14 @@
 {
- "id": "c-20261231-131657",
- "title": "Public Preview: visitor cap + waiting queue",
- "summary": "The Public Preview now admits only so many visitors at once (default 5, set on the Developers page). The rest wait in a queue on the sign-in page and are let in automatically as people leave. Idle visitors are signed out and cleaned up, to keep the host from being overwhelmed.",
+ "id": "c-20261231-133532",
+ "title": "Preview visitor queue + terminal at top of Developers",
+ "summary": "Two changes waiting together: the Public Preview now admits only so many visitors at once (default 5, Developers page) with a waiting queue and an idle cleanup; and the terminal is moved to the top of the Developers page so it's immediately to hand.",
  "changes": [
-  "A cap on how many visitors use the Public Preview at once, with a first-come waiting queue shown on the sign-in page",
-  "A 'Visitors at once' setting on the Developers page, default 5 and tunable down",
-  "After 15 minutes with no activity a visitor is signed out and their machine and downloaded system are cleaned up"
+  "Public Preview: a visitor cap (default 5, tunable) with a first-come waiting queue on the sign-in page; idle visitors are signed out and their machine cleaned up",
+  "Developers page: the 'Terminal on this server' card is now at the very top, just under the header"
  ],
  "pages": [
   {
-   "title": "Developers",
+   "title": "Developers (terminal at top)",
    "route": "developers",
    "shot": "deploy/previews/developers.png"
   },
