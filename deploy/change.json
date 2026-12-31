@@ -1,15 +1,15 @@
 {
- "id": "c-20261231-194158",
- "title": "Public Preview: Create-account button above the sign-in fields",
- "summary": "On the Public Preview page, the Yado-orange 'Create a Public Preview Account' button now sits above the e-mail and password fields, so joining is the first thing a visitor sees.",
+ "id": "c-20261231-194645",
+ "title": "Preview: your Windows template is now offered (detected by its compat profile)",
+ "summary": "Your real Windows template was showing as a non-functional 'Example template'. It is now recognised as a Windows template by its machine profile, so visitors see it by name with a 'Create my machine' button.",
  "changes": [
-  "'Create a Public Preview Account' moved above the sign-in fields"
+  "A real Windows template is now offered to visitors, with a Create button"
  ],
  "pages": [
   {
-   "title": "Public Preview",
-   "route": "preview",
-   "shot": "deploy/previews/preview.png"
+   "title": "Templates",
+   "route": "templates",
+   "shot": "deploy/previews/templates.png"
   }
  ]
 }
