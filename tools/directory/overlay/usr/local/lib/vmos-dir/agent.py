@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 
-VERSION = 5                                  # 5: the Terminal tab runs samba-tool and a few read-only tools (shell.run); 4: browsing DNS zones and records, and testing a DNS name (dns.*); 3: group policy objects (gpo.*) and the security id of each group
+VERSION = 6                                  # 6: a start-up GPO can carry a PowerShell script (gpo.write accepts Machine\Scripts\Startup files + psscripts.ini); 5: the Terminal tab runs samba-tool and a few read-only tools (shell.run); 4: browsing DNS zones and records, and testing a DNS name (dns.*); 3: group policy objects (gpo.*) and the security id of each group
 ROOT = os.environ.get("VMOS_DIR_ROOT", "")
 NOSYSTEMD = os.environ.get("VMOS_DIR_NOSYSTEMD") == "1"
 MAX_LINE = 1 << 20
@@ -1116,7 +1116,7 @@ def cmd_privileged_audit(a, ev):
 
 # ---- group policy objects -------------------------------------------------------------------------------------------------------
 # A policy is an object in the directory (its name, version, links and who it applies to) plus a folder in SYSVOL (the files Windows reads). The host sends the finished files;
-# this program only writes the four file names it knows, into the policy's own folder, and keeps the object, the version numbers and the file permissions in step.
+# this program only writes the fixed file names it knows, into the policy's own folder, and keeps the object, the version numbers and the file permissions in step.
 RE_GUID = re.compile(r"^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$")
 RE_EXT = re.compile(r"^(\[\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\}(\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\})+\])*$")
 RE_GPONAME = re.compile(r"^[^\x00-\x1f\x7f\s](?:[^\x00-\x1f\x7f]{0,62}[^\x00-\x1f\x7f\s])?$")
@@ -1124,6 +1124,8 @@ APPLY_RIGHT = "edacfd8f-ffb3-11d1-b41d-00a0c968f939"                      # "App
 BUILTIN_GPOS = {"{31B2F340-016D-11D2-945F-00C04FB984F9}": "Default Domain Policy", "{6AC1786C-016F-11D2-945F-00C04FB984F9}": "Default Domain Controllers Policy"}
 GPO_FILES = {"machine_pol": ("Machine", "Registry.pol"), "user_pol": ("User", "Registry.pol"), "inf": ("Machine", "Microsoft", "Windows NT", "SecEdit", "GptTmpl.inf"),
              "audit": ("Machine", "Microsoft", "Windows NT", "Audit", "audit.csv"),
+             "ps_startup": ("Machine", "Scripts", "Startup", "Yado-One-health-deploy.ps1"),   # a computer start-up PowerShell script (the health-check deploy GPO); filename must match dirpolicy.DEPLOY_SCRIPT_NAME
+             "psscripts_ini": ("Machine", "Scripts", "psscripts.ini"),   # the index Windows reads to run the start-up PowerShell script above
              "meta": ("yado.json",)}                                     # Yado One's own note about the policy (what it was made from); Windows ignores it and it does not count as a change
 GPO_MAX_FILE = 600 * 1024
 SECINFO_ALL = 0x1 | 0x2 | 0x4                                             # owner, group, DACL

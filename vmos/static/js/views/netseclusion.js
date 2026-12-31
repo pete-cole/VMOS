@@ -35,8 +35,9 @@ export function mount(app) {
   function deployDialog(on) {
     const out = h("div", {});
     modal({ title: "Deploy to many computers with Group Policy", wide: true, body: h("div", { class: "stack" },
-      h("p", { class: "muted" }, "For computers already in place before Yado One (on your existing Active Directory), Group Policy can install the check-in program on all of them at start-up. It skips any computer that already has it, and needs no per-computer code."),
-      h("p", { class: "hint" }, "This makes one deployment secret and a ready-to-use start-up script, with the secret inside it. Keep it safe. Making it again replaces the secret, so a script you deployed earlier stops working."),
+      h("p", { class: "muted" }, "For computers already in place before Yado One, Group Policy can install the check-in program on all of them at start-up. It skips any computer that already has it, and needs no per-computer code."),
+      h("p", { class: "muted" }, "If those computers are on Yado One\u2019s own Active Directory, Yado One can write the policy for you \u2014 no manual Group Policy editing. For a separate Active Directory, use the ready-made script below."),
+      h("p", { class: "hint" }, "Either way this makes one deployment secret with the script built around it. Keep it safe. Doing it again replaces the secret, so a script you deployed earlier stops working."),
       on ? note("ok", "Domain enrolment is on. You can make a fresh script below, or turn it off.") : null, out),
       actions: [{ label: "Close", kind: "ghost" },
         on ? { label: "Turn it off", kind: "danger", close: false, onclick: async () => {
@@ -46,7 +47,13 @@ export function mount(app) {
           app.stale && app.stale(); load();
           clear(out).append(note("ok", "Domain enrolment is off."));
           return false; } } : null,
-        { label: "Create the secret and script", kind: "primary", icon: "key", close: false, onclick: async () => {
+        { label: "Write it into my directory", kind: "primary", icon: "shield", close: false, onclick: async () => {
+          const r = await change("Turn on domain enrolment and write the deploy policy into your Active Directory.", (pw) => send("/api/health/domain/deploy-gpo", pw, {}));
+          if (!r || r === true) return false;
+          app.stale && app.stale(); load();
+          clear(out).append(note("ok", `Done \u2014 the policy \u201cYado One health check\u201d is ${r.created ? "created" : "updated"} and linked to every computer on your Yado One directory. Each one installs the check-in program at its next start-up; a computer that already has it is left alone, and no per-computer code is needed.`));
+          return false; } },
+        { label: "Make the script for another AD", kind: "ghost", icon: "key", close: false, onclick: async () => {
           const r = await change("Turn on domain enrolment and make a Group Policy deployment script.", (pw) => send("/api/health/domain/setup", pw, {}));
           if (!r || r === true) return false;
           app.stale && app.stale(); load();

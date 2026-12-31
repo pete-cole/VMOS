@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from . import agent as AG
 from .crypto import PolicyError
+from .dirmodel import DirError
 from .health import HealthError, MAX_BODY, KINDS
 from .visitor import arrival
 
@@ -102,6 +103,20 @@ def register(app, core, S):
                  "The computers must be able to reach this server on its local-network address; the script checks the server\u2019s own certificate.",
                  "At their next start-up the program installs itself. A computer that already has it is left alone, and no per-computer code is needed."]
         return {"url": url, "pin": pin, "script": script, "filename": "Yado-One-health-deploy.ps1", "steps": steps, "installers": installers}
+
+    @app.post("/api/health/domain/deploy-gpo", dependencies=S)
+    def health_domain_deploy_gpo(b: Pw, request: Request):
+        # Automatic path for computers on Yado One's OWN Active Directory: turn on the domain secret and write the deploy GPO
+        # (start-up PowerShell script + psscripts.ini + Scripts CSE) straight into SYSVOL, so there is no manual GPMC paste.
+        d = getattr(core, "directory", None)
+        if d is None or not (d.conf() or {}).get("domain"):
+            raise DirError("Yado One is not running its own Active Directory, so it cannot write the policy for you. Use the Group Policy script steps below instead.")
+        info = server_info(core, request)
+        url = f"{info['scheme']}://{info['host']}:{info['port']}" if info.get("host") else f"{info['scheme']}://{request.headers.get('host') or ''}"
+        pins = info.get("pins") or {}
+        secret = hl().domain_secret_new(b.admin_password)["secret"]          # (re)generates the secret and embeds it in the script the GPO deploys
+        script = AG.gpo_deploy_script(url, pins.get("sha256", ""), secret)
+        return d.deploy_health_agent(b.admin_password, script)
 
     @app.post("/api/health/domain/clear", dependencies=S)
     def health_domain_clear(b: Pw):

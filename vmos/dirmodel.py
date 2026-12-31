@@ -277,6 +277,7 @@ AGENT_POLICY = 3                           # the first version of the directory 
 AGENT_VERIFY = 2                            # the first version of the directory server's own helper that can check a password for the VMOS portal (users.verify)
 AGENT_SHELL = 5                             # the first version of the directory server's helper that can run the Terminal tab's commands (shell.run)
 AGENT_ADVANCED = 4                          # the first version of the directory server's helper that can browse DNS zones and test DNS (dns.*), for Advanced Services
+AGENT_SCRIPTS = 6                           # the first version that accepts a start-up PowerShell script in a GPO (gpo.write with Machine\Scripts files), for the health-check deploy GPO
 
 
 def alert(aid, level, title, detail="", fix="", cve=""):

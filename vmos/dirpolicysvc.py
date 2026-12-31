@@ -38,12 +38,16 @@ class PolicyMixin:
             except DirError:
                 pass
 
-    def _policy_old(self) -> bool:
+    def _agent_old(self, minv: int) -> bool:
+        """True when the directory server is running an older system disc than `minv` (so the page can ask for a newer one)."""
         if self._demo():
             return False
         hl = self.guest.get("hello") or {}
         v = hl.get("agent")
-        return hl.get("phase") == "running" and isinstance(v, int) and not isinstance(v, bool) and v < D.AGENT_POLICY
+        return hl.get("phase") == "running" and isinstance(v, int) and not isinstance(v, bool) and v < minv
+
+    def _policy_old(self) -> bool:
+        return self._agent_old(D.AGENT_POLICY)
 
     def _gpo(self, cmd: str, args=None, timeout=120):
         if self._demo():
@@ -353,6 +357,38 @@ class PolicyMixin:
         self.audit("policy-apply", name=p["name"], computers=len(p["computers"]) or "all", template=p["template"], account=bool(p["account"]), edited=bool(guid))
         self.last["status"] = 0.0
         return {**done, "overview": self.policy_overview()}
+
+    # ---- deploying the check-in program to domain computers by Group Policy (no manual GPMC) --------------------------------------
+    def deploy_health_agent(self, admin_pw: str, script: str) -> dict:
+        """Create or update the "Yado One health check" GPO that installs the check-in program on every domain computer at
+        start-up, written straight into SYSVOL: a PowerShell start-up script, a psscripts.ini that names it, and the Scripts
+        client-side extension so Windows runs it. Linked to the whole domain (no security filter), so it reaches every computer.
+        `script` is the finished PowerShell text (built by vmos.agent.gpo_deploy_script with the server address, pin and domain
+        secret). The guest agent writes the files; it must be new enough to accept Machine\\Scripts files (AGENT_SCRIPTS)."""
+        self.c.admin(admin_pw, "directory.deploy-health")
+        if not self._demo() and self._agent_old(D.AGENT_SCRIPTS):
+            raise DirError("The directory server needs a newer system disc before it can write a start-up GPO. On the Directory page, press \u201cBuild a newer system disc\u201d, then \u201cSwitch to the newer system\u201d.")
+        name = P.DEPLOY_GPO_NAME
+        ov = self._gpo("gpo.list")
+        existing = next((x for x in ov["policies"] if (x.get("name") or "").strip().lower() == name.lower() and not x.get("builtin")), None)
+        if existing and not self._decoded(existing)["meta"]:
+            raise DirError("A policy called \u201cYado One health check\u201d already exists but was not made in Yado One. Rename or remove it first.")
+        meta = {"title": name, "description": "Installs the Yado One check-in program on domain computers at start-up.", "template": "", "kind": "deploy",
+                "settings": {}, "raw": [], "admx": None, "target": {"mode": "domain", "computers": []}, "account": None,
+                "created": (self._decoded(existing)["meta"].get("created") if existing else int(time.time())) or int(time.time()), "updated": int(time.time()), "deploy": True}
+        meta_raw = P.meta_encode(meta)
+        files = {"ps_startup": base64.b64encode(script.encode("utf-8")).decode(),
+                 "psscripts_ini": base64.b64encode(P.psscripts_ini()).decode(),
+                 "meta": base64.b64encode(meta_raw).decode()}
+        args = {"files": files, "machine_ext": P.SCRIPTS_CSE, "filter": "all"}
+        if existing:
+            args.update(guid=existing["guid"], name=name)
+        else:
+            args.update(name=name, link=True, off=False)
+        r = self._gpo("gpo.write", args, timeout=300)
+        self.audit("deploy-health", guid=r["guid"], created=bool(r.get("created")))
+        self.last["status"] = 0.0
+        return {"guid": r["guid"], "name": name, "created": bool(r.get("created")), "linked_all": True, "overview": self.policy_overview()}
 
     def _policy_known(self, guid: str) -> dict:
         r = self._gpo("gpo.list")

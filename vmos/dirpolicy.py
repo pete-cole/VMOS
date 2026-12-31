@@ -854,6 +854,23 @@ def public_catalog() -> dict:
             "kinds": KIND_LABEL}
 
 
+# ---- the health-check deploy GPO (installs the check-in program on domain computers at start-up) -----------------------------------
+# A real Group Policy start-up script written straight into SYSVOL, so computers on Yado One's own directory get the check-in
+# program with no manual GPMC paste: the PowerShell file in Machine\Scripts\Startup, a psscripts.ini that names it, and the
+# Scripts client-side extension so Windows runs it. Built here, written by the guest agent's gpo.write (keys ps_startup,
+# psscripts_ini -- DEPLOY_SCRIPT_NAME must match agent.py GPO_FILES["ps_startup"]). See dirpolicysvc.deploy_health_agent.
+DEPLOY_GPO_NAME = "Yado One health check"
+DEPLOY_SCRIPT_NAME = "Yado-One-health-deploy.ps1"
+SCRIPTS_CSE = "[{42B5FAAE-6536-11D2-AE5A-0000F87571E3}{40B6664F-4972-11D1-A7CA-0000F87571E3}]"   # the Scripts CSE GUID and the scripts snap-in tool GUID, as GPMC writes them into gPCMachineExtensionNames
+
+
+def psscripts_ini(script_name: str = DEPLOY_SCRIPT_NAME) -> bytes:
+    """The index Windows reads to run a PowerShell start-up script (Machine\\Scripts\\psscripts.ini). UTF-16 LE with a BOM and
+    CRLF line endings, the way Group Policy itself writes it."""
+    text = "\r\n".join(["[Startup]", f"0CmdLine={script_name}", "0Parameters=", ""])
+    return b"\xff\xfe" + text.encode("utf-16-le")
+
+
 # ---- the policy as stored with the policy itself ---------------------------------------------------------------------------------
 META_VERSION = 1
 

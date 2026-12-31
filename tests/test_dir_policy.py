@@ -2,6 +2,8 @@
 server. The guest program's own gpo.* commands were run against a real Samba domain separately (tests/test_dir_policy_agent.py when Samba is installed)."""
 import base64
 import json
+import pathlib
+import re
 import struct
 import time
 
@@ -406,3 +408,58 @@ def test_a_directory_server_that_is_off_still_shows_the_catalog_and_says_why_it_
     assert len(rig.d.policy_catalog()["templates"]) >= 28
     with pytest.raises(DirError):
         rig.d.policy_apply(ADM, spec())
+
+
+# ---- the health-check deploy GPO (install the check-in program on domain computers at start-up, straight into SYSVOL) ------------
+def test_the_startup_script_index_is_utf16_le_with_a_bom_crlf_and_names_the_script():
+    raw = P.psscripts_ini()
+    assert raw[:2] == b"\xff\xfe"                                            # UTF-16 LE BOM, the way Group Policy writes psscripts.ini
+    text = raw.decode("utf-16")
+    assert "[Startup]" in text and f"0CmdLine={P.DEPLOY_SCRIPT_NAME}" in text and "0Parameters=" in text
+    assert "\r\n" in text and text.endswith("\r\n")
+
+
+def test_the_builder_and_the_guest_agent_agree_on_the_deploy_script_filename():
+    # The guest agent (standalone, imports samba) can't be imported here, so read its source and check GPO_FILES["ps_startup"]
+    # ends in the same filename the host builds, or Windows would run no script / the agent would write the file in the wrong place.
+    src = (pathlib.Path(__file__).resolve().parents[1] / "tools/directory/overlay/usr/local/lib/vmos-dir/agent.py").read_text()
+    m = re.search(r'"ps_startup":\s*\(([^)]*)\)', src)
+    assert m, "agent.py has no ps_startup entry in GPO_FILES"
+    assert P.DEPLOY_SCRIPT_NAME in m.group(1)
+    assert '"Scripts", "Startup"' in m.group(1)                              # under Machine\Scripts\Startup
+
+
+def test_deploy_writes_the_script_the_index_and_the_scripts_extension_links_it_and_is_idempotent(preview):
+    core, d = _ready_preview(preview)
+    script = "<# Yado One health deploy #>\nWrite-Host 'install'"
+    r = d.deploy_health_agent(ADM, script)
+    assert r["created"] is True and r["name"] == P.DEPLOY_GPO_NAME and r["linked_all"] is True
+    pol = next(p for p in r["overview"]["policies"] if p["name"] == P.DEPLOY_GPO_NAME)
+    assert pol["managed"] and pol["mode"] == "domain" and pol["enabled"] and pol["kind"] == "deploy"
+    guid = pol["guid"]
+    stored = d._pdc.p[guid]                                                  # the stand-in directory's view of what was written
+    assert stored["files"]["ps_startup"].decode("utf-8") == script          # the start-up PowerShell script
+    assert stored["files"]["psscripts_ini"] == P.psscripts_ini()            # the index that names it
+    assert stored["mext"] == P.SCRIPTS_CSE                                   # the Scripts client-side extension, so Windows runs it
+    # applying it again updates the SAME policy (fresh secret/script), never a duplicate
+    r2 = d.deploy_health_agent(ADM, script + "\n# rotated")
+    assert r2["created"] is False and r2["guid"] == guid
+    assert sum(1 for p in r2["overview"]["policies"] if p["name"] == P.DEPLOY_GPO_NAME) == 1
+    assert d._pdc.p[guid]["files"]["ps_startup"].decode("utf-8").endswith("# rotated")
+
+
+def test_deploy_needs_the_admin_password(preview):
+    core, d = _ready_preview(preview)
+    with pytest.raises(Exception):
+        d.deploy_health_agent("wrong-admin-password", "Write-Host hi")
+    assert not any(p["name"] == P.DEPLOY_GPO_NAME for p in d.policy_overview()["policies"])
+
+
+def test_deploy_refuses_a_same_named_policy_that_was_not_made_in_yado_one(preview):
+    core, d = _ready_preview(preview)
+    d._pol_dc()                                                              # bring the stand-in directory into being so we can plant a policy in it
+    d._pdc.p["{DEADBEEF-0000-0000-0000-000000000001}"] = {                   # a policy with the reserved name but no Yado One meta
+        "name": P.DEPLOY_GPO_NAME, "ver": 0, "created": d._pdc._stamp(), "changed": d._pdc._stamp(),
+        "mext": "", "uext": "", "off": False, "filter": "all", "files": {}}
+    with pytest.raises(DirError):
+        d.deploy_health_agent(ADM, "Write-Host hi")
