@@ -240,6 +240,14 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+class QueueIn(BaseModel):
+    ticket: str = Field(min_length=1, max_length=200)
+
+
+class HeartbeatIn(BaseModel):
+    active: bool = False
+
+
 class OnlyPw(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
@@ -1563,6 +1571,32 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         except SignupError as e:
             raise HTTPException(400, str(e)) from None
 
+    @app.post("/api/preview/queue")
+    def preview_queue(b: QueueIn, response: Response):
+        """A waiting visitor's sign-in page asks for its place in line. When a slot opens and it is their turn, we set their session cookie here and they go on to their machine."""
+        kind, payload = core.pvqueue.poll(b.ticket)
+        if kind == "admitted":
+            tok = payload
+            response.set_cookie(CKU, tok, httponly=True, samesite="strict", max_age=core.cfg.portal_max_s,
+                                secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"))
+            _login(response, link=tok)                                             # the limited Preview console, the same as an ordinary admission (see portal_login)
+            return {"admitted": True}
+        if kind == "gone":
+            return {"gone": True}
+        return {"waiting": True, **payload}
+
+    @app.post("/api/preview/heartbeat")
+    def preview_heartbeat(b: HeartbeatIn, request: Request):
+        """The signed-in page checks in every few seconds: it keeps the visitor's slot, and says whether they actually did anything (for the idle kick). A visitor whose slot was freed while their
+        browser was briefly away is re-admitted if there is room, else told the Preview is full so their page sends them to the queue."""
+        try:
+            s = portal.session(request.cookies.get(CKU), live=False)
+        except (PortalAuth, PortalLocked, PortalMustChange):
+            return {"ok": False}
+        if not core.previewer.is_preview(s.uid):
+            return {"ok": True}
+        return core.pvqueue.beat(s, bool(b.active))
+
     @app.get("/join")
     def join_page():
         return FileResponse(STATIC / "join.html")
@@ -1617,6 +1651,12 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
                 core.previewer.record_visit(*visitor.who(request), who=s.name)     # the visitor log on the Developers page: when, from which address, and where Cloudflare says that is
             except Exception:                                                      # a line that cannot be written never stops a visitor signing in
                 pass
+            verdict = core.pvqueue.admit(s)                                        # at most Max Preview Users at once (Developers page); the rest wait in a queue and are let in as slots free (vmos/pvqueue.py)
+            if verdict.get("queued"):
+                return {"queued": True, "ticket": verdict["ticket"], "position": verdict["position"], "max": verdict["max"]}
+            if verdict.get("full"):
+                portal.logout(s.token)
+                raise HTTPException(503, "The Public Preview is busy right now. Please try again in a few minutes.")
         response.set_cookie(CKU, s.token, httponly=True, samesite="strict", max_age=core.cfg.portal_max_s,
                             secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"))
         if (s.kind == "admin" or core.previewer.is_preview(s.uid)) and not s.pending:

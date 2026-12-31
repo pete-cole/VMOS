@@ -14,6 +14,7 @@ const root = $("#root");
 let view = "", timer = null, tick = null, secure = true;
 let rfb = null, up = false, shown = null, gen = 0, paste = null, burstQ = null;
 let last = null, idleLeft = 0, lastPing = 0, ui = null, autoStarted = false;
+let didAct = false;                                                  // any input since the last Public Preview heartbeat (for the idle kick)
 
 const fmtMem = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`;
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -145,8 +146,14 @@ function changePassword() {
     h("p", { class: "hint" }, "At least 12 characters with upper and lower case, a digit and a symbol. Your machine's key stays yours: nothing is lost by changing it.")],
     actions: [{ label: "Cancel", kind: "ghost" }, { label: "Change password", kind: "primary", close: false, onclick: async () => { try { await api("/api/portal/password", { old_password: o.value, new_password: n.value }); m.close("ok"); toast("Password changed.", "ok"); } catch (e) { toast(e.message, "error"); } } }] });
 }
-function activity() { const t = Date.now(); if (view === "app" && t - lastPing > 15000) { lastPing = t; api("/api/portal/active", {}).catch(() => {}); } }
+function activity() { didAct = true; const t = Date.now(); if (view === "app" && t - lastPing > 15000) { lastPing = t; api("/api/portal/active", {}).catch(() => {}); } }
 for (const ev of ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"]) addEventListener(ev, activity, { capture: true, passive: true });
+async function heartbeat() {                                         // Public Preview: hold our slot (seen) and report whether we did anything (act, for the idle kick); if our slot was lost and there is no room we are sent to the queue
+  const act = didAct; didAct = false;
+  try { const r = await api("/api/preview/heartbeat", { active: act }); if (r && r.full) location.replace("/preview"); }
+  catch (e) { /* a network blip: the next beat */ }
+}
+setInterval(heartbeat, 7000);                                        // runs for the life of the page; the endpoint does nothing for anyone who is not a Public Preview visitor
 
 function app(st) {
   if (view !== "app") {

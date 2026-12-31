@@ -44,6 +44,10 @@ class PreviewOnIn(BaseModel):
     role: str = Field(default="", max_length=40)
 
 
+class MaxUsersIn(BaseModel):
+    max: int = Field(..., ge=1, le=100)
+
+
 class NoteDelIn(BaseModel):
     id: str = Field(default="", max_length=40)
     all: bool = False
@@ -255,7 +259,12 @@ def register(app, core, S, CK, ws=None):
 
     @app.get("/api/dev/preview", dependencies=G)
     def dev_preview():
-        return {**pv.status(), "staging": bool(core.cfg.staging)}
+        return {**pv.status(), "staging": bool(core.cfg.staging), "max_users": core.pvqueue.max_users(), "queue": core.pvqueue.status()}
+
+    @app.post("/api/dev/preview/max", dependencies=G)
+    def dev_preview_max(b: MaxUsersIn):
+        live("Setting the most Public Preview users at once")
+        return {"max": core.pvqueue.set_max_users(b.max)}
 
     @app.post("/api/dev/preview/on", dependencies=G)
     def dev_preview_on(b: PreviewOnIn):

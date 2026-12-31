@@ -15,9 +15,34 @@ const field = (label, input) => h("div", { class: "field", style: { textAlign: "
 const shake = (form) => { form.classList.remove("shake"); void form.offsetWidth; form.classList.add("shake"); };
 const input = (label, type, ac, extra) => h("input", { class: "input", type, autocomplete: ac, "aria-label": label, style: { height: "48px" }, ...(extra || {}) });
 
+let pollTimer = null;
 async function enter(email, password, err, btn, form) {
-  try { await api("/api/portal/login", { name: email, password }); location.replace("/portal"); }
+  try {
+    const r = await api("/api/portal/login", { name: email, password });
+    if (r && r.queued) { queued(r); return; }                           // the Public Preview is full: wait in line
+    location.replace("/portal");
+  }
   catch (er) { err.textContent = er.message; shake(form); btn.disabled = false; }
+}
+
+function queued(r) {
+  if (pollTimer) clearInterval(pollTimer);
+  const err = h("div", { class: "err", role: "alert" });
+  const pos = h("div", { style: { fontSize: "30px", fontWeight: "800", letterSpacing: "-0.5px", color: "#F07A1A", margin: "10px 0 2px" } }, "");
+  const setPos = (n) => { pos.textContent = n <= 1 ? "You're next — hold on…" : ("You're number " + n + " in line"); };
+  setPos(r.position);
+  card(h("h1", {}, "You're in the queue"),
+    h("p", { class: "muted", style: { margin: "6px 0 14px" } }, "The Public Preview is full right now — up to " + r.max + " people use it at a time. You'll be let in automatically the moment a spot opens, so just keep this page open."),
+    pos, h("p", { class: "hint", style: { marginTop: "4px" } }, "Checking for a free spot every few seconds…"), err);
+  const tick = async () => {
+    try {
+      const q = await api("/api/preview/queue", { ticket: r.ticket });
+      if (q.admitted) { clearInterval(pollTimer); pollTimer = null; location.replace("/portal"); return; }
+      if (q.gone) { clearInterval(pollTimer); pollTimer = null; err.textContent = "Your place in line expired — taking you back to sign in."; setTimeout(home, 1800); return; }
+      setPos(q.position);
+    } catch (e) { /* a network blip: keep polling */ }
+  };
+  pollTimer = setInterval(tick, 3000);
 }
 
 function home() {

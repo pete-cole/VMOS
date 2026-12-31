@@ -13,6 +13,7 @@ from . import backuparchive as _archive, backups as _backups, catalog as _catalo
 from .stor import cmds as _storcmds
 from .accounts import Accounts, make_password
 from .previewer import MAX_CPUS as PREVIEW_CPUS, MAX_MEM as PREVIEW_MEM, OWN_MEM as PREVIEW_OWN_MEM, NOT_ALLOWED, PREVIEW_CTX, Previewer
+from .pvqueue import PreviewQueue
 from .adminwin import Windows
 from .audit import Audit
 from .blockstore import SECTOR, DiskStore, IntegrityError, RotationBlocked
@@ -55,6 +56,7 @@ class VMOS:
         self.runtime = runtime or Pool(self.cfg)           # a Pool: several machines may be awake at once (a single Runtime, as some tests give, keeps the older one-at-a-time way)
         self.nbd = self.stores = self.index = self.audit = self.accounts = self.fw = self.stor = self.vuln = self.phone = self.desktop = self.hub = self.directory = self.database = self.domacc = self.health = self.smart = self.portal = self.vmbk = self.jobs = self.vmcare = None
         self.previewer = Previewer(self)               # the Public Preview person and its comments (vmos/previewer.py)
+        self.pvqueue = PreviewQueue(self)              # Public Preview: how many visitors at once, the waiting queue, and the idle kick (vmos/pvqueue.py)
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
         self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
         self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
@@ -3079,6 +3081,10 @@ class VMOS:
                 return
             try:
                 self.previewer.expire_made()
+            except Exception:
+                pass
+            try:
+                self.pvqueue.tick()                            # sign out and clean up visitors idle past pvqueue.IDLE_KICK, and free slots whose browsers have gone
             except Exception:
                 pass
 

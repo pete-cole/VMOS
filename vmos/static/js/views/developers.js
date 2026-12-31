@@ -401,6 +401,12 @@ export function mount() {
     btn.disabled = false;
   }
   function pvBusy(on) { for (const b of pvHost.querySelectorAll("button")) b.disabled = on; }
+  async function pvSaveMax() {
+    const el = pvHost.querySelector("#pv-max"), n = parseInt(el && el.value, 10);
+    if (!(n >= 1 && n <= 100)) { toast("Pick a number from 1 to 100.", "error"); return; }
+    try { const r = await api("/api/dev/preview/max", { max: n }); toast(`Up to ${r.max} visitor${r.max === 1 ? "" : "s"} in the Public Preview at once.`, "ok"); await pvLoad(); }
+    catch (e) { err(e); }
+  }
 
   function pvPaint() {
     if (!pv) return;
@@ -419,7 +425,13 @@ export function mount() {
         h("div", {}, h("span", { class: "hint" }, "Last set back"), h("b", {}, pv.reverted ? fmtDate(pv.reverted) : "Never"))),
       h("div", { class: "pv-row", style: { marginTop: "12px" } },
         pv.on ? h("button", { class: "btn", type: "button", disabled: ro, onclick: pvOff }, icon("power", 17), "Turn off") : h("button", { class: "btn primary", type: "button", disabled: ro, onclick: pvOn }, icon("power", 17), "Turn on"),
-        h("button", { class: "btn danger", type: "button", disabled: ro, onclick: pvRevert }, icon("rewind", 17), "Revert all Previewer changes"))];
+        h("button", { class: "btn danger", type: "button", disabled: ro, onclick: pvRevert }, icon("rewind", 17), "Revert all Previewer changes")),
+      h("div", { class: "pv-row", style: { marginTop: "14px", paddingTop: "14px", borderTop: "1px solid var(--line)", flexWrap: "wrap", alignItems: "flex-end" } },
+        h("div", { style: { flex: "1 1 240px" } },
+          h("label", { for: "pv-max", class: "lbl" }, "Visitors at once (Max Preview Users)"),
+          h("p", { class: "hint", style: { margin: "2px 0 0" } }, `At most this many people use the Public Preview at the same time; the rest wait in a queue and are let in as others leave or go idle. Now: ${(pv.queue || {}).active || 0} in, ${(pv.queue || {}).waiting || 0} waiting.`)),
+        h("input", { class: "input", id: "pv-max", type: "number", min: "1", max: "100", value: String(pv.max_users || 5), disabled: ro, style: { width: "88px" }, "aria-label": "Maximum Public Preview users at once" }),
+        h("button", { class: "btn", type: "button", disabled: ro, onclick: pvSaveMax }, icon("check", 17), "Save"))];
     const notes = h("div", { class: "pv-notes" }, pv.comments.length ? pv.comments.map((n) => h("div", { class: "pv-note" },
       h("div", { class: "meta" }, h("span", { class: `chip ${n.kind === "idea" ? "ice" : ""}` }, KINDS[n.kind] || n.kind), n.name ? h("b", {}, n.name) : null, h("span", {}, `${n.who} · ${fmtStamp(n.created)}`),
         n.ip ? h("span", { class: "pv-from" }, `${n.ip} · ${n.place || "Unknown"}`) : null),
