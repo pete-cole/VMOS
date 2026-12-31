@@ -1,16 +1,23 @@
 {
- "id": "c-20261231-205226",
- "title": "Preview: Databases reviewable (walk the setup, nothing real is built)",
- "summary": "The Databases page is now in the Public Preview menu. A visitor can walk every step of the database setup on made-up data, with no admin password and nothing real created; the final create is blocked. Every page is now reviewable except Developers and the phone App.",
+ "id": "c-20261231-212803",
+ "title": "Preview: progress bar, leak fix, Home note, Screen hint",
+ "summary": "Making a machine from the Windows template now shows a progress bar instead of a blocking spinner. Pages that showed real machines to visitors (SmartSecurity, Storage, Backup, VM Care, Jobs) are kept out of the preview. The Home page explains this is the admin console. The Screen page points visitors to the Portal.",
  "changes": [
-  "Databases is in the preview menu and walks its setup wizard on made-up data",
-  "No admin password needed to look; the actual create/build is blocked"
+  "Template copy runs in the background with a progress bar",
+  "Kept SmartSecurity/Storage/Backup/VM Care/Jobs out of the preview (they showed real machines)",
+  "Home note: this is the admin console; end users use the Portal",
+  "Screen page points preview visitors to the Portal"
  ],
  "pages": [
   {
-   "title": "Databases",
-   "route": "databases",
-   "shot": "deploy/previews/databases.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "Templates",
+   "route": "templates",
+   "shot": "deploy/previews/templates.png"
   }
  ]
 }
