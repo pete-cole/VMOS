@@ -107,12 +107,16 @@ export function mount(app) {
     const std = m.fixable_std || 0, kernelFix = m.fixable_kernel || 0;         // std: non-kernel apt fixes (the one-click button); kernelFix: fixable only by a kernel update (needs a reboot)
     const none = Math.max(0, (m.open || 0) - (m.fixable_now || 0));
     const explFix = m.exploited_fixable || 0, explNoFix = Math.max(0, (m.exploited || 0) - explFix);
-    const attention = explNoFix > 0;
+    // The box is GREEN when there is nothing to apply with a standard update (std + kernel + reboot all clear) -- the same "clean"
+    // signal the other machines get. Anything exploited with no standard fix is still flagged by its own amber chip and the note
+    // below, but it does not turn the whole card red: a normal update cannot act on it, so Ubuntu Pro is the path (explained in the card).
+    const nothingToApply = std === 0 && kernelFix === 0 && !m.reboot;
+    const boxClass = !ready ? "" : nothingToApply ? "ok" : "lit";
     const sevText = ["critical", "high", "medium", "low"].filter((s) => m.sev[s]).map((s) => `${m.sev[s]} ${s}`).join(", ");
     const leadChip = std ? h("span", { class: "chip lit" }, icon("bolt", 13), `${std} security ${std === 1 ? "update" : "updates"} to apply`)
       : kernelFix ? h("span", { class: "chip warn" }, icon("refresh", 13), "Kernel update available")
         : h("span", { class: "chip ok" }, icon("check", 13), "No updates to apply");
-    return h("div", { class: `card mcard ${attention ? "hot" : ""}`, "data-vid": m.vid },
+    return h("div", { class: `card mcard ${boxClass}`, "data-vid": m.vid },
       h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "flex-start" } }, icon("cpu", 22, "faint"),
         h("div", { style: { flex: 1, minWidth: 0 } }, h("h3", {}, m.name), h("div", { class: "hint" }, "The computer Yado One runs on"))),
       h("div", { class: "chips", style: { margin: "12px 0" } }, coverChip(m), m.reboot ? h("span", { class: "chip warn" }, icon("refresh", 13), "Restart needed") : null),

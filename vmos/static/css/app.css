@@ -245,7 +245,7 @@ textarea.input{height:auto;padding:10px 12px;line-height:1.45;resize:vertical}
 .jobcard .jsteps li.running .jd{background:var(--lit);box-shadow:0 0 0 3px var(--lit-soft)}.jobcard .jsteps li.ok .jd{background:var(--ok)}.jobcard .jsteps li.fail .jd,.jobcard .jsteps li.error .jd{background:var(--bad)}
 .jobcard.error,.jobcard.cancelled{border-color:color-mix(in srgb,var(--warn) 50%,var(--line))}
 .spin{animation:vspin 1.2s linear infinite}@keyframes vspin{to{transform:rotate(360deg)}}
-.mgrid{grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}.mcard.hot{border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
+.mgrid{grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}.mcard.hot{border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.mcard.ok{border-color:color-mix(in srgb,var(--ok) 45%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--ok) 28%,transparent)}
 .sevn{display:inline-flex;align-items:center;gap:6px}
 .codebox{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;overflow:auto}
 .empty{display:grid;justify-items:center;text-align:center;gap:6px;padding:34px 22px}.empty p{max-width:52ch}
