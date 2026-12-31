@@ -1,15 +1,24 @@
 {
- "id": "c-20261231-180955",
- "title": "Server card: green when nothing to apply",
- "summary": "The 'This server' card now shows a green border (like clean machines) when a standard update can do nothing more, instead of red. Exploited-with-no-standard-fix stays flagged as its own amber chip with the Ubuntu Pro note.",
+ "id": "c-20261231-190240",
+ "title": "Preview comments on every page; Windows shown; passwords on Developers",
+ "summary": "The Public Preview's Comments / Improvements button is on every page now and records which page it is about. Windows is shown (so you can see Yado One is not Linux-only) with a clear note that it cannot run in the Preview. The downloadable desktop apps are retired in favour of 'Install as an app', and the two system passwords moved to the Developers page.",
  "changes": [
-  "Server card border is green when there's nothing to apply, amber when there is, no longer red for exploited-no-fix"
+  "Comments / Improvements button at the top of every preview page, and it records which page the comment is about",
+  "Windows Server is shown and selectable on the Preview; the download step explains it cannot run here",
+  "Picking an operating system scrolls you down to the version step",
+  "Kali is no longer offered on the Preview",
+  "System passwords and Lock vault moved to the Developers page; downloadable apps retired, 'Install as an app' stays"
  ],
  "pages": [
   {
-   "title": "Vulnerability Patching",
-   "route": "security",
-   "shot": "deploy/previews/security.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "Machines",
+   "route": "machines",
+   "shot": "deploy/previews/machines.png"
   }
  ]
 }
