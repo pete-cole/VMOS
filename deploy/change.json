@@ -1,16 +1,15 @@
 {
- "id": "c-20261231-145839",
- "title": "Advanced Services complete (Recovery, Schema, Service Accounts) + today's batch",
- "summary": "All three buildable Advanced Services cards are now live: Object Recovery, Schema Management, and Service Accounts (Linux/Unix only - Windows gMSA is a confirmed Samba limitation on from-scratch domains). ACLs/Delegation stays coming-soon (samba-tool dsacl is unreliable). Also in this batch: the Public Preview visitor queue, the Developers terminal at the top, the H.264 installer fix, the one-click SYSVOL deploy GPO, and the 'Vulnerabilities | Patching' menu rename.",
+ "id": "c-20261231-170610",
+ "title": "Advanced Services complete + today's batch (menu: Vulnerability Patching)",
+ "summary": "Same batch as before with the menu renamed to 'Vulnerability Patching': all three buildable Advanced Services cards live (Object Recovery, Schema Management, Service Accounts Linux/Unix), the Public Preview visitor queue, the Developers terminal at the top, the H.264 installer fix, and the one-click SYSVOL deploy GPO.",
  "changes": [
-  "Service Accounts (Linux/Unix) is live: view gMSAs + build the create commands; gated on Samba 4.21+, Windows flagged unsupported",
-  "Object Recovery and Schema Management are live (view + restore / view + add-command)",
-  "Menu renamed to 'Vulnerabilities | Patching'; Developers terminal moved to the top",
-  "Public Preview visitor queue; installer no longer drops H.264 on publish; one-click SYSVOL deploy GPO"
+  "Menu renamed to 'Vulnerability Patching' (was 'Vulnerabilities | Patching')",
+  "Advanced Services: Object Recovery, Schema Management, Service Accounts (Linux/Unix) all live",
+  "Public Preview visitor queue; Developers terminal at the top; H.264 installer fix; one-click SYSVOL deploy GPO"
  ],
  "pages": [
   {
-   "title": "Directory Services (Advanced)",
+   "title": "Directory Services",
    "route": "directory",
    "shot": "deploy/previews/directory.png"
   },
