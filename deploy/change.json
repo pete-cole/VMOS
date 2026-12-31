@@ -1,12 +1,12 @@
 {
- "id": "c-20261231-144135",
- "title": "Advanced Services (Recovery, Schema), queue, terminal, H.264 fix, SYSVOL GPO, rename",
- "summary": "Today's batch: Directory Advanced Services - Object Recovery and Schema Management are now live (ACLs/Delegation and Service Accounts stay coming-soon, blocked by Samba itself). Plus the Public Preview visitor queue, the Developers terminal moved to the top, the installer no longer wiping the H.264 pointer on publish, the one-click SYSVOL deploy GPO, and the 'Security and Vulnerabilities' menu renamed to 'Vulnerabilities | Patching'.",
+ "id": "c-20261231-145839",
+ "title": "Advanced Services complete (Recovery, Schema, Service Accounts) + today's batch",
+ "summary": "All three buildable Advanced Services cards are now live: Object Recovery, Schema Management, and Service Accounts (Linux/Unix only - Windows gMSA is a confirmed Samba limitation on from-scratch domains). ACLs/Delegation stays coming-soon (samba-tool dsacl is unreliable). Also in this batch: the Public Preview visitor queue, the Developers terminal at the top, the H.264 installer fix, the one-click SYSVOL deploy GPO, and the 'Vulnerabilities | Patching' menu rename.",
  "changes": [
-  "Directory Advanced Services: Object Recovery (view the recycle bin + restore) and Schema Management (view classes/attributes + build the exact add-command) are now live",
-  "Menu: 'Security and Vulnerabilities' renamed to 'Vulnerabilities | Patching' (less confusion with SmartSecurity)",
-  "Public Preview: visitor cap + waiting queue + idle cleanup; Developers terminal moved to the top",
-  "Installer no longer drops a working H.264 QEMU on publish; one-click SYSVOL deploy GPO for the health agent"
+  "Service Accounts (Linux/Unix) is live: view gMSAs + build the create commands; gated on Samba 4.21+, Windows flagged unsupported",
+  "Object Recovery and Schema Management are live (view + restore / view + add-command)",
+  "Menu renamed to 'Vulnerabilities | Patching'; Developers terminal moved to the top",
+  "Public Preview visitor queue; installer no longer drops H.264 on publish; one-click SYSVOL deploy GPO"
  ],
  "pages": [
   {
