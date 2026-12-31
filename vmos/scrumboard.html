@@ -8306,6 +8306,23 @@
         "vmos/static/js/actions.js"
       ],
       "tested": "node --check clean. Gate already allows /api/workspace/suspend|shutdown|poweroff with ?vm= + ownership (test_previewer). UI not runnable in sandbox."
+    },
+    {
+      "id": "preview-intro-replay",
+      "title": "Preview: replay the intro from Home, and keep the help arrow on every page",
+      "type": "improvement",
+      "lane": "dev",
+      "status": "done",
+      "date": "2026-12-31",
+      "branch": "staging",
+      "commit": "",
+      "desc": "The welcome splash only showed once. Added a \"Watch the intro again\" button on the preview Home page (in the admin-console note) that replays it. Also, the orange \"How to use this page\" arrow was dismissing itself permanently the moment a visitor clicked the help button; it now stays on every page as asked, hiding only when the button itself isn't visible.",
+      "details": "- home.js: a \"Watch the intro again\" button that calls previewIntro(true) (force), next to the admin-console note.\n- howtohint.js: removed the click-to-dismiss and the localStorage 'seen' gate; the arrow is persistent in preview and just follows the button.",
+      "files": [
+        "vmos/static/js/views/home.js",
+        "vmos/static/js/howtohint.js"
+      ],
+      "tested": "node --check clean. UI not runnable in sandbox."
     }
   ]
 }

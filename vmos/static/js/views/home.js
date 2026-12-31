@@ -6,6 +6,7 @@ import { createMachineDialog, openMachine, suspendActive, shutdownActive } from 
 import { startTour, tourChooser } from "../tour.js";
 import { api } from "../api.js";
 import { welcomeLine } from "../previewnote.js";
+import { previewIntro } from "../previewintro.js";
 
 const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? "Working late" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening"; };
 
@@ -60,7 +61,9 @@ export function mount() {
       h("div", { class: "path" }, tryItems.map((x) => h("button", { class: "pstep", onclick: x.run }, h("span", { class: "tick" }, icon(x.ic, 16)), h("span", { style: { flex: 1 } }, h("b", {}, x.t), h("span", { class: "d" }, x.d)), icon("right", 16, "faint")))));
     el.replaceChildren(h("div", {}, pv ? h("div", { class: "pv-head" }, h("h1", {}, greeting()), welcomeLine()) : h("h1", {}, greeting()),  h("p", { class: "muted", style: { marginTop: "6px" } }, vm ? `${vm.name} is awake. Everything else is sealed and encrypted.` : S.vms.length ? "All your machines are sealed and encrypted." : pv ? "Everything here runs on real machines. Try anything you like." : "Everything you run here stays encrypted until you open it.")),
       pv ? h("div", { class: "card pv-console-note", role: "note", style: { display: "flex", gap: "10px", alignItems: "flex-start", marginBottom: "14px" } }, icon("info", 18, "faint"),
-        h("p", { style: { margin: 0 } }, "This is a preview of the ", h("b", {}, "admin console"), ". A non-admin user would only see — and switch between — their own machine(s) from the Portal.")) : null,
+        h("div", { style: { flex: 1 } },
+          h("p", { style: { margin: 0 } }, "This is a preview of the ", h("b", {}, "admin console"), ". A non-admin user would only see — and switch between — their own machine(s) from the Portal."),
+          h("button", { class: "btn sm", style: { marginTop: "10px" }, onclick: () => previewIntro(true) }, icon("spark", 15), "Watch the intro again"))) : null,
       h("div", { class: "grid home-grid" }, bay, pv ? tryCard : path), pv ? null : tiles);
   }
   const tile = (ico, title, big, extra, warn) => h("div", { class: "card", style: { padding: "18px" } }, h("div", { class: "row", style: { gap: "8px", marginBottom: "8px", color: warn ? "var(--warn)" : "var(--muted)" } }, icon(ico, 17), h("span", { style: { fontWeight: 600, fontSize: "13.5px" } }, title)), h("div", { class: "big", style: { font: "650 24px var(--display)", marginBottom: "8px" } }, big), extra);

@@ -1,13 +1,10 @@
-// Public Preview: a bouncing Yado-orange arrow in the lower-left of the top bar, pointing up-right at the
-// "How to use this page" button, so a first-time visitor notices there is per-page help. It follows the button
-// as the layout reflows, and bows out the moment the visitor opens the guide once (remembered per browser).
+// Public Preview: a bouncing Yado-orange arrow under the "How to use this page" button, so a visitor always
+// knows there is per-page help. It stays on every page (the top bar is shared across pages) and follows the
+// button as the layout reflows, hiding only when the button itself isn't visible (e.g. a narrow window).
 import { h } from "./dom.js";
-
-const SEEN = "vmos.preview.howto";
 
 export function mountHowtoHint() {
   if (document.querySelector(".howto-hint")) return () => {};               // already up (boot can run again on unlock)
-  try { if (localStorage.getItem(SEEN)) return () => {}; } catch { /* private window: show it */ }
 
   const svg = `<svg viewBox="0 0 92 92" width="76" height="76" fill="none" stroke="#F07A1A" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M14 78 C 26 56, 42 40, 72 20"/>
@@ -32,14 +29,7 @@ export function mountHowtoHint() {
   const on = (ev, fn) => { addEventListener(ev, fn); return () => removeEventListener(ev, fn); };
   const offResize = on("resize", place), offHash = on("hashchange", () => setTimeout(place, 60));
   const iv = setInterval(place, 1500);                                      // the top bar reflows with the window; keep the arrow aimed
-
-  function dismiss() {
-    try { localStorage.setItem(SEEN, "1"); } catch { /* private window */ }
-    clearInterval(iv); offResize(); offHash(); document.removeEventListener("click", onClick, true);
-    wrap.remove();
-  }
-  function onClick(e) { if (e.target.closest(".howto")) dismiss(); }        // they found it: stop pointing
-  document.addEventListener("click", onClick, true);
   place();
-  return dismiss;
+
+  return function remove() { clearInterval(iv); offResize(); offHash(); wrap.remove(); };
 }
