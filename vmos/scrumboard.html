@@ -8290,6 +8290,22 @@
         "vmos/static/css/app.css"
       ],
       "tested": "node --check clean on all JS. Icons and modal/mark APIs verified against dom.js. UI (Playwright) not runnable in the sandbox; to be eyeballed in the Hot Staging Zone."
+    },
+    {
+      "id": "preview-power-actions",
+      "title": "Preview: fix visitor Suspend / Shut down / Force off (gate refused when only one machine was awake)",
+      "type": "fix",
+      "lane": "dev",
+      "status": "done",
+      "date": "2026-12-31",
+      "branch": "staging",
+      "commit": "",
+      "desc": "A Public Preview visitor got \"This Action is Not Allowed\" when suspending, shutting down or forcing off their own machine. The power buttons only append ?vm= when more than one machine is awake; a visitor usually has exactly one, so the request reached the gate with no vm, which checked owns(\"\") and refused. Delete was unaffected (its id is in the path).",
+      "details": "- actions.js: q(vm) now also appends ?vm= when S.info.preview_self is set, so a visitor always names the machine and previewgate's OWN_QUERY can confirm ownership. Non-preview behaviour unchanged.",
+      "files": [
+        "vmos/static/js/actions.js"
+      ],
+      "tested": "node --check clean. Gate already allows /api/workspace/suspend|shutdown|poweroff with ?vm= + ownership (test_previewer). UI not runnable in sandbox."
     }
   ]
 }
