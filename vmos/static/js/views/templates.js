@@ -21,23 +21,23 @@ export function mount() {
     preview ? null : h("button", { class: "btn", onclick: createMachineDialog }, icon("disc", 18), "New OS machine"), preview ? null : h("button", { class: "btn primary", onclick: makeDialog }, icon("plus", 18), "Copy a machine into a template")),
     preview ? null : h("div", { class: "card", style: { marginBottom: "16px" } }, h("b", {}, "From a machine to a person"), how), running, list);
 
-  async function visitorCreate(t) {                                 // a visitor's own machine from an offered Windows template: a blocking copy with a spinner, then off to Machines
+  async function visitorCreate(t) {                                 // a visitor's own machine from an offered Windows template: a background copy, with a progress card on this page (like the admin's make-a-machine)
     const name = h("input", { class: "input", maxlength: 80, placeholder: "e.g. My Windows PC", value: t.label, "aria-label": "Name your machine" });
     let m;
-    const act = (busy) => [{ label: "Cancel", kind: "ghost" }, { label: busy ? "Building your machine…" : "Create my machine", kind: "primary", icon: "plus", disabled: busy, close: false, onclick: create }];
+    const act = (busy) => [{ label: "Cancel", kind: "ghost" }, { label: busy ? "Starting…" : "Create my machine", kind: "primary", icon: "plus", disabled: busy, close: false, onclick: create }];
     async function create() {
       if (!name.value.trim()) return toast("Give your machine a name.", "error");
       m.setActions(act(true));
       try {
         await api(`/api/templates/${t.vm_id}/machine`, { name: name.value.trim() });
-        m.close("ok"); await refreshCore().catch(() => {});
-        toast(`Your Windows machine is ready. Open it from Machines — it is deleted ${S.madeMinutes} minutes after it starts.`, "ok", 9000);
-        go("machines");
+        m.close("ok");
+        toast(`Building your machine — watch its progress below. It opens on Machines when ready, and is deleted ${S.madeMinutes} minutes after it starts.`, "ok", 9000);
+        load();                                                     // show the progress card straight away, then it keeps itself up to date
       } catch (e) { toast(e.message, "error"); m.setActions(act(false)); }
     }
     m = modal({ title: `Create a machine from ${t.label}`, body: [
       h("div", { class: "field" }, h("label", {}, "Name your machine"), name),
-      h("p", { class: "muted", style: { margin: 0 } }, `You get your own full copy of the ${fmtBytes(t.size)} disk. It is switched off and deleted ${S.madeMinutes} minutes after it is ready. Making the copy takes a moment — keep this window open.`)],
+      h("p", { class: "muted", style: { margin: 0 } }, `You get your own full copy of the ${fmtBytes(t.size)} disk. The copy runs in the background and its progress is shown on this page. It is switched off and deleted ${S.madeMinutes} minutes after it is ready.`)],
       actions: act(false) });
     setTimeout(() => name.focus(), 50);
   }
@@ -119,7 +119,7 @@ export function mount() {
         t.note ? h("p", { class: "muted", style: { margin: "8px 0 0" } }, t.note) : null,
         t.offered ? h("button", { class: "btn primary", style: { width: "100%", marginTop: "14px", justifyContent: "center" }, disabled: t.busy, onclick: () => visitorCreate(t) }, icon("plus", 16), `Create my machine (${S.madeMinutes} min)`)
           : h("p", { class: "hint", style: { marginTop: "12px", marginBottom: 0 } }, "Example only. Windows machines can be created here in the Public Preview.")));
-      timer = setTimeout(load, 5000);
+      timer = setTimeout(load, jobs.some((j) => j.status === "queued" || j.status === "copying") ? 1500 : 5000);   // poll quickly while the visitor's copy runs, so the progress bar moves
       return;
     }
     if (!tpls.length) list.append(h("div", { class: "card", style: { gridColumn: "1 / -1" } }, emptyState("box", "No templates yet", "Follow the steps above, then copy your first machine into a template.", h("button", { class: "btn primary", onclick: makeDialog }, icon("plus", 18), "Copy a machine into a template"))));

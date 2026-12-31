@@ -67,7 +67,14 @@ export function mount() {
       rfb.addEventListener("credentialsrequired", () => { stage = "signing in to the machine's display"; say("Signing in to the machine's display…"); rfb.sendCredentials({ password: con.password }); });
       rfb.addEventListener("securityfailure", (e) => cov("The screen refused the connection", e.detail.reason || "Authentication failed.", h("button", { class: "btn primary", onclick: () => connect(vm) }, "Try again")));
       rfb.addEventListener("disconnect", (e) => { up = false; if (stopWatch) stopWatch(); if (my !== token) return; cov(e.detail.clean ? "The screen was closed" : "The screen connection dropped", e.detail.clean ? "The machine may have been suspended or shut down." : `Yado One could not keep the link to the machine's display. It stopped while ${stage}. (${facts()})`, h("button", { class: "btn primary", onclick: () => connect(vm) }, icon("refresh", 16), "Reconnect"), h("button", { class: "btn", onclick: () => go("machines") }, "Back to machines")); });
-    } catch (e) { cov("Can't show the screen", `${e.message} (${facts()})`, h("button", { class: "btn primary", onclick: () => connect(vm) }, "Try again")); }
+    } catch (e) {
+      if (S.info && S.info.preview_self && /not allowed/i.test(e.message || "")) {                 // a Public Preview visitor: this admin Screen page is the administrator's multi-machine view; their own machine's screen is the Portal's job
+        cov("Open your machine from the Portal", "In the Public Preview you watch and control your own machine from the Portal. Use “My machines” (top right) to open it. This Screen page is the administrator's multi-machine view.",
+          h("a", { class: "btn primary", href: "/portal" }, icon("monitor", 16), "My machines"), h("button", { class: "btn", onclick: () => connect(vm) }, "Try again"));
+      } else {
+        cov("Can't show the screen", `${e.message} (${facts()})`, h("button", { class: "btn primary", onclick: () => connect(vm) }, "Try again"));
+      }
+    }
   }
 
   function update() {

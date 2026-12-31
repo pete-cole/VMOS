@@ -507,8 +507,9 @@ class VMOS:
         return self._tpl_go(job, wait, lambda out: {"vm_id": out["id"], "name": name, "template": tpl_vid})
 
     def make_machine_for_visitor(self, uid, tpl_vid, name):
-        """A Public Preview visitor's own machine, copied from a template (e.g. the Windows template). Blocking: the copy runs before this returns, then the machine is theirs
-        for previewer.MADE_MINUTES and auto-deletes (previewer.expire_made). No admin password -- the preview checks stand in, and it is clamped to a visitor's size."""
+        """A Public Preview visitor's own machine, copied from a template (e.g. the Windows template). The copy runs in the background (like the admin's make_machine): this returns the
+        job at once and the visitor watches its progress on the Templates page. When ready the machine is theirs for previewer.MADE_MINUTES and auto-deletes (previewer.expire_made).
+        No admin password -- the preview checks stand in, and it is clamped to a visitor's size."""
         pv = self.previewer
         if not pv.enabled() or uid not in pv.members():
             raise PolicyError(NOT_ALLOWED)
@@ -525,14 +526,16 @@ class VMOS:
             pv.check_rate(uid)
             name = self._clean_name(name, "machine", 80)
             job = self._tpl_job("machine", tpl_vid, tpl[0]["label"], name)
+            job["by"] = uid                                  # so the Templates page shows this copy's progress to its own visitor and to nobody else
 
             def run():
-                return self._copy_machine(tpl_vid, name, mem_mb=mem, cpus=cpus, what="template", check=lambda v: self._still_a_template(tpl_vid),
+                return self._copy_machine(tpl_vid, name, mem_mb=mem, cpus=cpus, what="template",
+                                          progress=lambda f: job.__setitem__("pct", int(f * 100)),
+                                          check=lambda v: self._still_a_template(tpl_vid),
                                           register=lambda nv: (self._register_machine(nv, tpl_vid, tpl[0]["label"], name), pv.mark_made(nv, uid)))
             job["run"] = run
-        out = self._tpl_go(job, True, lambda v: {**v, "preview_until": pv.until(v["id"])})
-        self.audit.log("preview.made", vm=out["id"], actor=uid)
-        return out
+        self.audit.log("preview.make_started", actor=uid, src=tpl_vid)
+        return self._tpl_go(job, False, None)                # async: the copy runs in the background and the machine appears when it is ready (mark_made starts its 30-minute clock then)
 
     def _still_a_template(self, vid):
         if not self.index.q("SELECT 1 FROM templates WHERE vm_id=?", vid):

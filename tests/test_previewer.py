@@ -132,9 +132,10 @@ def test_its_console_is_a_limited_one_and_never_the_developers_page(world, web):
     assert v.get("/api/system/info").json()["preview_self"]["name"] == mname
     for path in ("/api/roles", "/api/window", "/api/vms", "/api/performance"):
         assert v.get(path).status_code == 200, path                             # it can look
-    for path in ("/api/directory/users", "/api/directory/groups", "/api/directory/advanced", "/api/smart", "/api/vmcare", "/api/jobs", "/api/vmbackup", "/api/stor", "/api/db/status", "/api/db/catalog"):
-        assert v.get(path).status_code != 403, path                             # every page but Dev/App is reviewable (the gate lets it through; the exact status depends on whether that service is set up). Databases walks its setup read-only
-    for path in ("/api/dev/gate", "/api/dev/state", "/api/dev/preview", "/api/users", "/api/fw/connections", "/api/fw/history", "/api/health", "/api/db/server"):
+    for path in ("/api/directory/users", "/api/directory/groups", "/api/directory/advanced", "/api/db/status", "/api/db/catalog"):
+        assert v.get(path).status_code != 403, path                             # Directory Services and the Databases setup are reviewable on made-up data (the gate lets them through; the exact status depends on whether that service is set up)
+    for path in ("/api/dev/gate", "/api/dev/state", "/api/dev/preview", "/api/users", "/api/fw/connections", "/api/fw/history", "/api/health", "/api/db/server",
+                 "/api/smart", "/api/vmcare", "/api/jobs", "/api/vmbackup", "/api/stor"):   # these show the administrator's real machines and hardware with no demo data to stand in, so they are kept out of the preview
         r = v.get(path)
         assert r.status_code == 403 and r.json()["detail"] == "This Action is Not Allowed", path
     for path in ("/api/dev/enter", "/api/dev/preview/revert", "/api/dev/preview/off", "/api/dev/preview/visits/download", "/api/dev/preview/visits/delete", "/api/lock", "/api/audit", "/api/backup", "/api/credentials/admin",

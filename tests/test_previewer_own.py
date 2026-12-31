@@ -35,12 +35,12 @@ def make(v, **kw):
     return r.json()
 
 
-def test_it_is_powered_off_and_deleted_after_twenty_minutes_and_not_before(two):
+def test_it_is_powered_off_and_deleted_after_thirty_minutes_and_not_before(two):
     c, ann, ben, core, mid = two
     m = make(ann)
-    assert MADE_MINUTES == 20 and abs(m["preview_until"] - core.previewer.now() - 1200) < 5
+    assert MADE_MINUTES == 30 and abs(m["preview_until"] - core.previewer.now() - 1800) < 5
     assert ann.post(f"/api/vms/{m['id']}/open", json={}).status_code == 200 and core.is_running(m["id"])
-    later(core, 19 * 60)
+    later(core, 29 * 60)
     core.previewer.expire_made()
     assert core.is_running(m["id"])
     d = core._vmdir(m["id"])
@@ -58,7 +58,7 @@ def test_the_program_deletes_it_by_itself(two):
     import time
     c, ann, ben, core, mid = two
     m = make(ann)
-    later(core, 21 * 60)
+    later(core, 31 * 60)
     for _ in range(80):                                                    # its own thread looks every five seconds
         if m["id"] not in [v["id"] for v in core.index.vms()]:
             return
@@ -185,7 +185,7 @@ def test_a_deletion_that_fails_is_tried_again_and_the_administrator_cannot_hand_
     for call in (lambda: core.give_to_preview(m, ADM), lambda: core.assign_vm(m, alice, False, ADM)):
         with pytest.raises(VMOSError, match="deleted by itself"):
             call()
-    later(core, 1201)
+    later(core, 1801)
     real = core._purge_vm
     monkeypatch.setattr(core, "_purge_vm", lambda v: (_ for _ in ()).throw(OSError("busy")))
     core.previewer.expire_made()

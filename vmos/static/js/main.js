@@ -13,7 +13,8 @@ import { countdown, commentsDialog } from "./previewnote.js";
 import { guideLinks, setHowto, floatingGuide, removeFloatingGuide, ROUTE_GUIDE, PAGE_GUIDE } from "./guide.js";
 
 const ROUTES = [["home", "Home", "home"], ["machines", "Machines", "cube"], ["directory", "Directory Services", "key"], ["templates", "Templates", "box"], ["console", "Screen", "monitor"], ["files", "Find files", "search"], ["restore", "Restore points", "rewind"], ["share", "Firewall", "share"], ["databases", "Databases", "db"], ["storage", "Storage", "drive"], ["vmbackup", "Backup and Disaster Recovery", "disc"], ["security", "Vulnerability Patching", "shield", "Patching"], ["smartsec", "SmartSecurity", "eye", "Smart"], ["vmcare", "VM Care", "cross", "Care"], ["performance", "Performance", "chip"], ["jobs", "Jobs", "clock"], ["system", "System", "pulse"], ["help", "Help", "help"]];
-let shown = ROUTES;                                                                         // the menu: the Public Preview gets it without the Databases, Storage and VM Backups pages (it asks for the admin password)
+const PV_HIDE = ["smartsec", "storage", "vmbackup", "vmcare", "jobs"];                       // pages kept out of the Public Preview: on a live server they show the administrator's real machines, drives and infrastructure and have no demo data to stand in (unlike Directory and Databases)
+let shown = ROUTES;                                                                         // the menu: the Public Preview is given a safe subset (see the preview branch in the render below)
 /** Screens that are not in the menu: reached from a button in the top bar. */
 const EXTRA = [["app", "Phone app", "phone"], ["transfer", "File transfer", "folder"], ["developers", "Developers", "terminal"]];
 const appButton = () => mode.preview ? null : h("a", { class: "btn sm appbtn", id: "app-btn", href: "#/app", title: "Install Yado One on your phone and let it in over Tailscale", "aria-label": "Phone app" }, icon("phone", 16), h("span", { class: "gl" }, "APP"));
@@ -41,7 +42,7 @@ async function boot() {
   try { info = await api("/api/system/info"); } catch (e) { return fatal(e.message); }
   S.info = info;
   mode.preview = !!info.preview_self; mode.self = info.preview_self || null;
-  shown = ROUTES;          // the Public Preview can review every page (Databases walks its setup on made-up data, nothing real is built); only the Developers and phone-App pages are kept out, and they are not in this menu
+  shown = mode.preview ? ROUTES.filter((r) => !PV_HIDE.includes(r[0])) : ROUTES;   // the Public Preview reviews every page it can show safely (Directory and Databases run on made-up data); SmartSecurity, Storage, Backup, VM Care and Jobs show the administrator's real machines and hardware with no demo data, so they are kept out until a safe preview view exists; Developers and the phone App are never in this menu
   if (!info.initialised) {                                  // pages without a top bar get the guide links in the corner
     floatingGuide(PAGE_GUIDE.setup, "setting up Yado One");
     return mountSetup(root, info, { done: async (tour) => { await boot(); if (tour) setTimeout(startTour, 400); } });
@@ -148,7 +149,7 @@ for (const ev of ["pointerover", "focusin", "touchstart"]) addEventListener(ev, 
 async function route() {
   if (here() === "people") { try { sessionStorage.setItem("vmos.dir.section", "people"); } catch { /* private window */ } location.replace("#/directory"); return; }      // the People page is now Users and groups on the Directory page
   if (here() === "roles") { location.replace("#/developers"); return; }      // Roles moved onto the Developers page
-  if (mode.preview && ["developers", "app"].includes(here())) { location.replace("#/home"); return; }              // the Public Preview never gets the Developers page or the phone app
+  if (mode.preview && ["developers", "app", ...PV_HIDE].includes(here())) { location.replace("#/home"); return; }   // the Public Preview never gets the Developers page or the phone app, nor the pages that would show the administrator's real machines and hardware (PV_HIDE)
   const all = shown.concat(EXTRA), id = all.find((r) => r[0] === here()) ? here() : "home";
   setHowto(ROUTE_GUIDE[id], all.find((r) => r[0] === id)[1]);
   for (const [bid, rid] of [["app-btn", "app"], ["dev-btn", "developers"]]) { const b = document.getElementById(bid); if (b) { b.classList.toggle("on", id === rid); id === rid ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); } }          // the "How to use this page" link follows the screen (tabs refine it)
