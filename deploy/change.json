@@ -1,15 +1,22 @@
 {
- "id": "c-20261231-194645",
- "title": "Preview: your Windows template is now offered (detected by its compat profile)",
- "summary": "Your real Windows template was showing as a non-functional 'Example template'. It is now recognised as a Windows template by its machine profile, so visitors see it by name with a 'Create my machine' button.",
+ "id": "c-20261231-201955",
+ "title": "Preview: 30-minute machines, scrub-on-leave, and viewable Directory Services",
+ "summary": "Visitor machines now last 30 minutes. When a visitor leaves or closes the browser, their machine and downloads are deleted at once. And visitors can now open Directory Services and all its tabs (seeing a made-up directory, never your real one).",
  "changes": [
-  "A real Windows template is now offered to visitors, with a Create button"
+  "Visitor machines last 30 minutes (was 15)",
+  "Leaving or closing the browser deletes the visitor's machine and downloads right away",
+  "Visitors can view Directory Services and all its tabs (demo data, never the real directory)"
  ],
  "pages": [
   {
-   "title": "Templates",
-   "route": "templates",
-   "shot": "deploy/previews/templates.png"
+   "title": "Directory Services",
+   "route": "directory",
+   "shot": "deploy/previews/directory.png"
+  },
+  {
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
   }
  ]
 }
