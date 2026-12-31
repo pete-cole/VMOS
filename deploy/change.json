@@ -1,17 +1,11 @@
 {
- "id": "c-20261231-193641",
- "title": "Portal sign-in has no Create-account link (it is on the Public Preview page)",
- "summary": "Confirming: the portal sign-in page carries no 'Create a Public Preview Account' link — creating a preview account is on the Public Preview page, as a Yado-orange button. The guide now says the same.",
+ "id": "c-20261231-194158",
+ "title": "Public Preview: Create-account button above the sign-in fields",
+ "summary": "On the Public Preview page, the Yado-orange 'Create a Public Preview Account' button now sits above the e-mail and password fields, so joining is the first thing a visitor sees.",
  "changes": [
-  "No 'Create a Public Preview Account' on the portal sign-in page",
-  "It is the Yado-orange button on the Public Preview page"
+  "'Create a Public Preview Account' moved above the sign-in fields"
  ],
  "pages": [
-  {
-   "title": "Portal sign-in",
-   "route": "portal",
-   "shot": "deploy/previews/portal.png"
-  },
   {
    "title": "Public Preview",
    "route": "preview",
