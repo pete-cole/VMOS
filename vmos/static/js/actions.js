@@ -34,7 +34,7 @@ export async function openMachine(vm) {
 }
 /** The three power actions act on the machine given, or on the one in front. */
 const pick = (vm) => (vm && vm.id ? vm : active());
-const q = (vm) => (S.awake.length > 1 ? `?vm=${encodeURIComponent(vm.id)}` : "");
+const q = (vm) => (S.awake.length > 1 || (S.info && S.info.preview_self) ? `?vm=${encodeURIComponent(vm.id)}` : "");   // a Public Preview visitor must always name the machine, so the gate can confirm they own it (otherwise owns("") is refused)
 export async function suspendActive(vm) {
   vm = pick(vm); if (!vm) return;
   const w = wake(`Freezing ${vm.name}…`, "Saving its memory, encrypted, into your vault.");
