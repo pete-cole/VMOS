@@ -1,9 +1,9 @@
 {
- "id": "c-20270101-131820",
- "title": "TOTP setup: install-an-app prerequisite with download links",
- "summary": "The two-factor setup in the first-run wizard and on the Developers page now tells you to install a free authenticator app first, with links (Microsoft, Google, and the built-in iPhone option).",
+ "id": "c-20270101-133659",
+ "title": "Remove the retired phone-approval subsystem (teardown step 1)",
+ "summary": "Deletes the disabled phone-approval code entirely. Unlock is password + authenticator; the web console and the phone app are unaffected. First step of removing the cloud hub and Tailscale.",
  "changes": [
-  "Authenticator app download links added to first-run setup and the Dev page"
+  "Removed the phone-approval code, API and tests"
  ],
  "pages": [
   {
