@@ -8339,6 +8339,22 @@
         "vmos/static/js/views/databases.js"
       ],
       "tested": "node --check clean. UI not runnable in sandbox."
+    },
+    {
+      "id": "dirsec-fetch-retry",
+      "title": "Security checks: retry a slow/blipped fetch before raising \"could not read Ubuntu's security list\"",
+      "type": "fix",
+      "lane": "dev",
+      "status": "done",
+      "date": "2027-01-01",
+      "branch": "staging",
+      "commit": "",
+      "desc": "The Databases (and Directory) security check read Ubuntu's advisory/CVE lists with a single 30-40s request and no retry, so one slow answer from Ubuntu's API raised a \"Could not read Ubuntu's security list: The read operation timed out — check the server's Internet connection\" alert even when the connection was fine. The single network fetch now retries a momentary timeout/connection blip a couple of times with a short backoff (2s, 4s) before giving up; a 4xx from the server is still treated as a real answer and not retried.",
+      "details": "- dirsec.py fetch(): wrapped the GET in a 3-try loop; retries on URLError/TimeoutError/ConnectionError, re-raises HTTPError 4xx immediately, and keeps the size limit and proxy handling. Tests inject their own fetcher (self.fetch), so they never touch the real fetch and are unaffected.",
+      "files": [
+        "vmos/dirsec.py"
+      ],
+      "tested": "pyflakes clean; test_dirsec.py 15 passed. The real network call is not exercisable in the sandbox."
     }
   ]
 }

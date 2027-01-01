@@ -10,6 +10,7 @@ import json
 import lzma
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -25,16 +26,30 @@ POCKETS = ("-security", "-updates")
 COMPONENTS = ("main", "universe")
 
 
-def fetch(url: str, limit=64 << 20, timeout=40) -> bytes:
-    """The only place that touches the network. Plain HTTPS/HTTP GET, size-limited."""
+def fetch(url: str, limit=64 << 20, timeout=40, tries=3) -> bytes:
+    """The only place that touches the network. Plain HTTPS/HTTP GET, size-limited. A momentary timeout or
+    connection blip (Ubuntu's security API is sometimes slow) is retried a couple of times with a short
+    backoff before giving up, so a single slow answer doesn't raise "check the server's Internet connection"."""
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     px = aptnet.proxy()                                                          # the proxy this server's apt uses, if any (the environment's own proxy is used otherwise)
     open_ = urllib.request.build_opener(urllib.request.ProxyHandler({"http": px, "https": px})).open if px else urllib.request.urlopen
-    with open_(req, timeout=timeout) as r:                                 # noqa: S310 (fixed hosts: the Ubuntu archive and ubuntu.com)
-        data = r.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError("answer too large")
-    return data
+    last = None
+    for i in range(tries):
+        try:
+            with open_(req, timeout=timeout) as r:                        # noqa: S310 (fixed hosts: the Ubuntu archive and ubuntu.com)
+                data = r.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError("answer too large")
+            return data
+        except urllib.error.HTTPError as e:                                      # a 4xx is a real answer from the server, not a blip: don't retry
+            if 400 <= e.code < 500:
+                raise
+            last = e
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:      # DNS, connection or read timeout: worth another try
+            last = e
+        if i < tries - 1:
+            time.sleep(min(2 * (i + 1), 5))
+    raise last
 
 
 class Monitor:
