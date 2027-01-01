@@ -762,3 +762,61 @@ def test_app_unlock_refused_while_the_vault_is_sealed(web):
     ok(c.post("/api/dev/totp/enroll", json={"admin_password": ADM, "secret": secret, "code": totp.code_now(secret)}, headers=H))
     core.lock()                                                                  # a sealed vault cannot be opened with the code alone: the volume password is needed
     assert TestClient(app).post("/api/app/unlock", json={"code": totp.code_now(secret)}, cookies=passc, headers=H).status_code in (400, 401, 403, 404, 423)
+
+
+# ---- the fingerprint the app was opened with, in place of the code ---------------------------------------------------------------
+def two_factor(c):
+    from vmos import totp
+    secret = ok(c.post("/api/dev/totp/new", json={"admin_password": ADM}, headers=H))["secret"]
+    ok(c.post("/api/dev/totp/enroll", json={"admin_password": ADM, "secret": secret, "code": totp.code_now(secret)}, headers=H))
+
+
+def finger(app, token):
+    b = TestClient(app)
+    r = b.post("/api/app/unlock", json={"finger": True}, cookies={"vmos_dev": token} if token else {}, headers=H)
+    return r, b.get("/api/status", headers=H).json()["unlocked"]
+
+
+def test_app_signs_in_with_the_fingerprint_it_was_opened_with_once_per_pass(web):
+    c, core, app = web
+    p, *_ = pair(c, core)
+    two_factor(c)
+    tok = ok(p.login(c))["token"]
+    assert c.get("/api/system/info", cookies={"vmos_dev": tok}, headers=H).json()["app_finger"] is True
+    r, signed_in = finger(app, tok)
+    assert r.status_code == 200 and signed_in
+    r, signed_in = finger(app, tok)                                              # signed out again: the same pass does not do it twice
+    assert r.status_code == 403 and r.json()["code"] == "finger-old" and not signed_in
+    assert finger(app, ok(p.login(c))["token"])[1]                               # the app was opened again with the fingerprint
+
+
+def test_fingerprint_sign_in_is_refused_without_a_new_pass_from_a_locked_phone(web):
+    c, core, app = web
+    p, *_ = pair(c, core)
+    two_factor(c)
+    for t in ("", "made-up"):
+        r, signed_in = finger(app, t)
+        assert r.status_code == 403 and not signed_in
+    tok, real = ok(p.login(c))["token"], core.phone.now
+    core.phone.now = lambda: real() + 181                                        # the app has been lying open
+    r, signed_in = finger(app, tok)
+    core.phone.now = real
+    assert r.status_code == 403 and r.json()["code"] == "finger-old" and not signed_in
+    core.phone.st["devices"][p.device]["auth"] = False                           # paired while the fingerprint lock was off: its pass proves no person
+    tok = ok(p.login(c))["token"]
+    assert c.get("/api/system/info", cookies={"vmos_dev": tok}, headers=H).json()["app_finger"] is False
+    r, signed_in = finger(app, tok)
+    assert r.status_code == 403 and not signed_in
+    core.phone.st["devices"][p.device]["auth"] = True
+    tok = ok(p.login(c))["token"]
+    ok(call(c, f"/api/app/device/{p.device}/remove"))                            # a phone that was removed
+    assert not finger(app, tok)[1]
+
+
+def test_fingerprint_does_not_open_a_sealed_vault(web):
+    c, core, app = web
+    p, *_ = pair(c, core)
+    two_factor(c)
+    tok = ok(p.login(c))["token"]
+    core.lock()
+    assert finger(app, tok)[0].status_code in (400, 401, 403, 404, 423) and not core.vault.unlocked

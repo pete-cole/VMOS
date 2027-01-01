@@ -52,6 +52,7 @@ TEMPLATE = Path(__file__).with_name("vmos-admin-template.apk")
 TEMPLATE_VPN = Path(__file__).with_name("vmos-vpn-template.apk")
 APPS = ("tailscale", "vpn")
 INVITE_TTL, SESSION_TTL, NONCE_TTL, UPDATE_TTL = 15 * 60, 12 * 3600, 90, 15 * 60
+FINGER_FRESH = 180                             # seconds after the app was opened with the fingerprint that its pass can still sign in to the console without the authenticator code
 LANES_EVERY = 600                                                   # how often VMOS asks the hub again for each phone's lane (ports a hub that was rebuilt may have changed)
 VPN_OPEN_PATHS = ("/app/api/challenge", "/app/api/session", "/api/approve/unlock")   # knockable without a pass inside the tunnel: pairing (before the tunnel exists) and starting/polling a phone-approval unlock (which must work precisely while the vault is locked; the fingerprint approval is the real guard)
 MAX_INVITES, MAX_DEVICES = 5, 20
@@ -832,7 +833,7 @@ class PhoneApp:
                 raise PhoneError("This address is not the one paired with this phone.", 403, "wrong-address")
         token = secrets.token_urlsafe(32)
         with self.mu:
-            self.sessions[_h(token)] = {"device": dev["id"], "ip": ip, "exp": now + SESSION_TTL}
+            self.sessions[_h(token)] = {"device": dev["id"], "ip": ip, "exp": now + SESSION_TTL, "at": now}
             dev["last_seen"] = now
             self._dirty = True
         self.publish() if bound and not self.fw_state["at"] else None
@@ -1150,6 +1151,27 @@ class PhoneApp:
         d = self.st["devices"].get(s["device"])
         if not d or d.get("revoked"):
             return None
+        return d
+
+    def finger_signin(self, cookie: str | None, ip: str) -> dict:
+        """Console sign-in from the paired app with the fingerprint (or screen lock) in place of the authenticator code. Nothing the page says is believed: the proof is the pass itself. A phone
+        paired with the lock on can only sign for a pass within a minute of its owner confirming at the phone's own lock (Android makes that check, see KeystoreSig.java), so a pass that is
+        only just made means the owner was there a moment ago. Each pass does this once, and only while it is that new; after that the app has to ask for the fingerprint again."""
+        ip = norm_ip(ip)
+        self._limit(ip, 30)
+        with self.mu:
+            d = self.pass_device(cookie, ip)
+            if not d:
+                raise PhoneError("This phone is not signed in. Open the Yado One app.", 403, "no-pass")
+            if d.get("auth") is not True:
+                raise PhoneError("This phone was paired without the fingerprint lock. Use the authenticator code.", 403, "no-lock")
+            s = self.sessions[_h(cookie)]
+            if s.get("finger") or not 0 <= self.now() - s.get("at", 0) <= FINGER_FRESH:
+                raise PhoneError("Your fingerprint check has run out. Leave the app for half a minute, open it again and confirm your fingerprint, or use the code.", 403, "finger-old")
+            s["finger"] = True
+            d["last_seen"] = self.now()
+            self._dirty = True
+        self._audit("phone.app-signin", device=d["id"], via="fingerprint")
         return d
 
     def app_signin(self, cookie: str | None, ip: str, code: str, verify) -> dict:

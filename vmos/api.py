@@ -121,7 +121,8 @@ class UnlockIn(BaseModel):
 
 
 class AppUnlockIn(BaseModel):
-    code: str = Field("", max_length=16)            # authenticator (or recovery) code: the only thing the paired phone app asks for at sign-in
+    code: str = Field("", max_length=16)            # authenticator (or recovery) code: what the paired phone app asks for at sign-in
+    finger: bool = False                            # or: the fingerprint the app was just opened with (proved by the pass, see PhoneApp.finger_signin)
 
 
 class CreateIn(BaseModel):
@@ -667,15 +668,16 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         # nothing here says more than the page itself already renders for anyone who looks.
         # A paired phone app (its pass cookie present) signs in to the console with its authenticator code alone: the unlock page then asks for the code, not the volume password.
         # Only when the vault is open and two-factor is enrolled - a sealed vault still needs the volume password, and the app falls back to that screen.
-        app_device = False
+        app_device = app_finger = False
         if core.vault.unlocked and core.phone and not core.cfg.staging and core.vault.totp_enrolled():
             try:
-                app_device = bool(core.phone.pass_device(request.cookies.get("vmos_dev"), visitor.client_ip(request)))
+                dev = core.phone.pass_device(request.cookies.get("vmos_dev"), visitor.client_ip(request))
+                app_device, app_finger = bool(dev), bool(dev and dev.get("auth") is True)
             except Exception:                                                          # noqa: BLE001  (a read-only hint; never let it break /api/system/info)
-                app_device = False
+                app_device = app_finger = False
         info = {"preview_self": pv, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
                 "unlocked": unlocked, "secure": _secure(request), "person": person, "preview": core.previewer.enabled(),
-                "phone_approval": False, "staging": bool(core.cfg.staging), "app_device": app_device,
+                "phone_approval": False, "staging": bool(core.cfg.staging), "app_device": app_device, "app_finger": app_finger,
                 "totp": core.vault.totp_enrolled()}            # the sign-in page shows the authenticator-code field when this is on
         # The exact version and git commit are not needed to render anything (nothing in the front end reads
         # them from here - the nav rail's "vX.Y.Z" comes from the authenticated /api/overview instead), so they
@@ -753,7 +755,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
 
     @app.post("/api/app/unlock")
     def app_unlock(request: Request, b: AppUnlockIn, response: Response):
-        """Sign the paired phone app in to the console with its authenticator code alone. The app's pass cookie (vmos_dev) proves the enrolled phone; the code proves the second factor; together
+        """Sign the paired phone app in to the console with its authenticator code alone, or with the fingerprint the app was just opened with. The app's pass cookie (vmos_dev) proves the enrolled phone; the code proves the second factor; together
         they stand in for the volume password. The vault must already be open - a sealed vault needs the volume password, and the app shows that screen instead (app_device is false)."""
         if core.cfg.staging or not core.phone:
             raise HTTPException(404, "not found")
@@ -761,6 +763,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             raise AuthError("Yado One is sealed. Unlock it with your volume password first.")
         if not core.vault.totp_enrolled():
             raise AuthError("Two-factor sign-in is not set up on this Yado One.")
+        if b.finger:
+            core.phone.finger_signin(request.cookies.get("vmos_dev"), visitor.client_ip(request))
+            return _login(response)
         core.phone.app_signin(request.cookies.get("vmos_dev"), visitor.client_ip(request), (b.code or "").strip(), core.totp_verify)
         return _login(response)
 
