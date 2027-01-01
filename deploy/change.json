@@ -1,16 +1,15 @@
 {
- "id": "c-20261231-221459",
- "title": "Preview: replay the intro; help arrow stays put",
- "summary": "Added a Watch the intro again button on Home, and the orange How to use this page arrow now stays on every page instead of vanishing after one click.",
+ "id": "c-20270101-120221",
+ "title": "Databases: build log stays open while building",
+ "summary": "The 'Show what the build is doing' log on the Databases page no longer collapses every couple of seconds while the database server's system is building.",
  "changes": [
-  "Watch the intro again button on the preview Home page",
-  "Help arrow is persistent (no longer disappears after clicking the button)"
+  "Build progress log keeps its open state across the page's auto-refresh"
  ],
  "pages": [
   {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
+   "title": "Databases",
+   "route": "databases",
+   "shot": "deploy/previews/databases.png"
   }
  ]
 }
