@@ -1,17 +1,17 @@
 {
- "id": "c-20270101-145931",
- "title": "Developers page: a box for the authenticator code",
- "summary": "With two-factor on, the Developers page now has one box for the admin password and another for the 6-digit code. Before, it asked for the code but had nowhere to type it, so you could not get in.",
+ "id": "c-20270101-151650",
+ "title": "Phone app: sign in with your fingerprint",
+ "summary": "On your paired phone, the sign-in screen now has a Sign in with fingerprint button next to the 6-digit code. It works in the app you already have, with nothing to reinstall.",
  "changes": [
-  "The Developers page shows a separate authenticator code box when two-factor is on",
-  "Opening an admin or lock window (the key button) asks for the code too; it had the same problem",
-  "If the code is wrong, your password stays typed in"
+  "Sign in to the console from the phone app with your fingerprint (or the phone's screen lock) instead of the code",
+  "The authenticator code still works as before",
+  "A sealed Yado One still asks for the volume password, and the Developers page still asks for the admin password and the code"
  ],
  "pages": [
   {
-   "title": "Developers",
-   "route": "developers",
-   "shot": "deploy/previews/developers.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
   }
  ]
 }
