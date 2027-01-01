@@ -1,11 +1,11 @@
 {
- "id": "c-20270101-125517",
- "title": "TOTP 2FA (authenticator app) for unlock and Developer approvals",
- "summary": "Vault unlock and Developer approvals can now use Microsoft or Google Authenticator instead of the phone app. Scan a QR code once on the Developers page (or during first set-up), then type the 6-digit code to unlock and approve. Nothing changes until you enroll.",
+ "id": "c-20270101-131248",
+ "title": "Remove Unlock with my phone; password + authenticator only",
+ "summary": "The phone is no longer an approval factor. Unlocking the vault and approving admin actions now use the password plus the authenticator code only. The 'Unlock with my phone' button is gone.",
  "changes": [
-  "Two-factor with Microsoft/Google Authenticator for unlocking the vault",
-  "Two-factor for opening the Developers page and admin windows",
-  "Enrollment on the Developers page and in first-run setup, with recovery codes"
+  "Removed 'Unlock with my phone' from the sign-in page",
+  "Phone approval retired from admin window and Developers page",
+  "Password + authenticator code are now the only requirements"
  ],
  "pages": [
   {
