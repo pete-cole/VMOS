@@ -1140,6 +1140,50 @@ class PhoneApp:
             raise PhoneError("This phone is not allowed.", 403, "no-pass")
         return d
 
+    def pass_device(self, cookie: str | None, ip: str):
+        """The paired phone that holds this pass, or None. Like _pass but with no rate limit and no exception: for read-only checks such as /api/system/info, which runs on every page load."""
+        if not self.st["enabled"]:
+            return None
+        s = self.sessions.get(_h(cookie)) if cookie else None
+        if not s or s["exp"] < self.now() or s["ip"] != norm_ip(ip):
+            return None
+        d = self.st["devices"].get(s["device"])
+        if not d or d.get("revoked"):
+            return None
+        return d
+
+    def app_signin(self, cookie: str | None, ip: str, code: str, verify) -> dict:
+        """TOTP-only console sign-in from the paired app: the pass proves this is the enrolled phone (possession), `verify(code)` proves the authenticator code (knowledge). Together they stand in
+        for the volume password, so the app signs in with the code alone. Returns the device; the caller mints the console session. Rate-limited per address and per phone, like an app sign-in."""
+        ip = norm_ip(ip)
+        self._limit(ip, 30)
+        d = self.pass_device(cookie, ip)
+        if not d:
+            raise PhoneError("This phone is not signed in. Open the Yado One app.", 403, "no-pass")
+        now = self.now()
+        with self.mu:
+            fails = [t for t in self.fails.get(d["id"], []) if now - t < 300]
+            self.fails[d["id"]] = fails
+            if len(fails) >= 5:
+                raise PhoneError("Too many wrong codes from this phone. Wait a few minutes.", 429, "rate")
+        ok = False
+        if code:
+            try:
+                ok = bool(verify(code))
+            except Exception:                                                          # noqa: BLE001  (a locked vault or any verify failure is just "not signed in")
+                ok = False
+        if not ok:
+            with self.mu:
+                self.fails.setdefault(d["id"], []).append(now)
+            self._audit("phone.refused", device=d["id"], why="wrong code")
+            raise PhoneError("That authenticator code didn't match. Open Microsoft or Google Authenticator and enter the current 6-digit code (or a recovery code).", 403, "bad-code")
+        with self.mu:
+            self.fails.pop(d["id"], None)
+            d["last_seen"] = now
+            self._dirty = True
+        self._audit("phone.app-signin", device=d["id"])
+        return d
+
     def update_info(self, body: dict, ip: str, cookie: str | None) -> dict:
         """Is there a newer copy of the app than the one this phone runs? If so, make it now (this phone's own copy, signed by this server) and say what it is."""
         d = self._pass(cookie, ip)

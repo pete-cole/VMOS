@@ -120,6 +120,10 @@ class UnlockIn(BaseModel):
     code: str = Field("", max_length=16)            # authenticator (or recovery) code, required once TOTP is enrolled
 
 
+class AppUnlockIn(BaseModel):
+    code: str = Field("", max_length=16)            # authenticator (or recovery) code: the only thing the paired phone app asks for at sign-in
+
+
 class CreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     size_gb: float = Field(20, gt=0, le=4096)
@@ -661,9 +665,17 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             pass
         # Every visitor needs this much to decide what to show (setup, unlock, sign-in, or the console) -
         # nothing here says more than the page itself already renders for anyone who looks.
+        # A paired phone app (its pass cookie present) signs in to the console with its authenticator code alone: the unlock page then asks for the code, not the volume password.
+        # Only when the vault is open and two-factor is enrolled - a sealed vault still needs the volume password, and the app falls back to that screen.
+        app_device = False
+        if core.vault.unlocked and core.phone and not core.cfg.staging and core.vault.totp_enrolled():
+            try:
+                app_device = bool(core.phone.pass_device(request.cookies.get("vmos_dev"), visitor.client_ip(request)))
+            except Exception:                                                          # noqa: BLE001  (a read-only hint; never let it break /api/system/info)
+                app_device = False
         info = {"preview_self": pv, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
                 "unlocked": unlocked, "secure": _secure(request), "person": person, "preview": core.previewer.enabled(),
-                "phone_approval": False, "staging": bool(core.cfg.staging),
+                "phone_approval": False, "staging": bool(core.cfg.staging), "app_device": app_device,
                 "totp": core.vault.totp_enrolled()}            # the sign-in page shows the authenticator-code field when this is on
         # The exact version and git commit are not needed to render anything (nothing in the front end reads
         # them from here - the nav rail's "vX.Y.Z" comes from the authenticated /api/overview instead), so they
@@ -737,6 +749,19 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
             core.unlock(b.volume_password, b.code)
         else:
             core.vault.unlock(b.volume_password, b.code)        # re-verify when another browser session logs in
+        return _login(response)
+
+    @app.post("/api/app/unlock")
+    def app_unlock(request: Request, b: AppUnlockIn, response: Response):
+        """Sign the paired phone app in to the console with its authenticator code alone. The app's pass cookie (vmos_dev) proves the enrolled phone; the code proves the second factor; together
+        they stand in for the volume password. The vault must already be open - a sealed vault needs the volume password, and the app shows that screen instead (app_device is false)."""
+        if core.cfg.staging or not core.phone:
+            raise HTTPException(404, "not found")
+        if not core.vault.unlocked:
+            raise AuthError("Yado One is sealed. Unlock it with your volume password first.")
+        if not core.vault.totp_enrolled():
+            raise AuthError("Two-factor sign-in is not set up on this Yado One.")
+        core.phone.app_signin(request.cookies.get("vmos_dev"), visitor.client_ip(request), (b.code or "").strip(), core.totp_verify)
         return _login(response)
 
     @app.post("/api/logout")

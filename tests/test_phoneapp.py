@@ -631,7 +631,7 @@ def test_the_shipped_app_can_show_the_page_in_full_screen_and_says_which_version
     assert b"onShowCustomView" in dex and b"onHideCustomView" in dex
     assert b"VMOSPhone" in dex and b"getPrimaryClip" in dex             # the page's Paste key reads the phone's clipboard through the app
     manifest = (Path(__file__).resolve().parents[1] / "android" / "AndroidManifest.xml").read_text()
-    assert 'android:versionCode="9"' in manifest and 'android:versionName="1.8"' in manifest
+    assert 'android:versionCode="10"' in manifest and 'android:versionName="1.9"' in manifest
     src = (Path(__file__).resolve().parents[1] / "android" / "src" / "org" / "vmos" / "admin" / "MainActivity.java").read_text()
     assert src.count("endFull()") >= 5                                  # back, locking, the connection panel and the page's own exit all let go of it
 
@@ -710,3 +710,55 @@ def test_phone_doors_count_a_tunnel_visitor_by_the_public_address_cloudflare_saw
     codes = [far.get("/app/i/nothing-here", headers={"cf-connecting-ip": f"8.8.4.{i}"}).status_code for i in range(31)]
     assert codes.count(429) >= 1
 
+
+
+# ---- TOTP-only app sign-in: the paired phone signs in to the console with its authenticator code alone --------------------------
+def test_app_signs_in_with_the_authenticator_code_alone(web):
+    from vmos import totp
+    c, core, app = web
+    p, cfg, token, e = pair(c, core)
+    s = ok(p.login(c))                                                           # the phone holds a pass (it signed in over its connection)
+    passc = {"vmos_dev": s["token"]}
+    # before two-factor is enrolled there is no code-only sign-in: the app shows the ordinary volume-password screen
+    assert c.get("/api/system/info", cookies=passc, headers=H).json()["app_device"] is False
+    secret = ok(c.post("/api/dev/totp/new", json={"admin_password": ADM}, headers=H))["secret"]
+    ok(c.post("/api/dev/totp/enroll", json={"admin_password": ADM, "secret": secret, "code": totp.code_now(secret)}, headers=H))
+    # now the console recognises the paired app and offers code-only sign-in
+    assert c.get("/api/system/info", cookies=passc, headers=H).json()["app_device"] is True
+    fresh = TestClient(app)                                                      # a browser with no console session yet (what the app's web view starts as)
+    assert fresh.get("/api/status", headers=H).json()["unlocked"] is False
+    # the code alone, without the paired phone's pass, gets in nowhere
+    assert TestClient(app).post("/api/app/unlock", json={"code": totp.code_now(secret)}, headers=H).status_code in (401, 403)
+    # the paired pass but a wrong code: refused
+    assert fresh.post("/api/app/unlock", json={"code": "000000"}, cookies=passc, headers=H).status_code in (400, 401, 403)
+    assert fresh.get("/api/status", headers=H).json()["unlocked"] is False
+    # the paired pass and the real code: signed in, and the minted console session is live
+    r = fresh.post("/api/app/unlock", json={"code": totp.code_now(secret)}, cookies=passc, headers=H)
+    assert r.status_code == 200, r.text
+    assert fresh.get("/api/status", headers=H).json()["unlocked"] is True
+
+
+def test_app_code_sign_in_locks_out_after_repeated_wrong_codes(web):
+    from vmos import totp
+    c, core, app = web
+    p, cfg, token, e = pair(c, core)
+    passc = {"vmos_dev": ok(p.login(c))["token"]}
+    secret = ok(c.post("/api/dev/totp/new", json={"admin_password": ADM}, headers=H))["secret"]
+    ok(c.post("/api/dev/totp/enroll", json={"admin_password": ADM, "secret": secret, "code": totp.code_now(secret)}, headers=H))
+    fresh = TestClient(app)
+    codes = [fresh.post("/api/app/unlock", json={"code": "000000"}, cookies=passc, headers=H).status_code for _ in range(5)]
+    assert all(x in (400, 401, 403) for x in codes)
+    assert fresh.post("/api/app/unlock", json={"code": "000000"}, cookies=passc, headers=H).status_code == 429   # locked out
+    # and even the correct code is held off while the lock-out stands
+    assert fresh.post("/api/app/unlock", json={"code": totp.code_now(secret)}, cookies=passc, headers=H).status_code == 429
+
+
+def test_app_unlock_refused_while_the_vault_is_sealed(web):
+    from vmos import totp
+    c, core, app = web
+    p, cfg, token, e = pair(c, core)
+    passc = {"vmos_dev": ok(p.login(c))["token"]}
+    secret = ok(c.post("/api/dev/totp/new", json={"admin_password": ADM}, headers=H))["secret"]
+    ok(c.post("/api/dev/totp/enroll", json={"admin_password": ADM, "secret": secret, "code": totp.code_now(secret)}, headers=H))
+    core.lock()                                                                  # a sealed vault cannot be opened with the code alone: the volume password is needed
+    assert TestClient(app).post("/api/app/unlock", json={"code": totp.code_now(secret)}, cookies=passc, headers=H).status_code in (400, 401, 403, 404, 423)
