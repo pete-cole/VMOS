@@ -1,9 +1,9 @@
 {
- "id": "c-20270101-121019",
- "title": "Security checks retry a slow Ubuntu fetch",
- "summary": "A momentary timeout reading Ubuntu's security list is now retried before raising the 'check the server's Internet connection' alert.",
+ "id": "c-20270101-122109",
+ "title": "Databases opens without the admin-password/phone gate",
+ "summary": "The Databases page now opens straight away for a signed-in administrator, like every other page. Changes still ask for the admin password.",
  "changes": [
-  "Retry a slow/blipped security-list fetch before alerting"
+  "Removed the approval needed just to open the Databases page"
  ],
  "pages": [
   {
