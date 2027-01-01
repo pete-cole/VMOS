@@ -1,18 +1,13 @@
 {
- "id": "c-20270101-141515",
- "title": "Phone app: sign in with your authenticator code",
- "summary": "On your phone, the Yado One app now signs in to the admin console with your 6-digit authenticator code alone - no volume password to type. Your paired phone is the other factor. Works over the public address (yado.one) from anywhere; nothing about remote access changed.",
+ "id": "c-20270101-145931",
+ "title": "Developers page: a box for the authenticator code",
+ "summary": "With two-factor on, the Developers page now has one box for the admin password and another for the 6-digit code. Before, it asked for the code but had nowhere to type it, so you could not get in.",
  "changes": [
-  "Phone app sign-in asks for the Microsoft/Google Authenticator code only (the paired phone is the second factor)",
-  "A sealed Yado One still asks for the volume password; the app falls back to that screen",
-  "Delivered on the server, so your already-installed app gets it after publishing - no reinstall"
+  "The Developers page shows a separate authenticator code box when two-factor is on",
+  "Opening an admin or lock window (the key button) asks for the code too; it had the same problem",
+  "If the code is wrong, your password stays typed in"
  ],
  "pages": [
-  {
-   "title": "Home",
-   "route": "home",
-   "shot": "deploy/previews/home.png"
-  },
   {
    "title": "Developers",
    "route": "developers",
