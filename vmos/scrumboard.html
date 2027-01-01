@@ -8355,6 +8355,24 @@
         "vmos/dirsec.py"
       ],
       "tested": "pyflakes clean; test_dirsec.py 15 passed. The real network call is not exercisable in the sandbox."
+    },
+    {
+      "id": "db-open-without-gate",
+      "title": "Databases opens like any other admin page — no admin-password/phone approval to open it",
+      "type": "change",
+      "lane": "dev",
+      "status": "done",
+      "date": "2027-01-01",
+      "branch": "staging",
+      "commit": "",
+      "desc": "The Databases page sat behind its own extra gate: a signed-in administrator still had to type the admin password (or approve on the paired phone) just to OPEN and read the page. That requirement is removed — it now opens straight away for any signed-in admin, like every other page. Every CHANGE still asks for the admin password, so the data is just as protected.",
+      "details": "- dbapi.py: need_gate is now a no-op (the page opens for a signed-in console); db_gate returns open:true; docstring updated. The Gate / enter / leave are kept inert (audit + older consoles). Changes are unchanged: each still requires admin_password, checked by core.admin.\n- databases.js: removed the 'Close this page' button and updated the header comment; the gate UI (showGate) stays as an unused fallback.\n- test_db_api.py: replaced the three gate tests with tests that the page opens for a signed-in admin, a change still needs the password, and an unsigned console still cannot read.",
+      "files": [
+        "vmos/dbapi.py",
+        "vmos/static/js/views/databases.js",
+        "tests/test_db_api.py"
+      ],
+      "tested": "pyflakes/node --check clean; test_db_api.py 10 passed; test_previewer.py 27 passed."
     }
   ]
 }

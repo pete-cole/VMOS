@@ -1,4 +1,4 @@
-// Databases: one always-on database server (PostgreSQL, MariaDB, Redis), made and looked after by Yado One. The page opens with the admin password (or a fingerprint on the paired phone), then it is a
+// Databases: one always-on database server (PostgreSQL, MariaDB, Redis), made and looked after by Yado One. The page opens for any signed-in administrator (no extra password or phone to open it); every change still asks for the admin password. It is a
 // wizard: pick a machine, let Yado One look inside it for the program that needs a database, pick the kind of database, and get the exact settings to type on the machine. A database can also be made
 // in advance and given to a machine later. Afterwards every database is listed with the machine and program it belongs to, a Perform maintenance button, a schedule, and the security alerts with
 // "Apply patch". Every field has a "?" bubble (mouse over it, tab to it, or tap it) that says in plain words what it is.
@@ -124,8 +124,7 @@ export function mount() {
   function head() {
     return h("div", { class: "dir-head" }, h("div", {}, h("h1", {}, "Databases"), h("p", { class: "muted" }, "Databases for your machines and programs: set up the right kind in a few clicks, keep them healthy, and keep them patched. They all live on one protected database server that Yado One runs for you.")),
       st.preview ? chip("Preview: nothing here is real", "warn", "In the preview nothing real is created") : null,
-      ready() ? chip(st.level === "ok" ? "All well" : st.level === "warn" ? "Needs a look" : "Needs attention", LV[st.level] || "info") : null,
-      h("button", { class: "btn sm ghost", onclick: async () => { try { await api("/api/db/leave", {}); } catch { /* already closed */ } gateOpen = false; clearTimeout(timer); showGate("The Databases page is closed again."); } }, icon("lock", 15), "Close this page"));
+      ready() ? chip(st.level === "ok" ? "All well" : st.level === "warn" ? "Needs a look" : "Needs attention", LV[st.level] || "info") : null);
   }
 
   // ---- no database server yet, or it is being made ------------------------------------------------------------------------------------------------------

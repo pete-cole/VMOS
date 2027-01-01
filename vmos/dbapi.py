@@ -1,6 +1,6 @@
-"""Web API of the Databases page. The page is behind its own gate: the console must be signed in AND the administrator's password (or a paired phone's fingerprint) must have been given within
-the last 20 minutes. Reading the list of databases, their machines and their instructions needs the gate; every change needs the administrator's password again (or an open admin
-window) and is written to the audit log. VMOS never stores a database password: the only time one is returned is in the answer to the call that made it."""
+"""Web API of the Databases page. The page opens for any signed-in administrator, like every other admin page (it used to sit behind its own extra gate -- the admin password or a paired
+phone -- which has been removed). Every change still needs the administrator's password again and is written to the audit log. VMOS never stores a database password: the only time one is
+returned is in the answer to the call that made it."""
 from __future__ import annotations
 
 import threading
@@ -124,20 +124,14 @@ def register(app, core, S, CK):
         return JSONResponse({"error": str(e), "code": e.code}, 403)
 
     def need_gate(request: Request):
-        from .previewer import PREVIEW_CTX
-        if PREVIEW_CTX.get():
-            return                                                   # a Public Preview visitor sees the made-up Databases (database.preview), so there is no admin password to ask for
-        if not gate.ok(request.cookies.get(CK)):
-            raise GateError("Type the admin password to open the Databases page.")
+        return                                                       # The Databases page opens for any signed-in administrator, like every other admin page: it no longer asks for the admin password or a phone approval to OPEN. Every CHANGE still requires the admin password (checked by core.admin as the change runs), so the data stays protected. The Gate / enter / leave below are kept inert for the audit trail and for older consoles.
 
     G = [*S, Depends(need_gate)]
 
     # ---- the gate ----------------------------------------------------------------------------------------------------------------------------
     @app.get("/api/db/gate", dependencies=S)
     def db_gate(request: Request):
-        from .previewer import PREVIEW_CTX
-        a = getattr(core, "approvals", None)
-        return {"open": gate.ok(request.cookies.get(CK)) or bool(PREVIEW_CTX.get()), "staging": bool(core.cfg.staging), "phone": bool(a and a.can("dev"))}
+        return {"open": True, "staging": bool(core.cfg.staging), "phone": False}     # the page opens for any signed-in administrator; the console still asks this before it draws
 
     @app.post("/api/db/enter", dependencies=S)
     def db_enter(b: GateIn, request: Request):

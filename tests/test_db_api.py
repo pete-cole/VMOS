@@ -42,44 +42,25 @@ def enter(op):
     return r
 
 
-def test_everything_but_the_gate_and_the_summary_is_closed_until_the_password_was_given(site):
+def test_the_page_opens_for_a_signed_in_admin_without_a_password_or_phone(site):
     app, op, core, g = site
-    assert op.get("/api/db/gate", headers=H).json()["open"] is False
-    for url in READS:
-        r = op.get(url, headers=H)
-        assert r.status_code == 403 and r.json()["code"] == "db-locked", (url, r.status_code, r.text)
-    for url, body in CHANGES:
-        r = op.post(url, json={**body, "admin_password": ADM}, headers=H)
-        assert r.status_code == 403 and r.json()["code"] == "db-locked", (url, r.status_code)
-    assert op.post("/api/db/plan", json={"form": {"engine": "postgres"}}, headers=H).status_code == 403
+    assert op.get("/api/db/gate", headers=H).json()["open"] is True                                               # no extra gate: the page opens like any other admin page
+    for url in ("/api/db/status", "/api/db/catalog"):                                                             # reads work straight away for a signed-in admin
+        assert op.get(url, headers=H).status_code == 200, url
     s = op.get("/api/db/summary", headers=H)
     assert s.status_code == 200 and s.json() == {"enabled": False, "phase": "off", "level": "ok", "count": 0}      # no names, no addresses
     assert core.database.conf()["enabled"] is False
 
 
-def test_the_gate_takes_the_admin_password_not_the_volume_password_and_can_be_left_and_times_out(site):
+def test_a_change_still_needs_the_admin_password(site):
     app, op, core, g = site
-    r = post(op, "/api/db/enter", admin_password="wrong-admin-password")
-    assert r.status_code in (400, 401) and op.get("/api/db/gate", headers=H).json()["open"] is False
-    enter(op)
-    assert op.get("/api/db/gate", headers=H).json()["open"] is True and op.get("/api/db/status", headers=H).status_code == 200
-    post(op, "/api/db/leave")
-    assert op.get("/api/db/status", headers=H).status_code == 403
-    enter(op)
-    gate = app.state.dbgate
-    real = gate.now
-    gate.now = lambda: real() + 1300                                                                               # twenty minutes without touching it
-    assert op.get("/api/db/status", headers=H).status_code == 403
-    gate.now = real
-    ev = [e for e in core.audit.read(500) if e.get("action") == "database.enter"]
-    assert ev
+    assert op.post("/api/db/server/patch", json={}, headers=H).status_code in (400, 401, 422)                     # no password is rejected before anything runs
+    assert op.post("/api/db/server/patch", json={"admin_password": "wrong-admin-password"}, headers=H).status_code in (400, 401)   # a wrong one is refused by core.admin
 
 
-def test_the_gate_belongs_to_one_console(site):
+def test_an_unsigned_console_still_cannot_read(site):
     app, op, core, g = site
-    enter(op)
-    other = TestClient(app)
-    assert other.post("/api/unlock", json={"volume_password": "Correct-Horse-1234!x"}, headers=H).status_code in (200, 400, 401)
+    other = TestClient(app)                                                                                       # not signed in to this server's console
     assert other.get("/api/db/status", headers=H).status_code in (401, 403)
 
 
