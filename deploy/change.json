@@ -1,9 +1,9 @@
 {
- "id": "c-20270101-120221",
- "title": "Databases: build log stays open while building",
- "summary": "The 'Show what the build is doing' log on the Databases page no longer collapses every couple of seconds while the database server's system is building.",
+ "id": "c-20270101-121019",
+ "title": "Security checks retry a slow Ubuntu fetch",
+ "summary": "A momentary timeout reading Ubuntu's security list is now retried before raising the 'check the server's Internet connection' alert.",
  "changes": [
-  "Build progress log keeps its open state across the page's auto-refresh"
+  "Retry a slow/blipped security-list fetch before alerting"
  ],
  "pages": [
   {
