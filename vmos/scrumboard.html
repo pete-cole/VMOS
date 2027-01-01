@@ -8373,6 +8373,32 @@
         "tests/test_db_api.py"
       ],
       "tested": "pyflakes/node --check clean; test_db_api.py 10 passed; test_previewer.py 27 passed."
+    },
+    {
+      "id": "totp-2fa-phase1",
+      "title": "TOTP 2FA (Microsoft/Google Authenticator) for vault unlock and Developer approvals — phase 1",
+      "type": "new",
+      "lane": "dev",
+      "status": "done",
+      "date": "2027-01-01",
+      "branch": "staging",
+      "commit": "",
+      "desc": "Replaces the paired-phone code/fingerprint with a standard authenticator app (Microsoft or Google Authenticator) for unlocking the vault and opening the Developers page / admin window. The admin scans a QR code once; from then on they type the 6-digit code. Non-breaking: nothing changes until the admin enrolls, so the live system keeps working exactly as today until proven. The phone app is NOT removed yet (it stays as a console; code removal comes later, once TOTP is proven).",
+      "details": "- totp.py: RFC 6238 TOTP (stdlib), secret, otpauth:// URI, verify with drift window, recovery codes. Tested against the RFC vector.\n- vault.py: the TOTP secret is wrapped under the master key and kept in header.json, so it is readable exactly when the volume password is right (at unlock) or the vault is open (for an approval), never while locked. Recovery codes stored only as hashes, single-use. unlock(vol_pw, code) enforces the code when enrolled.\n- core.py: init(..., totp_secret), unlock(code), totp_enroll/disable/verify passthroughs.\n- api.py: /api/unlock takes code; /api/init can enroll during first set-up and returns recovery codes; /api/window/start needs the code when enrolled; /api/setup/totp gives a pre-vault QR for the wizard; /api/system/info exposes totp so the sign-in page shows the code field.\n- devapi.py: /api/dev/enter needs the code when enrolled; /api/dev/totp (status), /new (QR), /enroll (confirm+recovery), /disable.\n- UI: the yado.one unlock page gains a code field (names Microsoft/Google Authenticator); the first-run wizard gets a Two-factor step with the QR, the authenticator message, and recovery codes; the Developers page gets a Two-factor card to set up / replace / turn off (totp2fa.js).\n- Not in this phase (by request): removing the phone-approval UI from the other touchpoints (netvpn, file shares, valert) and the app code itself; those still work (the admin window they open is now 2FA-gated).",
+      "files": [
+        "vmos/totp.py",
+        "vmos/vault.py",
+        "vmos/core.py",
+        "vmos/api.py",
+        "vmos/devapi.py",
+        "vmos/static/js/unlock.js",
+        "vmos/static/js/setup.js",
+        "vmos/static/js/views/developers.js",
+        "vmos/static/js/views/totp2fa.js",
+        "tests/test_totp.py",
+        "tests/test_totp_2fa.py"
+      ],
+      "tested": "pyflakes/node --check clean. test_totp (6), test_totp_2fa (7: before-enrollment unchanged, enroll needs matching code, unlock needs the code, recovery works once, dev page needs the code, setup can enroll, disable), test_dev (47), test_unlock_timing (4), test_db_api (10) all pass. Front-door non-UI tests pass; the one Playwright test is the known sandbox limitation. Real authenticator apps and a real locked-then-unlock on the live server not exercised here."
     }
   ]
 }

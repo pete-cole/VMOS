@@ -99,16 +99,19 @@ class Vault:
         self._save(h)
         self.mk, self.admin_pub = mk, h["admin_pub"]
 
-    def unlock(self, vol_pw: str):
+    def unlock(self, vol_pw: str, code: str | None = None):
         with self._lock:
             self._throttle("vol")
             h = self._hdr()
             try:
-                self.mk = unwrap(self._kdf(vol_pw, h["vol_salt"], h), bytes.fromhex(h["wrapped_mk"]), b"mk")
+                mk = unwrap(self._kdf(vol_pw, h["vol_salt"], h), bytes.fromhex(h["wrapped_mk"]), b"mk")
             except InvalidTag:
                 self._fails["vol"].append(time.time())
                 raise AuthError("wrong volume password")
-            self.admin_pub = h["admin_pub"]
+            if (h.get("totp") or {}).get("enrolled") and not self._totp_ok(h, mk, code):      # two-factor: the authenticator code (or a recovery code) is required once enrolled
+                self._fails["vol"].append(time.time())
+                raise AuthError("wrong or missing authenticator code")
+            self.mk, self.admin_pub = mk, h["admin_pub"]
 
     def lock(self):
         self.mk = None
@@ -117,6 +120,61 @@ class Vault:
         if not self.mk:
             raise AuthError("vault locked")
         return hkdf(self.mk, label, n)
+
+    # ---- TOTP two-factor (authenticator app) -------------------------------------------------------------------------------------------------
+    # The shared secret is wrapped under the master key and kept in the header, so it is available exactly when the volume password is right
+    # (at unlock) or the vault is already open (for an approval), and never readable while locked. Recovery codes are kept only as hashes.
+    def _totp_ok(self, h: dict, mk: bytes, code: str | None) -> bool:
+        from . import totp as T
+        t = h.get("totp") or {}
+        if not t.get("enrolled"):
+            return True
+        try:
+            secret = unwrap(hkdf(mk, "totp"), bytes.fromhex(t["wrapped"]), b"totp").decode()
+        except Exception:                                                                      # noqa: BLE001 (a corrupt secret must not crash the unlock path)
+            return False
+        if code and T.verify(secret, code):
+            return True
+        rec = t.get("recovery") or []
+        if code and T.recovery_hash(code) in rec:                                              # a one-time recovery code, for a lost authenticator; consumed on use
+            rec.remove(T.recovery_hash(code))
+            t["recovery"] = rec
+            h["totp"] = t
+            self._save(h)
+            return True
+        return False
+
+    def totp_enrolled(self) -> bool:
+        try:
+            return bool((self._hdr().get("totp") or {}).get("enrolled"))
+        except Exception:                                                                      # noqa: BLE001
+            return False
+
+    def totp_verify(self, code: str) -> bool:
+        """For an approval while the vault is open: verify an authenticator code (or consume a recovery code). Vault must be unlocked."""
+        if not self.mk:
+            raise AuthError("vault locked")
+        return self._totp_ok(self._hdr(), self.mk, code)
+
+    def totp_enroll(self, secret: str, recovery_hashes) -> None:
+        if not self.mk:
+            raise AuthError("vault locked")
+        h = self._hdr()
+        h["totp"] = {"enrolled": True, "wrapped": wrap(hkdf(self.mk, "totp"), secret.encode(), b"totp").hex(), "recovery": list(recovery_hashes)}
+        self._save(h)
+
+    def totp_disable(self) -> None:
+        if not self.mk:
+            raise AuthError("vault locked")
+        h = self._hdr()
+        if h.pop("totp", None) is not None:
+            self._save(h)
+
+    def totp_recovery_left(self) -> int:
+        try:
+            return len((self._hdr().get("totp") or {}).get("recovery") or [])
+        except Exception:                                                                      # noqa: BLE001
+            return 0
 
     def admin_key(self, admin_pw: str, strict: bool = False) -> Ed25519PrivateKey:
         """Re-authenticate as admin. Success == AES-GCM tag verifies; the key is returned for ONE operation.

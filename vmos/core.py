@@ -88,17 +88,34 @@ class VMOS:
     def initialised(self):
         return self.vault.exists()
 
-    def init(self, vol_pw, admin_pw):
+    def init(self, vol_pw, admin_pw, totp_secret=None, recovery_hashes=None):
         self.vault.init(vol_pw, admin_pw)
+        if totp_secret:                                                      # enroll the authenticator during first set-up, if the new deployment chose to
+            self.vault.totp_enroll(totp_secret, recovery_hashes or [])
         self._open()
-        self.audit.log("vault.init")
+        self.audit.log("vault.init", totp=bool(totp_secret))
 
-    def unlock(self, vol_pw):
+    def unlock(self, vol_pw, code=None):
         t0 = time.monotonic()
-        self.vault.unlock(vol_pw)
+        self.vault.unlock(vol_pw, code)
         t1 = time.monotonic()
         self._open()
         self.audit.log("vault.unlock", **self._times(t1 - t0, time.monotonic() - t1))
+
+    # ---- TOTP two-factor passthroughs (the vault holds the secret; see vault.py) ----
+    def totp_enrolled(self) -> bool:
+        return self.vault.totp_enrolled()
+
+    def totp_verify(self, code: str) -> bool:
+        return self.vault.totp_verify(code)
+
+    def totp_enroll(self, admin_pw: str, secret: str, recovery_hashes) -> None:
+        self.admin(admin_pw, "totp.enroll", strict=True)                     # enrolling or replacing the authenticator always needs the real admin password
+        self.vault.totp_enroll(secret, recovery_hashes)
+
+    def totp_disable(self, admin_pw: str) -> None:
+        self.admin(admin_pw, "totp.disable", strict=True)
+        self.vault.totp_disable()
 
     def unlock_phone(self, did, s_vol):
         """Open the vault with a paired phone's volume secret (released by its fingerprint) instead of the volume password. Another console signing in to an open vault only has the secret checked."""

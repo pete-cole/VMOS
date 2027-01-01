@@ -14,10 +14,24 @@ from .dev import Dev, DevError
 from .mailer import MailError
 from .devterm import DevTerm
 from .stagemode import build_info
+from .vault import AuthError
+from .fw.vpn import qr_data_uri
+from . import totp
 
 
 class GateIn(BaseModel):
     admin_password: str = Field(min_length=1, max_length=200)
+    code: str = Field("", max_length=16)            # authenticator (or recovery) code, required once TOTP is enrolled
+
+
+class TotpNewIn(BaseModel):
+    admin_password: str = Field(min_length=1, max_length=200)
+
+
+class TotpEnrollIn(BaseModel):
+    admin_password: str = Field(min_length=1, max_length=200)
+    secret: str = Field(min_length=16, max_length=64)
+    code: str = Field(min_length=6, max_length=16)
 
 
 class PublishIn(BaseModel):
@@ -143,8 +157,35 @@ def register(app, core, S, CK, ws=None):
 
     @app.post("/api/dev/enter", dependencies=S)
     def dev_enter(b: GateIn, request: Request):
+        if core.totp_enrolled() and not core.totp_verify(b.code):          # two-factor for the Developers page, once an authenticator is enrolled
+            raise AuthError("Type the current 6-digit code from your authenticator app.")
         dev.enter(request.cookies.get(CK), b.admin_password)
         return {"ok": True, "staging": bool(core.cfg.staging)}
+
+    # ---- authenticator (TOTP) two-factor: enroll / replace / turn off -------------------------------------------------------------------------
+    @app.get("/api/dev/totp", dependencies=S)
+    def totp_status():
+        return {"enrolled": core.totp_enrolled(), "recovery_left": core.vault.totp_recovery_left()}
+
+    @app.post("/api/dev/totp/new", dependencies=S)
+    def totp_new(b: TotpNewIn):
+        core.admin(b.admin_password, "totp.new", strict=True)               # only the administrator may start enrollment
+        secret = totp.new_secret()
+        uri = totp.uri(secret, account="administrator")
+        return {"secret": secret, "uri": uri, "qr": qr_data_uri(uri)}       # the page shows the QR and tells them to scan it with Microsoft or Google Authenticator
+
+    @app.post("/api/dev/totp/enroll", dependencies=S)
+    def totp_enroll(b: TotpEnrollIn):
+        if not totp.verify(b.secret, b.code):                               # prove the authenticator actually took the secret before turning 2FA on (no lock-out)
+            raise AuthError("That code did not match. Make sure you scanned the QR code with Microsoft or Google Authenticator, then type the current 6-digit code.")
+        recovery = totp.recovery_codes()
+        core.totp_enroll(b.admin_password, b.secret, [totp.recovery_hash(c) for c in recovery])
+        return {"ok": True, "recovery": recovery}                           # shown once, to save for a lost phone
+
+    @app.post("/api/dev/totp/disable", dependencies=S)
+    def totp_disable(b: TotpNewIn):
+        core.totp_disable(b.admin_password)
+        return {"ok": True}
 
     @app.post("/api/dev/leave", dependencies=S)
     def dev_leave(request: Request):

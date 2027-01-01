@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { devWithPhone } from "../phoneapprove.js";
 import { mount as mountRoles } from "./roles.js";
 import * as account from "./account.js";
+import { totpCard } from "./totp2fa.js";
 
 const fmtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "unknown time");
 const fmtStamp = (ts) => (ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" }) : "unknown time");      // date and time with seconds, for the visitor log
@@ -63,6 +64,8 @@ export function mount() {
   let addr = null;                                                            // the Hot Staging address box: its text and the last check
   let rolesView = null;                                                       // Roles, mounted once and kept: the standalone Roles screen now lives here
   function rolesSection() { if (!rolesView) rolesView = mountRoles(); return rolesView.el; }
+  let totpView = null;                                                        // Two-factor (authenticator) enrollment, kept once mounted
+  const totpSection = () => (totpView || (totpView = totpCard()));
   let acctView = null;                                                        // System passwords (volume + admin) and Lock vault -- moved here from the Vulnerability Patching page
   function pwSection() {                                                      // wrapped in a titled card so it reads as its own section on the Developers page
     if (!acctView) acctView = account.mount("account");
@@ -820,7 +823,7 @@ export function mount() {
         (st.running || []).length ? h("div", { style: { marginTop: "10px" } }, h("button", { class: "btn", disabled: stopping, onclick: stopRunning }, icon("power", 17), stopping ? "Shutting down…" : `Shut down ${st.running.length === 1 ? "this machine" : `these ${st.running.length} machines`}`)) : null)) : null,
       h("div", { class: "dv-livebar" }, h("span", { class: "chip ok" }, "Live site"), st.live ? h("span", {}, `${st.live.short} · ${st.live.subject || "—"}`) : h("span", { class: "muted" }, "version not recorded yet"),
         st.github.at ? h("span", { class: "hint" }, `GitHub checked ${fmtDate(st.github.at)}`) : null),
-      termCard(), progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), vidHost, rolesSection(), historyCard(), keyCard(), pwSection());
+      termCard(), progressCard(), updateCard(), changesCard(), stagingCard(), pvHost, suHost, configCard(), vidHost, rolesSection(), historyCard(), keyCard(), totpSection(), pwSection());
     if (!pv && !pvLoading) pvLoad();
     if (!su && !suLoading) suLoad();
     if (!vid && !vidLoading) vidLoad();

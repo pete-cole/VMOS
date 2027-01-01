@@ -111,10 +111,13 @@ class InitIn(BaseModel):
     volume_password: str = Field(max_length=200)
     admin_password: str = Field(max_length=200)
     setup_code: str = Field("", max_length=40)
+    totp_secret: str = Field("", max_length=64)     # optional: enroll an authenticator during first set-up
+    totp_code: str = Field("", max_length=16)       # the code they read back, to prove the authenticator took the secret
 
 
 class UnlockIn(BaseModel):
     volume_password: str = Field(max_length=200)
+    code: str = Field("", max_length=16)            # authenticator (or recovery) code, required once TOTP is enrolled
 
 
 class CreateIn(BaseModel):
@@ -198,6 +201,7 @@ class WindowStart(BaseModel):
     kind: str = Field(pattern="^(admin|lock)$")
     minutes: int
     admin_password: str = ""
+    code: str = Field("", max_length=16)            # authenticator (or recovery) code, required once TOTP is enrolled
 
 
 class WindowEnd(BaseModel):
@@ -659,7 +663,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         # nothing here says more than the page itself already renders for anyone who looks.
         info = {"preview_self": pv, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
                 "unlocked": unlocked, "secure": _secure(request), "person": person, "preview": core.previewer.enabled(),
-                "phone_approval": bool(getattr(core, "approvals", None) and core.approvals.available()), "staging": bool(core.cfg.staging)}
+                "phone_approval": bool(getattr(core, "approvals", None) and core.approvals.available()), "staging": bool(core.cfg.staging),
+                "totp": core.vault.totp_enrolled()}            # the sign-in page shows the authenticator-code field when this is on
         # The exact version and git commit are not needed to render anything (nothing in the front end reads
         # them from here - the nav rail's "vX.Y.Z" comes from the authenticated /api/overview instead), so they
         # stay out of the anonymous answer: no reason to hand a precise build fingerprint to every visitor.
@@ -689,8 +694,30 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         need = core.cfg.setup_code
         if need and not hmac.compare_digest(b.setup_code.strip().upper().encode(), need.strip().upper().encode()):
             raise AuthError("That setup code is not right. It was printed in the terminal when Yado One was installed.")
-        core.init(b.volume_password, b.admin_password)
-        return _login(response)
+        recovery = []
+        if b.totp_secret:                                                    # the new deployment chose to set up an authenticator: prove the code before committing it
+            from . import totp as T
+            if not T.verify(b.totp_secret, b.totp_code):
+                raise AuthError("That authenticator code did not match. Scan the QR code with Microsoft or Google Authenticator and type the current 6-digit code.")
+            recovery = T.recovery_codes()
+            core.init(b.volume_password, b.admin_password, totp_secret=b.totp_secret, recovery_hashes=[T.recovery_hash(c) for c in recovery])
+        else:
+            core.init(b.volume_password, b.admin_password)
+        out = _login(response)
+        if recovery:
+            out["recovery"] = recovery                                       # shown once in the set-up wizard, to save for a lost phone
+        return out
+
+    @app.get("/api/setup/totp")
+    def setup_totp():
+        """A fresh authenticator secret + QR for the first-run wizard, before the vault exists. Useless on its own: it only takes effect if /api/init enrolls it."""
+        if core.initialised():
+            raise HTTPException(404, "not found")
+        from . import totp as T
+        from .fw.vpn import qr_data_uri
+        secret = T.new_secret()
+        uri = T.uri(secret, account="administrator")
+        return {"secret": secret, "uri": uri, "qr": qr_data_uri(uri)}
 
     def _cookie(response, tok, seconds):
         response.set_cookie(CK, tok, httponly=True, samesite="strict", secure=bool(os.environ.get("VMOS_TLS_CERT") or os.environ.get("VMOS_COOKIE_SECURE") == "1"), max_age=seconds)
@@ -707,9 +734,9 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     @app.post("/api/unlock")
     def unlock(b: UnlockIn, response: Response):
         if not core.vault.unlocked:
-            core.unlock(b.volume_password)
+            core.unlock(b.volume_password, b.code)
         else:
-            core.vault.unlock(b.volume_password)        # re-verify when another browser session logs in
+            core.vault.unlock(b.volume_password, b.code)        # re-verify when another browser session logs in
         return _login(response)
 
     @app.post("/api/logout")
@@ -761,6 +788,8 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         tok = request.cookies.get(CK)
         if b.minutes not in WINDOW_CHOICES:
             raise ValueError("Choose 15 minutes, 30 minutes, 1 hour or 24 hours.")
+        if core.totp_enrolled() and not core.totp_verify(b.code):          # two-factor for an admin/lock window, once an authenticator is enrolled
+            raise AuthError("Type the current 6-digit code from your authenticator app.")
         if b.kind == "admin":                              # always the real password: a window is never opened by another window
             key = core.admin(b.admin_password, "window.admin", strict=True, minutes=b.minutes)
             core.windows.start("admin", tok, b.minutes, key)
