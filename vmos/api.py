@@ -27,7 +27,7 @@ from .signup import Signup, SignupError
 from .staffinvite import StaffInvite, StaffInviteError
 from .rfbpump import RfbPump
 from . import previewgate, visitor
-from . import approveapi, selftest, syscheck, trust
+from . import selftest, syscheck, trust
 from . import desktop as desktopmod
 from .adminwin import CHOICES as WINDOW_CHOICES
 from .vault import AuthError, LockedOut, WINDOW_KEY
@@ -663,7 +663,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
         # nothing here says more than the page itself already renders for anyone who looks.
         info = {"preview_self": pv, "initialised": core.initialised(), "setup_code_required": bool(core.cfg.setup_code),
                 "unlocked": unlocked, "secure": _secure(request), "person": person, "preview": core.previewer.enabled(),
-                "phone_approval": bool(getattr(core, "approvals", None) and core.approvals.available()), "staging": bool(core.cfg.staging),
+                "phone_approval": False, "staging": bool(core.cfg.staging),
                 "totp": core.vault.totp_enrolled()}            # the sign-in page shows the authenticator-code field when this is on
         # The exact version and git commit are not needed to render anything (nothing in the front end reads
         # them from here - the nav rail's "vX.Y.Z" comes from the authenticated /api/overview instead), so they
@@ -776,7 +776,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def _window_view(tok):
         v = core.windows.status(tok)
         v["normal_minutes"] = max(1, core.cfg.session_idle_s // 60)
-        v["phone_approval"] = bool(getattr(core, "approvals", None) and core.approvals.available())      # a paired phone can approve a window with a fingerprint
+        v["phone_approval"] = False      # phone approval retired: TOTP is the second factor now
         return v
 
     @app.get("/api/window", dependencies=S)
@@ -1909,11 +1909,5 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     healthapi.register(app, core, S)
     smartapi.register(app, core, S)
     jobsapi.register(app, core, S)
-    if not core.cfg.staging:                      # fingerprint approval works while the vault is locked, so it is made here, with the app, not when the vault opens
-        from .approvals import Approvals
-        if getattr(core, "approvals", None) is None:
-            core.approvals = Approvals(core)
-        core.approvals.ensure_running()
-    approveapi.register(app, core, S, CK, _login, _window_view, _cookie)
 
     return app

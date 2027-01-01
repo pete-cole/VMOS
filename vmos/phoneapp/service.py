@@ -45,7 +45,6 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from ..fw import phonevpn as PV
 from ..vuln.store import Store
 from . import apk as A
-from ..approvals import ApprovalError
 from ..previewer import NOT_ALLOWED, PREVIEW_CTX
 from .tailscale import Tailscale, tailnet_v4
 
@@ -1083,8 +1082,8 @@ class PhoneApp:
         d = self._vpn_pass(cookie, ip)
         try:
             return self._appr().enable(d, body)
-        except ApprovalError as e:
-            raise PhoneError(str(e), e.status, e.code) from None
+        except PhoneError:
+            raise
 
     def _note_version(self, d: dict, ver, name=None):
         """Which version of the app a phone says it runs (from its state call or its daily update check), for the APP page."""
@@ -1106,8 +1105,8 @@ class PhoneApp:
             raise PhoneError("That phone is not a Yado One VPN app phone in this list.", 404, "unknown")
         try:
             out = a.notify_update(did)
-        except ApprovalError as e:
-            raise PhoneError(str(e), e.status, e.code) from None
+        except PhoneError:
+            raise
         self._audit("phone.update-notice", device=did)
         return out
 

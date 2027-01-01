@@ -8436,6 +8436,26 @@
         "vmos/static/js/views/totp2fa.js"
       ],
       "tested": "node --check clean. UI not runnable in sandbox."
+    },
+    {
+      "id": "remove-approval-subsystem",
+      "title": "Remove the phone-approval subsystem (code + API + tests) — step 1 of the hub/Tailscale teardown",
+      "type": "removal",
+      "lane": "dev",
+      "status": "done",
+      "date": "2027-01-01",
+      "branch": "staging",
+      "commit": "",
+      "desc": "Deleted the retired phone-approval feature entirely (it was already disabled). This is the first safe, self-contained step of replacing the phone app and removing the cloud hub (Oracle) and Tailscale. The web console, unlock (password + TOTP) and the phone app's pairing/console are unaffected.",
+      "details": "- Deleted vmos/approvals.py, vmos/approveapi.py and tests test_approvals_core/flow/java/ui.\n- api.py: removed the Approvals construction, the approveapi import and register, and set the phone_approval flags (system/info, window) to False.\n- core.py: removed self.approvals.\n- devapi.py: the Developers-page gate no longer offers the phone option (admin password + TOTP only).\n- phoneapp/service.py: dropped the ApprovalError import (the VPN-app approval methods were already None-guarded and now raise a clean PhoneError).\n- test_bodylimit: removed the /api/approve/window door from its list.\nStill to do (next steps): remove the cloud hub (hub.py/hubapi.py/hubproto.py/hub/ + the VPN app that relays through it), remove Tailscale, then build the new direct-port + auto-VPN app with TOTP-gated download/login/setup.",
+      "files": [
+        "vmos/api.py",
+        "vmos/core.py",
+        "vmos/devapi.py",
+        "vmos/phoneapp/service.py",
+        "tests/test_bodylimit.py"
+      ],
+      "tested": "test_bodylimit, test_dev, test_totp_2fa, test_phoneapp (the 1 failure is a pre-existing Android versionCode mismatch, unrelated) pass. Build imports clean."
     }
   ]
 }

@@ -58,7 +58,6 @@ class VMOS:
         self.previewer = Previewer(self)               # the Public Preview person and its comments (vmos/previewer.py)
         self.pvqueue = PreviewQueue(self)              # Public Preview: how many visitors at once, the waiting queue, and the idle kick (vmos/pvqueue.py)
         self.open_steps: dict[str, float] = {}        # how long each step of the last opening took (seconds)
-        self.approvals = None                         # fingerprint approval from a paired phone (approvals.py): made by the web app, and it works while the vault is locked
         self.bay_hold = None                          # set while the vulnerability check is using the machine bay: {vid, name, what}
         self.vmkeys: dict[str, bytearray] = {}        # per-machine keys, only while an owner is signed in and the machine is awake
         self.provisions: dict[str, dict] = {}         # person id -> progress of building their machine from a template

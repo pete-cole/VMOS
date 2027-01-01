@@ -269,7 +269,7 @@ def test_anybody_is_stopped_at_a_megabyte_on_every_kind_of_door_before_the_progr
     app, op, core, g = site
     anon = TestClient(app)
     long = {"name": "x" * (BL.SMALL + 10), "password": "x"}
-    for path in ("/api/portal/login", "/api/preview/signup", "/api/unlock", "/api/init", "/app/api/enroll", "/api/approve/window",          # open doors
+    for path in ("/api/portal/login", "/api/preview/signup", "/api/unlock", "/api/init", "/app/api/enroll",          # open doors
                  "/api/users", "/api/fw/rules", "/api/dev/config/check", "/api/directory/policies/templates/import"):                         # doors that ask for a sign-in: only after reading
         r = anon.post(path, json=long, headers=H)                                             # it says how long it is
         assert r.status_code == 413 and r.json()["code"] == "too-much" and "sign in again" in r.json()["error"], path
