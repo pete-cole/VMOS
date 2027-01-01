@@ -170,13 +170,13 @@ export function mount() {
   function buildBar(b) {
     if (!b || b.state !== "running") return null;
     return h("div", { class: "dir-buildbar" }, h("div", { class: "row" }, h("span", { class: "spin sm" }), h("b", {}, "Building the database server's system: " + (b.step || "working")), b.started ? h("span", { class: "hint" }, `${mins(Date.now() / 1000 - b.started)} so far`) : null),
-      b.message ? h("p", { class: "muted" }, b.message) : null, b.tail ? h("details", { class: "dir-log" }, h("summary", {}, "Show what the build is doing"), h("pre", {}, b.tail)) : null,
+      b.message ? h("p", { class: "muted" }, b.message) : null, b.tail ? h("details", { class: "dir-log", open: !!open.blog, ontoggle: (e) => { open.blog = e.target.open; } }, h("summary", {}, "Show what the build is doing"), h("pre", {}, b.tail)) : null,
       h("p", { class: "hint" }, "This takes 10 to 25 minutes the first time. You can leave this page: it carries on, and you will find the progress here when you come back."));
   }
   function workingCard() {
     const j = st.job || {};
     return h("div", { class: "card" }, h("div", { class: "row" }, h("span", { class: "spin" }), h("h2", {}, j.kind === "update" ? "Updating the database server" : j.kind === "restore" ? "Going back to a restore point" : "Setting up the database server")),
-      j.detail ? h("p", { class: "muted" }, j.detail) : null, jobSteps(j), buildBar(st.build), j.tail ? h("details", { class: "dir-log" }, h("summary", {}, "Show what it is doing"), h("pre", {}, j.tail)) : null);
+      j.detail ? h("p", { class: "muted" }, j.detail) : null, jobSteps(j), buildBar(st.build), j.tail ? h("details", { class: "dir-log", open: !!open.jlog, ontoggle: (e) => { open.jlog = e.target.open; } }, h("summary", {}, "Show what it is doing"), h("pre", {}, j.tail)) : null);
   }
   function failedCard() {
     const j = st.job || {};
@@ -184,7 +184,7 @@ export function mount() {
       h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => act("Try the set-up again.", (pw) => api("/api/db/server/retry", { admin_password: pw }), "Trying again.") }, icon("refresh", 16), "Try again"),
         h("button", { class: "btn", onclick: () => resetPage("Reset the Databases page to default and take away what was made so far.") }, icon("rewind", 16), "Reset to default")),
       h("p", { class: "hint" }, "Try again carries on where it stopped. Reset to default clears this message and what was half-made, shows the first page again and builds the system from scratch next time. A database that already exists is never touched. This often helps after Yado One was restarted while the server was being built."),
-      j.tail ? h("details", { class: "dir-log" }, h("summary", {}, "Details for the technically minded"), h("pre", {}, j.tail)) : null);
+      j.tail ? h("details", { class: "dir-log", open: !!open.jlog, ontoggle: (e) => { open.jlog = e.target.open; } }, h("summary", {}, "Details for the technically minded"), h("pre", {}, j.tail)) : null);
   }
 
   // ---- the catalog: every kind of database Yado One knows ----------------------------------------------------------------------------------------------------

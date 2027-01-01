@@ -8323,6 +8323,22 @@
         "vmos/static/js/howtohint.js"
       ],
       "tested": "node --check clean. UI not runnable in sandbox."
+    },
+    {
+      "id": "db-buildlog-stays-open",
+      "title": "Databases: \"Show what the build is doing\" log no longer snaps shut every few seconds",
+      "type": "fix",
+      "lane": "dev",
+      "status": "done",
+      "date": "2027-01-01",
+      "branch": "staging",
+      "commit": "",
+      "desc": "While the database server's system builds (e.g. Apply patch), the page refreshes every ~2 seconds. The build-progress log expander was re-created collapsed on each refresh, so opening \"Show what the build is doing\" only stayed open for a couple of seconds. It now keeps its open/closed state across refreshes, like the other expanders on the page.",
+      "details": "- databases.js: the two build logs in buildBar (b.tail) and workingCard (j.tail), and the failed-card details, now carry open:!!open.blog/open.jlog + an ontoggle that records the state in the existing `open` object (the same pattern already used by the Settings and catalogue expanders). `open` is only reset by the manual Reset-to-default action, never by a poll.",
+      "files": [
+        "vmos/static/js/views/databases.js"
+      ],
+      "tested": "node --check clean. UI not runnable in sandbox."
     }
   ]
 }
