@@ -1,15 +1,17 @@
 {
- "id": "c-20270101-122109",
- "title": "Databases opens without the admin-password/phone gate",
- "summary": "The Databases page now opens straight away for a signed-in administrator, like every other page. Changes still ask for the admin password.",
+ "id": "c-20270101-125517",
+ "title": "TOTP 2FA (authenticator app) for unlock and Developer approvals",
+ "summary": "Vault unlock and Developer approvals can now use Microsoft or Google Authenticator instead of the phone app. Scan a QR code once on the Developers page (or during first set-up), then type the 6-digit code to unlock and approve. Nothing changes until you enroll.",
  "changes": [
-  "Removed the approval needed just to open the Databases page"
+  "Two-factor with Microsoft/Google Authenticator for unlocking the vault",
+  "Two-factor for opening the Developers page and admin windows",
+  "Enrollment on the Developers page and in first-run setup, with recovery codes"
  ],
  "pages": [
   {
-   "title": "Databases",
-   "route": "databases",
-   "shot": "deploy/previews/databases.png"
+   "title": "Home",
+   "route": "home",
+   "shot": "deploy/previews/home.png"
   }
  ]
 }
