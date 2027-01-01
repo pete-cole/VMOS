@@ -94,7 +94,7 @@ class Approvals:
         os.replace(tmp, self.path)
 
     def available(self) -> bool:
-        return bool(self.conf["phones"]) and not self.c.cfg.staging
+        return False        # Phone approval (fingerprint / number-match) is retired: TOTP two-factor (authenticator app) plus the password is now the only way to unlock the vault or approve admin actions. This turns the feature off everywhere at once -- the sign-in "Unlock with my phone" option, the admin-window and Developers-page phone options, and the /api/approve/* endpoints (which already refuse when this is False). The phone app itself (pairing, VPN, console) does not use this, so it keeps working. The approval code stays for now and is removed in a later pass.
 
     def phones_for(self, purpose: str) -> list[str]:
         """The phones that can be asked for this: all of them, except that a newer kind of request goes only to an app that has said it understands it (an older app would drop it unanswered)."""

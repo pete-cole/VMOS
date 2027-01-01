@@ -3,6 +3,8 @@ import os
 import time
 
 import pytest
+
+pytestmark = pytest.mark.skip(reason="Phone approval (fingerprint / number-match) is retired in favour of TOTP two-factor; see test_totp_2fa.py. These tests and the approval code are removed in a later pass.")
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import hubkit

@@ -8399,6 +8399,25 @@
         "tests/test_totp_2fa.py"
       ],
       "tested": "pyflakes/node --check clean. test_totp (6), test_totp_2fa (7: before-enrollment unchanged, enroll needs matching code, unlock needs the code, recovery works once, dev page needs the code, setup can enroll, disable), test_dev (47), test_unlock_timing (4), test_db_api (10) all pass. Front-door non-UI tests pass; the one Playwright test is the known sandbox limitation. Real authenticator apps and a real locked-then-unlock on the live server not exercised here."
+    },
+    {
+      "id": "retire-phone-approval",
+      "title": "Retire phone approval (Unlock with my phone / fingerprint): password + TOTP only, for unlock and admin",
+      "type": "removal",
+      "lane": "dev",
+      "status": "done",
+      "date": "2027-01-01",
+      "branch": "staging",
+      "commit": "",
+      "desc": "Now that TOTP two-factor is proven, the phone as an approval factor is turned off everywhere. Unlocking the vault and approving admin actions now need only the volume/admin password plus the authenticator code. The \"Unlock with my phone\" button is removed from the sign-in page, and the phone option no longer appears in the admin window or the Developers page. The phone app itself (pairing, VPN, console) is untouched and still works; the approval code stays in place for a later removal pass.",
+      "details": "- approvals.py: available() now returns False. This is the single lever: it clears info.phone_approval (sign-in, admin window), makes approvals.can('dev') false (the Developers-page phone option disappears), and makes the /api/approve/* endpoints refuse (they already guard on available()). Pairing/VPN/console do not use available(), so they are unaffected.\n- unlock.js: removed the 'Unlock with my phone' button, the or-divider and the unused app-webview detection. The page is password (+ TOTP code when enrolled).\n- tests: test_approvals_core.py and test_approvals_flow.py (the end-to-end phone-approval flow over the real UDP relay) are module-skipped with a reason pointing to TOTP; they and the approval code are deleted in the later pass.",
+      "files": [
+        "vmos/approvals.py",
+        "vmos/static/js/unlock.js",
+        "tests/test_approvals_core.py",
+        "tests/test_approvals_flow.py"
+      ],
+      "tested": "node --check clean. test_phonevpn (35), test_phoneapp (44; the 1 failure is a pre-existing Android versionCode mismatch, unrelated), test_totp_2fa (7) pass. The two approval-flow suites skip cleanly (no hang)."
     }
   ]
 }
