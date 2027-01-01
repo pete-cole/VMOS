@@ -1,15 +1,22 @@
 {
- "id": "c-20270101-133659",
- "title": "Remove the retired phone-approval subsystem (teardown step 1)",
- "summary": "Deletes the disabled phone-approval code entirely. Unlock is password + authenticator; the web console and the phone app are unaffected. First step of removing the cloud hub and Tailscale.",
+ "id": "c-20270101-141515",
+ "title": "Phone app: sign in with your authenticator code",
+ "summary": "On your phone, the Yado One app now signs in to the admin console with your 6-digit authenticator code alone - no volume password to type. Your paired phone is the other factor. Works over the public address (yado.one) from anywhere; nothing about remote access changed.",
  "changes": [
-  "Removed the phone-approval code, API and tests"
+  "Phone app sign-in asks for the Microsoft/Google Authenticator code only (the paired phone is the second factor)",
+  "A sealed Yado One still asks for the volume password; the app falls back to that screen",
+  "Delivered on the server, so your already-installed app gets it after publishing - no reinstall"
  ],
  "pages": [
   {
    "title": "Home",
    "route": "home",
    "shot": "deploy/previews/home.png"
+  },
+  {
+   "title": "Developers",
+   "route": "developers",
+   "shot": "deploy/previews/developers.png"
   }
  ]
 }
