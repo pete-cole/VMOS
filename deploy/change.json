@@ -1,11 +1,9 @@
 {
- "id": "c-20270101-131248",
- "title": "Remove Unlock with my phone; password + authenticator only",
- "summary": "The phone is no longer an approval factor. Unlocking the vault and approving admin actions now use the password plus the authenticator code only. The 'Unlock with my phone' button is gone.",
+ "id": "c-20270101-131820",
+ "title": "TOTP setup: install-an-app prerequisite with download links",
+ "summary": "The two-factor setup in the first-run wizard and on the Developers page now tells you to install a free authenticator app first, with links (Microsoft, Google, and the built-in iPhone option).",
  "changes": [
-  "Removed 'Unlock with my phone' from the sign-in page",
-  "Phone approval retired from admin window and Developers page",
-  "Password + authenticator code are now the only requirements"
+  "Authenticator app download links added to first-run setup and the Dev page"
  ],
  "pages": [
   {
