@@ -3,6 +3,7 @@ import { h, icon, mark, clear, toast, BRAND_NOTE } from "./dom.js";
 import { api } from "./api.js";
 import { pwField, RULES } from "./actions.js";
 import { checkCard, loadChecks, selfTestPanel } from "./views/system.js";
+import { authAppsHelp } from "./authhelp.js";
 
 export function mountSetup(root, info, { done }) {
   const STEPS = ["Welcome", "Check", "Passwords", "Two-factor", "Test", "Ready"];
@@ -77,10 +78,11 @@ export function mountSetup(root, info, { done }) {
     const enable = h("button", { class: "btn primary", disabled: true, onclick: () => { enable.disabled = true; enable.replaceChildren(h("span", { class: "spin" }), "Turning on…"); doInit(secret, codeInp.value.trim(), (e) => { msg.textContent = e.message; enable.disabled = false; enable.replaceChildren(icon("lock", 16), "Turn on and continue"); }); } }, icon("lock", 16), "Turn on and continue");
     const skip = h("button", { class: "btn ghost", onclick: () => { skip.disabled = enable.disabled = true; doInit("", "", (e) => { msg.textContent = e.message; skip.disabled = false; enable.disabled = codeInp.value.trim().length < 6; }); } }, "Skip for now");
     show(h("h1", {}, "Protect sign-in with an authenticator"),
-      h("p", { class: "muted", style: { margin: "8px 0 18px", fontSize: "16px" } }, "Recommended. Scan the code below with ", h("b", {}, "Microsoft Authenticator"), " or ", h("b", {}, "Google Authenticator"), " on your phone. After this you'll type a 6-digit code from the app to unlock your vault and approve changes. You can skip this and set it up later under Developers."),
-      h("div", { class: "grid g2", style: { alignItems: "start" } },
+      h("p", { class: "muted", style: { margin: "8px 0 16px", fontSize: "16px" } }, "Recommended. With an authenticator app you'll type a 6-digit code to unlock your vault and approve changes. You can skip this and set it up later under Developers."),
+      authAppsHelp(),
+      h("div", { class: "grid g2", style: { alignItems: "start", marginTop: "14px" } },
         qrBox,
-        h("div", { class: "stack", style: { gap: "12px" } }, h("p", { class: "hint", style: { margin: 0 } }, "1. Install Microsoft or Google Authenticator. 2. In the app choose “Scan a QR code” and scan this. 3. Type the 6-digit code it shows:"), codeInp, msg)),
+        h("div", { class: "stack", style: { gap: "12px" } }, h("p", { class: "hint", style: { margin: 0 } }, "Then, in the app, choose “Scan a QR code”, scan the code on the left, and type the 6-digit code it shows:"), codeInp, msg)),
       h("div", { class: "row", style: { marginTop: "18px" } }, h("button", { class: "btn ghost", onclick: passwords }, "Back"), h("span", { class: "spacer" }), skip, enable));
     api("/api/setup/totp").then((d) => {
       secret = d.secret;

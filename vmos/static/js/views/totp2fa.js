@@ -2,6 +2,7 @@
 // the vault and opening the Developers page. The secret never leaves the server except inside the QR the admin scans.
 import { h, icon, clear, toast, modal, copyText } from "../dom.js";
 import { api } from "../api.js";
+import { authAppsHelp } from "../authhelp.js";
 
 export function totpCard() {
   const el = h("div", { class: "stack", style: { gap: "12px" } });
@@ -44,7 +45,8 @@ export function totpCard() {
     pw.addEventListener("change", getQr);
     const m = modal({ title: replace ? "Replace two-factor" : "Set up two-factor", wide: true, body: [
       h("div", { class: "stack", style: { gap: "12px" } },
-        h("p", { class: "muted", style: { margin: 0 } }, "Scan the QR code with ", h("b", {}, "Microsoft Authenticator"), " or ", h("b", {}, "Google Authenticator"), " on your phone, then type the 6-digit code it shows."),
+        authAppsHelp(),
+        h("p", { class: "muted", style: { margin: 0 } }, "Type your admin password to show the QR code, scan it with your authenticator app, then type the 6-digit code it shows."),
         h("div", { class: "field", style: { margin: 0 } }, h("label", {}, "Admin password"), pw),
         qrBox,
         h("div", { class: "field", style: { margin: 0 } }, h("label", {}, "Code from the app"), codeInp), out)],

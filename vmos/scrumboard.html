@@ -8418,6 +8418,24 @@
         "tests/test_approvals_flow.py"
       ],
       "tested": "node --check clean. test_phonevpn (35), test_phoneapp (44; the 1 failure is a pre-existing Android versionCode mismatch, unrelated), test_totp_2fa (7) pass. The two approval-flow suites skip cleanly (no hang)."
+    },
+    {
+      "id": "totp-app-download-links",
+      "title": "TOTP setup: tell users to install an authenticator app first, with download links (incl. Apple)",
+      "type": "improvement",
+      "lane": "dev",
+      "status": "done",
+      "date": "2027-01-01",
+      "branch": "staging",
+      "commit": "",
+      "desc": "The QR-code TOTP setup in the first-run wizard and on the Developers page now opens with a clear prerequisite: get a free authenticator app on your phone, with links. Microsoft Authenticator (iPhone & Android), Google Authenticator (iPhone/Android store links), the built-in iPhone codes in Settings > Passwords, and a note that any standard authenticator works.",
+      "details": "- authhelp.js: shared authAppsHelp() card with the app links, used by both the setup wizard and the Developers-page enrollment modal so they never drift.\n- setup.js Two-factor step and totp2fa.js enroll modal now show it above the QR.",
+      "files": [
+        "vmos/static/js/authhelp.js",
+        "vmos/static/js/setup.js",
+        "vmos/static/js/views/totp2fa.js"
+      ],
+      "tested": "node --check clean. UI not runnable in sandbox."
     }
   ]
 }
