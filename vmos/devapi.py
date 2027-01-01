@@ -152,7 +152,7 @@ def register(app, core, S, CK, ws=None):
 
     @app.get("/api/dev/gate", dependencies=S)
     def dev_gate(request: Request):
-        return {"open": dev.ok(request.cookies.get(CK)), "staging": bool(core.cfg.staging), "phone": False}      # phone approval retired: the Developers page uses the admin password + TOTP
+        return {"open": dev.ok(request.cookies.get(CK)), "staging": bool(core.cfg.staging), "phone": False, "totp": core.totp_enrolled()}      # totp: the page shows its authenticator-code box. Phone approval retired: the Developers page uses the admin password + TOTP
 
     @app.post("/api/dev/enter", dependencies=S)
     def dev_enter(b: GateIn, request: Request):

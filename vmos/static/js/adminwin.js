@@ -8,7 +8,7 @@ import { guideUrl } from "./guide.js";
 import { phonePanel } from "./phoneapprove.js";
 
 const LABEL = { 15: "15 minutes", 30: "30 minutes", 60: "1 hour", 1440: "24 hours" };
-const state = { admin: { open: false, until: 0, minutes: 0 }, lock: { open: false, until: 0, minutes: 0 }, choices: [15, 30, 60, 1440], normal: 15, phone: false };
+const state = { admin: { open: false, until: 0, minutes: 0 }, lock: { open: false, until: 0, minutes: 0 }, choices: [15, 30, 60, 1440], normal: 15, phone: false, totp: false };
 const watchers = new Set();
 const fire = () => watchers.forEach((f) => f());
 export const onWindow = (f) => { watchers.add(f); return () => watchers.delete(f); };
@@ -25,12 +25,30 @@ function take(v) {
   for (const k of ["admin", "lock"]) state[k] = { open: !!v[k].open, minutes: v[k].minutes || 0, until: v[k].open ? Date.now() + v[k].left_s * 1000 : 0 };
   state.choices = v.choices || state.choices;
   state.normal = v.normal_minutes || 15;
+  state.totp = !!v.totp;                                                       // an authenticator is set up: opening a window needs its code too
   state.phone = !!v.phone_approval;                                            // a paired phone can approve with a fingerprint (the password always still works)
   fire();
 }
 export async function refreshWindows() { try { take(await api("/api/window")); } catch { /* signed out, or the server is away */ } }
 export async function startWindow(kind, minutes, pw) {
+  await refreshWindows();                                                      // two-factor may have been switched on or off since this page opened
+  if (state.totp) return codeWindow(kind, minutes, pw);
   try { take(await api("/api/window/start", { kind, minutes, admin_password: pw })); return true; } catch (e) { toast(e.message, "error"); return false; }
+}
+/** Two-factor is on: ask for the authenticator code, and open the window with the password already typed. A code that is refused can be typed again. Resolves to true when the window is open. */
+function codeWindow(kind, minutes, pw) {
+  let ok = false, busy = false;
+  const inp = h("input", { class: "input", type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: 16, "aria-label": "Authenticator code", placeholder: "6-digit code", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } } });
+  const msg = h("div", { class: "err", role: "alert" });
+  async function go() {
+    if (busy || !inp.value.trim()) return;
+    busy = true; msg.textContent = "";
+    try { take(await api("/api/window/start", { kind, minutes, admin_password: pw, code: inp.value.trim() })); ok = true; m.close("ok"); } catch (e) { msg.textContent = e.message; inp.select(); } finally { busy = false; }
+  }
+  const m = modal({ title: "Authenticator code", kind: "admin", body: [h("p", { class: "muted", style: { marginBottom: "14px" } }, "Two-factor is on. Enter the current code from your authenticator app (or a recovery code)."), inp, msg],
+    actions: [{ label: "Cancel", kind: "ghost", value: "no" }, { label: "Approve", kind: "admin", icon: "key", close: false, onclick: () => { go(); return false; } }] });
+  setTimeout(() => inp.focus(), 50);
+  return m.done.then(() => ok);
 }
 /** Open a window by fingerprint on the paired phone: a small dialog with the number to pick on the phone. Resolves to true when the window is open. */
 export function phoneWindow(kind, minutes) {

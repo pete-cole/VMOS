@@ -155,6 +155,7 @@ def test_the_top_bar_has_a_developers_button_and_the_page_asks_for_the_admin_pas
     assert pg.url.endswith("#/developers") and "Administrator only" in pg.inner_text("main")
     assert pg.get_attribute("#dev-btn", "aria-current") == "page"
     assert not pg.query_selector("text=Publish Live")                                                # nothing about the changes is shown before the password
+    assert not pg.is_visible("input[aria-label='Authenticator code']")                                  # two-factor is off: only the password is asked for
     enter(pg, "not-the-admin-password")
     pg.wait_for_selector("[role=alert]:not(:empty)")
     assert pg.query_selector(enter_box) and not pg.query_selector("text=Waiting for your approval")
@@ -165,6 +166,53 @@ def test_the_top_bar_has_a_developers_button_and_the_page_asks_for_the_admin_pas
     pg.wait_for_selector("text=Waiting for your approval")
     assert "Better Home page" in pg.inner_text("main") and pg.errors == []
     assert pg.get_attribute("a:has-text('How to use this page')", "href") == "/guide/developers.html"
+
+
+def turn_on_two_factor(pg, site):
+    from vmos import totp
+    secret = totp.new_secret()
+    r = pg.request.post(site.url + "/api/dev/totp/enroll", data=json.dumps({"admin_password": ADM, "secret": secret, "code": totp.code_now(secret)}), headers={"X-VMOS": "1", "Content-Type": "application/json"})
+    assert r.status == 200, r.text()
+    return lambda: totp.code_now(secret)
+
+
+def test_with_two_factor_on_the_page_has_a_box_of_its_own_for_the_code(browser, world):
+    pg = open_console(browser, world, width=412, height=900, route="home")                           # a phone
+    pg.wait_for_selector("#dev-btn", state="attached")
+    code = turn_on_two_factor(pg, world)
+    pg.goto(f"{world.url}/#/developers")
+    box = "input[aria-label='Authenticator code']"
+    pg.wait_for_selector(box)                                                                        # both boxes are there before anything is sent
+    enter(pg)                                                                                        # the password alone: it goes to the code box, nothing is refused
+    assert pg.evaluate("document.activeElement.getAttribute('aria-label')") == "Authenticator code"
+    pg.fill(box, "abcdef")
+    pg.click("button:has-text('Open the Developers page')")
+    pg.wait_for_selector("[role=alert]:not(:empty)")
+    assert pg.input_value("input[aria-label='Admin password']") == ADM                               # a wrong code does not throw the password away
+    pg.fill(box, code())
+    pg.click("button:has-text('Open the Developers page')")
+    pg.wait_for_selector("text=Waiting for your approval")
+    assert pg.errors == []
+
+
+def test_with_two_factor_on_the_admin_window_asks_for_the_code(browser, world):
+    pg = open_console(browser, world, route="home")
+    pg.wait_for_selector("#win-btn")
+    code = turn_on_two_factor(pg, world)                                                             # after the console was opened: it notices
+    pg.click("#win-btn")
+    pg.click("button:has-text('Open admin window')")
+    pg.fill("input[aria-label='Admin password']", ADM)
+    pg.keyboard.press("Enter")
+    box = "input[aria-label='Authenticator code']"
+    pg.wait_for_selector(box)
+    pg.fill(box, "abcdef")
+    pg.keyboard.press("Enter")
+    pg.wait_for_selector("[role=alert]:not(:empty)")
+    pg.fill(box, code())
+    pg.keyboard.press("Enter")
+    pg.wait_for_selector(box, state="detached")
+    pg.wait_for_selector("#win-btn.on")
+    assert pg.errors == []
 
 
 def test_it_locks_again_when_the_time_runs_out_or_when_asked(browser, world):

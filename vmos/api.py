@@ -801,6 +801,7 @@ def create_app(cfg: Config = None, core: VMOS = None) -> FastAPI:
     def _window_view(tok):
         v = core.windows.status(tok)
         v["normal_minutes"] = max(1, core.cfg.session_idle_s // 60)
+        v["totp"] = core.totp_enrolled()  # the console asks for the authenticator code when it opens a window
         v["phone_approval"] = False      # phone approval retired: TOTP is the second factor now
         return v
 

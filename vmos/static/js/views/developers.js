@@ -120,20 +120,29 @@ export function mount() {
   // ---- the password gate ---------------------------------------------------------------------------------------------------------------
   function gate(note) {
     const inp = h("input", { class: "input", type: "password", autocomplete: "off", "aria-label": "Admin password", placeholder: "Admin password", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } } });
+    const codeInp = h("input", { class: "input", type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: 16, "aria-label": "Authenticator code", placeholder: "6-digit code", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } } });
+    const codeBox = h("div", { hidden: true, style: { marginTop: "14px" } }, h("p", { class: "hint", style: { margin: "0 0 6px" } }, "Two-factor is on. Enter the current code from your authenticator app (or a recovery code)."), codeInp);
     const msg = h("div", { class: "err", role: "alert" });
     async function go() {
-      if (!inp.value) return;
+      if (!inp.value) return inp.focus();
+      if (!codeBox.hidden && !codeInp.value.trim()) return codeInp.focus();
       btn.disabled = true; clear(msg);
-      try { await api("/api/dev/enter", { admin_password: inp.value }); inp.value = ""; await load(); } catch (e) { msg.textContent = e.message; btn.disabled = false; inp.select(); }
+      try { await api("/api/dev/enter", { admin_password: inp.value, code: codeInp.value.trim() }); inp.value = ""; codeInp.value = ""; await load(); } catch (e) {
+        const aboutCode = /authenticator/i.test(e.message);                   // the code, not the password: keep the password, and go to the code box
+        if (aboutCode) codeBox.hidden = false;
+        msg.textContent = e.message; btn.disabled = false; (aboutCode ? codeInp : inp).select();
+      }
     }
     const btn = h("button", { class: "btn admin", onclick: go }, icon("key", 17), "Open the Developers page");
     const phoneSlot = h("div", { style: { marginTop: "14px" } });
     clear(el).append(h("div", { class: "page-head" }, h("div", { style: { flex: 1 } }, h("h1", {}, "Developers"), h("p", {}, "Where changes are tried out before they go live, and where you can go back to an earlier version."))),
       h("div", { class: "card dv-gate" }, h("div", { class: "row", style: { gap: "10px", marginBottom: "6px" } }, icon("lock", 22), h("h3", { style: { margin: 0 } }, "Administrator only")),
         h("p", { class: "muted", style: { margin: "6px 0 14px" } }, note || "This page can change the live site, so it asks for the admin password (the second one you chose, not the one that unlocks your vault). It stays open for 20 minutes after you last used it."),
-        inp, msg, h("div", { style: { marginTop: "14px" } }, btn), phoneSlot));
+        inp, codeBox, msg, h("div", { style: { marginTop: "14px" } }, btn), phoneSlot));
     setTimeout(() => inp.focus(), 50);
-    api("/api/dev/gate").then((g) => {                                        // a paired phone can open this page with a fingerprint (the password always still works)
+    api("/api/dev/gate").then((g) => {
+      if (g && g.totp) codeBox.hidden = false;                                // an authenticator is set up: the password and the code go in together
+      // a paired phone can open this page with a fingerprint (the password always still works)
       if (g && g.phone && !dead) phoneSlot.append(h("div", { class: "orline" }, h("span", {}, "or")), devWithPhone({ done: () => load(), show: (t) => { msg.textContent = t; } }));
     }).catch(() => {});
   }
